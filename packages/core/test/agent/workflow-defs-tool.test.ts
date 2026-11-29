@@ -95,6 +95,15 @@ describe('workflow 工具的注册表动作', () => {
     expect(start?.type === 'workflow/start' ? start.dependsOn : undefined).toEqual({ b: ['a'] })
   })
 
+  it('list 按名字码点序（不是 define/事件序；与 SDK registry.list 同口径）', async () => {
+    const { tool } = await 装配()
+    await tool.run({ action: 'define', name: 'z', ...DAG })
+    await tool.run({ action: 'define', name: 'a', nodes: [{ id: 'x', task: 't' }] })
+    const out = await tool.run({ action: 'list' })
+    const 文本 = out.kind === 'success' ? String(out.output) : ''
+    expect(文本.indexOf('- a（')).toBeLessThan(文本.indexOf('- z（'))
+  })
+
   it('define 同名 ⇒ 如实回告「已更新」（覆盖是显式语义，不是静默）', async () => {
     const { tool } = await 装配()
     await tool.run({ action: 'define', name: 'ci', ...DAG })

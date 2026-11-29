@@ -154,7 +154,9 @@ export async function defineWorkflow(
     return { ok: false, error: `注册表已达上限 ${WORKFLOW_DEF_MAX} 条——先移除不再使用的流程（action:remove）` }
   }
   const replaced = 现有.has(definition.name)
-  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/defined', definition }))
+  // 尾换行：与 memory/workspace 的 append 同一纪律（appendEventLine 的「一行」以换行结尾；
+  // 缺它会让残行修复的 stale 行号 fallback 有可乘之机——最终对抗审查 P1）
+  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/defined', definition }) + '\n')
   return { ok: true, replaced }
 }
 
@@ -164,7 +166,7 @@ export async function removeWorkflow(file: string, name: string): Promise<{ ok: 
   if (!现有.has(name)) {
     return { ok: false, error: `流程 '${name}' 未注册（action:list 查看已注册的流程）` }
   }
-  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/removed', name }))
+  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/removed', name }) + '\n')
   return { ok: true }
 }
 

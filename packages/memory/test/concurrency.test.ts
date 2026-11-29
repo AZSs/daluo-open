@@ -5,7 +5,7 @@
  * **两个 `MemoryLog` 实例指向同一个文件**来模拟——这是唯一能在不 fork 的前提下触到那条边界的办法。
  * 判据看的是**磁盘上的事实**（seq 是否重复/跳号、条数是否齐），不是内存里的返回値。
  */
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -102,5 +102,21 @@ describe('单条正文上限（写入侧）', () => {
       log.remember({ key: '刚好', content: '乙'.repeat(MAX_MEMORY_CONTENT_CHARS), origin: USER_ORIGIN }),
     ).resolves.toBeUndefined()
     expect(log.state.facts.get('刚好')?.content.length).toBe(MAX_MEMORY_CONTENT_CHARS)
+  })
+})
+
+describe('读侧修复崩溃残行（B1 同源）', () => {
+  it('★ 末行残行 ⇒ restore 立即截断；之后 remember + 再 restore 仍成功（旧行为永久写坏）', async () => {
+    const file = await tempFile()
+    const log = await MemoryLog.restore(file)
+    await log.remember({ key: 'a', content: 'a 的约定', origin: USER_ORIGIN })
+    // 模拟下一次 append 写到一半被强杀（appendEventLine 会先补分隔换行）
+    await appendFile(file, '\n{"seq":999,"ty', 'utf8')
+    const 修复后 = await MemoryLog.restore(file)
+    expect(修复后.recall('a').map((f) => f.key)).toEqual(['a'])
+    // 关键：残行已被物理截掉，再 append 不会把它变成中间坏行
+    await 修复后.remember({ key: 'b', content: 'b 的约定', origin: USER_ORIGIN })
+    const 再读 = await MemoryLog.restore(file)
+    expect(再读.recall('b').map((f) => f.key)).toEqual(['b'])
   })
 })

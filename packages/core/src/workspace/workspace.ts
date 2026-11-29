@@ -357,7 +357,8 @@ export class WorkspaceLog {
     this.events.length = 0
     this.events.push(...events)
     this.current = foldWorkspaceRegistry(events)
-    this.已知字节 = st.size
+    // 读后重新 stat：残行修复会让文件变小，用修复前的 st.size 会多一次无谓全量重读
+    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? 0
   }
 
   /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */

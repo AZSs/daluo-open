@@ -7,7 +7,7 @@
 import { mkdir, open, stat, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
-import { appendEventLine, loadEventLines } from '@daluo/core/internal'
+import { appendEventLine, loadEventLinesRepairing } from '@daluo/core/internal'
 import { 语义时间 } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
 import { renderMemoryIndex, type MemoryIndexOptions } from './memory-index.ts'
@@ -470,7 +470,8 @@ export class MemoryLog {
 
   /** 从磁盘恢复（不存在/空 → 空记忆；存在 → 全量重放 fold 同态）。 */
   static async restore(file: string): Promise<MemoryLog> {
-    const events = await loadEventLines(file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
+    // 读侧容忍残行 + **立即物理截断**：不修的话下一次 append 会把残行变成中间坏行（B1 同源）
+    const events = await loadEventLinesRepairing(file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
     const log = new MemoryLog(file, events, foldMemorySession(events))
     log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
     return log
@@ -487,11 +488,12 @@ export class MemoryLog {
   private async 追平盘上(): Promise<void> {
     const st = await stat(this.file).catch(() => undefined)
     if (st === undefined || st.size === this.已知字节) return
-    const events = await loadEventLines(this.file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
+    const events = await loadEventLinesRepairing(this.file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
     this.events.length = 0
     this.events.push(...events)
     this.current = foldMemorySession(events)
-    this.已知字节 = st.size
+    // 读后重新 stat：残行修复会让文件变小，用修复前的 st.size 会多一次无谓全量重读
+    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? 0
   }
 
   /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */

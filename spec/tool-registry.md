@@ -233,8 +233,9 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 （同样没有兜底）⇒ **整个会话 run 崩掉**。可预期错误（注册表坏行、`annotate` 写失败、门执行器抛错）
 也走这条路。
 
-**落法**：`tool-deadline.ts` 的 `安全run(tool, input, signal)` 是**唯一** `tool.run` 调用点，
-`try/catch` 后返回 `{kind:'error', message: 'tool-dispatch: <name> 执行抛错（已转成错误结果，工具错误（已结果化））：<msg>'}`。
+**落法**：`tool-deadline.ts` 的 `安全run(tool, input, signal)` 是**dispatch 执行面的唯一** `tool.run` 入口
+（`workflow/direct-run.ts` 有意直调以保证 fail-loud，不走这里），`try/catch` 后返回
+`{kind:'error', message: 'tool-dispatch: <name> 执行抛错（已转成错误结果，未崩溃）：<msg>'}`。
 两条路径都经它；REPL 内层调用也走同一 `executeCall` ⇒ 一并受益。
 
 **边界（如实记）**：

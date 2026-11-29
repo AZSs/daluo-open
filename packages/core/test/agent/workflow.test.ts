@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -184,6 +185,8 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
     await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }] })
     expect(seen.length).toBe(2)
     expect(seen.every((s) => s.startsWith('wf-') && s.includes('/'))).toBe(true)
+    // workflowId 必须是**全 UUID**（8 hex=32bit 跨进程撞名时文件名与期望 sessionId 会一起撞）
+    expect(seen[0]).toMatch(/^wf-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//)
   })
 })
 
@@ -350,14 +353,14 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
     }
   })
 
-  it('runSubagent 返回空 logFile ⇒ 兜底读自拼路径并 fail loud（不 TypeError）', async () => {
+  it('runSubagent 返回空/缺失 logFile ⇒ 兜底读自拼路径并 fail loud（不 TypeError，理由点名路径）', async () => {
     const events: EventBody[] = []
     const tool = createWorkflowTool({
       annotate: async (e: EventBody) => { events.push(e) },
       subagentTools: [],
       runSubagent: async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => ({
         reply: '没给日志路径',
-        logFile: '',
+        logFile: undefined as never, // 类型外但运行时可能（注入方/旧实现）
         sessionId: sessionId ?? 'x',
       }),
     })
@@ -367,6 +370,24 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
     const a = end.results.find((r) => r.nodeId === 'a')
     expect(a?.status).toBe('failed')
     expect(a?.result ?? '').toContain('没有任何事件')
+    expect(a?.result ?? '', '理由必须点名读的是哪份路径').toMatch(/\.jsonl/)
+    expect(a?.result ?? '').not.toContain('TypeError')
+  })
+})
+
+describe('parseSpec 的原型安全（①，工具级）', () => {
+  it('dependsOn 的 __proto__ 键经 tool.run ⇒ fail loud 且不误报「有环」', async () => {
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }),
+    })
+    const dependsOn = JSON.parse('{"__proto__":["a"]}') as Record<string, string[]>
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't' }], dependsOn })
+    expect(out.kind).toBe('error')
+    const message = out.kind === 'error' ? out.message : ''
+    expect(message).toContain('__proto__')
+    expect(message).not.toContain('环')
   })
 })
 
@@ -416,10 +437,11 @@ describe('node 子会话日志命名（④：sanitize 不许撞名）', () => {
     expect(nodeLogFileName('wf-1/a\uD800')).not.toBe(nodeLogFileName('wf-1/a\uFFFD'))
   })
 
-  it('确定性：同一 subagentId 任何时候都得到同一文件名（不是随机/时间戳）', () => {
+  it('确定性：文件名 = 原 id 的 sha256(utf16le) 前 10 位（golden，挡随机/时间戳实现）', () => {
     const id = 'wf-abc/api/v1'
+    const 期望 = createHash('sha256').update(id, 'utf16le').digest('hex').slice(0, 10)
+    expect(nodeLogFileName(id)).toBe(`wf-abc_api_v1-${期望}.jsonl`)
     expect(nodeLogFileName(id)).toBe(nodeLogFileName(id))
-    expect(nodeLogFileName(id)).toMatch(/^wf-abc_api_v1-[0-9a-f]{10}\.jsonl$/)
   })
 
   it('一批刁钻 id 两两不撞（含「伪造摘要后缀」的形状）', () => {

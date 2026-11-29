@@ -369,7 +369,21 @@ export async function repairTornTail(file: string, 残行行号?: number): Promi
     if (size === 0) return
     const buf = Buffer.alloc(size)
     await handle.read(buf, 0, size, 0)
-    const 截到 = (残行行号 === undefined ? undefined : 残行起始(buf, 残行行号)) ?? buf.lastIndexOf(0x0a) + 1
+    /**
+     * **给了行号就只按行号截，且该行已不是残行时直接放弃**（P1，2026-11-29 最终对抗审查）：
+     * 调用方读到的残行可能已被别的进程修好、并在同一行号上追加了一条**完整事件**（文件无尾换行时，
+     * 「最后一个换行+1」正好是这条事件的起点）。旧实现会 fallback 到 lastNewline+1 ⇒ **删掉一条
+     * 已成功返回 `ok` 的事件**，还把这次丢失记进 `.repairs`。行号是「读时快照」，不能凭它删当前文件。
+     * 只有没给行号的旧调用才保留 lastNewline 口径（它们只用于「末字节不是换行」的残行）。
+     */
+    let 截到: number
+    if (残行行号 === undefined) {
+      截到 = buf.lastIndexOf(0x0a) + 1
+    } else {
+      const 起 = 残行起始(buf, 残行行号)
+      if (起 === undefined) return // 该行已不存在/已是合法事件：stale 修复，什么都不删
+      截到 = 起
+    }
     if (截到 === size) return // 没有残行可截（干净文件零痕迹）
     await handle.truncate(截到)
     await handle.sync()

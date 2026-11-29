@@ -218,7 +218,9 @@ readWorkflowDefinitions`，而 `loadEventLines` 对中间坏行、未知事件�
 
 **落法**：
 - 工具出口统一兜底（见 `spec/tool-registry.md` 的「工具 `run` 抛错 = 错误结果」）：任何 throw 转成
-  `{kind:'error', message: 'workflow: action=<动作> 执行失败（<原始错误>）——已转成错误结果，工具错误（已结果化）'}`；
+  `{kind:'error', message: 'workflow: action=<动作> 执行失败（<原始错误>）——工具错误（已结果化）'}`；
+  后缀用中性「工具错误（已结果化）」而不是「未崩溃」——直跑入口会把 message 再抛成 CLI 错误，
+  写「未崩溃」会与退出码自相矛盾（② 对抗审查）。
 - 原始错误文案保留（`corrupt workflow-defs log at …` / `format version 99 …`），模型能照着改；
 - 内联 DAG 不读注册表 ⇒ 坏注册表不连累内联执行（判据钉住）。
 

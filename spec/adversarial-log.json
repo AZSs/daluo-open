@@ -315,7 +315,7 @@
       "findings": 7,
       "fixed": 5,
       "verdict": "fixed",
-      "evidence": "敌对话提问文件 .scratch/w-02-adversarial-batch1.md（worktree /tmp/daluo-adv-batch1 @4575459a；审查者执行权限被 dontAsk 拒绝，静态推演 + 行号取证；N2 与真实子 run 首事件由主代理本地复验）。7 条非阻塞：N1 define 绕过 tools 契约 · N2 zod 静默丢 __proto__ 依赖键 · N4 证据不校验会话归属 · N5 空 logFile 文案 · N6 测试薄弱 · N3 只落会话骨架仍 completed · N7 回显顺序；N1/N2/N4/N5/N6/N7 已修并补判据，N3 记为已知边界"
+      "evidence": "敌对话提问文件 .scratch/w-02-adversarial-batch1.md（worktree /tmp/daluo-adv-batch1 @4575459a；审查者执行权限被 dontAsk 拒绝，静态推演 + 行号取证；N2 与真实子 run 首事件由主代理本地复验）。7 条非阻塞：N1 define 绕过 tools 契约 · N2 zod 静默丢 __proto__ 依赖键 · N4 证据不校验会话归属 · N5 空 logFile 文案 · N6 测试薄弱 · N3 只落会话骨架仍 completed · N7 回显顺序；N1/N2/N4/N5/N6 已修；N3 记边界；N7 归 W-02-4并补判据，N3 记为已知边界"
     },
     {
       "id": "W-02-2",
@@ -360,6 +360,22 @@
       "fixed": 7,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-02-adversarial-3.md（③ barrier，claude-code adv-batch3；执行权限被拒，静态推演）。阻塞 2：B1 回显排序未落（已改码点序 + 回显/end/复现/注册表同源 + 2 条判据）· B2 历史 spec 仍写滑动窗口（已更正）；非阻塞 9：NaN 并发（已修）· localeCompare（已修）· 判据依赖缺省并发（已修）· 30ms 窗口（接受）· 平铺 DAG 门（记边界）· fatal start 无 end（记边界）· 空 DAG（已修）· skip 假过（确认无 bug）· upstream 同批（确认无 bug + 改注释）"
+    },
+    {
+      "id": "W-02-5",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/session/storage/jsonl.ts",
+        "packages/core/src/agent/workflow/registry.ts",
+        "packages/memory/src/memory.ts",
+        "packages/core/src/workspace/workspace.ts",
+        "packages/core/src/agent/tools/workflow.ts"
+      ],
+      "rounds": 1,
+      "findings": 14,
+      "fixed": 10,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-02-adversarial-final.md（最终提交复审，claude-code adv-final @33493ed7；执行权限被拒，静态推演）。P1 stale 残行修复会删并发写入的完整事件（registry append 无尾换行 × repairTornTail fallback）——已修：repairTornTail 给定行号且该行已合法时直接放弃 + registry 两处 append 补尾换行 + 2 条判据；记忆日志切 loadEventLinesRepairing（同类 B1）+ 判据；N6 UUID 断言 / 命名 golden digest / 空 logFile / parseSpec 工具级判据补强；renderDefinitions 按名字排序；spec 文案与「唯一调用点」口径修正；memory/workspace 修复后重 stat。其余：30ms 窗口与多进程在途写记边界"
     }
   ]
 }
