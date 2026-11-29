@@ -277,6 +277,21 @@ describe('配置缺失的用户可读提示（spec：首次体验，对齐 claud
     expect(c.message).toContain('DALUO_LLM_BASE_URL')
   })
 
+  it('[P2] custom issue 用可读文案：非回环缺 key 是「缺」不是「非法值」，且不打印 baseUrl 的 userinfo', () => {
+    let err: unknown
+    try {
+      loadLlmConfig({ DALUO_LLM_BASE_URL: 'https://user:secret@api.example.com/v1', DALUO_LLM_MODEL: 'm' })
+    } catch (e) {
+      err = e
+    }
+    const c = classifyCliError(err)
+    expect(c.kind).toBe('config')
+    expect(c.message, 'superRefine 的可读文案要被采用').toContain('缺 DALUO_LLM_API_KEY')
+    expect(c.message, '不能把「没填」说成「填错了」').not.toContain('非法值 DALUO_LLM_API_KEY')
+    expect(c.message, 'userinfo 不许进错误信息（可能含口令）').not.toContain('user:secret')
+    expect(c.message).not.toContain('secret@')
+  })
+
   it('hint 指向配置方式（含配置文件与 README）', () => {
     const c = classifyCliError(missingConfigError({}))
     expect(c.hint).toContain('DALUO_LLM_')

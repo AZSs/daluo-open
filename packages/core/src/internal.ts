@@ -12,6 +12,7 @@
  * 内容 = 收窄前的原 `export *` 清单（逐字保留，确保没有符号在收窄中丢失）。
  */
 export { Context, Service } from '@daluo/cordis'
+export { 是回环地址 } from './llm/env.ts'
 export * from './session/event/schema.ts'
 export * from './session/fold.ts'
 export * from './session/storage/jsonl.ts'

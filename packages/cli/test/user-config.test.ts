@@ -84,6 +84,17 @@ describe('hasCredentials（首次运行判定用）', () => {
   })
 })
 
+describe('[P2] hasCredentials：loopback 无 key 也算有凭证', () => {
+  it('★ 三个回环字面 + 空 key ⇒ true；非回环/0.0.0.0/空串 ⇒ false', () => {
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'http://127.0.0.1:11434/v1', DALUO_LLM_MODEL: 'm' })).toBe(true)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'http://localhost:11434/v1', DALUO_LLM_MODEL: 'm' })).toBe(true)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'http://[::1]:11434/v1', DALUO_LLM_MODEL: 'm' })).toBe(true)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'https://api.example.com/v1', DALUO_LLM_MODEL: 'm' })).toBe(false)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'http://0.0.0.0:11434/v1', DALUO_LLM_MODEL: 'm' })).toBe(false)
+    expect(hasCredentials({ DALUO_LLM_BASE_URL: 'https://api.example.com/v1', DALUO_LLM_API_KEY: '   ', DALUO_LLM_MODEL: 'm' })).toBe(false)
+  })
+})
+
 describe('resolveLlmEnv（优先级链，对齐 sirius env 自动点亮）', () => {
   it('三者皆无 → 空（调用方据此走引导）', async () => {
     const cwd = await tempDir()

@@ -94,6 +94,27 @@ DALUO_LLM_MODEL=deepseek-chat
 
 > 任何 OpenAI 兼容接口都可用（DeepSeek / OpenAI / 本地 vLLM 等）。
 
+### 本机 / 兼容端点接入（`V-03`）
+
+```bash
+# Ollama：本机端点，**不需要 key**（只有 localhost / 127.0.0.1 / [::1] 允许省略）
+DALUO_LLM_BASE_URL=http://127.0.0.1:11434/v1
+DALUO_LLM_MODEL=llama3.1
+
+# DashScope 兼容面：需要 key；**本轮未真连**（无 key 可测）
+DALUO_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+DALUO_LLM_API_KEY=sk-...
+DALUO_LLM_MODEL=qwen-plus
+
+# Gemini OpenAI 兼容面：需要 key；**本轮未真连**（无 key 可测）
+DALUO_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+DALUO_LLM_API_KEY=...
+DALUO_LLM_MODEL=gemini-2.5-flash
+```
+
+> 省略 key 只对**本机回环**端点生效；其它 host 缺 key 会在配置校验时 fail loud 并点名
+> `DALUO_LLM_API_KEY`。无 key 时请求里**不会出现** `Authorization` 头（不是发空 `Bearer`）。
+
 ### 可选配置
 
 | 变量 | 作用 | 缺省 |

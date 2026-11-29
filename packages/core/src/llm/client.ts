@@ -406,7 +406,11 @@ export class LlmClient {
       method: 'GET',
       // 自定义头在**前**，`Authorization` 在**后**：即便静态表里混进了同名键，凭证也不会被它改写
       // （`assertExtraHeaders` 已在入口拒掉 authorization；这里是第二道，防的是代码级 `withHeaders`）
-      headers: { ...sendableExtraHeaders(this.config.extraHeaders), Authorization: `Bearer ${this.config.apiKey}` },
+      // **无密钥（本机回环端点）⇒ 整个 Authorization 键不出现**（`V-03`）：不发空的 `Bearer `。
+      headers: {
+        ...sendableExtraHeaders(this.config.extraHeaders),
+        ...(this.config.apiKey !== '' ? { Authorization: `Bearer ${this.config.apiKey}` } : {}),
+      },
       ...(signal ? { signal } : {}),
     })
     if (!response.ok) {
@@ -877,7 +881,8 @@ export class LlmClient {
           // 同上：自定义头在前，`Content-Type` / `Authorization` 在后（这两个不许被覆盖）
           ...sendableExtraHeaders(this.config.extraHeaders),
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.config.apiKey}`,
+          // 无密钥（本机回环端点）⇒ 键不出现，不发空的 `Bearer `（`V-03` AC-7）
+          ...(this.config.apiKey !== '' ? { Authorization: `Bearer ${this.config.apiKey}` } : {}),
         }
         body = JSON.stringify({
           model: options.model ?? this.config.model,
