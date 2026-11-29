@@ -20,6 +20,8 @@
 - AC-3：假设读「现状对照」，当核对它引用的三处实现，则每个路径**在磁盘上真实存在**；假设文档提到平台行为，则标了「未核实」或给出取源。
 - AC-4：假设读「首片范围（飞书）」，当检查验收项，则**确定性判据**与**真实冒烟判据**分列两栏，冒烟项写明结论记在哪。
 - AC-5：假设读「不做（明确否决）」，当检查每个否决项，则每条都写了理由（≥20 字且带「：」），不含「以后再说」。
+- AC-6：假设读「平台事实取源」表，当逐行检查，则每行都有 `https://` 出处与「官方已读 / 第三方转载」之一的状态，
+  且「仍未核实的点」非空（没取到的必须列出来，不许假装已核实）。
 
 ## Problem Statement
 
@@ -86,7 +88,21 @@
 
 ## 形态选择
 
-**选：插件 + `ChannelAdapter`，首片只做飞书长连接。**
+**选：插件 + `ChannelAdapter`，首片只做飞书长连接，且长连接走官方 Node SDK。**
+
+取源后有一条改变设计的硬事实：**长连接不是公开协议，是飞书 SDK 内提供的能力**
+（`@larksuiteoapi/node-sdk` ≥ 1.24.0 的 `WSClient` + `EventDispatcher`，见「平台事实取源」）。
+所以「自己实现长连接」没有可依据的协议文档，代价是一个外部依赖换成几周逆向——首片接受这个依赖。
+
+代价与边界（都要写清，别当没发生）：
+
+- **这是本仓第一个外部运行时依赖**。POPO 的 STOMP 是自写的（`packages/plugin-popo-channel/src/stomp.ts`），
+  因为那条协议有公开规范；飞书长连接没有，性质不同。
+- **只许用三个面**：`WSClient.start`、`EventDispatcher.register`、`Client.im.v1.message.create`。
+  不用它的卡片构造器、不用它的缓存实现（token 缓存与请求重试仍由我们自己控制）。
+- **3 秒 handler 限制**：SDK 回调里**只做入队**（`ChannelInbound` 一产出就返回），
+  run 在后台跑、跑完另发一条消息。回调里 await 一轮对话 = 必然触发超时重推。
+- **集群模式不广播**：同一 app 多个客户端随机一个收到事件；本产品单实例部署，不受影响，但要在状态页写清。
 
 - 每个平台一个插件包（`packages/plugin-<platform>-channel`），实现 `ChannelAdapter.send` + 把平台事件转成 `ChannelInbound`；
 - 路由、去重、串行、会话映射复用 `@daluo/channel`；
@@ -101,7 +117,8 @@
 
 ## 首片范围（飞书）
 
-为什么先飞书：企业内最常见；与 POPO 的「长连接 + 消息事件」形状最接近。以下事实**未核实**，实现时以官方文档为准。
+为什么先飞书：企业内最常见；与 POPO 的「长连接 + 消息事件」形状最接近。字段已按「平台事实取源」表取源，
+**标了「第三方转载」的仍要在真机联调时复核一次**。
 
 ### 确定性命中（进 vitest，可反复跑）
 
@@ -125,14 +142,26 @@
 | 企微 | 未开始 | 同上；另需确认其「应用消息 vs 群机器人」两条路径各自的事件形状 |
 | 其它（Slack/Discord…） | 不做 | 出现真实用户需求，且能复用现有契约 |
 
-## 未核实的平台事实（实现前必须先取源）
+## 平台事实取源（2026-11-29）
 
-- 飞书长连接事件的字段名：`event_id`（去重键？）、`message.message_id`、`chat_id`、`chat_type`（群/私聊）、
-  `mentions[]` 与「被 @ 的机器人 id」。
-- 长连接的鉴权与重连语义、事件重投窗口。
-- 消息长度上限与是否需要分片。
+每条都带出处；**「状态」列是这条的取证强度**，不是装饰——第三方转载的条目在真机联调时要复核。
 
-取源方式：官方文档链接随实现写进本节的表格；**没取源之前不得在实现里按「猜测的字段名」写死**。
+| 事实 | 值 | 来源 | 状态 |
+|---|---|---|---|
+| 长连接是 SDK 能力 | `@larksuiteoapi/node-sdk` ≥ 1.24.0：`WSClient({appId,appSecret})` + `start({eventDispatcher})`，SDK 内做鉴权与加密 | https://open.feishu.cn/document/server-side-sdk/nodejs-sdk/handling-events | 官方已读 |
+| 长连接使用限制 | 仅企业自建应用；**handler 必须 3 秒内完成且不抛**否则超时重推；每应用 ≤50 连接；集群模式不广播（随机一个客户端收） | https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/event-subscription-guide/long-connection-mode | 官方已读 |
+| webhook 方式的前置 | 需公网可访问地址；配置地址时平台推 `challenge`，须 1 秒内原样返回；可开加密推送（AESCipher） | https://open.feishu.cn/document/server-side-sdk/nodejs-sdk/handling-events | 官方已读 |
+| v2 事件信封 | `schema:"2.0"`；`header.{event_id, event_type, create_time, token, tenant_key}`；业务数据在 `event` | https://github.com/jasonqwj/feishu_api_docs/blob/090a5e8f8e20bb98c80207a6fc24c6bbbd8bce1c/doc/doc-1940243.md | 第三方转载，未在官方页确认 |
+| 接收消息事件字段 | `im.message.receive_v1`；`event.message.{message_id, chat_id, chat_type, content, mentions[], create_time}`；`chat_type` ∈ `p2p` / `group` / `topic_group`；`content` 是 JSON **字符串** | https://share.apifox.cn/apidoc/docs-site/532425/doc-1945610 | 第三方转载，未在官方页确认 |
+| 发送消息接口 | `POST /open-apis/im/v1/messages?receive_id_type=chat_id`，体 `{receive_id, msg_type:"text", content:"{\"text\":\"…\"}"}` | https://open.larksuite.com/document/server-docs/im-v1/message/create | 官方已读（Lark 国际站同构） |
+| 发送限频 | 向同一用户 5 QPS；向同一群组**群内机器人共享** 5 QPS | https://open.larksuite.com/document/server-docs/im-v1/message/create | 官方已读（Lark 国际站同构） |
+| 文本长度上限 | text 请求体 ≤ 150 KB（超限错误码 230025）；post/interactive ≤ 30 KB | https://github.com/riba2534/feishu-cli/blob/a7bb5c905064062576080382e0bc4cc339871c53/skills/feishu-cli-messaging/references/workflows/msg/references/message_content.md | 第三方转载，未在官方页确认 |
+
+**仍未核实的点**（实现时逐条确认，不许按猜测写死）：
+
+- 「被 @ 的机器人」在 `mentions[]` 里的判定方式（`key` 是否含自身 app 信息、还是 `id` 里带机器人 id）——
+  第三方转载只写了 `mentions[].key`，**不足以判定"是否 @ 的是我"**。
+- 长连接断开后的重连退避与「重推窗口」具体时长（只知道 3 秒超时会重推）。
 
 ## 不做（明确否决）
 
