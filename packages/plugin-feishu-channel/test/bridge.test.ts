@@ -113,3 +113,34 @@ describe('飞书桥', () => {
     expect(Object.keys(写入)).toHaveLength(0)
   })
 })
+
+describe('按会话串行', () => {
+  it('★ 同群两条并发：第二条看到第一条写下的 logFile（不会各自建会话）', async () => {
+    const 写入: Record<string, { sessionFile: string; lastUsedAt: string }> = {}
+    const 调用: { prompt: string; logFile?: string }[] = []
+    let 序号 = 0
+    const 桥 = new 飞书桥({
+      配置,
+      客户端: {
+        跑一轮: async (prompt, logFile) => {
+          调用.push({ prompt, ...(logFile === undefined ? {} : { logFile }) })
+          await new Promise((r) => setTimeout(r, 5))
+          序号++
+          return { reply: `第${String(序号)}轮`, logFile: `s-${String(序号)}.jsonl`, deniedWithoutChannel: 0, interrupted: false }
+        },
+      },
+      适配器: { send: async () => undefined },
+      绑定: {
+        get: (k) => 写入[k],
+        put: (k, b) => {
+          写入[k] = { sessionFile: b.sessionFile, lastUsedAt: b.lastUsedAt }
+        },
+      },
+    })
+    await Promise.all([桥.处理(入站({ text: '第一条' })), 桥.处理(入站({ text: '第二条' }))])
+    expect(调用.map((c) => c.prompt)).toEqual(['第一条', '第二条'])
+    // 第二条必须带上第一条的会话键
+    expect(调用[1]!.logFile).toBe('s-1.jsonl')
+    expect(写入['group:oc_1']!.sessionFile).toBe('s-2.jsonl')
+  })
+})
