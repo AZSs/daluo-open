@@ -31,6 +31,7 @@ export const REPL = 'repl'
 export const WEB_SEARCH = 'web_search'
 export const MULTIEDIT = 'multiedit'
 export const SESSION_SEARCH = 'session_search'
+export const DOCS_SEARCH = 'docs_search'
 /** 按 seq 读回会话原文（`P0-5`：压缩/裁剪遮蔽后的可寻址回查）。 */
 export const SESSION_READ = 'session_read'
 /** 工具组按需激活的元工具（`V-07`，spec/tool-groups.md）：只在配置了 `DALUO_TOOL_GROUPS` 时注册。 */
