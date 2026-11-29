@@ -393,3 +393,24 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 - `workflow.test.ts`：「成功 report 带 status/usage/cost/attempt」「抛错带 failureKind」。
 - `workflow-evidence-gate.test.ts`：证据缺失 report status=failed/failureKind=evidence-missing/attempt=1；
   **关键回归**：模型正常回复以 `__evidence_missing__` 开头 ⇒ status 仍 completed（魔法前缀不再是判据）。
+
+## 演进：改造总清单 S11 — 证据门 `unverified` 三态（D3，2026-11-29）
+
+**决策 D3**：`unverified`（取不到证据）**是已结算**（写进 `results`，不会让下游永久等待），且
+**级联 skipped**（fail-closed：下游不得基于未核实的产出继续）。它与 `failed` 分开只为如实归因/UI：
+`failed` = 干了但没干好；`unverified` = 根本没取到证据（日志零事件/读错路径）。
+
+**落法**：
+- `NodeDeliveryVerdict` 增 `{status:'unverified'}`；`inspectNodeEvidence.eventCount === 0` ⇒ unverified；
+- `WorkflowNodeStatus` / `ExecuteNode` / `workflow/end.results.status` 增 `'unverified'`（老日志零迁移）；
+- `runWorkflow`：unverified 与 failed 一样让依赖它的 node 级联 `skipped`（`skipped` 理由改为
+  「上游 node 未完成（failed / unverified），跳过」）；
+- `workflow.ts`：unverified 落 `subagent/report`（`status:'unverified'`，result 前缀
+  `__evidence_unverified__:`），返回 `{status:'unverified'}`；回显用 `⚠`。
+- 消息里保留「没有任何事件（路径）」——主控能据此查日志/重派。
+
+**判据**：
+- `workflow-evidence-gate.test.ts`：零事件 ⇒ unverified（不是 completed/failed），理由点名路径；
+- `workflow.test.ts`：零事件 node ⇒ workflow/end `unverified`、下游 skipped、report status=unverified +
+  `__evidence_unverified__`；空/缺失 logFile 同样 unverified；
+- `workflow-orchestrator.test.ts`：execute 返回 unverified ⇒ 依赖它的 node skipped。

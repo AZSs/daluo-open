@@ -435,7 +435,7 @@ describe('node 声明面（S3/D4：model / writes / retries）', () => {
 })
 
 describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
-  it('子会话日志零事件 ⇒ node failed，下游级联 skipped（不把空日志当只读放行）', async () => {
+  it('子会话日志零事件 ⇒ node unverified（D3），下游级联 skipped（不把空日志当只读放行）', async () => {
     const events: EventBody[] = []
     const tool = createWorkflowTool({
       annotate: async (e: EventBody) => { events.push(e) },
@@ -449,9 +449,12 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
     const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: ['a'] } })
     expect(out.kind).toBe('success')
     const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
-    expect(end.results.find((r) => r.nodeId === 'a')?.status).toBe('failed')
+    expect(end.results.find((r) => r.nodeId === 'a')?.status).toBe('unverified')
     expect(end.results.find((r) => r.nodeId === 'a')?.result ?? '').toContain('没有任何事件')
     expect(end.results.find((r) => r.nodeId === 'b')?.status).toBe('skipped')
+    const report = events.find((e) => e.type === 'subagent/report')
+    expect(report).toMatchObject({ status: 'unverified' })
+    expect(report?.type === 'subagent/report' ? report.result : '').toContain('__evidence_unverified__')
   })
 
   it('★ 证据读的是 runSubagent **返回的** logFile（注入方写别处也核得到）', async () => {
@@ -535,7 +538,7 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
     expect(out.kind).toBe('success')
     const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
     const a = end.results.find((r) => r.nodeId === 'a')
-    expect(a?.status).toBe('failed')
+    expect(a?.status).toBe('unverified')
     expect(a?.result ?? '').toContain('没有任何事件')
     expect(a?.result ?? '', '理由必须点名读的是哪份路径').toMatch(/\.jsonl/)
     expect(a?.result ?? '').not.toContain('TypeError')

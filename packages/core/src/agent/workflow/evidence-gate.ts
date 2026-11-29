@@ -109,6 +109,8 @@ export type NodeDeliveryVerdict =
   | { status: 'completed' }
   /** 缺证据：理由写明缺什么（主控据此自己决定要不要重派——本门不做修复）。 */
   | { status: 'failed'; reason: string }
+  /** 取不到证据（日志零事件/读错路径）：与 failed 分开，供 UI 区分「没干好」与「没证据」。 */
+  | { status: 'unverified'; reason: string }
 
 /**
  * 三态判定：
@@ -125,8 +127,9 @@ export type NodeDeliveryVerdict =
  */
 export function nodeDeliveryVerdict(evidence: NodeEvidence): NodeDeliveryVerdict {
   if (evidence.eventCount === 0) {
+    // D3（S11）：取不到证据 ≠ 交付失败；单独判 unverified，由调度器按 fail-closed 级联 skipped。
     return {
-      status: 'failed',
+      status: 'unverified',
       reason: `子会话日志没有任何事件（${evidence.logFile === undefined || evidence.logFile === '' ? '路径未知' : evidence.logFile}）——node 未真正执行，或日志写到了别处；拒绝把「零证据」当只读交付`,
     }
   }
