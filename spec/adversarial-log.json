@@ -557,6 +557,20 @@
       "fixed": 9,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v04：P1 stateless 的 initialized 通知无超时可挂死 + P2×7（listTools 无测、装配面不可达、会话头无测等）；修复后 9 项真变异全红（含 30s 超时真挂）。留存：stateless 不发 DELETE（session 清理归 server），全局信任开关无 per-server 覆盖（spec 已写明）。"
+    },
+    {
+      "id": "V-06",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/remote-execution.md",
+        "scripts/check-spec-scenarios.ts",
+        "packages/core/test/scripts/remote-execution-decision.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 14,
+      "fixed": 12,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v06：P1×7（TUI 非客户端、拖拽本地路径、远端 recents 起本地 host、凭证不隔离、A2 容器丢日志、多客户端实为单操作员、A2 被写成团队）+ P2×7；文档按证据降级并新增已知缺陷表。未修 2 条：三条客户端缺陷转 V-09、令牌轮换待立 spec。"
     }
   ]
 }
