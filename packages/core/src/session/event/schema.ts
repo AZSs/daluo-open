@@ -13,8 +13,10 @@ import { RunAbortedSchema } from './schema-run.ts'
 // 2026-10-23 拆出（见 schema-assistant.ts 头注释）：content 块 / usage / assistant 三块自包含。
 // `import` 与 `export … from` **两条都要**：后者不进本文件作用域，而下面还有 `usage: LlmUsageSchema` 等内部使用。
 import { CompactionPruneSchema, ContentPartSchema, HookExecSchema, LlmUsageSchema, MessageAssistantSchema, SideCallAccounting, ToolBatchSchema, ToolIntentSchema } from './schema-assistant.ts'
+import { SubagentReportSchema, SubagentStartSchema } from './schema-subagent.ts'
 
 export { WorkflowEndSchema, WorkflowNodeSchema, WorkflowStartSchema } from './schema-workflow.ts'
+export { SubagentReportSchema, SubagentStartSchema } from './schema-subagent.ts'
 export { PermissionOptionSchema, PermissionRuleSchema } from './permission-schema.ts'
 export { ContextReportSchema, PromptCacheBreakSchema } from './schema-telemetry.ts'
 export { RunAbortedSchema } from './schema-run.ts'
@@ -320,33 +322,6 @@ export const CompactionReclaimSchema = BaseEventSchema.extend({
   coolingUntilTokens: z.number().int().nonnegative().optional(),
 })
 
-/** subagent/start（演进加入，spec/a3-subagent.md）：主代理发起子代理。 */
-export const SubagentStartSchema = BaseEventSchema.extend({
-  type: z.literal('subagent/start'),
-  subagentId: z.string(),
-  task: z.string(),
-  /**
-   * **身份摘要**（`P1-c`，spec/a3-subagent.md 演进）：cwd + 工具面的确定性摘要。
-   * 可选 ⇒ 旧日志零迁移；新写入必有（续跑前据此比对，见 `agent/subagent-identity.ts`）。
-   */
-  identity: z.object({ cwd: z.string().optional(), toolsDigest: z.string().length(64) }).optional(),
-})
-
-/** subagent/report（演进加入，spec/a3-subagent.md）：子代理结果回主。 */
-export const SubagentReportSchema = BaseEventSchema.extend({
-  type: z.literal('subagent/report'),
-  subagentId: z.string(),
-  result: z.string(),
-})
-
-/**
- * verify/verdict（演进加入，spec/a2-plan-goal.md A2b-6）：独立验证者的**结构化结论**。
- *
- * **为什么是事件而不是只回工具结果**：验证者原本在日志里完全不可见，完成门只能对工具结果做
- * **子串匹配**（`独立验证结果：verified`）——与「会话真相 = 事件日志」这条原则不相称，
- * 而且一段自由文本就能骗过闸（实测确实存在这个口子）。结构化后完成门读**字段**；
- * 验证花的账（轮数/usage）与「这一版验过没有」（主体指纹）也都留在日志里。
- */
 export const VerifyVerdictSchema = BaseEventSchema.extend({
   type: z.literal('verify/verdict'),
   /** 验证者会话 id（`verify-<uuid>`）——与它的独立日志一一对应，可审计。 */

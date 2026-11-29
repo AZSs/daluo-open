@@ -394,6 +394,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
         parsed,
         async (node, { upstream }) => {
           const subagentId = `${workflowId}/${node.id}`
+          const attempt = 1 // S8 引入重试后 >1；先固定 1，让 report 结构一次加完（D2）
           await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
           // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
           mkdirSync(SUBAGENTS_DIR, { recursive: true })
@@ -443,7 +444,10 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             if (裁决.status === 'failed') {
               // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
               // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
-              await deps.annotate({ type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}` })
+              await deps.annotate({
+                type: 'subagent/report', subagentId, result: `__evidence_missing__: ${裁决.reason}`,
+                status: 'failed', failureKind: 'evidence-missing', attempt,
+              })
               return { status: 'failed' as const, result: 裁决.reason }
             }
             // 交付复现门（spec/workflow.md 演进「node 交付复现门」，G5-47 第三件）：证据门证明了「worker 自己
@@ -461,14 +465,24 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             }
             if (复现.status === 'failed') {
               // 与相邻两个前缀同形：可机械识别「为什么这是 failed」。同样**不做修复**（有界重派是另一片）。
-              await deps.annotate({ type: 'subagent/report', subagentId, result: `__verify_not_reproduced__: ${复现.reason}` })
+              await deps.annotate({
+                type: 'subagent/report', subagentId, result: `__verify_not_reproduced__: ${复现.reason}`,
+                status: 'failed', failureKind: 'verify-not-reproduced', attempt,
+              })
               return { status: 'failed' as const, result: 复现.reason }
             }
-            await deps.annotate({ type: 'subagent/report', subagentId, result: result.reply })
+            await deps.annotate({
+              type: 'subagent/report', subagentId, result: result.reply, status: 'completed', attempt,
+              ...(result.usage === undefined ? {} : { usage: result.usage }),
+              ...(result.cost === undefined ? {} : { cost: result.cost }),
+            })
             return { status: 'completed' as const, result: result.reply }
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
-            await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
+            await deps.annotate({
+              type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}`,
+              status: 'failed', failureKind: 'subagent-error', attempt,
+            })
             return { status: 'failed' as const, result: message }
           }
         },

@@ -58,7 +58,16 @@ describe('createSubagentTool（依赖注入单元）', () => {
     const spawned: { prompt: string }[] = []
     const tool = createSubagentTool({
       annotate: async (e) => { events.push(e) },
-      runSubagent: async ({ prompt }) => { spawned.push({ prompt }); return { reply: `回复:${prompt}`, logFile: '/x/sub.jsonl', sessionId: 'x' } },
+      runSubagent: async ({ prompt }) => {
+        spawned.push({ prompt })
+        return {
+          reply: `回复:${prompt}`,
+          logFile: '/x/sub.jsonl',
+          sessionId: 'x',
+          usage: { promptTokens: 3, completionTokens: 4 },
+          cost: { total: 0.5, currency: 'CNY' },
+        }
+      },
     })
 
     const outcome = await tool.run({ task: '探索 a.ts' })
@@ -70,6 +79,12 @@ describe('createSubagentTool（依赖注入单元）', () => {
     expect(events[0]).toMatchObject({ type: 'subagent/start', task: '探索 a.ts' })
     expect((events[0] as { subagentId: string }).subagentId).toBe((events[1] as { subagentId: string }).subagentId)
     expect((events[1] as { result: string }).result).toBe('回复:探索 a.ts')
+    // S10/D2：结构化裁决 + node 级用量（新读者以 status 为准，result 前缀留给老读者）
+    expect(events[1]).toMatchObject({
+      status: 'completed',
+      usage: { promptTokens: 3, completionTokens: 4 },
+      cost: { total: 0.5, currency: 'CNY' },
+    })
   })
 
   it('runSubagent 灾难性失败 → 仍落 report（错误摘要，保 start/report 成对）+ 回 error result', async () => {
@@ -85,6 +100,7 @@ describe('createSubagentTool（依赖注入单元）', () => {
     if (outcome.kind === 'error') expect(outcome.message).toContain('子代理 LLM 挂了')
     expect(events.map((e) => e.type)).toEqual(['subagent/start', 'subagent/report']) // 异常也成对，可审计
     expect((events[1] as { result: string }).result).toContain('__subagent_error__')
+    expect(events[1]).toMatchObject({ status: 'failed', failureKind: 'subagent-error' })
   })
 
   it('input.tools 子集只把命中的工具传给子代理', async () => {
