@@ -408,6 +408,14 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .tool-inspect:hover { background: var(--panel-3, var(--panel-2)); color: var(--text); }
 .tool-inspect:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tool-row .state { margin-left: 0; }
+/* 工具行的结构化结论（`X-01`）：服务端算好的一行摘要，比正文首行更该被一眼看到 */
+.tool-digest {
+  margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+  background: var(--panel-2); color: var(--text-2);
+  font-size: 11px; line-height: 1.6; flex: 0 0 auto;
+  min-width: 0; flex: 0 1 auto;
+  max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 
 /* 本轮交付物行（`D-14`）：一条紧凑的「📦 本轮交付 N 个文件」+ 可点的文件名。

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { 摘要文案 } from '../toolDigest.ts'
 import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadImageData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { splitMentions } from '../composerMentions.ts'
 import { 复制文本 } from '../clipboard.ts'
@@ -149,7 +150,7 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
-function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
+export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
   /**
    * **中断 ≠ 进行中**（`D-29` / `U-33` P1-1）：重启后最后一条 `tool/intent` 没有 `result`，
    * 照 `state === 'running'` 渲染会永远显示「进行中」。判定是**每调用**的（`在跑` 由
@@ -159,6 +160,7 @@ function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCall
   const outputText = 无输出(call.output)
   // 结构化入参里带路径就能「看文件」（不从正文猜；issue #89）。有输出的行本身是 button，
   // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
+  const 摘要 = 摘要文案(call)
   const 目标 = pathOfInput(call.input)
   const 有输出 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
   // 原始输出默认收起（用户定稿：不该铺一面 stdout 在消息流里）；失败时默认展开——错误信息不看会误判。
@@ -173,6 +175,9 @@ function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCall
       </span>
       <span className="name">{工具名(call.toolName)}</span>
       <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
+      {摘要 === undefined ? null : (
+        <span className="tool-digest" title={摘要}>{摘要}</span>
+      )}
       {目标 === null || 有输出 ? null : (
         <span
           className="tool-inspect"

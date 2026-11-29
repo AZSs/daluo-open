@@ -90,7 +90,13 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   },
   {
     spec: 'spec/tool-result-data.md',
-    测试: ['packages/core/test/agent/tool-result-data.test.ts', 'packages/cli/test/tui-tool-data.test.ts'],
+    测试: [
+      'packages/core/test/agent/tool-result-data.test.ts',
+      'packages/cli/test/tui-tool-data.test.ts',
+      'packages/core/test/session/thread.test.ts',
+      'packages/core/test/agent/tool-data-summary.test.ts',
+      'packages/web/test/toolDigest.test.ts',
+    ],
   },
   {
     spec: 'spec/observability.md',
