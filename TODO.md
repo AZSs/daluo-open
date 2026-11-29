@@ -113,7 +113,7 @@
 | `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ✅ 2026-11-29（AC-1..4；9 项真变异全红） |
 | `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ✅ 2026-11-29（契约包 + 假渠道 e2e + POPO 发送面真接线；10 变异全红） |
 | `V-06` | 云端形态决策（云端前置）：远端 server vs 远端 workspace | P1 | 小 | ✅ 2026-11-29（选 A；三前置定死；对抗 P1×7 已收口，客户端缺陷转 `V-09`） |
-| `V-07` | 工具组按需激活（meta-tool） | P2 | 中 | ⬜ 未开始 |
+| `V-07` | 工具组按需激活（meta-tool） | P2 | 中 | ✅ 2026-11-29（`tools/activated` 事件 + load_tools；P0 子会话校验错配已修；7 变异全红） |
 | `V-08` | 文档检索最小面（RAG 前置） | P2 | 大 | ⬜ 未开始 |
 | `V-09` | 远端客户端本地路径缺陷（拖拽 / 选目录 / Finder / 最近项目） | P1 | 中 | ✅ 2026-11-29（窗口远端标记 + 四处 fail-closed；8 变异全红） |
 | `L-01` | IM 渠道接入：飞书 / 钉钉 / 企微 | P2 | 大 | ⏳ 排在 V 批之后 |
@@ -2090,14 +2090,19 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 
 ### `V-07` 工具组按需激活（P2，中）
 
-**为什么**：本仓按 profile 静态收窄工具面（`packages/core/src/agent/profile-tools.ts`），
-AgentScope 有 meta-tool 让模型运行时激活/停用工具组。工具面大了以后，全量进请求既贵又干扰选择。
+**做法**：`DALUO_TOOL_GROUPS` 声明分组（未配置 ⇒ 零变化）；新增 `tools/activated` 事件，fold 出只增不减的
+`activatedToolGroups`；`load_tools` 元工具（配置分组时注册，写事件、幂等）；**同一道门装在 `executeCall` 入口**
+（request 隐藏 + dispatch 拒绝 + REPL 内层同门）；激活导致的工具面变化由既有 `prompt/system` 记录。
 
-**做法**：工具分组（按来源/效应/域），提供 `load_tools` 式元工具；未激活的工具不进请求、不可调用；
-与权限档/白名单叠加（收窄仍然有效）。
+**对抗后修的三件事**：
+- **P0**：组校验只在**全量装配目录**做一次——此前对每个收窄子会话重校验，验证者/子代理/角色/workflow node
+  会因「组里有被收窄掉的工具」启动即抛。
+- **P1**：REPL 内层 `replExec → executeCall` 曾绕过组门，门已下沉到 `executeCall`；`daluo mcp`（无会话）
+  配置分组时**不暴露分组内工具**；workflow 波间门的 `runCommand` 也查组可见性。
+- **P2**：`groups` 契约加 `.min(1)`、fold 对事件内重复组去重；并发 `load_tools` 可能各写一条事件（fold 无害，
+  spec 已记）；子会话各自从空激活集开始、不继承母会话。
 
-**判据**：① 未激活不可见且不可调（白名单边界）；② 激活后下一请求可见；③ 会话内可停用；
-④ 与 profile 收窄叠加不越权；⑤ 元工具自身不计入「已加载」。
+**判据**：AC-1..5（`spec/tool-groups.md`）＋ 13 条 `tool-groups.test.ts`；7 项真变异全红；未配置时工具面逐字节不变。
 
 ### `V-08` 文档检索最小面（P2，大）—— RAG 前置
 

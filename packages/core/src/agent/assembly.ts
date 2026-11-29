@@ -18,6 +18,7 @@ import { daluoTools } from './tools/index.ts'
 import { createPowershellTool, resolvePowershell } from './tools/powershell.ts'
 import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv, mcpTrustAnnotations } from '../mcp/assembly.ts'
+import { 校验工具组目录 } from './tool-groups.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createSessionReadTool } from './tools/session-read.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
@@ -167,6 +168,9 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
      */
     ...(搜索端点 === undefined ? [] : [createWebSearchTool({ url: 搜索端点, ...(env.DALUO_WEB_SEARCH_KEY?.trim() ? { key: env.DALUO_WEB_SEARCH_KEY.trim() } : {}) })]),
   ]
+  // 工具组声明**只在全量装配目录校验一次**（`V-07` P0）：组值里写了不存在的工具名在启动时 fail loud；
+  // 子会话（验证者/子代理/角色/workflow node）的工具面是收窄子集，**不再重复校验**。
+  校验工具组目录(env.DALUO_TOOL_GROUPS, tools.map((t) => t.name))
   return {
     tools,
     ...(lsp ? { probe: lsp.probe } : {}),

@@ -144,7 +144,12 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       }
 
       // 从注册表取工具集（scope 可见面）——循环时 LLM 能看上下文
-      const toolsList = ctx.tools?.list() ?? []
+      // **工具组过滤**（`V-07`）：未配置 ⇒ 恒 true（零变化）；配置了 ⇒ 所属组全部未激活的工具不可见。
+      // 激活态来自 fold（`log.state.activatedToolGroups`）——与 dispatch 门读同一份。
+      const 激活组 = new Set(log.state.activatedToolGroups)
+      const 组配置 = ctx.tools?.toolGroups
+      const 工具可见 = (name: string): boolean => 组配置 === undefined || 组配置.可见(name, 激活组)
+      const toolsList = (ctx.tools?.list() ?? []).filter((t) => 工具可见(t.name))
       // 记忆行为指引（spec/a4-memory.md）：装配 memory capability 时追加
       const hasMemory = toolsList.some((t) => t.capability === 'memory')
       // 待办行为指引（spec/todo.md）：装配 todo capability 时追加
@@ -201,7 +206,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         },
       })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
-      let tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
+      // `schemas()` 与 `list()` 都来自同一个 ToolRegistry；这里仍按名过滤一次，保证工具组门对
+      // **模型面**（发给 LLM 的 schema 数组）本身生效，而不只作用于 list().
+      let tools: LlmToolDef[] = (ctx.tools?.schemas() ?? toolsList.map(toolToDef)).filter((t) => 工具可见(t.function.name))
       // kick 轮（spec/plan-mode.md 演进节）：**收走探索工具**——只留 concludesTurn 的工具（exit_plan_mode），
       // 逼模型产出文本/计划。消费即清（只 kick 一轮，下轮满血）。
       if (ctx.planKick) {

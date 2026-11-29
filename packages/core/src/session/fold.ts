@@ -158,6 +158,11 @@ export interface FoldedTeam {
 export interface FoldedSession {
   sessionId?: string
   messages: SessionMessage[]
+  /**
+   * 已激活的工具组（`V-07`，spec/tool-groups.md）：`tools/activated` 的**并集、去重、保序**。
+   * **只增不减**（v1 不做反激活）；未配置工具组的会话恒为空数组。
+   */
+  activatedToolGroups: string[]
   toolCalls: Map<string, ToolCallState>
   /** 工具域投影期拒绝应用的违规（issue #67：孤儿 `tool/intent`）——同 team/asks 的 failures 口径。 */
   toolFailures: string[]
@@ -641,6 +646,21 @@ export function foldEvent(state: FoldedSession, event: SessionEvent): FoldedSess
       // 不进主会话 messages 投影——子代理中间态非主消息，结果经 report 文本由主代理消费；
       // 验证结论由**完成门**直接读事件（不经 messages）。两者日志可审计可重放。
       return state
+    case 'tools/activated': {
+      // 工具组激活（`V-07`，spec/tool-groups.md）：**并集去重保序、只增不减**。
+      // 事件里的 `groups` 是本次新增（load_tools 的空增量不写事件）；fold 仍做一次去重，
+      // 防手写/旧版日志里出现重复。激活态是日志的纯函数 ⇒ 新进程续跑仍激活（AC-4）。
+      const 已有 = new Set(state.activatedToolGroups)
+      const 新增: string[] = []
+      // 逐条更新 `已有`：事件内部重复（`['k','k']`）也只算一次（注释与实现对齐）。
+      for (const g of event.groups) {
+        if (已有.has(g)) continue
+        已有.add(g)
+        新增.push(g)
+      }
+      if (新增.length > 0) state.activatedToolGroups = [...state.activatedToolGroups, ...新增]
+      return state
+    }
     case 'todo/update':
       // 进度清单（spec/todo.md）：整表覆盖（全量替换语义，幂等）。
       // 关键：compaction 会 toolCalls.delete + messages 替换，但 todos 是 fold 自有字段、不被触碰——

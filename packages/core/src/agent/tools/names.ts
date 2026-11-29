@@ -33,6 +33,8 @@ export const MULTIEDIT = 'multiedit'
 export const SESSION_SEARCH = 'session_search'
 /** 按 seq 读回会话原文（`P0-5`：压缩/裁剪遮蔽后的可寻址回查）。 */
 export const SESSION_READ = 'session_read'
+/** 工具组按需激活的元工具（`V-07`，spec/tool-groups.md）：只在配置了 `DALUO_TOOL_GROUPS` 时注册。 */
+export const LOAD_TOOLS = 'load_tools'
 export const ENTER_PLAN_MODE = 'enter_plan_mode'
 export const EXIT_PLAN_MODE = 'exit_plan_mode'
 export const GOAL = 'goal'

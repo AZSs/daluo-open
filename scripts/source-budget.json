@@ -2,7 +2,7 @@
   "redline": 1500,
   "files": {
     "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1344,
+    "packages/core/src/agent/runner.ts": 1347,
     "packages/core/src/session/event/schema.ts": 1046,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -805,6 +805,13 @@
       "file": "packages/core/src/session/event/schema.ts",
       "from": 1080,
       "to": 1079
+    },
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1344,
+      "to": 1347,
+      "reason": "V-07 工具组按需激活的装配接线。**已先治本**：原 16 行「解析 DALUO_TOOL_GROUPS + 条件注册 load_tools」整块抽到 `agent/tool-groups.ts` 的 `装配工具组`（声明挂 `ToolRegistry.toolGroups`，request/dispatch 都从 `ctx.tools` 读）。对抗审查又改了两处、均先抽后接：① 装配调用前移到 `--workflow` 直跑分支之前（坏配置仍 fail loud）；② workflow 波间门命令包装抽成 `agent/workflow/command-runner.ts`，runner 只留 1 行调用。净 +3 = import(1) + 前移后的 1 行调用(1) + 波间门调用(1)，已无可再拆的接线（两条调用都必须留在 run 的装配序列里）。"
     }
   ]
 }
