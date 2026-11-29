@@ -54,6 +54,10 @@ const 是触发方式 = (v: string): v is 群触发方式 => v === 'mention' || 
  */
 export function 解析飞书配置(raw: unknown): 配置解析 {
   const 原 = 记录(raw)
+  // `"false"` 这种字符串不能被当成「开着」（否则用户以为关了、通道其实在建连）
+  if ('enabled' in 原 && typeof 原.enabled !== 'boolean') {
+    return { 错误: `enabled 只能是布尔（收到 ${JSON.stringify(原.enabled)}）` }
+  }
   const enabled = 原.enabled !== false
   if (!enabled) {
     return {
