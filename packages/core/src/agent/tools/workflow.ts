@@ -18,7 +18,7 @@ import type { RunOutput } from '../runner.ts'
 import type { AskOrigin, SessionEvent } from '../../session/event/schema.ts'
 import type { InboxMessage } from '../../session/inbox.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
-import { compareNodeIds, computeWaves, maxConcurrencyRefusal, validateWorkflow, runWorkflow, WORKFLOW_MAX_CONCURRENCY, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
+import { compareNodeIds, computeWaves, maxConcurrencyRefusal, validateWorkflow, runWorkflow, WorkflowFatalError, WORKFLOW_MAX_CONCURRENCY, type WorkflowNodeStatus, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
@@ -295,6 +295,13 @@ export function nodeLogFileName(subagentId: string, attempt = 1): string {
   return `${净}${attempt === 1 ? '' : `-a${attempt}`}-${摘要}.jsonl`
 }
 
+/** `workflow/end` / 回显共用的结果排序（nodeId 码点序；防完成时序导致重放 diff 不稳）。 */
+function 结果条目(results: WorkflowResults): { nodeId: string; status: WorkflowNodeStatus; result?: string }[] {
+  return Object.entries(results)
+    .sort(([a], [b]) => compareNodeIds(a, b))
+    .map(([nodeId, r]) => ({ nodeId, status: r.status, ...(r.result ? { result: r.result } : {}) }))
+}
+
 export function createWorkflowTool(deps: WorkflowDeps): Tool {
   /** 原生工具面（run 体在下面）；导出时再包一层「工具错误是结果」的统一兜底（②）。 */
   const 原生: Tool = {
@@ -430,6 +437,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       // 装配方没给命令执行器 ⇒ 门不跑；**没声明 verify 的波也不跑门**（声明式 opt-in = 本片的逃生阀）。
       const runCommand = deps.runCommand
       const 门记录: WaveGateRecord[] = []
+      /** 已被波间门评估过的 node（末波不评估，留下的 verify 在 run 之后做终态裁决）。 */
+      const 已评估 = new Set<string>()
       const 复现记录 = new Map<string, RecheckRecord>()
       const nodeById = new Map(parsed.nodes.map((n) => [n.id, n]))
       const gateOpts =
@@ -437,6 +446,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           ? {}
           : {
               gate: async ({ wave, nodeIds }: { wave: number; nodeIds: readonly string[] }) => {
+                for (const id of nodeIds) 已评估.add(id)
                 // 本波命令 = 该批 node 声明的 verify **去重**（对齐上游 TeamTask.verification 去重）
                 const commands = [
                   ...new Set(
@@ -456,7 +466,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             }
 
       const resumeFrom = deps.resumeFrom === undefined ? undefined : await deps.resumeFrom()
-      const results = await runWorkflow(
+      let results: WorkflowResults
+      try {
+        results = await runWorkflow(
         parsed,
         async (node, { upstream }) => {
           const subagentId = `${workflowId}/${node.id}`
@@ -525,7 +537,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
                 return { status: 'failed' as const, result: 'node 被中断（signal 已 abort），未完成交付' }
               }
               const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
-              const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
+              const 证据 = inspectNodeEvidence(
+                (await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId, result.stopReason,
+              )
               const 裁决 = nodeDeliveryVerdict(证据)
               if (裁决.status === 'unverified') {
                 await deps.annotate({
@@ -597,14 +611,44 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           ...gateOpts,
           ...(signal !== undefined ? { signal } : {}),
           ...(deps.maxConcurrency === undefined ? {} : { maxConcurrency: deps.maxConcurrency }),
-          ...(resumeFrom === undefined ? {} : { resumeFrom }),
-        },
-      )
+            ...(resumeFrom === undefined ? {} : { resumeFrom }),
+          },
+        )
+      } catch (error) {
+        // ③ 致命错也收尾：补 workflow/end（不再留「有 start 无 end」的半截轨迹），然后把原错上抛给工具出口
+        if (error instanceof WorkflowFatalError) {
+          try {
+            await deps.annotate({ type: 'workflow/end', workflowId, results: 结果条目(error.partial) })
+          } catch {
+            // 收尾失败不遮原始致命错
+          }
+        }
+        throw error
+      }
+
+      /**
+       * **末波 verify 的终态裁决**（边界②）：`runWorkflow` 的波间门只在「还有未跑 node」时评估，
+       * 所以末波（以及**平铺 DAG** = 只有一波）声明的 `verify` 一次都不会跑。这里在 run 之后对
+       * 「声明了 verify 但从未被门评估」且已 completed 的 node 补跑一次：
+       * - 通过 ⇒ 只留痕；
+       * - 不过 ⇒ 把这些 node 判 `failed`（没有下一波可拦，只能对终态做裁决）。
+       * 没有 runCommand（装配方未给执行器）⇒ 门本就不跑，这里也不跑。
+       */
+      if (runCommand !== undefined) {
+        const 末波待验 = parsed.nodes.filter((n) => n.verify !== undefined && !已评估.has(n.id) && results[n.id]?.status === 'completed')
+        if (末波待验.length > 0) {
+          const commands = [...new Set(末波待验.map((n) => n.verify!))]
+          const record = await evaluateWaveGate({ wave: 门记录.length, commands, runCommand })
+          门记录.push(record)
+          if (!record.passed) {
+            const 理由 = formatWaveGate(record).join('\n')
+            for (const n of 末波待验) results[n.id] = { status: 'failed', result: `末波波间门未通过：${理由}` }
+          }
+        }
+      }
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
-      const resultsSorted = Object.entries(results)
-        .sort(([a], [b]) => compareNodeIds(a, b))
-        .map(([nodeId, r]) => ({ nodeId, status: r.status, ...(r.result ? { result: r.result } : {}) }))
+      const resultsSorted = 结果条目(results)
       try {
         await deps.annotate({ type: 'workflow/end', workflowId, results: resultsSorted })
       } catch (error) {

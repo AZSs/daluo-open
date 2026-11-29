@@ -818,6 +818,107 @@ describe('结果回显的确定性（③ B1）', () => {
   })
 })
 
+describe('边界①：会话骨架 / stopReason（工具层）', () => {
+  it('★ 只落 session/created 的 node ⇒ unverified，下游 skipped', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        const log = await EventLog.create(logFile)
+        await log.append({ sessionId: sessionId ?? 'child', seq: log.nextSeq(), ts: new Date().toISOString(), type: 'session/created' })
+        return { reply: '我没干活', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 't' }, { id: 'b', task: 't' }], dependsOn: { b: ['a'] } })
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    expect(end.results.find((r) => r.nodeId === 'a')?.status).toBe('unverified')
+    expect(end.results.find((r) => r.nodeId === 'a')?.result ?? '').toContain('会话骨架')
+    expect(end.results.find((r) => r.nodeId === 'b')?.status).toBe('skipped')
+  })
+
+  it('★ 子 run 带 stopReason（budget-turns）⇒ unverified，不能当 completed', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: '被预算截断', logFile, sessionId: sessionId ?? 'x', stopReason: 'budget-turns' as const }
+      },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    expect(end.results[0]?.status).toBe('unverified')
+    expect(end.results[0]?.result ?? '').toContain('budget-turns')
+  })
+})
+
+describe('边界②：平铺 DAG / 末波的 verify 也要执行', () => {
+  function 平铺工具(runCommand: (command: string) => Promise<{ kind: 'success'; output: string } | { kind: 'error'; message: string }>) {
+    return createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runCommand,
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+  }
+
+  it('★ 平铺 DAG（全部无依赖）的 verify 真跑：不过 ⇒ 两个 node 终态 failed', async () => {
+    let 跑过 = 0
+    const tool = 平铺工具(async () => { 跑过 += 1; return { kind: 'error', message: '测试红了' } })
+    const out = await tool.run({
+      nodes: [
+        { id: 'a', task: 't', verify: 'npx vitest run' },
+        { id: 'b', task: 't', verify: 'npx vitest run' },
+      ],
+    })
+    expect(跑过, '同一命令去重后真跑（含有界复评）').toBeGreaterThan(0)
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('✗ a')
+    expect(text).toContain('✗ b')
+    expect(text).toContain('末波波间门未通过')
+  })
+
+  it('平铺 DAG 的 verify 通过 ⇒ 仍 completed（不误伤）', async () => {
+    const tool = 平铺工具(async () => ({ kind: 'success', output: '3 passed 0 failed' }))
+    const out = await tool.run({
+      nodes: [
+        { id: 'a', task: 't', verify: 'npx vitest run' },
+        { id: 'b', task: 't', verify: 'npx vitest run' },
+      ],
+    })
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('✓ a')
+    expect(text).toContain('✓ b')
+  })
+})
+
+describe('边界③：fatal 也要补 workflow/end', () => {
+  it('★ annotate 在 subagent/start 抛错 ⇒ 工具 error，但日志有 workflow/end（不再是半截轨迹）', async () => {
+    const events: EventBody[] = []
+    let 已抛 = false
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => {
+        // 真实 annotate 失败 = 事件没落盘；这里先抛再不 push，模拟真实半截轨迹
+        if (e.type === 'subagent/start' && !已抛) { 已抛 = true; throw new Error('annotate fatal') }
+        events.push(e)
+      },
+      subagentTools: [],
+      runSubagent: async () => { throw new Error('不该走到这里') },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    expect(out.kind).toBe('error')
+    expect(events.map((e) => e.type)).toEqual(['workflow/start', 'workflow/end'])
+    const end = events[1] as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    expect(end.results[0]).toMatchObject({ nodeId: 'a', status: 'skipped' })
+    expect(end.results[0]?.result ?? '').toContain('编排致命错误')
+  })
+})
+
 describe('node 子会话日志命名（④：sanitize 不许撞名）', () => {
   /**
    * `api/v1` 与 `api_v1` 都 sanitize 成 `api_v1` ⇒ 同一个 `.jsonl`：同批撞 WriterBusyError

@@ -198,8 +198,11 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
     }, { maxConcurrency: 2 })
 
     await fast结算
-    // fast 已跑完、c 的就绪条件已满足，但同批 slow 未结算 ⇒ barrier 未过，c 不许起跑
-    await new Promise((r) => setTimeout(r, 30))
+    // fast 已跑完、c 的就绪条件已满足，但同批 slow 未结算 ⇒ barrier 未过，c 不许起跑。
+    // 用「两个宏任务」代替固定 30ms 睡眠：barrier 下 c 永远不会起（不存在慢机假失败）；
+    // 若实现退化成完成即补位的滑动窗口，c 会在 fast 结算后的微任务里就起跑，两个宏任务足够抓到。
+    await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
     expect(started.sort(), 'fast 完成后 c 不许抢跑（barrier）').toEqual(['fast', 'slow'])
 
     放行slow()
@@ -248,6 +251,13 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
         throw new Error('execute boom')
       }),
     ).rejects.toThrow('execute boom')
+  })
+
+  it('★ fatal 错误携带部分结果：未跑 node 标 skipped「编排致命错误」（供工具补 end）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b')], dependsOn: { b: ['a'] } }
+    const err = await runWorkflow(spec, async () => { throw new Error('boom') }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as { partial?: Record<string, { status: string }> }).partial?.['b']).toMatchObject({ status: 'skipped' })
   })
 
   it('maxConcurrency < 1 → 抛错（不静默全 skip）', async () => {

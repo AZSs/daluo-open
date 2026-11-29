@@ -21,6 +21,20 @@ export interface WorkflowNodeResult {
 export type WorkflowResults = Record<string, WorkflowNodeResult>
 
 /**
+ * 编排**致命错**（execute 注入面抛错，例如 annotate 写日志失败）：G5-42 要求不溶解（上抛），
+ * 但日志不能留下「有 workflow/start、无 workflow/end」的半截轨迹。错误对象携带**已产出的部分结果**，
+ * 工具出口据此补一条收尾 end，再返回 error 结果。
+ */
+export class WorkflowFatalError extends Error {
+  readonly partial: WorkflowResults
+  constructor(message: string, partial: WorkflowResults) {
+    super(message)
+    this.name = 'WorkflowFatalError'
+    this.partial = partial
+  }
+}
+
+/**
  * 硬闸（codex 三重硬闸启示，口径见 `spec/workflow.md` 的「硬闸」一条）。**三件的失败形态不同，别混成一句**：
  *
  * - `WORKFLOW_MAX_NODES`：`validateWorkflow` 里真判（注册表 `defineWorkflow` 复用同一份校验），超限 **fail loud**（编排错误 fatal）；
@@ -361,6 +375,7 @@ export async function runWorkflow(
     return results
   }
 
+  try {
   for (;;) {
     if (opts.signal?.aborted === true) return 中断收尾()
     while (running.size < maxConcurrency && ready.length > 0) {
@@ -423,4 +438,12 @@ export async function runWorkflow(
     if (!有结果(n.id)) results[n.id] = { status: 'skipped', result: '未调度' }
   }
   return results
+  } catch (error) {
+    // 致命错：不吞（G5-42），但把「已产出 + 未跑」的完整结果附在错误上，供工具出口补 workflow/end
+    const message = error instanceof Error ? error.message : String(error)
+    for (const n of spec.nodes) {
+      if (!有结果(n.id)) results[n.id] = { status: 'skipped', result: `编排致命错误：${message}` }
+    }
+    throw new WorkflowFatalError(message, Object.assign(Object.create(null), results))
+  }
 }

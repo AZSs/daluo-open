@@ -45,6 +45,16 @@ export interface NodeEvidence {
   /** 证据来自哪份日志（错误文案里点名，便于主控自己去核）。 */
   logFile?: string
   /**
+   * 子 run 的结束原因（`RunOutput.stopReason`，S11 边界①）：有任何非空 stopReason 都表示
+   * 「不是正常完成」（预算/熔断/让出等待/计划提交）——不能当 completed。
+   */
+  stopReason?: string
+  /**
+   * 日志里是否有**实质事件**（除 `session/created` 外至少一条）。真实子 run 一开始就落
+   * `session/created`，所以「零事件」判断不到「启动了但什么都没干」；该字段补这一档。
+   */
+  hasActivity: boolean
+  /**
    * 事件里的 `sessionId` 与期望的 node 不符 ⇒ **读到的是别人的日志**（④ 撞名的下游症状）。
    *
    * 为什么要查：事件条数只能证明「有东西」，证明不了「是本 node 的东西」。撞名时子 run 会在
@@ -83,6 +93,7 @@ export function inspectNodeEvidence(
   events: readonly SessionEvent[],
   logFile?: string,
   expectedSessionId?: string,
+  stopReason?: string,
 ): NodeEvidence {
   const 核验 = inspectVerification(events, NODE_EVIDENCE_TOOLS)
   // **全篇查**，不只首条：截头/手改的日志可能首条恰好对、后续是别的会话
@@ -95,7 +106,9 @@ export function inspectNodeEvidence(
     : undefined
   return {
     eventCount: events.length,
+    hasActivity: events.some((e) => e.type !== 'session/created'),
     ...(logFile === undefined ? {} : { logFile }),
+    ...(stopReason === undefined ? {} : { stopReason }),
     ...(sessionMismatch === undefined ? {} : { sessionMismatch }),
     mutated: 核验.mutated,
     files: lastMutatedFiles(events, NODE_EVIDENCE_TOOLS),
@@ -137,6 +150,22 @@ export function nodeDeliveryVerdict(evidence: NodeEvidence): NodeDeliveryVerdict
     return {
       status: 'failed',
       reason: `读到的是别的会话的日志（期望 ${evidence.sessionMismatch.expected}，实际 ${evidence.sessionMismatch.actual}）——拒绝把别人的事件算成本 node 的证据`,
+    }
+  }
+  // S11 边界①：只落会话骨架（session/created）⇒ 启动了但没真正干活，不能按「只读 node」放行
+  if (!evidence.hasActivity) {
+    return {
+      status: 'unverified',
+      reason: `子会话只落了会话骨架（session/created），没有 message/tool 事件——node 启动了但没真正干活；拒绝判 completed`,
+    }
+  }
+  // S11 边界①：优雅停（预算/熔断/让出/计划提交/未知结果）都不是「正常完成」。
+  // **例外 `verification-missing`**：它正是「改过但没验证」的完成门结论，交给下面的证据门判
+  // failed（并带 failureKind=evidence-missing），不能降级成 unverified。
+  if (evidence.stopReason !== undefined && evidence.stopReason !== 'verification-missing') {
+    return {
+      status: 'unverified',
+      reason: `子 run 以 stopReason='${evidence.stopReason}' 结束（不是正常完成）——取不到完整交付；拒绝判 completed`,
     }
   }
   // 只读 node 不适用码门——否则「什么都验不了」的探索型 node 会被一律判死（上游同样 skip）
