@@ -14,6 +14,7 @@
  * 索引不可用时**回落内存扫描**，但调用方必须把 `via` 说出来（AC-8）——否则「索引没建」与
  * 「文档里没有」在输出上长得一样，那是本仓最忌讳的假信息。
  */
+import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
@@ -25,7 +26,23 @@ import { splitQueryTerms } from '../session/search-terms.ts'
 export const DOC_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.adoc'] as const
 
 /** 不扫的目录（单点定义）。 */
-export const DOC_IGNORE_DIRS = ['.git', '.daluo', 'node_modules', 'dist', 'build', 'coverage', '.next', 'target', '__pycache__', '.venv'] as const
+export const DOC_IGNORE_DIRS = [
+  '.git',
+  '.daluo',
+  // agent 的 worktree 是**整份仓库副本**（本仓实测 2.8G）：扫进来既慢又全是重复命中
+  '.agents',
+  '.cache',
+  '.tmp',
+  '.worktrees',
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  'target',
+  '__pycache__',
+  '.venv',
+] as const
 
 /** 预算（单点定义）：最多扫多少文件、单文件上限、总字节上限。 */
 export const DOC_MAX_FILES = 4000
@@ -114,6 +131,12 @@ export async function 扫描目录(root: string, 选项: 扫描选项 = {}): Pro
       if (dirent.isSymbolicLink()) continue
       if (dirent.isDirectory()) {
         if ((DOC_IGNORE_DIRS as readonly string[]).includes(dirent.name)) continue
+        // 嵌套仓库 / git worktree：里面是**整份仓库副本**（本仓实测 .agents 2.8G），
+        // 扫进去既慢又会把同一段话重复命中几十次。通用判据，不靠目录名清单。
+        if (existsSync(join(full, '.git'))) {
+          skipped.push(`${relative(root, full).split(sep).join('/')}: 嵌套仓库或 worktree，不扫`)
+          continue
+        }
         await 走(full)
         continue
       }
