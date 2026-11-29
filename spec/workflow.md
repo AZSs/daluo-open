@@ -463,7 +463,7 @@ waves 必须按**加边后的最终图**、且与波间门逐波一致。
 
 **落法**：`computeWaves(spec, maxConcurrency)` 与 `runWorkflow` 的逐批 barrier **同构**——每轮从 `ready`
 取前 `maxConcurrency` 个成波，结算后按 `dependents` 顺序补就绪下游；所有 node 视为成功（这是计划的
-分母）。工具在 `workflow/start` 前算好并写入（并发取 `deps.maxConcurrency ?? 8`），schema 加可选
+分母）。批次按 **`nodes` 声明序**（不是结果回显用的码点序）——别拿 waves 与 `results` 直接逐项对齐。工具在 `workflow/start` 前算好并写入（并发取 `deps.maxConcurrency ?? 8`），schema 加可选
 `waves`（老日志零迁移）。**末波不评门**：判据比对 `waves.slice(0,-1)` 与真实 gate 调用序列。
 
 **判据**：`workflow-orchestrator.test.ts`「波次计划」3 条（并发 2 切批 / 写集自动边改变波次 /
