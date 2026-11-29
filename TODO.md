@@ -120,8 +120,6 @@
 | `L-02` | 云端执行后端：容器 / 云沙箱 | P2 | 大 | ⏳ 排在 V 批之后 |
 | `L-03` | 多租户服务（重开 `G9-43`） | P3 | 大 | ⏳ 排在 V 批之后 |
 | `L-04` | MCP / Skill Hub | P3 | 中-大 | ⏳ 排在 V 批之后 |
-| `G-01` | 工作台多区域停靠（一期：四区域 + 拖放 + 持久化） | P2 | 大 | ✅ 2026-11-29（AC-1..16 / 20 条测试 / 4 变异全红；两轮 Claude Code 对抗审查，第二轮 P0×1 + P1×4 全部修复；真页面截图验证） |
-| `G-02` | 旧 dock 残留清理（`dock.ts` 浮出/宽度导出 + `dock.test.ts` + `app-dock.css` 全局 `.dock-tab`） | P3 | 小 | ⬜ 未开始（G-01 二期前先清，避免为新壳保绿的假信心） |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -2144,23 +2142,3 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 
 **排期原则**：L 批不先动工；每项开工前先把对应历史裁定（`G5-14` / `G9-43`）从「排低」改成「立项」并写触发证据，
 避免两份账本各说各话。
-
-### `G-01` 工作台多区域停靠（一期：四区域 + 拖放 + 持久化）（P2，大）
-
-**缺口**：右栏是**一个**面板。`packages/web/src/dock.ts` 用「一个值一个 localStorage 键」记宽度/浮出/分栏，
-布局只有单栏/双栏/三栏三档——而 2026-11-20 用户已否掉档位切换。工具既不能在区域之间搬，
-也没有「隐藏后回到原位」这一说，只能关掉重开。
-
-**做法**：照 `the-snowpear/omp-studio` v0.2.12 的 dock 位置树设计重写（`spec/web-workbench-regions.md`）：
-`left`/`rail` 扁平卡片 + `right`/`bottom` 标签组（上限 2）+ `hidden` 回程地址表 + `cards` 偏好。
-落成 `packages/web/src/workbench/regions/`：`types.ts`（契约与尺寸常量）、`registry.ts`（面板元数据，
-默认回程由它派生）、`model.ts`（move/hide/open/settle/规范化）、`drop.ts`（纯几何落点判定）、
-`persist.ts`（单文档持久化）。破坏性替换旧的单右栏与三档布局，不做旧键迁移（用户拍板：暂无用户）。
-
-**判据**：`spec/web-workbench-regions.md` 的 AC-1..AC-15，由 `packages/web/test/workbench-regions.test.ts`
-（15 条，标题带 `[AC-n]`）钉住；4 项真变异全红（索引不减自身 → AC-4、去掉「显式打开的空区域保持」→ AC-8、
-去掉 version 门 → AC-9、分屏带不选现有组 → AC-5），还原后 15 绿。
-
-**接线（2026-11-29 完成）**：`Regions` 进 `App.tsx`（`useWorkbenchLayout` 宿主 + `useDockPanels` 供面板数据），会话列表作为 `sessions` 卡片、对话正文进网格中间列，旧 `Dock.tsx` 已删除；`vite build` 通过、web 51 个测试文件 329 条全绿。
-
-**未做**：视觉冒烟（本环境无浏览器）；同区域多实例（`@n`）与浮窗/吸附/Pin（二期）。
