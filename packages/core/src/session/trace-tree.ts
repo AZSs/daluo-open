@@ -20,6 +20,7 @@
  */
 import type { SessionEvent } from './event/schema.ts'
 import { CORRECTION_PREFIX } from './trajectory.ts'
+import { reportVerdict } from './subagent-report.ts'
 
 /** 这条边怎么来的：`data` = 事件里有引用字段；`seq` = 按 append 顺序推断。 */
 export type TraceEvidence = 'data' | 'seq'
@@ -209,8 +210,9 @@ export function buildTraceTree(events: readonly SessionEvent[]): TraceTree {
     if (event.type === 'subagent/report') {
       const span = 开着.get(`agent:${event.subagentId}`)
       if (span !== undefined) {
-        // S10：report 的 status 是权威（failed/unverified 不再显示成 ok）；老日志缺 status 时回退 ok
-        span.status = event.status === 'failed' ? 'failed' : event.status === 'unverified' ? 'inconclusive' : 'ok'
+        // S10：status 是权威；老日志缺 status 时由 reportVerdict 按前缀回退（唯一派生点）
+        const 裁决 = reportVerdict(event)
+        span.status = 裁决.status === 'failed' ? 'failed' : 裁决.status === 'unverified' ? 'inconclusive' : 'ok'
         span.toSeq = seq
         if (ts !== undefined) span.endedAt = ts
         const ms = 跨度(span.startedAt, ts)
