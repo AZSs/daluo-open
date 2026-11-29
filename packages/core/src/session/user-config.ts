@@ -10,6 +10,7 @@
  * **两条纪律原样带过来**：①文件含密钥 ⇒ `mode 0600`；②读写只认已知字段
  * （所以「设置」另起一份 settings.json——混一起会被下一次保存静默抹掉）。
  */
+import { 是回环地址 } from '../llm/env.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -286,5 +287,7 @@ export function hasCredentials(env: {
   DALUO_LLM_API_KEY?: string | undefined
   DALUO_LLM_MODEL?: string | undefined
 }): boolean {
-  return Boolean(env.DALUO_LLM_BASE_URL && env.DALUO_LLM_API_KEY && env.DALUO_LLM_MODEL)
+  // 与 `loadLlmConfig` 同口径（`V-03`）：本机回环端点可以没有 key（Ollama / 本地 vLLM）。
+  const 有key = (env.DALUO_LLM_API_KEY ?? '').trim() !== ''
+  return Boolean(env.DALUO_LLM_BASE_URL && env.DALUO_LLM_MODEL && (有key || 是回环地址(env.DALUO_LLM_BASE_URL)))
 }

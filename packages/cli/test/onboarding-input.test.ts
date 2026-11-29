@@ -45,3 +45,21 @@ describe('[AC-2] 引导输入：粘错栏要当场说清', () => {
     expect(校验引导输入('model', '').ok).toBe(false)
   })
 })
+
+/**
+ * `V-03` P2：**本机 endpoint 可留空 key**，其它地址仍必填。
+ * 不给上下文时保持旧行为（必填）——老调用方/判据不被放宽。
+ */
+describe('[P2] apiKey 可空只对本机回环端点', () => {
+  it('★ loopback（localhost/127.0.0.1/[::1]）+ 空 key ⇒ 接受', () => {
+    expect(校验引导输入('apiKey', '', { baseUrl: 'http://127.0.0.1:11434/v1' }).ok).toBe(true)
+    expect(校验引导输入('apiKey', '', { baseUrl: 'http://localhost:11434/v1' }).ok).toBe(true)
+    expect(校验引导输入('apiKey', '', { baseUrl: 'http://[::1]:11434/v1' }).ok).toBe(true)
+  })
+
+  it('★ 非 loopback / 无上下文 / 0.0.0.0 + 空 key ⇒ 拒', () => {
+    expect(校验引导输入('apiKey', '', { baseUrl: 'https://api.example.com/v1' }).ok).toBe(false)
+    expect(校验引导输入('apiKey', '', { baseUrl: 'http://0.0.0.0:11434/v1' }).ok).toBe(false)
+    expect(校验引导输入('apiKey', '').ok).toBe(false)
+  })
+})

@@ -81,7 +81,12 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   },
   {
     spec: 'spec/llm-protocols.md',
-    测试: ['packages/core/test/llm/protocol-anthropic.test.ts', 'packages/cli/test/user-config.test.ts'],
+    测试: [
+      'packages/core/test/llm/protocol-anthropic.test.ts',
+      'packages/cli/test/user-config.test.ts',
+      'packages/core/test/llm/loopback-keyless.test.ts',
+      'packages/cli/test/doctor.test.ts',
+    ],
   },
   {
     spec: 'spec/tool-result-data.md',

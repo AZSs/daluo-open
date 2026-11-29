@@ -55,6 +55,32 @@ describe('ensureCredentials（首次引导）', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
+  it('[P2] 本机 loopback + 空 key ⇒ 接受并保存（不因缺 key 跳过）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const r = await ensureCredentials({
+      cwd, processEnv: {}, isTTY: true, configHome, write: () => undefined,
+      ask: fakeAsk(['http://127.0.0.1:11434/v1', '', 'llama3.1']),
+    })
+    expect(r.onboarded, '本机端点可不填 key').toBe(true)
+    const cfg = await loadUserConfig(configFilePath(configHome))
+    expect(cfg.providers?.[0]).toMatchObject({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.1' })
+    // 空 key 按「空字段不落盘」语义不写（读回来缺省即空），不是被当成未配置
+    expect(cfg.providers?.[0]?.apiKey ?? '').toBe('')
+  })
+
+  it('[P2] 远端 + 空 key ⇒ 重问三次后取消（不保存半套配置）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const r = await ensureCredentials({
+      cwd, processEnv: {}, isTTY: true, configHome, write: () => undefined,
+      ask: fakeAsk(['https://api.example.com/v1', '', '', '', 'm']),
+    })
+    expect(r.onboarded).toBe(false)
+    const cfg = await loadUserConfig(configFilePath(configHome))
+    expect(cfg.providers ?? []).toEqual([])
+  })
+
   it('TTY + 未配 → 引导并把结果写入用户配置', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()
@@ -302,5 +328,27 @@ describe('runConfigCommand（显式重配）', () => {
     const cfgT = await loadUserConfig(file)
     expect(cfgT.providers?.[0]).toMatchObject({ baseUrl: 'https://new/v1', apiKey: 'k-new', model: 'm-new' })
     expect(cfgT.trustedDirs).toEqual(['D:/proj/trusted'])
+  })
+})
+
+/**
+ * `V-03` P2：`daluo config` 对**本机 loopback + 空 key** 也必须走得通
+ * （此前 apiKey 的 zod `.min(1)` 会在这里直接拒，README/hint 却让人「运行 daluo config」）。
+ */
+describe('[P2] daluo config：本机端点可留空 key', () => {
+  it('★ loopback + 空 key ⇒ 保存成功（不重问、不取消）', async () => {
+    const configHome = await tempDir()
+    const 提问: string[] = []
+    const ask = async (q: string): Promise<string> => {
+      提问.push(q)
+      const 答案 = ['http://127.0.0.1:11434/v1', '', 'llama3.1', '']
+      return 答案[提问.length - 1] ?? ''
+    }
+    await runConfigCommand({ processEnv: {}, configHome, write: () => undefined, ask })
+    const cfg = await loadUserConfig(configFilePath(configHome))
+    expect(cfg.providers?.[0]).toMatchObject({ baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.1' })
+    expect(cfg.providers?.[0]?.apiKey ?? '').toBe('')
+    expect(提问.some((q) => q.includes('API Key')), 'API Key 只问一次（没因空值重问）').toBe(true)
+    expect(提问.filter((q) => q.includes('API Key'))).toHaveLength(1)
   })
 })

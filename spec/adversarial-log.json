@@ -606,6 +606,24 @@
       "fixed": 10,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v09：P1×2（DALUO_REMOTE 主窗口未标记；「远端根不进最近项目」的核查结论被推翻——主窗口 host 在远端模式下是远端）+ P2×6（Dock 拖目录、远端上传按 text 解码损坏二进制、接线无测等）。修复后 8 项真变异全红（含 DALUO_REMOTE 三入口、最近项目过滤、二进制字节逐一相同）。留存：main.ts 接线无 Electron 级测试、preload 只测纯函数。"
+    },
+    {
+      "id": "V-03",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/llm/env.ts",
+        "packages/core/src/llm/client.ts",
+        "packages/core/src/llm/protocol-anthropic.ts",
+        "packages/cli/src/onboarding-input.ts",
+        "packages/cli/src/onboarding.ts",
+        "packages/cli/src/errors.ts",
+        "packages/cli/src/doctor.ts"
+      ],
+      "rounds": 1,
+      "findings": 6,
+      "fixed": 6,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v03：无 P0/P1（回环判定对 127.0.0.1.evil.com / localhost@evil.com / IPv6 负例均 fail-closed）；P2×6（CLI 把「缺 key」说成「非法值」、daluo config 拒无 key 的 Ollama、listModels 空 key 无测、回环负例不全、spec 断行）。修复后 7 项真变异全红。留存：DashScope/Gemini 未真连（无 key）、x-api-key 可被用户 extraHeaders 显式设置（不算伪造）。"
     }
   ]
 }

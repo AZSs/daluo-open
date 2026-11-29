@@ -26,10 +26,50 @@ export interface LlmGenerationParams {
   responseFormat?: 'json_object'
 }
 
+/**
+ * 这个 baseUrl 是不是**本机回环端点**（`V-03`，spec/llm-protocols.md 演进「本机无密钥端点」）。
+ *
+ * 只认 `localhost` / `127.0.0.1` / `::1`（URL 里写作 `[::1]`）：它们只可能指向本机，
+ * 「没有 key」是 Ollama / 本地 vLLM 这类端点的常态。`0.0.0.0` **不算**（那是监听地址，
+ * 不是「请求打回本机」的判据）；大小写不敏感、端口与路径忽略。
+ *
+ * 不更宽的理由：key 是远端端点的唯一身份；对非 loopback 放宽等于把「没配好」变成「匿名请求」。
+ */
+export function 是回环地址(baseUrl: string): boolean {
+  let url: URL
+  try {
+    url = new URL(baseUrl)
+  } catch {
+    return false // 非法 URL 由 schema 的 .url() 报；这里只回答「不是回环」
+  }
+  const host = url.hostname.toLowerCase()
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+}
+
+/**
+ * 打印用 baseUrl：**去掉 userinfo**（`user:pass@host`）。配置原文可能带凭据（少见但合法），
+ * 错误信息会进终端/日志/issue —— 不能把口令打印出去。
+ */
+export function 脱敏URL(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl)
+    if (url.username === '' && url.password === '') return baseUrl
+    url.username = ''
+    url.password = ''
+    return url.toString()
+  } catch {
+    return baseUrl // 非法 URL 不在这里修（schema 的 .url() 报）；只保证不额外解构出凭据
+  }
+}
+
 /** 环境变量 schema（私有）。LlmConfig 由它 transform 派生，单一来源。 */
 const EnvSchema = z.object({
   DALUO_LLM_BASE_URL: z.string().url(),
-  DALUO_LLM_API_KEY: z.string().min(1),
+  /**
+   * **密钥可选，但只对本机回环端点放宽**（`V-03`）：缺/空 ⇒ `apiKey: ''`（读侧据此**不发**
+   * Authorization）；非回环端点缺/空由下面的 `superRefine` fail loud。
+   */
+  DALUO_LLM_API_KEY: z.string().optional(),
   DALUO_LLM_MODEL: z.string().min(1),
   // 可选旋钮：单请求最大重试次数（0=只试 1 次）；模型 fallback 链（逗号分隔）
   DALUO_LLM_MAX_RETRIES: z.coerce.number().int().min(0).max(20).optional(),
@@ -131,6 +171,16 @@ const EnvSchema = z.object({
    *   （见 `RESERVED_EXTRA_HEADERS`）。
    */
   DALUO_LLM_EXTRA_HEADERS: z.string().optional(),
+}).superRefine((env, ctx) => {
+  // **只对 loopback 放宽**（`V-03` AC-8）：空/缺（含纯空白）在非回环端点上必须 fail loud 并点名 key。
+  const key = (env.DALUO_LLM_API_KEY ?? '').trim()
+  if (key !== '') return
+  if (是回环地址(env.DALUO_LLM_BASE_URL)) return
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    path: ['DALUO_LLM_API_KEY'],
+    message: `缺 DALUO_LLM_API_KEY：${脱敏URL(env.DALUO_LLM_BASE_URL)} 不是本机回环端点（localhost / 127.0.0.1 / [::1]），必须提供 key；本机 endpoint（如 Ollama）可不填`,
+  })
 }).transform((env) => {
   const out: {
     baseUrl: string
@@ -167,7 +217,8 @@ const EnvSchema = z.object({
     protocol?: 'openai' | 'anthropic'
   } = {
     baseUrl: env.DALUO_LLM_BASE_URL,
-    apiKey: env.DALUO_LLM_API_KEY,
+    // 空/缺 = `''`（loopback 场景）；`client.ts` 据空串**不发** Authorization。
+    apiKey: (env.DALUO_LLM_API_KEY ?? '').trim(),
     model: env.DALUO_LLM_MODEL,
   }
   if (env.DALUO_LLM_MAX_RETRIES !== undefined) out.maxRetries = env.DALUO_LLM_MAX_RETRIES

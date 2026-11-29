@@ -6,6 +6,7 @@
  * - 非交互（管道/CI）**不触发**，直接走原有 fail-loud（CI 里挂在交互 prompt 上比报错更糟，
  *   对齐 claudecode「非交互显式 throw」的做法）。
  */
+import { 是回环地址 } from '@daluo/core/internal'
 import { createInterface } from 'node:readline/promises'
 
 import { 校验引导输入, type 引导字段 } from './onboarding-input.ts'
@@ -102,13 +103,17 @@ export async function ensureCredentials(input: EnsureCredentialsInput): Promise<
   try {
     write('\ndaluo 首次使用：需要 LLM 凭证（只需配一次，之后所有项目通用）。\n\n')
     const baseUrl = await 问且验(ask, write, 'baseUrl', `API 地址 [${DEFAULTS.baseUrl}]: `, DEFAULTS.baseUrl)
-    const apiKey = await 问且验(ask, write, 'apiKey', 'API Key: ')
+    const apiKey = await 问且验(ask, write, 'apiKey', 'API Key（本机 endpoint 可留空）: ', undefined, baseUrl === null ? {} : { baseUrl })
     const model = await 问且验(ask, write, 'model', `模型名 [${DEFAULTS.model}]: `, DEFAULTS.model)
     if (baseUrl === null || model === null) {
       write('\n配置已取消（连续三次输入不合格）。可稍后运行 `daluo config`。\n\n')
       return { onboarded: false }
     }
-    if (!apiKey) {
+    if (apiKey === null) {
+      write('\n配置已取消（连续三次输入不合格）。可稍后运行 `daluo config`。\n\n')
+      return { onboarded: false }
+    }
+    if (apiKey === '' && !是回环地址(baseUrl)) {
       write('\n未填写 API Key，已跳过。可稍后运行 `daluo config` 重新配置。\n\n')
       return { onboarded: false }
     }
@@ -138,11 +143,12 @@ async function 问且验(
   字段: 引导字段,
   问题: string,
   缺省?: string,
+  上下文: { baseUrl?: string } = {},
 ): Promise<string | null> {
   for (let 第 = 1; 第 <= 3; 第 += 1) {
     const 原文 = ((await ask?.(问题)) ?? '').trim()
     const 值 = 原文 === '' && 缺省 !== undefined ? 缺省 : 原文
-    const 验 = 校验引导输入(字段, 值)
+    const 验 = 校验引导输入(字段, 值, 上下文)
     if (验.ok) return 值
     write(`\n  ✗ ${验.原因}\n\n`)
   }
@@ -172,7 +178,7 @@ export async function runConfigCommand(input: {
     const cur = activeProvider(existing)
     write(`\n配置 LLM 凭证（回车保留现值；保存到 ${file}）\n\n`)
     const baseUrl = await 问且验(ask, write, 'baseUrl', `API 地址 [${cur?.baseUrl ?? DEFAULTS.baseUrl}]: `, cur?.baseUrl ?? DEFAULTS.baseUrl)
-    const apiKey = await 问且验(ask, write, 'apiKey', `API Key${cur?.apiKey ? ' [已设置，回车保留]' : ''}: `, cur?.apiKey ?? '')
+    const apiKey = await 问且验(ask, write, 'apiKey', `API Key${cur?.apiKey ? ' [已设置，回车保留]' : ''}（本机 endpoint 可留空）: `, cur?.apiKey ?? '', { baseUrl: baseUrl ?? '' })
     const model = await 问且验(ask, write, 'model', `模型名 [${cur?.model ?? DEFAULTS.model}]: `, cur?.model ?? DEFAULTS.model)
     if (baseUrl === null || apiKey === null || model === null) {
       write('\n配置已取消（连续三次输入不合格）。\n\n')

@@ -109,7 +109,7 @@
 
 | `V-01` | 压缩摘要给出被折叠事件的 **seq 区间**（回读已有，补直达） | P0 | 小 | ✅ 2026-11-29（AC-1..10；7 项真变异全红） |
 | `V-02` | 环境感知补一项：上下文压力阈值提示（60/80/90 档） | P0 | 小 | ✅ 2026-11-29（AC-1..8；10 项真变异全红） |
-| `V-03` | provider 广度：Ollama / DashScope / Gemini（先量后加） | P1 | 中 | ⬜ 未开始 |
+| `V-03` | provider 广度：Ollama / DashScope / Gemini（量完：全走兼容面，不新增协议） | P1 | 中 | ✅ 2026-11-29（本机端点免 key + 配置/引导/文档同步；7 变异全红） |
 | `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ✅ 2026-11-29（AC-1..4；9 项真变异全红） |
 | `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ✅ 2026-11-29（契约包 + 假渠道 e2e + POPO 发送面真接线；10 变异全红） |
 | `V-06` | 云端形态决策（云端前置）：远端 server vs 远端 workspace | P1 | 小 | ✅ 2026-11-29（选 A；三前置定死；对抗 P1×7 已收口，客户端缺陷转 `V-09`） |
@@ -2002,14 +2002,21 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
 
 ### `V-03` provider 广度（P1，中）
 
-**为什么**：本仓只有 OpenAI 兼容 + Anthropic Messages 两条传输（`spec/llm-protocols.md`）。
-Ollama（本地/离线）、DashScope（通义）、Gemini 是真实需求；但按本仓纪律**先量兼容面丢了什么**，不无脑加适配层。
+**量出来的结论（2026-11-29）**：Ollama / DashScope / Gemini 都能从**同一张 OpenAI 兼容面**够到
+（`127.0.0.1:11434/v1`、`dashscope.aliyuncs.com/compatible-mode/v1`、`generativelanguage.googleapis.com/v1beta/openai/`），
+**不新增第三种协议**（维持 `spec/llm-protocols.md` 的既有裁定；Gemini 原生不做）。
+唯一真缺口是 `DALUO_LLM_API_KEY` 必填把本机 Ollama 挡在配置校验外。
 
-**做法**：① Ollama：OpenAI 兼容，**零新协议**（baseURL + 无 key 即可），补探测与文档；
-② DashScope 兼容模式：验证工具调用/流式是否丢字段；③ Gemini 原生：先量差异表，再决定加适配还是只补字段。
+**做法**：密钥可选，但**只对 loopback**（`localhost` / `127.0.0.1` / `::1`）放宽；非回环缺/空 key 仍 fail loud；
+无 key 时 OpenAI 的 `Authorization` 与 Anthropic 的 `x-api-key` **不出现**（不发空 Bearer）；
+`doctor`、`daluo config`/引导、`hasCredentials`、错误文案同口径；README 加三例并标注后两者未真连。
 
-**判据**：① 每个 provider 一条协议形状测试；② 真端点冒烟（无 key 时 skip 并登记盲区，不假绿）；
-③ 能力位（视觉/工具/流式/结构化）如实声明，不支持就 fail loud。
+**判据**：AC-7..10（`spec/llm-protocols.md` 既有场景列表）：回环缺 key 通过且无凭证头、非回环缺 key 拒绝、
+回环有 key 仍带 Bearer、doctor 判 ok；含 `127.0.0.1.evil.com` / `localhost@evil.com` / IPv6 负例。
+7 项真变异全红。
+
+**边界**：`x-api-key` 不在保留头列表——用户可用 `DALUO_LLM_EXTRA_HEADERS` 显式自定义（用户自己的凭证选择，
+不算客户端伪造）；本切片只保证「key 为空时不自动发空凭证」。DashScope/Gemini 本轮**未真连**。
 
 ### `V-04` MCP 客户端补三项（P1，小）
 
