@@ -184,7 +184,12 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   },
   {
     spec: 'spec/im-channels.md',
-    测试: ['packages/core/test/scripts/im-channels-decision.test.ts'],
+    测试: [
+      'packages/core/test/scripts/im-channels-decision.test.ts',
+      'packages/plugin-feishu-channel/test/plugin.test.ts',
+      'packages/plugin-feishu-channel/test/sender.test.ts',
+      'packages/plugin-feishu-channel/test/bridge.test.ts',
+    ],
   },
 ]
 

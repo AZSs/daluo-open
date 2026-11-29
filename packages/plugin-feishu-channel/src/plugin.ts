@@ -13,7 +13,7 @@ import { 文件绑定存储 } from './bindings.ts'
 import { 飞书桥 } from './bridge.ts'
 import { 大罗客户端, type 客户端接口 } from './daluo-client.ts'
 import { 转ChannelInbound } from './event.ts'
-import { 建长连接, 官方Sdk依赖, type 长连接依赖 } from './long-connection.ts'
+import { 建长连接, 官方Sdk依赖, type 长连接回调, type 长连接依赖 } from './long-connection.ts'
 import { 创建飞书发送器, type 发送器 } from './sender.ts'
 
 export const PLUGIN_NAME = 'feishu-channel'
@@ -33,19 +33,28 @@ export interface 飞书插件宿主 {
 export interface 飞书插件依赖 {
   readonly 发送器?: 发送器
   readonly 长连接?: 长连接依赖
+  /** 长连接工厂（默认 `官方Sdk依赖`；测试用它注入 onReady/onError 的触发点）。 */
+  readonly sdk?: (回调: 长连接回调) => 长连接依赖
   readonly 客户端?: 客户端接口
   readonly 绑定?: BindingStore
   readonly 配置目录?: string
   readonly 现在?: () => number
 }
 
+/** 连接态：`start()` 只代表"已发起"，**连上与否**必须单独报（否则状态页永远"已启用"）。 */
+export type 飞书连接态 = '未启动' | '连接中' | '就绪' | '错误'
+
 export interface 飞书插件状态 {
   readonly 通道: 'feishu'
   readonly 已启用: boolean
+  readonly 连接态: 飞书连接态
+  readonly 最后错误?: string
   readonly appId: string
   readonly 白名单人数: number
   readonly 群触发: 飞书配置['groupTrigger']
   readonly 绑定: Readonly<Record<string, ChannelBinding>>
+  /** 配置错误（坏配置不再炸整机装配，而是**在这里可见**）。 */
+  readonly 配置错误?: string
 }
 
 /**
@@ -54,14 +63,56 @@ export interface 飞书插件状态 {
  */
 export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 飞书插件依赖 = {}): () => void {
   const 解析 = 解析飞书配置(rawConfig)
-  if ('错误' in 解析) throw new Error(`飞书渠道配置不合法：${解析.错误}`)
-  const 配置 = 解析.配置
   const 日志 = (line: string): void => {
     ctx.logger?.info?.(`[feishu] ${line}`)
   }
+
+  /**
+   * **坏配置不炸整机**（`adv-feishu-r3` P1-1）：插件加载器是「任一失败 ⇒ 抛 PluginLoadError」，
+   * 装配层不吞 ⇒ 一个 IM 渠道写错 appId 会让所有 `/chat` 与 CLI 启动失败。用户预期是「这个渠道没起来」。
+   * 所以这里降级为：**状态页可见的配置错误 + no-op dispose**（不建连、不收消息）。
+   */
+  if ('错误' in 解析) {
+    const 错误 = 解析.错误
+    ctx.logger?.warn?.(`[feishu] 配置不合法，通道未启动：${错误}`)
+    const 注销 = ctx.pluginPage?.json({
+      id: PLUGIN_NAME,
+      name: '飞书渠道',
+      get: (): 飞书插件状态 => ({
+        通道: 'feishu',
+        已启用: false,
+        连接态: '未启动',
+        配置错误: 错误,
+        appId: '',
+        白名单人数: 0,
+        群触发: 'prefix',
+        绑定: {},
+      }),
+    })
+    return () => {
+      注销?.()
+    }
+  }
+  const 配置 = 解析.配置
   if (!配置.enabled) {
+    // 关掉的通道也要在状态页出现（否则"没这个插件"与"关掉了"分不清）
+    const 注销 = ctx.pluginPage?.json({
+      id: PLUGIN_NAME,
+      name: '飞书渠道',
+      get: (): 飞书插件状态 => ({
+        通道: 'feishu',
+        已启用: false,
+        连接态: '未启动',
+        appId: 配置.appId,
+        白名单人数: 配置.allowFrom.length,
+        群触发: 配置.groupTrigger,
+        绑定: {},
+      }),
+    })
     日志('通道已关闭（enabled:false），不建连接')
-    return () => undefined
+    return () => {
+      注销?.()
+    }
   }
 
   const 绑定 = 依赖.绑定 ?? 文件绑定存储.打开(依赖.配置目录 ?? defaultConfigDir())
@@ -106,7 +157,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
       return
     }
     void 桥
-      .处理(转换.inbound)
+      .处理(转换.inbound, 转换.eventId ?? 转换.inbound.messageId)
       .then(() => {
         刷新快照()
       })
@@ -115,11 +166,31 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
       })
   }
 
+  let 连接态: 飞书连接态 = '连接中'
+  let 最后错误: string | undefined
   const 连接 = 建长连接(
-    依赖.长连接 ?? 官方Sdk依赖({ onError: (error) => ctx.logger?.warn?.(`[feishu] 长连接错误：${error.message}`) }),
+    依赖.长连接 ??
+      (依赖.sdk ?? 官方Sdk依赖)({
+        onReady: () => {
+          连接态 = '就绪'
+          最后错误 = undefined
+          日志('长连接已就绪')
+        },
+        onError: (error) => {
+          连接态 = '错误'
+          最后错误 = error.message
+          ctx.logger?.warn?.(`[feishu] 长连接错误：${error.message}`)
+        },
+      }),
     配置,
     处理,
-    { onError: (error) => ctx.logger?.warn?.(`[feishu] ${error.message}`) },
+    {
+      onError: (error) => {
+        连接态 = '错误'
+        最后错误 = error.message
+        ctx.logger?.warn?.(`[feishu] ${error.message}`)
+      },
+    },
   )
   连接.start()
   日志(`通道已启动（appId=${配置.appId}，白名单 ${String(配置.allowFrom.length)} 人，群触发=${配置.groupTrigger}）`)
@@ -130,6 +201,8 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     get: (): 飞书插件状态 => ({
       通道: 'feishu',
       已启用: true,
+      连接态,
+      ...(最后错误 === undefined ? {} : { 最后错误 }),
       appId: 配置.appId,
       白名单人数: 配置.allowFrom.length,
       群触发: 配置.groupTrigger,

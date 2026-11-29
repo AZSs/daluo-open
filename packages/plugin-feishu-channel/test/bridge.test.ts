@@ -104,7 +104,7 @@ describe('飞书桥', () => {
     expect(断.发出[0]!.text).toContain('被中断')
   })
 
-  it('★ 同一 messageId 重推：只处理一次（不去会话、不再回投）', async () => {
+  it('[AC-8] ★ 同一去重键重推：只处理一次（优先 event_id；不去会话、不再回投）', async () => {
     const { 桥, 发出, 调用 } = 搭(async () => ({ reply: '一次', logFile: 's-1.jsonl', deniedWithoutChannel: 0, interrupted: false }))
     const 甲 = await 桥.处理(入站({ messageId: 'om_same' }))
     const 乙 = await 桥.处理(入站({ messageId: 'om_same' }))

@@ -63,15 +63,21 @@ const 拍平事件 = (): unknown => ({
 })
 
 describe('飞书插件入口', () => {
-  it('坏配置 ⇒ 抛出（fail loud，不进入"看起来在跑"）', () => {
+  it('[AC-7] ★ 坏配置：不炸整机装配，状态页可见「配置错误」且不建连接', () => {
     const h = 搭()
-    expect(() => apply(h.ctx, { appId: 'bad' }, h.依赖)).toThrow(/不合法/)
+    expect(() => apply(h.ctx, { appId: 'bad' }, h.依赖)).not.toThrow()
+    const 状态 = h.页面.当前?.() as { 已启用: boolean; 配置错误?: string; 连接态: string }
+    expect(状态.已启用).toBe(false)
+    expect(状态.连接态).toBe('未启动')
+    expect(状态.配置错误).toContain('appId')
+    expect(h.启动).toBe(0)
   })
 
-  it('enabled:false ⇒ 不建连接、dispose 幂等', () => {
+  it('enabled:false ⇒ 不建连接、状态页仍可见「已关闭」、dispose 幂等', () => {
     const h = 搭()
     const dispose = apply(h.ctx, { ...好配置, enabled: false }, h.依赖)
     expect(h.启动).toBe(0)
+    expect((h.页面.当前?.() as { 已启用: boolean }).已启用).toBe(false)
     dispose()
     dispose()
     expect(h.关闭).toBe(0)
@@ -101,6 +107,26 @@ describe('飞书插件入口', () => {
     await new Promise((r) => setTimeout(r, 5))
     expect(h.调用).toHaveLength(0)
     expect(h.发出).toHaveLength(0)
+  })
+
+  it('[AC-7] ★ 连接态：start 后是「连接中」，onReady 变「就绪」，onError 变「错误」并留最后错误', () => {
+    const h = 搭()
+    let 回调: { onReady?: () => void; onError?: (e: Error) => void } | undefined
+    const dispose = apply(h.ctx, 好配置, {
+      ...h.依赖,
+      长连接: undefined,
+      sdk: (cb) => {
+        回调 = cb
+        return { create: (_c, _处理) => ({ start: () => undefined, close: () => undefined }) }
+      },
+    })
+    const 状态 = () => h.页面.当前?.() as { 连接态: string; 最后错误?: string }
+    expect(状态().连接态).toBe('连接中')
+    回调?.onReady?.()
+    expect(状态().连接态).toBe('就绪')
+    回调?.onError?.(new Error('鉴权失败'))
+    expect(状态()).toMatchObject({ 连接态: '错误', 最后错误: '鉴权失败' })
+    dispose()
   })
 
   it('插件身份常量', () => {

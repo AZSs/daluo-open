@@ -57,9 +57,10 @@ export class 飞书桥 {
   }
 
   /** 处理一条入站。返回结果供调用方记日志（不回投的内容都在这里体现）。 */
-  处理(inbound: ChannelInbound): Promise<处理结果> {
-    // 重推先去重（在入队之前：重推没必要排在一轮 10 分钟对话后面）
-    if (this.去重.seen(inbound.messageId)) return Promise.resolve({ kind: '已忽略重复' })
+ 处理(inbound: ChannelInbound, 去重键: string | undefined = inbound.messageId): Promise<处理结果> {
+    // 重推先去重（在入队之前：重推没必要排在一轮 10 分钟对话后面）。
+    // 键优先用**事件 id**（飞书重推沿用同一 event_id），没有才回落到消息 id。
+    if (this.去重.seen(去重键)) return Promise.resolve({ kind: '已忽略重复' })
     const chatKey = chatKeyOf(inbound.conversationType, inbound.conversationId)
     return this.队列.run(chatKey, () => this.处理一条(inbound, chatKey))
   }
@@ -97,7 +98,9 @@ export class 飞书桥 {
     }
 
     if (结果.deniedWithoutChannel > 0) {
-      await 适配器.send({ conversationId: 会话id, text: 审批文案(结果.deniedWithoutChannel) })
+      await 适配器.send({ conversationId: 会话id, text: 审批文案(结果.deniedWithoutChannel) }).catch((error: unknown) => {
+        this.依赖.日志?.(`飞书桥：审批提示发送失败——${error instanceof Error ? error.message : String(error)}`)
+      })
     }
     if (结果.reply.trim() === '') {
       await 适配器.send({

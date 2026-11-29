@@ -20,8 +20,9 @@ export function 切片(text: string): string[] {
   const 片: string[] = []
   let 当前 = ''
   let 当前字节 = 0
-  for (const 字 of text) {
-    const 字节 = 编码.encode(字).length
+  for (const 字 of 字形簇(text)) {
+    // 上限按**序列化后**的字节算：真正发出去的是 `JSON.stringify({text})`，转义密集的文本会更长
+    const 字节 = 编码.encode(JSON.stringify({ text: 字 })).length - 编码.encode(JSON.stringify({ text: '' })).length
     if (当前字节 + 字节 > 单条上限字节 && 当前 !== '') {
       片.push(当前)
       当前 = ''
@@ -34,6 +35,15 @@ export function 切片(text: string): string[] {
   return 片
 }
 
+/** 按**字形簇**切（ZWJ emoji / 肤色修饰 / 组合音标不能被切在中间）。没有 Segmenter 时退回码点。 */
+function 字形簇(text: string): Iterable<string> {
+  const 分段器 = (Intl as unknown as {
+    Segmenter?: new (locale?: string, options?: { granularity: 'grapheme' }) => { segment(input: string): Iterable<{ segment: string }> }
+  }).Segmenter
+  if (分段器 === undefined) return text
+  return [...new 分段器('zh', { granularity: 'grapheme' }).segment(text)].map((x) => x.segment)
+}
+
 export interface 发送器选项 {
   readonly appId: string
   readonly appSecret: string
@@ -41,6 +51,8 @@ export interface 发送器选项 {
   readonly baseUrl?: string
   readonly fetchImpl?: typeof fetch
   readonly 现在?: () => number
+  /** 分片之间的间隔（毫秒；同群机器人共享 5 QPS，缺省 250ms 给平台留余量）。 */
+  readonly 段间隔Ms?: number
 }
 
 export class 飞书发送错误 extends Error {
@@ -59,6 +71,7 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
   const base = (选项.baseUrl ?? 'https://open.feishu.cn').replace(/\/+$/, '')
   const fetchImpl = 选项.fetchImpl ?? fetch
   const 现在 = 选项.现在 ?? Date.now
+  const 段间隔Ms = 选项.段间隔Ms ?? 250
   let token: string | undefined
   let 过期at = 0
 
@@ -74,7 +87,8 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
       throw new 飞书发送错误(`换 tenant_access_token 失败：code=${String(体.code ?? res.status)} ${体.msg ?? ''}`.trim())
     }
     token = 体.tenant_access_token
-    过期at = 现在() + Math.max(60, (体.expire ?? 7200) - 60) * 1000
+    // `expire` 单位按秒（未在官方页取源）；<120 秒时不再外推，宁可早取一次
+    过期at = 现在() + Math.max(0, (体.expire ?? 7200) - 60) * 1000
     return token
   }
 
@@ -100,7 +114,22 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
     async send(to) {
       const 片 = 切片(to.text)
       if (片.length === 0) throw new 飞书发送错误('要发送的文本是空的（空串不该发出去）')
-      for (const 段 of 片) await 发一条(to.conversationId, 段)
+      let 已发 = 0
+      try {
+        for (const 段 of 片) {
+          if (已发 > 0 && 段间隔Ms > 0) await new Promise((r) => setTimeout(r, 段间隔Ms))
+          await 发一条(to.conversationId, 段)
+          已发++
+        }
+      } catch (error) {
+        // 半截消息要说清：用户看到的前 N 段是真的发出去了
+        if (已发 > 0) {
+          throw new 飞书发送错误(
+            `长消息分片发送失败（已发出 ${String(已发)}/${String(片.length)} 段）：${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
+        throw error
+      }
     },
   }
 }
