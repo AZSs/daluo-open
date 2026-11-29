@@ -73,6 +73,8 @@ export interface 造远程Host依赖 {
   readonly 等就绪?: (本地源: string) => Promise<void>
   /** 取 cookie（测试注入）。 */
   readonly 换cookie?: (本地源: string, 令牌: string) => Promise<string | null>
+  /** 转发请求用的 fetch（测试注入：判据要看真正转发出去的字节）。 */
+  readonly 转发fetch?: typeof fetch
 }
 
 /**
@@ -144,10 +146,14 @@ export async function 造远程Host(依赖: 造远程Host依赖): Promise<远程
         // 每个请求都带 cookie（远端按 cookie 认证；token 只用来换它一次）
         const 头 = new Headers(request.headers)
         头.set('cookie', cookie)
-        return fetch(new Request(`${本地源}${new URL(request.url).pathname}${new URL(request.url).search}`, {
+        const 有体 = request.method !== 'GET' && request.method !== 'HEAD'
+        // **按字节转发**（`V-09` P2）：`request.text()` 会把图片/octet-stream 当文本解码（UTF-8 替换字符
+        // ⇒ 字节损坏）。先读 `arrayBuffer` 再原样作为 body 发出去，content-type 随 headers 原样保留。
+        const 体 = 有体 ? await request.arrayBuffer() : undefined
+        return (依赖.转发fetch ?? fetch)(new Request(`${本地源}${new URL(request.url).pathname}${new URL(request.url).search}`, {
           method: request.method,
           headers: 头,
-          ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body: await request.text() }),
+          ...(体 !== undefined ? { body: 体 } : {}),
         }))
       },
       dispose(): Promise<void> {

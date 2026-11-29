@@ -25,6 +25,9 @@ export function 拖入绝对路径(
 ): string[] {
   const 桥 = 取桌面桥(scope)
   if (桥 === null) return []
+  // **远端窗口不返回本机路径**（`V-09` AC-1）：本机绝对路径对远端 run 无意义、还会被当路径发给远端。
+  // 返回空数组 ⇒ 调用方回落到原有的「上传」路径——这是正确行为，不是拒绝。
+  if (桥.远程 === true) return []
   const 出: string[] = []
   for (const f of 输入.文件们) {
     const p = 桥.pathForFile?.(f) ?? ''

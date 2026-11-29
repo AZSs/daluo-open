@@ -49,3 +49,25 @@ describe('[AC-25] 路径追加到输入框（D-10）', () => {
     expect(追加路径('', ['  ', ''])).toBe('')
   })
 })
+
+/**
+ * `V-09` AC-1：**远端窗口不返回本机路径**。
+ *
+ * 本机绝对路径对远端 run 无意义（还会被塞进 prompt 发给远端）；返回空数组让调用方回落到上传。
+ * 本地窗口（`远程` 缺省/false）行为必须一个字不变。
+ */
+describe('[AC-1] 远端窗口拖入：不返回本机绝对路径（回落上传）', () => {
+  it('★ 桥标记 远程:true ⇒ 即使两条通道都能给路径也返回空数组', () => {
+    const scope = 桥({ 远程: true, pathForFile: () => '/abs/a.txt', 拖入路径: () => ['/uri/b.txt'] })
+    expect(拖入绝对路径({ 文件们: [{ name: 'a.txt' } as File], uriList: 'file:///uri/b.txt' }, scope)).toEqual([])
+  })
+
+  it('★ 本地窗口不受影响：远程:false 与老桥（无该字段）仍返回绝对路径', () => {
+    const 本地 = 桥({ 远程: false, pathForFile: () => '/abs/a.txt' })
+    expect(拖入绝对路径({ 文件们: [{ name: 'a.txt' } as File], uriList: '' }, 本地)).toEqual(['/abs/a.txt'])
+    const 老桥 = 桥({ pathForFile: () => '/abs/a.txt' })
+    expect(拖入绝对路径({ 文件们: [{ name: 'a.txt' } as File], uriList: '' }, 老桥)).toEqual(['/abs/a.txt'])
+    // Web 载体（没有桥）仍是空数组
+    expect(拖入绝对路径({ 文件们: [{ name: 'a.txt' } as File], uriList: '' }, undefined)).toEqual([])
+  })
+})

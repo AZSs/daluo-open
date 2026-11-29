@@ -66,3 +66,63 @@ describe('[AC-45] 窗口槽：分区、顺序、幂等', () => {
     vi.resetModules()
   })
 })
+
+/**
+ * `V-09` AC-3：**远端窗口不能用本机 Finder 揭示项目**。
+ *
+ * 判定是纯函数 `可揭示本机项目`（策略不写在 main.ts 的 Electron 分支里）：
+ * 远端槽 ⇒ 拒绝并给出用户可读说明；本地/未知槽 ⇒ 放行。
+ */
+describe('[AC-3] 远端窗口的 Finder 揭示策略', () => {
+  it('★ 远端槽 ⇒ 拒绝并说明；本地/无槽 ⇒ 允许', async () => {
+    const { 可揭示本机项目, 远端Finder提示, 未知窗口提示 } = await import('../src/window-slot.ts')
+    expect(可揭示本机项目({ 远程: true })).toEqual({ ok: false, message: 远端Finder提示 })
+    expect(可揭示本机项目({ 远程: false })).toEqual({ ok: true })
+    expect(可揭示本机项目({})).toEqual({ ok: true })
+    // fail-closed：找不到槽（启动窗/未知窗口）就不揭示——不确定是否远端时按远端口径拒绝
+    expect(可揭示本机项目(undefined)).toEqual({ ok: false, message: 未知窗口提示 })
+  })
+
+  it('★ 远端槽把 --daluo-remote 传给 preload（additionalArguments）；本地不带', async () => {
+    vi.resetModules()
+    vi.doMock('electron', () => ({
+      session: { fromPartition: () => ({ protocol: { handle: () => undefined, unhandle: () => undefined } }) },
+      BrowserWindow: class {},
+    }))
+    const { 造窗口槽 } = await import('../src/window-slot.ts')
+    const 造host = async (): Promise<{ fetch(request: Request): Promise<Response>; dispose(): Promise<void> }> => ({
+      fetch: async () => new Response('ok'),
+      dispose: async () => undefined,
+    })
+    let 远端参数: readonly string[] | undefined
+    const 远端 = await 造窗口槽({
+      序号: 5,
+      webDir: '/tmp/ui',
+      资源: { 图标Icns: '', 图标Png: '', preload: '/tmp/preload.cjs' },
+      远程: true,
+      造host,
+      造窗: (opts) => {
+        远端参数 = opts.webPreferences?.additionalArguments
+        return {} as never
+      },
+    })
+    expect(远端参数, '远端窗口必须带标记参数').toEqual(['--daluo-remote'])
+    await 远端.dispose()
+
+    let 本地参数: readonly string[] | undefined
+    const 本地 = await 造窗口槽({
+      序号: 6,
+      webDir: '/tmp/ui',
+      资源: { 图标Icns: '', 图标Png: '', preload: '/tmp/preload.cjs' },
+      造host,
+      造窗: (opts) => {
+        本地参数 = opts.webPreferences?.additionalArguments
+        return {} as never
+      },
+    })
+    expect(本地参数, '本地窗口保持与改动前逐字相同（不带该参数）').toBeUndefined()
+    await 本地.dispose()
+    vi.doUnmock('electron')
+    vi.resetModules()
+  })
+})
