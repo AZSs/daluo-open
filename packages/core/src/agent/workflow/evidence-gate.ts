@@ -34,6 +34,16 @@ export const NODE_EVIDENCE_TOOLS: VerificationTools = {
 
 /** 从一段 node 的会话事件里提取到的交付证据。 */
 export interface NodeEvidence {
+  /**
+   * 读到的事件条数（`0` = 这次子 run **没留下任何证据**）。
+   *
+   * 为什么要它：`mutated === false` 同时覆盖「只读 node（探查/审阅）」与「日志一条都没有」两种实况，
+   * 而后者可能是子 run 根本没跑、或日志写到了别处（主控读错路径）。不区分就会把「零证据」判成
+   * `completed`——这正是 2026-11-29 审查抓到的 ⑥。
+   */
+  eventCount: number
+  /** 证据来自哪份日志（错误文案里点名，便于主控自己去核）。 */
+  logFile?: string
   /** node 是否改过**需要验证**的文件（成功改动；纯文档不算——缺口的对象是代码改动）。 */
   mutated: boolean
   /**
@@ -54,12 +64,17 @@ export interface NodeEvidence {
 /**
  * 从 **node 自己的会话日志**里机械提取交付证据（纯函数，只读事件序列；`seq` 递增即时间序）。
  *
- * 调用方传 `EventLog.restore(子日志).snapshot()`——主控**手里就有**子日志路径
- * （`tools/workflow.ts` 构造 `logFile` 那里），不需要新增跨层接缝。
+ * 调用方传 `EventLog.restore(子日志).snapshot()` 与**那份日志的路径**（`RunOutput.logFile`——
+ * 子 run 自报的落点，不是主控猜的路径；⑥ 修正）。
  */
-export function inspectNodeEvidence(events: readonly SessionEvent[]): NodeEvidence {
+export function inspectNodeEvidence(
+  events: readonly SessionEvent[],
+  logFile?: string,
+): NodeEvidence {
   const 核验 = inspectVerification(events, NODE_EVIDENCE_TOOLS)
   return {
+    eventCount: events.length,
+    ...(logFile === undefined ? {} : { logFile }),
     mutated: 核验.mutated,
     files: lastMutatedFiles(events, NODE_EVIDENCE_TOOLS),
     ...(核验.verifiedBy !== undefined ? { verifiedBy: 核验.verifiedBy } : {}),
@@ -77,6 +92,7 @@ export type NodeDeliveryVerdict =
  * 三态判定：
  * | node 实况 | 判定 |
  * |---|---|
+ * | **日志零事件**（没跑 / 写到了别处） | `failed` —— 拒绝把「零证据」当只读交付（⑥） |
  * | **没改过非文档文件**（只读活：探查/审阅/取数） | `completed` —— **不适用码门**（对齐上游 `worker-write-gate.ts:71-74`） |
  * | 改过 + 其后有真通过的验证 | `completed` |
  * | 改过 + 其后**没有**真通过的验证（含只跑出假绿） | `failed` —— 理由写明缺什么 + 怎么办 |
@@ -86,6 +102,12 @@ export type NodeDeliveryVerdict =
  * ⇒ **node 日志里不可能出现 `goal/set status=blocked`**，那一条对 node 恒为假，留着是死分支。
  */
 export function nodeDeliveryVerdict(evidence: NodeEvidence): NodeDeliveryVerdict {
+  if (evidence.eventCount === 0) {
+    return {
+      status: 'failed',
+      reason: `子会话日志没有任何事件（${evidence.logFile ?? '路径未知'}）——node 未真正执行，或日志写到了别处；拒绝把「零证据」当只读交付`,
+    }
+  }
   // 只读 node 不适用码门——否则「什么都验不了」的探索型 node 会被一律判死（上游同样 skip）
   if (!evidence.mutated) return { status: 'completed' }
   if (evidence.verifiedBy !== undefined) return { status: 'completed' }

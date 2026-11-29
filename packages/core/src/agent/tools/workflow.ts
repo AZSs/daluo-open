@@ -48,18 +48,38 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     const task = typeof n?.task === 'string' ? n.task.trim() : ''
     if (!id) return { error: 'workflow: 每个 node 须有非空 id' }
     if (!task) return { error: `workflow: node '${id}' 须有非空 task` }
-    const tools = Array.isArray(n?.tools) ? n.tools.filter((t): t is string => typeof t === 'string') : undefined
+    /**
+     * `tools` 的**三态**必须保住（⑤）：`undefined` = 没声明（继承全部）；`[]` = 显式零工具（不可执行，
+     * 由 `校验节点工具声明` fail loud）；`[名字...]` = 子集。此前「非空才写入」把前两态压成一态，
+     * 于是 `tools: []` 静默变成「继承全部」。
+     */
+    let tools: string[] | undefined
+    if (n?.tools !== undefined) {
+      if (!Array.isArray(n.tools)) return { error: `workflow: node '${id}' 的 tools 须为字符串数组` }
+      tools = []
+      for (const t of n.tools) {
+        // 非字符串/空名以前被**静默丢掉**——名字写错就变成「零工具空跑」，仍报 completed
+        if (typeof t !== 'string' || t.trim() === '') return { error: `workflow: node '${id}' 的 tools 含非字符串或空名（应填工具名）` }
+        tools.push(t.trim())
+      }
+    }
     // 波间门的验证命令（spec/workflow.md 演进「波间门」）：可选；空白串按「没声明」处理（不当空命令去跑）
     const verify = typeof n?.verify === 'string' && n.verify.trim() !== '' ? n.verify.trim() : undefined
     nodes.push({
       id,
       task,
-      ...(tools && tools.length > 0 ? { tools } : {}),
+      ...(tools === undefined ? {} : { tools }),
       ...(verify === undefined ? {} : { verify }),
     })
   }
   const rawDependsOn = input.dependsOn
-  const dependsOn: Record<string, string[]> = {}
+  /**
+   * **空原型对象**（`Object.create(null)`）：模型输入的 key 可能叫 `__proto__`（JSON.parse 产出的是
+   * 自有属性），对普通对象赋值会命中 `Object.prototype.__proto__` 的 setter ⇒ 依赖边被静默抹掉，
+   * 随后 validate 误报「有环」。空原型上没有那个 setter，赋值就是建自有键（此后 validate 明确拒收
+   * `__proto__` 这个 node id，口径在 `validateWorkflow`）。
+   */
+  const dependsOn: Record<string, string[]> = Object.create(null) as Record<string, string[]>
   if (rawDependsOn !== undefined) {
     if (typeof rawDependsOn !== 'object' || rawDependsOn === null || Array.isArray(rawDependsOn)) {
       return { error: 'workflow: dependsOn 须为对象 { nodeId: [依赖 nodeId...] }' }
@@ -75,6 +95,33 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     }
   }
   return { nodes, dependsOn }
+}
+
+/**
+ * 校验 node 的 `tools` 声明能不能被**本载体**兑现（⑤：声明了就必须真生效，不能静默降级）。
+ *
+ * 三条判据各对应一个曾经的静默失败：
+ * - `tools: []` → 以前剥成 undefined ⇒ 继承全部（声明与行为相反）；
+ * - 名字写错 → 以前 filter 成 `[]` ⇒ 零工具空跑、仍报 completed；
+ * - 装配方没给 `subagentTools` → 以前同样静默继承「全部」（而“全部”可能根本不存在）。
+ */
+function 校验节点工具声明(nodes: WorkflowSpec['nodes'], subagentTools: readonly Tool[] | undefined): string | undefined {
+  for (const node of nodes) {
+    if (node.tools === undefined) continue
+    if (subagentTools === undefined) {
+      return `workflow: 本载体未装配子代理工具面（deps.subagentTools 缺失）——node '${node.id}' 声明了 tools 无法解析；去掉 tools 或补装配`
+    }
+    if (node.tools.length === 0) {
+      return `workflow: node '${node.id}' 的 tools 声明为空数组（零工具不可执行）——要继承全部子代理工具就别声明该字段`
+    }
+    const 可用 = new Set(subagentTools.map((t) => t.name))
+    const 未知名 = node.tools.filter((name) => !可用.has(name))
+    if (未知名.length > 0) {
+      const 清单 = subagentTools.length === 0 ? '（本载体子代理工具面为空）' : `（可用：${[...可用].join('、')}）`
+      return `workflow: node '${node.id}' 的 tools 含未注册的工具 ${未知名.map((n) => `'${n}'`).join('、')}${清单}`
+    }
+  }
+  return undefined
 }
 
 /** 汇总结果渲染（agent 看到的回显）。 */
@@ -235,6 +282,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       if ('error' in parsed) return { kind: 'error', message: parsed.error }
       const validation = validateWorkflow(parsed)
       if (!validation.ok) return { kind: 'error', message: validation.error }
+      // ⑤：声明的工具面必须真能兑现（空数组 / 错名 / 本载体无工具面都在这里 fail loud，不落事件）
+      const 工具声明错 = 校验节点工具声明(parsed.nodes, deps.subagentTools)
+      if (工具声明错 !== undefined) return { kind: 'error', message: 工具声明错 }
 
       const workflowId = `wf-${randomUUID().slice(0, 8)}`
       await deps.annotate({ type: 'workflow/start', workflowId, nodes: parsed.nodes, dependsOn: parsed.dependsOn })
@@ -276,9 +326,14 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
           mkdirSync(SUBAGENTS_DIR, { recursive: true })
           const logFile = join(SUBAGENTS_DIR, `${subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')}.jsonl`)
-          const named = node.tools ?? []
-          const tools =
-            named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
+          /**
+           * ⑤：`tools === undefined` = 没声明 ⇒ 继承全部；声明了 ⇒ 按**声明顺序**取（校验已保证每个名字
+           * 都在本载体的工具面里）。不再用 `named.length > 0` 把「有没有声明」和「声明了非空」压成一条。
+           */
+          const 声明工具 = node.tools
+          const tools = 声明工具 === undefined
+            ? deps.subagentTools
+            : [...new Set(声明工具)].flatMap((name) => (deps.subagentTools ?? []).filter((t) => t.name === name))
           try {
             const result = await deps.runSubagent({
               // 依赖边是**数据管道**（`G5-18`）：把上游产出按声明顺序拼进下游 prompt（有上限、超了如实截断）
@@ -299,11 +354,16 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
                 ...(typeof input.toolCallId === 'string' && input.toolCallId !== '' ? { parentToolCallId: input.toolCallId } : {}),
               },
             })
-            // 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
-            // 主控手里就有子日志路径（上面 logFile 那行）——读完子会话事件，用完成门**同一张表**
-            // 机械提取证据（evidence-gate.ts）。缺证据 ⇒ 本 node failed，**下游 node 自动级联 skipped**
-            // （既有传播机制，见 orchestrator 的 markSkipped），不静默放行。
-            const 证据 = inspectNodeEvidence((await EventLog.restore(logFile)).snapshot())
+            /**
+             * 交付证据门（spec/workflow.md 演进节，G5-47）：worker 的「干完了」**不能只凭「那次 run 没抛错」**。
+             * 主控读完子会话事件，用完成门**同一张表**机械提取证据（evidence-gate.ts）。
+             *
+             * ⑥ 两处修正：①读的是 `RunOutput.logFile`（子 run **自报**的落点）而不是工具自己拼的那条路径——
+             * 注入方把日志写到别处时，读自拼路径会得到空日志、三道门同时失效；②空日志不再等于
+             * 「只读 node」（`nodeDeliveryVerdict` 会判 failed 并点名「没有任何事件」）。
+             */
+            const 证据日志 = result.logFile
+            const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志)
             const 裁决 = nodeDeliveryVerdict(证据)
             if (裁决.status === 'failed') {
               // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkflowTool } from '../../src/agent/tools/workflow.ts'
 import { readWorkflowDefinitions } from '../../src/agent/workflow/registry.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
+import { 写子会话日志 } from './workflow-log-fixture.ts'
 
 /**
  * 流程注册表的**工具面**（spec/workflow.md 演进「流程注册表」）。
@@ -31,11 +32,14 @@ async function 装配(opts: { definitionsFile?: boolean } = {}) {
   const annotate = async (event: EventBody): Promise<void> => {
     events.push(event)
   }
-  const runSubagent = async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => ({
-    reply: `R(${sessionId ?? '?'})`,
-    logFile: 'x',
-    sessionId: 'x',
-  })
+  const runSubagent = async ({ sessionId, logFile }: { prompt: string; logFile: string; sessionId?: string }) => {
+    await 写子会话日志(logFile, sessionId ?? 'child')
+    return {
+      reply: `R(${sessionId ?? '?'})`,
+      logFile,
+      sessionId: sessionId ?? 'x',
+    }
+  }
   const tool = createWorkflowTool({
     annotate,
     runSubagent,
@@ -76,7 +80,10 @@ describe('workflow 工具的注册表动作', () => {
       annotate: async (event) => {
         events.push(event)
       },
-      runSubagent: async ({ prompt }: { prompt: string; logFile: string }) => ({ reply: `ok:${prompt}`, logFile: 'x', sessionId: 'x' }),
+      runSubagent: async ({ prompt, logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: `ok:${prompt}`, logFile, sessionId: sessionId ?? 'x' }
+      },
       subagentTools: [],
       definitionsFile: file,
     })

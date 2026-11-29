@@ -48,6 +48,15 @@ export type ExecuteNode = (
 export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false; error: string } {
   const ids = new Set<string>()
   for (const n of spec.nodes) {
+    /**
+     * `__proto__` **明确拒收**（不是「顺手支持一下」）：它作为对象键会命中 `Object.prototype.__proto__`
+     * 的 setter——`parseSpec` 用普通对象建 dependsOn 时赋值会改原型而不是建自有键（依赖边被静默抹掉，
+     * 再被 validate 误报成「有环」）；即便绕过这一层，`workflow/start` 的 zod `z.record` 落盘也会丢它。
+     * 名字本身没有业务含义，fail loud + 点名比「看起来能跑、回放对不上」好。
+     */
+    if (n.id === '__proto__') {
+      return { ok: false, error: "workflow: node id 不可为 '__proto__'（会命中对象原型，DAG 事件无法保真落盘）——换个名字" }
+    }
     if (ids.has(n.id)) return { ok: false, error: `workflow: 重复 node id '${n.id}'` }
     ids.add(n.id)
   }
@@ -63,7 +72,7 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
   // 无环（拓扑排序计数）
   const indegree = new Map<string, number>()
   const dependents = new Map<string, string[]>()
-  for (const n of spec.nodes) indegree.set(n.id, (spec.dependsOn[n.id] ?? []).length)
+  for (const n of spec.nodes) indegree.set(n.id, 依赖列(spec, n.id).length)
   for (const [id, deps] of Object.entries(spec.dependsOn)) {
     for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
   }
@@ -80,6 +89,21 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
   }
   if (count !== spec.nodes.length) return { ok: false, error: 'workflow: 依赖图存在环' }
   return { ok: true }
+}
+
+/** 空依赖列表的共享常量（`依赖列` 的零分配返回）。 */
+const 无依赖: readonly string[] = Object.freeze([])
+
+/**
+ * **只读 dependsOn 的自有属性**。
+ *
+ * 为什么不能直接 `spec.dependsOn[id] ?? []`：node id 可以是 `toString` / `constructor` 这类名字，
+ * 方括号读会命中 `Object.prototype` 上的继承成员（函数不是 nullish，`??` 兜不住）——
+ * 于是「有没有依赖」「有没有结果」全被一个原型函数顶成「有」。调度器因此漏掉级联 skipped、
+ * 跳过波间门、末位兜底也不填。同一份判据在 `validateWorkflow` 与 `runWorkflow` 都用它。
+ */
+function 依赖列(spec: WorkflowSpec, id: string): readonly string[] {
+  return Object.hasOwn(spec.dependsOn, id) ? (spec.dependsOn[id] ?? 无依赖) : 无依赖
 }
 
 /**
@@ -109,17 +133,19 @@ export async function runWorkflow(
     for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
   }
 
-  const results: WorkflowResults = {}
+  const results: WorkflowResults = Object.create(null) as WorkflowResults
+  /** 「这个 node 有结果了吗」的**唯一**判据：自有属性。`results[id]` 直读会撞 `Object.prototype`。 */
+  const 有结果 = (id: string): boolean => Object.hasOwn(results, id)
   const skipped = new Set<string>()
   const markSkipped = (id: string): void => {
-    if (results[id] || skipped.has(id)) return
+    if (有结果(id) || skipped.has(id)) return
     skipped.add(id)
     results[id] = { status: 'skipped', result: '上游 node 失败，跳过' }
     for (const d of dependents.get(id) ?? []) markSkipped(d)
   }
 
   const indegree = new Map<string, number>()
-  for (const n of spec.nodes) indegree.set(n.id, (spec.dependsOn[n.id] ?? []).length)
+  for (const n of spec.nodes) indegree.set(n.id, 依赖列(spec, n.id).length)
   const ready = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
   const running = new Set<string>()
   const gate = opts.gate
@@ -128,7 +154,7 @@ export async function runWorkflow(
   /** 中断收尾（`G5-21`）：父 run 已停 ⇒ 未开跑的 node 一律标 `skipped`（如实说原因，不静默丢）。 */
   const 中断收尾 = (): WorkflowResults => {
     for (const n of spec.nodes) {
-      if (results[n.id] === undefined) results[n.id] = { status: 'skipped', result: '编排被中断（父 run 已停止）：本 node 未执行' }
+      if (!有结果(n.id)) results[n.id] = { status: 'skipped', result: '编排被中断（父 run 已停止）：本 node 未执行' }
     }
     return results
   }
@@ -148,7 +174,7 @@ export async function runWorkflow(
         const node = nodes.get(id)!
         // 上游产出（`G5-18`）：只取**本 node 声明依赖**且已 completed 的那些，按声明顺序
         const upstream: Record<string, string> = {}
-        for (const dep of spec.dependsOn[id] ?? []) {
+        for (const dep of 依赖列(spec, id)) {
           const r = results[dep]
           if (r?.status === 'completed' && typeof r.result === 'string') upstream[dep] = r.result
         }
@@ -174,11 +200,11 @@ export async function runWorkflow(
     // 波间门（spec/workflow.md 演进「波间门」）：**本批既非末波**（还有 node 没结果）才评估——
     // 末波之后没有「下一波」可拦（对齐上游 `wave-gate.ts:8`）。不过 ⇒ 余下未运行的 node 全部
     // skipped 并立即收尾，**不静默放行**。
-    if (gate !== undefined && spec.nodes.some((n) => results[n.id] === undefined)) {
+    if (gate !== undefined && spec.nodes.some((n) => !有结果(n.id))) {
       const verdict = await gate({ wave, nodeIds: ids })
       if (!verdict.ok) {
         for (const n of spec.nodes) {
-          if (results[n.id] === undefined) {
+          if (!有结果(n.id)) {
             results[n.id] = { status: 'skipped', result: `波间门未通过：${verdict.reason}` }
           }
         }
@@ -190,7 +216,7 @@ export async function runWorkflow(
 
   // 兜底：未调度的 node（validate 已保证无环，此处防脏输入）标 skipped 而非静默丢
   for (const n of spec.nodes) {
-    if (!results[n.id]) results[n.id] = { status: 'skipped', result: '未调度' }
+    if (!有结果(n.id)) results[n.id] = { status: 'skipped', result: '未调度' }
   }
   return results
 }
