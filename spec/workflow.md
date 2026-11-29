@@ -540,3 +540,43 @@ waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves�
    「截断/手改到只剩骨架」的日志；边界① 的实质收益来自 `stopReason`。`verification-missing` 例外依赖
    mutation 检测（只认 write/edit/multiedit，**bash 改文件仍是既有洞**）。末波门对「非验证形状 / 带管道」
    命令只留痕不执行（`unverifiable` 非 blocking），这类 verify 仍不会真跑。
+
+## 演进：工具身份层收口（2026-11-29，发版前）
+
+**病根**：把「身份」编码进字符串、又在四处各写一份归一化——路径（process cwd vs 会话 cwd、绝对/相对、
+`\`/`/`、`.`/`..`/尾斜杠）、glob（字面前缀/基目录/否定）、结果状态（status vs 魔法前缀）。拼写错误只是
+表象；真正的失败是「同一个东西在不同层有不同写法」。
+
+**① 路径/写集唯一归一化**（`packages/core/src/agent/path-identity.ts`）：
+- `normalizePath(raw, cwd)`：会话 cwd → 绝对、`/` 分隔、消 `.`/`..`、折叠斜杠；幂等。
+- `normalizeWriteGlob` / `writeSetsIntersect`：写集归一与相交（根 `**`、目录字面量、字面 vs glob）。
+- **消费方**：`tool-dispatch` 的 `filePaths` 在进门之前归一（gate/readSet/fileState/工具用**同一个键**，
+  修 S1 的 multiedit 相对路径 miss）；`validateWorkflow` 的写集加边调 `writeSetsIntersect`（S7 单一来源）。
+- 判据：`path-identity.test.ts`（幂等/`..`/`\`/glob 相交）+ `file-path-gate.test.ts`（相对 edits + 会话 cwd
+  ⇒ gate 命中绝对 readSet；旧实现键不一致会误拒）。
+
+**② 报告裁决唯一入口**（`packages/core/src/session/subagent-report.ts`）：
+- `reportVerdict(event)`：**有 `status` 用 status**；老日志没有 status 才按 `__evidence_unverified__` /
+  `__evidence_missing__` / `__verify_not_reproduced__` / `__subagent_error__` / `__verifier_error__` 回退。
+- `trace-tree` 等展示消费方只调它，不再各自 `startsWith`。正常回复恰好带前缀但 status=completed ⇒ completed。
+- 判据：`subagent-report.test.ts` + trace-tree 的老日志前缀映射。
+
+**③ `WorkflowDeps` seam 矩阵**（谁生产 / 谁消费 / 为什么可选）：
+
+| 字段 | 生产方 | 消费方 | 可选理由 |
+|---|---|---|---|
+| `annotate` | 宿主装配 | 所有事件 | 无（必填） |
+| `runSubagent` | 宿主装配 | 每个 node | 无（必填） |
+| `subagentTools` | 宿主装配 | 工具子集解析 | 缺省=继承全部 |
+| `runCommand` | 宿主（既有 bash） | 波间门/复现门/末波门 | 缺省=门不跑（逃生阀） |
+| `definitionsFile` | runner（projectWorkflowsFile） | 注册表动作 | 缺省=注册表动作返回「未装配」 |
+| `maxConcurrency` | runner（RunInput/env） | `runWorkflow` | 缺省=内核 8 |
+| `nodeSignal` | 宿主（SDK） | 每次 node 尝试 | 缺省=只有 workflow 级 signal |
+| `cwd` | runner（env.cwd） | 子 run env | 缺省=子 run 继承 runner 默认 |
+| `resumeFrom` | runner（`RunInput.resumeWorkflow`） | `runWorkflow` | 缺省=全量重跑 |
+| `runSubagent.signal` | workflow 合并 signal | 子 run | 宿主实现需支持 |
+| `runSubagent.roleModel` | node.model | 子 run 模型 | 缺省=子代理缺省模型 |
+| `runSubagent.messageInbox` | **契约保留，默认不透传** | 无（避免 node 抢父 steer） | 可选；要 node 级收件箱需独立 inbox |
+
+**残余（如实记）**：`messageInbox` 仍只有契约没有默认生产；S13 resumed 节点仍跳过证据/复现门（信任宿主）；
+S3 零工具仍只是「零装配目录」不是最小权限。这些需要产品决策/新接缝，不在本次发版内顺手改。

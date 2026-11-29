@@ -164,6 +164,15 @@ describe('buildTraceTree：子代理', () => {
     expect(o).toMatchObject({ name: 'old', status: 'ok' })
   })
 
+  it('老日志（无 status）的失败前缀也映射成 failed（reportVerdict 回退）', () => {
+    const tree = buildTraceTree([
+      user(1),
+      ev(2, { type: 'subagent/start', subagentId: 'old-fail', task: 'x' }),
+      ev(3, { type: 'subagent/report', subagentId: 'old-fail', result: '__subagent_error__: boom' }),
+    ])
+    expect(tree.runs[0]?.children[0]).toMatchObject({ name: 'old-fail', status: 'failed' })
+  })
+
   it('verify_work 的验证者用 verify/verdict 收尾（不是 subagent/report）', () => {
     const tree = buildTraceTree([
       user(1),

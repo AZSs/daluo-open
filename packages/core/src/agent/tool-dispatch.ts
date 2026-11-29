@@ -22,6 +22,7 @@ import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn, resultLimitFromEnv, 结果展示预览 } from './tool-result-budget.ts'
 import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type ExpectedWriteStamp, type FileState, type ReadSlice } from './file-gate.ts'
+import { normalizePath } from './path-identity.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { BASH } from './tools/names.ts'
 import { 整份查看的文件, 输出完整 } from './shell-views.ts'
@@ -84,11 +85,18 @@ function filePaths(input: unknown): { path: string; slice?: ReadSlice }[] {
     const limit = typeof o.limit === 'number' ? o.limit : undefined
     return offset !== undefined || limit !== undefined ? { offset, limit } : undefined
   }
-  if (typeof d.path === 'string') return [{ path: d.path, slice: sliceOf(d) }]
+  /**
+   * **先归一成绝对路径再进门**（S1/S7 的系统性根因）：此前 gate 用原始相对路径当 `fileState` 键，
+   * 工具用 `解析路径`（会话 cwd）算绝对路径 ⇒ multiedit 相对路径下两边键对不上、CAS 直接 miss。
+   * cwd 由 dispatch 的 `cwdScoped` 注入（write/edit/multiedit 都声明了）。
+   */
+  const cwd = typeof d.cwd === 'string' && d.cwd !== '' ? d.cwd : undefined
+  const 归一 = (p: string): string => normalizePath(p, cwd)
+  if (typeof d.path === 'string') return [{ path: 归一(d.path), slice: sliceOf(d) }]
   if (Array.isArray(d.edits)) {
     return d.edits
       .filter((e): e is Record<string, unknown> => !!e && typeof (e as Record<string, unknown>).path === 'string')
-      .map((e) => ({ path: e.path as string }))
+      .map((e) => ({ path: 归一(e.path as string) }))
   }
   return []
 }

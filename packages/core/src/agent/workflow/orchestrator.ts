@@ -4,6 +4,7 @@
  * 调度器自身的拓扑队列/当前波是进程内运行态——但 DAG 定义 + node 结果走事件进日志（工具层负责 annotate）。
  */
 import type { WorkflowNode } from '../../session/event/schema.ts'
+import { writeSetsIntersect as 写集相交 } from '../path-identity.ts'
 
 /** 声明式 DAG：nodes + dependsOn（nodeId -> 依赖的 nodeId 列表，blockedBy 语义）。 */
 export interface WorkflowSpec {
@@ -84,58 +85,6 @@ export function compareNodeIds(a: string, b: string): number {
     if (差 !== 0) return 差 < 0 ? -1 : 1
   }
   return 甲.length - 乙.length
-}
-
-/** 写集路径归一（S7）：统一分隔符、去掉 `./` 与前导重复斜杠；不做绝对/相对换算（宿主应给同基准）。 */
-function 归一写路径(p: string): string {
-  let s = p.trim().replaceAll('\\', '/')
-  while (s.startsWith('./')) s = s.slice(2)
-  s = s.replace(/\/+/g, '/')
-  if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1)
-  return s
-}
-
-/** glob 的**字面前缀**（第一个通配符之前的部分；无通配符 = 整个路径）。 */
-function 字面前缀(p: string): string {
-  const i = p.search(/[*?[\]{}]/)
-  return i < 0 ? p : p.slice(0, i)
-}
-
-/** glob 的基目录（字面前缀里最后一个 `/` 之前）。 */
-function 基目录(p: string): string {
-  const 前缀 = 字面前缀(p)
-  const i = 前缀.lastIndexOf('/')
-  return i < 0 ? '' : 前缀.slice(0, i)
-}
-
-function 覆盖字面(glob: string, 字面: string): boolean {
-  const 前缀 = 字面前缀(glob)
-  // 字面量作为**目录**声明时也覆盖其下路径（`src` 与 `src/**` 相交）
-  return 字面.startsWith(前缀) || 前缀.startsWith(`${字面}/`)
-}
-
-function 一对写集相交(a: string, b: string): boolean {
-  const A = 归一写路径(a)
-  const B = 归一写路径(b)
-  const aGlob = /[*?[\]{}]/.test(A)
-  const bGlob = /[*?[\]{}]/.test(B)
-  if (!aGlob && !bGlob) {
-    // 字面 vs 字面：相等，或一方是另一方的目录前缀（`src` 覆盖 `src/a.ts`）
-    return A === B || A.startsWith(`${B}/`) || B.startsWith(`${A}/`)
-  }
-  if (!aGlob) return 覆盖字面(B, A)
-  if (!bGlob) return 覆盖字面(A, B)
-  // 两个 glob：基目录相同 / 一方在另一方之内 ⇒ 可能相交（保守，宁可多一条边也不漏冲突）
-  const ab = 基目录(A)
-  const bb = 基目录(B)
-  // 根锚定（`**/*.ts` 的前缀为空）覆盖一切：空基目录必须判相交，否则最常见的根 glob 全漏
-  if (ab === '' || bb === '') return true
-  return ab === bb || ab.startsWith(`${bb}/`) || bb.startsWith(`${ab}/`)
-}
-
-/** 两份写集是否有任一对路径可能相交（S7 的自动加边判据）。 */
-export function 写集相交(a: readonly string[], b: readonly string[]): boolean {
-  return a.some((x) => b.some((y) => 一对写集相交(x, y)))
 }
 
 /** 在 `dependsOn` 上判 `from` 能否走到 `to`（含直接边）。 */
