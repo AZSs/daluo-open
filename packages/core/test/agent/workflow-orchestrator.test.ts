@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { validateWorkflow, runWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from '../../src/agent/workflow/orchestrator.ts'
-
 /** workflow 确定性调度器（spec/workflow.md）：拓扑分波 + 并行 + 失败传播 + 硬闸。 */
 
 const node = (id: string): WorkflowSpec['nodes'][number] => ({ id, task: `task ${id}` })
@@ -23,6 +22,16 @@ describe('validateWorkflow', () => {
   it('环 → error（fail loud 不静默）', () => {
     expect(validateWorkflow({ nodes: [node('a'), node('b')], dependsOn: { a: ['b'], b: ['a'] } })).toMatchObject({ ok: false })
     expect(validateWorkflow({ nodes: [node('a')], dependsOn: { a: ['a'] } })).toMatchObject({ ok: false })
+  })
+
+  it('空 nodes → error（工具/注册表都拒；直调导出函数同一口径，避免返回「空跑成功」）', () => {
+    expect(validateWorkflow({ nodes: [], dependsOn: {} })).toMatchObject({ ok: false })
+  })
+
+  it('node id 超长 → error（它要进子会话日志文件名，超 NAME_MAX 会 ENAMETOOLONG）', () => {
+    const verdict = validateWorkflow({ nodes: [node('x'.repeat(129))], dependsOn: {} })
+    expect(verdict).toMatchObject({ ok: false })
+    expect(verdict.ok === false ? verdict.error : '').toContain('超长')
   })
 
   it('node 数超限 → error', () => {
@@ -159,6 +168,67 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
     expect(Object.keys(results).length).toBe(5)
   })
 
+  /**
+   * ③ barrier 口径（2026-11-29 定案）：**批次 = 本轮派发的整批 node，`Promise.all` 跑完整批才结算**
+   * ——不是「谁先完成谁先补位」的滑动窗口。这条是有意选择，不是 bug：
+   * ① 波间门/逐波验收需要**确定性边界**（本批 = 波）；
+   * ② 按完成时序补位会让「谁和谁同波、门验哪条命令」随调度时序变化，确定性与可重放一起失守。
+   * 代价：同批里短 node 的依赖要等长 node 一起结算（实测 `{slow:1, fast:1, c:129}` 那个形态）。
+   *
+   * 判据用**手动闸**而不是计时：slow 不放手时，只依赖 fast 的 c 一定不能起跑；放手后必须跑到。
+   * 若把 `ready.push` 提前到「单条完成即补位」（滑动窗口），本判据会红——这正是它的用途。
+   */
+  it('③ 同批 barrier：c 只依赖 fast，也要等同批 slow 结算后才派（不按完成时序补位）', async () => {
+    const spec: WorkflowSpec = {
+      nodes: [node('slow'), node('fast'), node('c')],
+      dependsOn: { c: ['fast'] },
+    }
+    const started: string[] = []
+    let 放行slow: () => void = () => {}
+    const slow闸 = new Promise<void>((resolve) => { 放行slow = resolve })
+    let fast完成: () => void = () => {}
+    const fast结算 = new Promise<void>((resolve) => { fast完成 = resolve })
+
+    // 显式并发 2：让「slow + fast 同批」成为写明的测试前提，而不是缺省值（8）的巧合
+    const run = runWorkflow(spec, async (n) => {
+      started.push(n.id)
+      if (n.id === 'slow') await slow闸
+      if (n.id === 'fast') fast完成()
+      return { status: 'completed', result: n.id }
+    }, { maxConcurrency: 2 })
+
+    await fast结算
+    // fast 已跑完、c 的就绪条件已满足，但同批 slow 未结算 ⇒ barrier 未过，c 不许起跑
+    await new Promise((r) => setTimeout(r, 30))
+    expect(started.sort(), 'fast 完成后 c 不许抢跑（barrier）').toEqual(['fast', 'slow'])
+
+    放行slow()
+    const results = await run
+    expect(started, '本批结算后才派下一批').toContain('c')
+    expect(results['c']).toMatchObject({ status: 'completed' })
+  })
+
+  it('③ 波间门看到的 nodeIds = 整批（wave 的边界是批次，不是单条完成）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b'), node('c')], dependsOn: { c: ['a'] } }
+    const 门的批次: string[][] = []
+    const results = await runWorkflow(
+      spec,
+      async (n) => ({ status: 'completed', result: n.id }),
+      {
+        gate: async ({ wave, nodeIds }) => {
+          门的批次.push([...nodeIds])
+          expect(wave).toBe(0)
+          return { ok: true }
+        },
+      },
+    )
+    // 末波不评估门：只有第一波（a+b）之后、c 尚未跑时才评估，nodeIds 是整批
+    expect(门的批次).toEqual([['a', 'b']])
+    expect(results['a']).toMatchObject({ status: 'completed' })
+    expect(results['b']).toMatchObject({ status: 'completed' })
+    expect(results['c']).toMatchObject({ status: 'completed' })
+  })
+
   it('execute 抛错 → runWorkflow 抛错（fatal 不溶解，编排层不吞）', async () => {
     const spec = { nodes: [node('a')], dependsOn: {} }
     await expect(
@@ -171,5 +241,11 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
   it('maxConcurrency < 1 → 抛错（不静默全 skip）', async () => {
     const spec = { nodes: [node('a')], dependsOn: {} }
     await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: 0 })).rejects.toThrow('maxConcurrency')
+  })
+
+  it('maxConcurrency 为 NaN / 小数 → 抛错（否则「一条都不派」会伪装成成功收尾）', async () => {
+    const spec = { nodes: [node('a')], dependsOn: {} }
+    await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: Number.NaN })).rejects.toThrow('maxConcurrency')
+    await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: 1.5 })).rejects.toThrow('maxConcurrency')
   })
 })

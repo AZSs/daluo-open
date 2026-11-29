@@ -308,3 +308,33 @@ describe('tool-dispatch 批并发上限（真实 runner 路径）', () => {
     await decision.fiber.dispose()
   }, 60_000)
 })
+
+/**
+ * ② 统一兜底（`tool.ts:3`）：**任何**工具的 `run` 抛错都必须在 dispatch 出口变成 error 结果。
+ *
+ * 收口点在 `tool-deadline.ts` 的 `安全run`（所有 `tool.run` 的唯一调用处，含 REPL 内层调用），
+ * 这条判据从**真实 dispatch 入口** `executeCall` 打上去，防「兜底只写在单测里、没接进链路」。
+ */
+describe('工具抛错（②：dispatch 出口是 error 结果，不是崩溃）', () => {
+  it('★ run 抛错 ⇒ executeCall 正常 resolve，output 带 tool 名与原始消息', async () => {
+    const boom: Tool = {
+      name: 'boom-tool',
+      readOnly: false,
+      description: 'run 必抛',
+      parameters: { type: 'object', properties: {}, required: [] },
+      run: async () => {
+        throw new Error('内部炸了')
+      },
+    }
+    const decision = new Context()
+    const out = await executeCall(
+      decision,
+      registryOf(boom),
+      { toolCallId: 'c-boom', toolName: 'boom-tool', input: {} },
+      new Set(),
+      new Map(),
+    )
+    expect(out.output).toMatchObject({ error: expect.stringContaining('boom-tool') })
+    expect(JSON.stringify(out.output)).toContain('内部炸了')
+  })
+})

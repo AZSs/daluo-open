@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { createWorkflowTool } from '../../src/agent/tools/workflow.ts'
+import { createWorkflowTool, nodeLogFileName, renderResults } from '../../src/agent/tools/workflow.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
@@ -199,6 +199,8 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   function 装配(subagentTools: readonly Tool[] | undefined) {
     const received: (readonly Tool[] | undefined)[] = []
     const started: string[] = []
+    /** 校验失败必须发生在**任何**编排事件之前（含 workflow/start），不只 subagent/start。 */
+    const 事件类型: string[] = []
     const runSubagent = async ({ logFile, sessionId, tools }: {
       prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[]
     }) => {
@@ -207,11 +209,14 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
       return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
     }
     const tool = createWorkflowTool({
-      annotate: async (e: EventBody) => { if (e.type === 'subagent/start') started.push(e.subagentId) },
+      annotate: async (e: EventBody) => {
+        事件类型.push(e.type)
+        if (e.type === 'subagent/start') started.push(e.subagentId)
+      },
       runSubagent,
       ...(subagentTools === undefined ? {} : { subagentTools }),
     })
-    return { tool, received, started }
+    return { tool, received, started, 事件类型 }
   }
 
   it('未声明 tools ⇒ 继承全部子代理工具', async () => {
@@ -229,19 +234,19 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   })
 
   it('声明空数组 ⇒ error（显式「零工具」不是「继承全部」，也不是空跑成功）', async () => {
-    const { tool, started } = 装配([工具('read_file')])
+    const { tool, 事件类型 } = 装配([工具('read_file')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: [] }] })
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('tools')
-    expect(started.length, '校验失败不落 subagent/start').toBe(0)
+    expect(事件类型, '校验失败不落任何编排事件（含 workflow/start）').toEqual([])
   })
 
   it('声明了不存在的工具名 ⇒ error 点名（不静默 filter 成零工具空跑）', async () => {
-    const { tool, started } = 装配([工具('read_file')])
+    const { tool, 事件类型 } = 装配([工具('read_file')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file', 'ghost_tool'] }] })
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('ghost_tool')
-    expect(started.length).toBe(0)
+    expect(事件类型).toEqual([])
   })
 
   it('tools 含非字符串 ⇒ error（不静默丢掉那一项）', async () => {
@@ -251,11 +256,11 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   })
 
   it('本载体未装配 subagentTools 却声明 tools ⇒ error（无法解析就不假装继承）', async () => {
-    const { tool, started } = 装配(undefined)
+    const { tool, 事件类型 } = 装配(undefined)
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file'] }] })
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('subagentTools')
-    expect(started.length).toBe(0)
+    expect(事件类型).toEqual([])
   })
 })
 
@@ -294,12 +299,13 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
           return { reply: '我说我干完了', logFile: 真实日志, sessionId: sessionId ?? 'x' }
         },
       })
-      const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
+      const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: ['a'] } })
       expect(out.kind).toBe('success')
       const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
       const a = end.results.find((r) => r.nodeId === 'a')
       expect(a?.status).toBe('failed')
       expect(a?.result ?? '').toContain('corrupt')
+      expect(end.results.find((r) => r.nodeId === 'b')?.status, '证据读失败也走级联 skipped').toBe('skipped')
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -316,6 +322,141 @@ describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
     })
     const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
     expect(out.kind === 'success' ? String(out.output) : '').toContain('✓ a [completed]')
+  })
+
+  it('★ 证据归属：返回的日志属于别的 sessionId ⇒ failed（撞名场景不许假绿）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-owner-'))
+    try {
+      const 别人的日志 = join(dir, 'other-session.jsonl')
+      await 写子会话日志(别人的日志, 'wf-other/other-node')
+      const events: EventBody[] = []
+      const tool = createWorkflowTool({
+        annotate: async (e: EventBody) => { events.push(e) },
+        subagentTools: [],
+        runSubagent: async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => ({
+          reply: '别人的证据',
+          logFile: 别人的日志,
+          sessionId: sessionId ?? 'x',
+        }),
+      })
+      const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
+      expect(out.kind).toBe('success')
+      const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+      const a = end.results.find((r) => r.nodeId === 'a')
+      expect(a?.status).toBe('failed')
+      expect(a?.result ?? '').toContain('别的会话')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runSubagent 返回空 logFile ⇒ 兜底读自拼路径并 fail loud（不 TypeError）', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => ({
+        reply: '没给日志路径',
+        logFile: '',
+        sessionId: sessionId ?? 'x',
+      }),
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
+    expect(out.kind).toBe('success')
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    const a = end.results.find((r) => r.nodeId === 'a')
+    expect(a?.status).toBe('failed')
+    expect(a?.result ?? '').toContain('没有任何事件')
+  })
+})
+
+describe('结果回显的确定性（③ B1）', () => {
+  it('★ 插入顺序（=完成时序）不同 ⇒ 回显逐字相同且按 id 码点序', () => {
+    const 完成晚的 = Object.create(null) as Record<string, { status: 'completed'; result?: string }>
+    完成晚的.z = { status: 'completed', result: 'z' }
+    完成晚的.a = { status: 'completed', result: 'a' }
+    const 完成早的 = Object.create(null) as Record<string, { status: 'completed'; result?: string }>
+    完成早的.a = { status: 'completed', result: 'a' }
+    完成早的.z = { status: 'completed', result: 'z' }
+    const 一 = renderResults(完成晚的 as never)
+    const 二 = renderResults(完成早的 as never)
+    expect(一).toBe(二)
+    expect(一.indexOf('a [completed]')).toBeLessThan(一.indexOf('z [completed]'))
+  })
+
+  it('localeCompare 的坑：大小写/中文混排也必须走码点序（与 workflow/end 同口径）', () => {
+    const r = Object.create(null) as Record<string, { status: 'completed' }>
+    r['中文'] = { status: 'completed' }
+    r['B'] = { status: 'completed' }
+    r['a'] = { status: 'completed' }
+    const out = renderResults(r as never)
+    // 码点序：'B'(66) < 'a'(97) < '中'(20013)
+    expect(out.indexOf('B [completed]')).toBeLessThan(out.indexOf('a [completed]'))
+    expect(out.indexOf('a [completed]')).toBeLessThan(out.indexOf('中文 [completed]'))
+  })
+})
+
+describe('node 子会话日志命名（④：sanitize 不许撞名）', () => {
+  /**
+   * `api/v1` 与 `api_v1` 都 sanitize 成 `api_v1` ⇒ 同一个 `.jsonl`：同批撞 WriterBusyError
+   * （文案甩给「另一个进程」），跨批 `EventLog.restore` 重放别人的日志 ⇒ 证据门读到上一个 node
+   * 的验证通过。文件名必须对**原 id** 单射；这里直接钉注入函数，再钉工具链路。
+   */
+  it('原 id 只差一个非法字符 ⇒ 文件名必须不同（且保留可读前缀）', () => {
+    const a = nodeLogFileName('wf-abc/api/v1')
+    const b = nodeLogFileName('wf-abc/api_v1')
+    expect(a).not.toBe(b)
+    expect(a.endsWith('.jsonl')).toBe(true)
+    expect(a).toMatch(/^wf-abc_api_v1-[0-9a-f]+\.jsonl$/)
+    expect(b).toMatch(/^wf-abc_api_v1-[0-9a-f]+\.jsonl$/)
+  })
+
+  it('孤立代理项不许零成本撞名（utf8 会把 \uD800/\uD801 都编成 EF BF BD）', () => {
+    expect(nodeLogFileName('wf-1/a\uD800')).not.toBe(nodeLogFileName('wf-1/a\uD801'))
+    expect(nodeLogFileName('wf-1/a\uD800')).not.toBe(nodeLogFileName('wf-1/a\uFFFD'))
+  })
+
+  it('确定性：同一 subagentId 任何时候都得到同一文件名（不是随机/时间戳）', () => {
+    const id = 'wf-abc/api/v1'
+    expect(nodeLogFileName(id)).toBe(nodeLogFileName(id))
+    expect(nodeLogFileName(id)).toMatch(/^wf-abc_api_v1-[0-9a-f]{10}\.jsonl$/)
+  })
+
+  it('一批刁钻 id 两两不撞（含「伪造摘要后缀」的形状）', () => {
+    const ids = [
+      'wf-1/api/v1',
+      'wf-1/api_v1',
+      'wf-1/api_v1-deadbeef',
+      'wf-1/api v1',
+      'wf-1/api_v1 ',
+      'wf-1/a/b/c',
+      'wf-1/a_b_c',
+      'wf-1/中文',
+      'wf-1/😀',
+      'wf-1/100%',
+      'wf-1/a..b',
+    ]
+    const names = ids.map((id) => nodeLogFileName(id))
+    expect(new Set(names).size).toBe(ids.length)
+  })
+
+  it('★ 同一条 DAG 里 api/v1 与 api_v1 拿到**两份不同**的子会话日志（不再互相重放）', async () => {
+    const 收到的日志: string[] = []
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        收到的日志.push(logFile)
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: `ok:${sessionId ?? ''}`, logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'api/v1', task: 'ta' }, { id: 'api_v1', task: 'tb' }], dependsOn: {} })
+    expect(out.kind).toBe('success')
+    expect(收到的日志.length).toBe(2)
+    expect(new Set(收到的日志).size, '两个 node 必须各写各的日志').toBe(2)
+    expect(out.kind === 'success' ? String(out.output) : '').toContain('✓ api/v1 [completed]')
+    expect(out.kind === 'success' ? String(out.output) : '').toContain('✓ api_v1 [completed]')
   })
 })
 

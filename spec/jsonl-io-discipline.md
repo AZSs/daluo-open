@@ -162,3 +162,12 @@
 ## 演进
 
 > 这一节已迁出（2026-11）：正文见 `jsonl-io-discipline-history.md`（同名小节）。
+
+## 演进：读侧残行必须「容忍 + 立即截断」（2026-11-29）
+
+`loadEventLines` 的 `tolerateTornTail` 只解决「这一次读不炸」，**没有**解决物理残行：下一次
+`appendEventLine` 按纪律补分隔换行后，残行成为**中间坏行**，整份日志永久不可读（注册表/工作区实测路径）。
+新增 `loadEventLinesRepairing(file, parse, options)`：调用 `loadEventLines`（透传 `onTruncated`）后，
+若有残行立即 `repairTornTailRecorded`（截断 + `.repairs` 账）。会话日志的 `EventLog.restore` 早就是
+这条纪律；本片把它对齐到 log-io 的三个调用方。`JSONL_LOGS` 的 `readEntries` 已同步认领
+（`jsonl-logs.test.ts` 双向穷尽闸会红，若漏登记）。

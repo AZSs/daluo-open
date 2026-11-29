@@ -10,12 +10,11 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 1. **编排结构 = 纯数据 DAG**（`WorkflowSpec`：nodes + dependsOn），非脚本（dsh workflow 的「模型写 JS」= 命令式，否掉）、非硬编码状态机（Tianshu starflow 违反三原则③）、非 LLM 隐式决策（claudecode/codex 不可重放）。对齐三原则③「声明式编排」。
 
-2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 就绪队列 + 并发上限驱动的**滑动窗口**批量派发（每轮 `Promise.all` 跑一批；node 一就绪即补位）→ 每轮结束 join → 下一轮。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
-   > ⚠️ **2026-09-23 更正**：本条原文写「拓扑分波（每波 = 依赖全完成的 node）→ 波内并行 → barrier join → 下一波」，
-   > **与实现不符**——实现是**滑动窗口**（`orchestrator.ts:111-157`）：`ready` 队列里谁就绪谁补位，
-   > **批次不保证等于拓扑层**（`maxConcurrency=8` 时一波的剩余 node 会和下一波的就绪 node 混在同一批）。
-   > 所以「波」在实现里 = **每轮批次**，波间门（见下方演进节）就挂在这个边界上；
-   > 要做真正的**严格拓扑分波**是另一件事（`TODO.md` 的 `G5-52`「波次执行」那半）。
+2. **确定性调度器**（`agent/workflow/orchestrator.ts`，纯函数可单测）：`validateWorkflow`（node id 唯一 + 引用存在 + **无环**，环 → fail loud）→ 就绪队列 + 并发上限驱动的**逐批 barrier**：每轮把 `ready` 填进 running 到上限 → 每轮 `Promise.all` 跑完整批 → 结算（完成者解锁下游进 `ready`、失败者级联 `skipped`）→ 评估波间门（非末波）→ 下一轮。**失败传播**：node 失败 → 依赖它的 node 合成 `skipped`（不 execute），结果保留（绝不静默丢弃——Tianshu 的 join 语义）。
+   > **2026-11-29 口径定案**（此前正文写「node 一就绪即补位」、G5-21 写「每轮 `Promise.all` 跑完这一批并 join 后才进下一轮」——两处自相矛盾）：**barrier 是正解，批次不是滑动窗口**。
+   > `ready` 只在**整批结算后**补位，不在单条完成时抽人。理由：①波间门 / 逐波验收需要**确定性边界**（本批 = 波）；②按完成时序补位会让「谁和谁同波、门验哪条命令」随调度时序变化，确定性与可重放一起失守（本仓调度器的卖点就是「确定性」）。
+   > **已知代价**：同批里短 node 的依赖要等长 node 一起结算——实测 `{"slow":1,"fast":1,"c":129}`（c 只依赖 10ms 的 fast，却等到 129ms）。这是 barrier 换确定性的代价，**不是 bug**；判据 `workflow-orchestrator.test.ts` 的「③ 同批 barrier」把这条钉住（改成完成即补位的滑动窗口，该判据必红）。
+   > 「批次不保证等于拓扑层」（`maxConcurrency=8` 时一波的剩余 node 会和下一波的就绪 node 混在同一批）仍然成立——但补位发生在**批边界**，不是单条完成时。严格拓扑分波仍不做（见下方 `G5-52` 行）。
 
 3. **事件溯源（可回放）**：`workflow/start`（DAG 完整定义）+ `workflow/end`（完整结果含 skipped）进日志；node 执行复用 `subagent/start` + `subagent/report`（`subagentId = \`${workflowId}/${nodeId}\`` 规范名寻址关联）。fold 对 workflow 两事件 **case 忽略**（对齐 subagent——只记日志可审计、不投影主 messages；结果经 `tool/result` 返回 LLM）。调度器自身的拓扑队列/当前波是**进程内运行态**（豁免——崩溃重跑 workflow，已完成 node 结果仍在日志）。
 
@@ -99,7 +98,7 @@ fail loud、node 数上限 100 fail loud（编排错误 fatal）；**drain 的�
 | `G5-20` workflow 的 token 预算门（超限抛错终止） | **半在 + 形态不同**：每个 node 是一个**子 run**，自带子代理预算（`DEFAULT_SUBAGENT_BUDGET`，maxTurns 200）+ 主控侧三道门（证据门 / 波间门 / 复现门）；**workflow 级 token 总账不存在**（每次调用的 token 在事件日志与 `daluo usage` 里可查，但没有「这一编排累计超了就终止」这道闸）。**触发条件**：与 `G5-59`（turn 级共享预算账本）同源 —— 真出现「一次编排把预算花在哪儿说不清」的现场 |
 | `G5-22` node 级 role 声明（复用子代理角色机制） | **形态不同**：node 可声明 `tools`（名字子集）与 `verify`（波间门的命令），**没有 role**（persona / model）—— 本仓的角色机制挂在 **subagent 工具**上（`subagentRoles`）。**触发条件**：真出现「同一条 DAG 里不同 node 要跑不同模型/persona」的实例 ⇒ 那时把 `role` 加进 node schema（解析器与角色表都是现成的），而不是在 workflow 里另造一套角色 |
 | `G5-23` workflow 条件 / 循环 / 嵌套 / 断点续跑 | **明确不做**（`spec/workflow.md` 的 Out of Scope 早已写明）：本仓的编排是**声明式纯数据 DAG**（三原则③），条件/循环是**命令式**语义，加进来就退化成脚本（`G2-25` 代码模式已裁定不做）。**触发条件**：真出现「必须按运行时结果分支」的实例 ⇒ 用**两段编排**（把分支判断留给主代理，由它决定下一次 workflow 的形状），而不是给 DAG 加控制流 |
-| `G5-52` 波次执行 + 逐波验收 | **已收口（形态已更正并落定）**：调度器是**滑动窗口**（`ready` 队列谁就绪谁补位，`maxConcurrency=8`），所以「波」在实现里 = **每轮批次**；**逐波验收** = 波间门（`8216457`）挂在这个边界上：主控在波边界**真跑**该波 node 声明的 `verify`，不过则余下未运行的 node 全 `skipped`（不静默放行）。**严格拓扑分波不做**：它换不到新能力（门的语义已由「每轮批次」承载），只多一层调度复杂度。**触发条件**：真出现「批内含跨层 node 导致门语义不对」的实例 |
+| `G5-52` 波次执行 + 逐波验收 | **已收口（形态已更正并落定）**：调度器是**逐批 barrier**（每轮把 `ready` 填到 `maxConcurrency`，整批 join 后才补位），所以「波」在实现里 = **每轮批次**；**逐波验收** = 波间门（`8216457`）挂在这个边界上：主控在波边界**真跑**该波 node 声明的 `verify`，不过则余下未运行的 node 全 `skipped`（不静默放行）。**严格拓扑分波不做**：它换不到新能力（门的语义已由「每轮批次」承载），只多一层调度复杂度。**触发条件**：真出现「批内含跨层 node 导致门语义不对」的实例 |
 
 ---
 
@@ -181,3 +180,107 @@ key 为 `__proto__` 时赋值命中原型 setter ⇒ 依赖边被静默抹掉，
 ①toString 的级联 skipped / 中断收尾 / 波间门三形态各有自有结果；`__proto__` 报自有错误而非「有环」；
 ⑤空数组 / 错名 / 非字符串 / 无工具面四形态都 error 且不落 `subagent/start`，合法子集按声明顺序；
 ⑥返回不存在的日志 ⇒ node failed 且下游 skipped；返回别处坏日志 ⇒ 读的是返回值（报 corrupt，不是 completed）。
+
+## 演进：④ node 子会话日志文件名（2026-11-29）
+
+**缺口**：`subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')` 不是单射——`api/v1` 与 `api_v1` 落成同一个
+`.jsonl`。同批并发撞 `WriterBusyError`（文案甩给「另一个进程」）；先后跑则后一个
+`EventLog.restore` 重放前一个 node 的事件 ⇒ 证据门读到**别人的**验证通过。`validateWorkflow`
+只校验原样 id，管不到派生文件名。
+
+**落法**：`nodeLogFileName(subagentId)` = 可读前缀（sanitize）+ **原 id** sha256 前 10 位，摘要
+**无条件**加（不只在不安全字符出现时加，否则「伪造别人摘要后缀」的 node id 仍可撞）。哈希按
+**utf16le** 编码（不是默认 utf8：utf8 会把孤立代理项 `\uD800`/`\uD801` 都编成 `EF BF BD`，
+两个不同 id 零成本同摘要——对抗审查 ④-N1）。`sessionId` / 事件里的 `subagentId` 仍用规范名
+（`${workflowId}/${nodeId}`），只有落盘文件名带摘要。
+`workflowId` 用**全 UUID**（原 8 hex = 32bit，跨进程相撞时文件名与期望 sessionId 会一起撞，
+归属校验也失效）；node id 上限 128 字符（进文件名，需留 `NAME_MAX` 余量，超长 fail loud）。
+**单射的边界如实说**：单进程内同批撞名消除；跨进程残留概率由 `workflowId`（36 字符 UUID）兜底，
+摘要的 40bit 不是瓶颈。
+
+**判据**（`workflow.test.ts`「node 子会话日志命名」）：①`wf-abc/api/v1` 与 `wf-abc/api_v1` 文件名不同
+且都保留 `wf-abc_api_v1-<hex>` 前缀；②11 个刁钻 id（空格、中文、emoji、`%`、`..`、伪造摘要后缀）两两不撞；
+③同一 DAG 里 `api/v1` 与 `api_v1` 真拿到两份不同日志、两个都 completed。
+
+**纵深防御（对抗审查 N4）**：文件名单射只防「新写入撞名」，防不了「旧文件/注入方返回别人的日志」。
+证据门增 `expectedSessionId`：**全篇事件**的 `sessionId` 必须等于该 node 的 `subagentId`（真实子 run 的
+`ensureSession` 会用它落 `session/created`；只查首条挡不住「首条对、后续是别人的」截头/手改日志），
+不符 ⇒ `failed` 并点名两个会话——撞名场景从「假绿」变成响亮失败。**覆盖方向如实划界**：只覆盖
+「我读到了别人的」，不覆盖「别人写进了我的」——后者只能靠文件名单射，校验不是完整隔离。
+判据：`workflow-evidence-gate.test.ts` 单测 2 条（首条不符 / 全篇不符）+ `workflow.test.ts` 工具级 1 条，
+另加孤立代理项与 `f(x)===f(x)` 确定性各 1 条。
+
+## 演进：② 注册表读取失败不再崩会话（2026-11-29）
+
+**缺口**：workflow 工具四个动作（`list` / `define` / `remove` / `run+name`）都裸 `await
+readWorkflowDefinitions`，而 `loadEventLines` 对中间坏行、未知事件类型、高版本头一律 throw；
+`run()` 无 try/catch，`tool-dispatch` → `Scheduler.run` 也无兜底 ⇒ **一次坏注册表把整个会话 run 崩掉**。
+
+**落法**：
+- 工具出口统一兜底（见 `spec/tool-registry.md` 的「工具 `run` 抛错 = 错误结果」）：任何 throw 转成
+  `{kind:'error', message: 'workflow: action=<动作> 执行失败（<原始错误>）——已转成错误结果，工具错误（已结果化）'}`；
+- 原始错误文案保留（`corrupt workflow-defs log at …` / `format version 99 …`），模型能照着改；
+- 内联 DAG 不读注册表 ⇒ 坏注册表不连累内联执行（判据钉住）。
+
+**判据**（`workflow-defs-tool.test.ts`「注册表读取失败」）：中间坏行 ⇒ 四个动作全部返回 error 且带
+`corrupt` / `工具错误（已结果化）`；高版本头 ⇒ error 点名 `format version 99`，同时内联 DAG 仍 success。
+
+## 演进：③ barrier 口径定案（2026-11-29）
+
+**矛盾**：决策 2 正文写「node 一就绪即补位」，G5-21 写「每轮 `Promise.all` 跑完这一批并 join 后才进
+下一轮」；实测 `{"slow":1,"fast":1,"c":129}`——c 只依赖 10ms 的 fast，却等到 129ms。
+
+**裁定**：**barrier（整批 join 后才补位）是正解**，spec 正文的「就绪即补位」措辞不准，已改。理由：
+1. 波间门/逐波验收的边界就是「本批 = 波」；按完成时序补位会让同波组成随调度时序变化 ⇒ 门验哪条命令
+   不确定，确定性与可重放（本仓调度器的卖点）一起失守。
+2. 代价是显式的、可解释的：同批里短 node 的依赖要等长 node（上例 129ms）。在「批次 = 波边界」这一
+   设计下，更低延迟与确定性不可兼得——本仓选确定性。要兼得需把调度粒度与门边界解耦（严格拓扑波），
+   已由 `G5-52` 明确不做；「只对含 `verify` 的波用 barrier」逻辑可行但收益仅限无门的波，却引入两套
+   调度语义，记为**未来 opt-in，本期不做**。
+3. **低延迟逃生阀**：没有调度层旋钮——只能改 DAG（拆掉 cross-batch 依赖 / 把慢 node 单独成流）或
+   调大 `maxConcurrency`（对「同批慢 node 拖住」无效）。
+
+**判据**（`workflow-orchestrator.test.ts`）：①「③ 同批 barrier」用**手动闸**（slow 不放手、`maxConcurrency: 2`
+写明前提）钉住「fast 完成后 c 不许起跑」，放开后才跑——改成完成即补位的滑动窗口必红；②「③ 波间门看到的
+nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['a','b']`。
+
+**回显确定性（③ B1，同批落）**：`renderResults` 此前吃 `results` 的**插入顺序 = 完成时序**，同一份 DAG
+两次跑会写出不同行序的 `tool/result`（`workflow/end` 已排序 ⇒ 同一数据两处一稳一抖）。现在回显、`workflow/end`、
+复现摘要、注册表列表**统一按 id 码点序**（`compareNodeIds`，不用 `localeCompare`——它随 locale/ICU 变）。
+判据：`workflow.test.ts`「结果回显的确定性」2 条（插入序相反 ⇒ 输出逐字相同；大小写/中文混排走码点序）。
+
+**已知边界**（对抗审查 N5/N6）：
+- **平铺 DAG（全部无依赖）只有一批 ⇒ 波间门一次都不评估**，`verify` 只由 node 级复现门覆盖。`verify` 的
+  工具描述与 spec 已写明「末波不跑波间门」；平铺 DAG 属同一形态，别误以为主控会跑那条命令。
+- **fatal（`execute` 抛错）** 仍按 `G5-42` 上抛：不等同批其它 node 收尾，日志可能留下
+  `workflow/start` 而无 `workflow/end`（工具出口会转成 error 结果，不补写 end）。这是已知观感缺口。
+
+## 演进：批次一对抗补漏（2026-11-29）
+
+> 来源：`W-02-1` 对抗审查（`.scratch/w-02-adversarial-batch1.md`）。审查者执行权限被拒，结论为静态推演；
+> N2 与「真实子 run 首事件」由主代理本地复验。**7 条非阻塞，6 条已修 + 补判据，1 条记边界。**
+
+| # | 发现 | 处置 |
+|---|---|---|
+| N1 | `define` 绕过 ⑤ 的 tools 契约：`tools: []` 能注册成功，`" read_file "` 原样存盘 ⇒ 内联能跑、注册后跑不了 | `RegisteredNodeSchema.tools` 加 `trim().min(1)` + 数组 `min(1)`（与内联 `parseSpec` 同一归一/拒收口径）；3 条判据 |
+| N2 | zod 4.6.7 的 `z.record` **静默跳过** `__proto__` 键（实测只剩其它键）⇒ define 成功但依赖边消失 | define 前对原始 dependsOn 检查自有 `__proto__` 键并拒绝；读侧 parse 前同一判据 fail loud（手写/旧日志也不静默丢边）；2 条判据 |
+| N4 | 证据只数事件、不校验 `sessionId`：撞名时子 run 在前一个 node 的会话里续跑，证据门会假绿 | `inspectNodeEvidence` 增 `expectedSessionId` → `sessionMismatch`；裁决先判归属；工具传 `subagentId`；单测 + 工具级判据 |
+| N5 | `RunOutput.logFile` 空串时理由不点名路径；undefined 会先炸 TypeError | 空串/非字符串退回工具自拼路径（读不到仍 failed 且点名）；1 条判据 |
+| N6 | 夹具缺 `session/created`；⑤ 未断言不落 `workflow/start`；注册表 tools 无判据；corrupt 无下游 skipped 组合 | 夹具补 `session/created`；⑤ 断言「不落任何编排事件」；注册表 tools 3 条；corrupt 补下游 skipped |
+| N3 | 真实子 run 至少落 `session/created`，`eventCount===0` 主要命中「日志指向空/别处」；只落会话骨架仍按只读 completed（不看 `stopReason`） | **已知边界**：本门判据是「交付证据」，不把「没干活」单独定罪；要治需引入 stopReason 分档（另片） |
+| N7 | `renderResults` 按完成时序插入 ⇒ 回显顺序抖动（`workflow/end` 已排序） | **归 ③ 的确定性片**（`renderResults` 按 id 排序 + 判据，随 ③ 提交） |
+
+**判据增量**：`workflow-defs-tool.test.ts` 5 条（tools 3 + `__proto__` 2）；`workflow-evidence-gate.test.ts` 1 条
+（归属）；`workflow.test.ts` 3 条（归属 / 空 logFile / corrupt 下游 + ⑤ 事件断言收紧）。本批相关测试 **97 条全绿**，typecheck 0 错（N7 的排序判据随 ③ 提交）。
+
+## 演进：② 注册表残行必须读后立即截断（2026-11-29 对抗 B1）
+
+**缺口**：`readWorkflowDefinitions` 用 `loadEventLines` 的 `tolerateTornTail` **容忍**末行残行，
+但不物理截断；下一次 `appendEventLine` 按纪律先补分隔换行 ⇒ 残行变成**中间坏行** ⇒ 此后每次读都
+throw，整份注册表永久打不开。工作区注册表（`workspace.ts` 两个读入口）同一形态。
+
+**落法**：`log-io.ts` 新增 `loadEventLinesRepairing`——读侧容忍 + 立即 `repairTornTailRecorded`
+（物理截断 + `.repairs` 旁路账，与 `EventLog.restore` 同一纪律）。注册表与工作区读入口都改走它；
+`JSONL_LOGS` 的 memory/workspace/workflow 三条 `readEntries` 同步认领。
+**判据**：`log-io.test.ts` 2 条（残行修复后再 append、再读仍成功；干净文件零改动）+
+`workflow-registry.test.ts` 1 条（残行修复后 define 再读仍成功，旧实现 throw）。

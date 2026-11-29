@@ -143,6 +143,8 @@
 - **波的定义 = 每轮批次**（`orchestrator.ts` 每轮 `Promise.all` 的那一批）。**不新增严格拓扑分波**：spec 原句
   「拓扑分波」与实现（**滑动窗口**——node 一就绪即补位，`maxConcurrency=8` 时批次会混层）本就有口径差，
   那是另一条（`TODO.md` 的 `G5-52`「波次执行」那半），本片只落**逐波验收**那半。
+  > **2026-11-29 更正**：实现是**逐批 barrier**（整批 `Promise.all` 结算后才补位），**不是滑动窗口**；
+  > 上面「滑动窗口」是当时的误读，定案理由见 `spec/workflow.md` 决策 2 的 2026-11-29 定案与演进③。
 - **命令来源**：`WorkflowNodeSchema` 新增**可选** `verify?: string`（`session/event/schema.ts:441-446`）。
   本波命令 = 该批 node 的 `verify` **去重**。**不声明 ⇒ 门不跑**——这就是本片的**逃生阀**（声明式 opt-in，
   比 env 开关更细粒度；上游用 env `RIVET_WAVE_GATE=0`，daluo **不新增配置面**）。

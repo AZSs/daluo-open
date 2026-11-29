@@ -20,7 +20,7 @@ import { realpath, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
 import { z } from 'zod'
-import { appendEventLine, loadEventLines } from '../session/storage/log-io.ts'
+import { appendEventLine, loadEventLinesRepairing } from '../session/storage/log-io.ts'
 import { 带锁运行 } from './file-lock.ts'
 
 /** 跨进程写锁的文件后缀（与注册表同目录：`workspaces.jsonl.lock`）。 */
@@ -252,7 +252,8 @@ export class WorkspaceLog {
 
   /** 从磁盘恢复（不存在 → 空注册表；存在 → 全量重放 fold）。 */
   static async restore(file: string): Promise<WorkspaceLog> {
-    const events = await loadEventLines(file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
+    // 与注册表同一纪律：读侧容忍残行后立即截断，避免下次 append 把它变成中间坏行
+    const events = await loadEventLinesRepairing(file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
     const log = new WorkspaceLog(file, events, foldWorkspaceRegistry(events))
     log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
     return log
@@ -352,7 +353,7 @@ export class WorkspaceLog {
   private async 追平盘上(): Promise<void> {
     const st = await stat(this.file).catch(() => undefined)
     if (st === undefined || st.size === this.已知字节) return
-    const events = await loadEventLines(this.file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
+    const events = await loadEventLinesRepairing(this.file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
     this.events.length = 0
     this.events.push(...events)
     this.current = foldWorkspaceRegistry(events)

@@ -16,6 +16,32 @@ function 中断结算(name: string, 未执行: boolean): ToolOutcome {
   }
 }
 
+/** 工具 run 抛错时的统一结算（`tool.ts:3`「工具错误是结果不是崩溃」）。 */
+function 抛错结算(tool: Tool, error: unknown): ToolOutcome {
+  const message = error instanceof Error ? error.message : String(error)
+  return { kind: 'error', message: `tool-dispatch: ${tool.name} 执行抛错（已转成错误结果，未崩溃）：${message}` }
+}
+
+/**
+ * **唯一的 `tool.run` 调用点**（②）：无 `timeoutMs` 与带超时两条路径都从这里走。
+ *
+ * 为什么兜底必须在这一层：`Tool.run` 的契约是返回 `ToolOutcome`，但工具（或它调用的库）真抛时，
+ * 以前异常会穿过 `tool-dispatch` → `Scheduler.run`（那里也没有兜底）把**整个会话 run** 崩掉——
+ * 模型只看到「这一轮没了」。放在这里能惠及所有工具（含 REPL 内层调用），不用每个工具各写一份。
+ * 只包 run 不包 policy/ask（用户的思考时间不该被这套收口改写，见函数头注）。
+ */
+async function 安全run(
+  tool: Tool,
+  input: Record<string, unknown>,
+  signal: AbortSignal | undefined,
+): Promise<ToolOutcome> {
+  try {
+    return await tool.run(input, signal)
+  } catch (error) {
+    return 抛错结算(tool, error)
+  }
+}
+
 /**
  * **只包 run**，不包 policy 与 `askUser`——用户在权限确认上思考几分钟是正常的，不该被工具超时打断。
  * **用 race 而非只 abort**：Node 的 `fs/promises` 不认 AbortSignal，只 abort 的话那次读永远不会返回
@@ -34,7 +60,7 @@ export async function runToolWithDeadline(
   signal: AbortSignal | undefined,
 ): Promise<ToolOutcome> {
   const timeoutMs = tool.timeoutMs
-  if (timeoutMs === undefined) return tool.run(input, signal)
+  if (timeoutMs === undefined) return 安全run(tool, input, signal)
   if (signal?.aborted === true) return 中断结算(tool.name, true) // 已取消：工具根本不用起
   const ctrl = new AbortController()
   const forward = (): void => ctrl.abort(signal?.reason)
@@ -60,7 +86,7 @@ export async function runToolWithDeadline(
         })
       }, timeoutMs)
     })
-    const racers = [tool.run(input, ctrl.signal), deadline]
+    const racers = [安全run(tool, input, ctrl.signal), deadline]
     if (signal !== undefined) racers.push(外层取消)
     return await Promise.race(racers)
   } finally {

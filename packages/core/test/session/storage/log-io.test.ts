@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { appendEventLine, loadEventLines } from '../../../src/session/storage/log-io.ts'
+import { appendEventLine, loadEventLines, loadEventLinesRepairing } from '../../../src/session/storage/log-io.ts'
 
 /**
  * log-io（spec/jsonl-store.md 演进 2026-09-15）：三种日志（会话/记忆/工作区）共享的 JSONL IO 原语。
@@ -111,5 +111,26 @@ describe('load：残尾容忍（与 jsonl.ts loadEvents 同边界）', () => {
       { seq: 2, type: 'x' },
     ])
     expect(onTruncated).not.toHaveBeenCalled()
+  })
+})
+
+describe('loadEventLinesRepairing：读侧容忍 + 立即截断（② 对抗 B1）', () => {
+  it('★ 残行修复后再 append、再读仍成功（旧行为：残行变中间坏行 ⇒ 永久 throw）', async () => {
+    const file = join(await tempDir(), 'log.jsonl')
+    await writeFile(file, HEADER + ev(1) + '{"seq":2,"ty', 'utf8') // 写一半被杀
+    const first = await loadEventLinesRepairing(file, parse, { label: 'workflow-defs' })
+    expect(first.map((e) => e.seq)).toEqual([1])
+    // 物理残行已被截掉——不是只「读的时候忽略」
+    expect(await readFile(file, 'utf8')).toBe(HEADER + ev(1))
+    await appendEventLine(file, ev(2))
+    const second = await loadEventLinesRepairing(file, parse, { label: 'workflow-defs' })
+    expect(second.map((e) => e.seq)).toEqual([1, 2])
+  })
+
+  it('干净文件零改动（不误截）', async () => {
+    const file = join(await tempDir(), 'log.jsonl')
+    await writeFile(file, HEADER + ev(1) + ev(2), 'utf8')
+    await loadEventLinesRepairing(file, parse, { label: 'workflow-defs' })
+    expect(await readFile(file, 'utf8')).toBe(HEADER + ev(1) + ev(2))
   })
 })

@@ -20,6 +20,7 @@ import {
   DALUO_FORMAT_VERSION,
   openForAppend,
   parseVersionHeader,
+  repairTornTailRecorded,
   type TornTailInfo,
   versionHeaderLine,
 } from './jsonl.ts'
@@ -144,6 +145,34 @@ export async function loadEventLines<T>(
 }
 
 /**
+ * 读 JSONL 并**立即物理截掉**末行残行（torn tail），返回可解析事件。
+ *
+ * **为什么必须修**（② 对抗审查 B1）：只靠 `loadEventLines` 的「容忍丢弃」会留下物理残行；下一次
+ * `appendEventLine` 按纪律补一个换行，残行就变成**中间坏行**——此后每次读都 throw，整份日志永久
+ * 打不开（注册表/工作区都中）。会话日志在 `EventLog.restore` 里已经这么修（并留 `.repairs` 账），
+ * 这里把同一套给 `loadEventLines` 的调用方：**容忍是读的事，修复是读后立刻的事**。
+ *
+ * 修复失败**不静默吞**（`repairTornTailRecorded` 的写账失败走旁路降级；截断本身失败会抛）——
+ * 抛出去比「下次写坏整份日志」好。
+ */
+export async function loadEventLinesRepairing<T>(
+  file: string,
+  parse: (raw: Record<string, unknown>) => T,
+  options: LoadEventLinesOptions,
+): Promise<T[]> {
+  let 残行: TornTailInfo | undefined
+  const events = await loadEventLines(file, parse, {
+    ...options,
+    onTruncated: (info) => {
+      残行 = info
+      options.onTruncated?.(info)
+    },
+  })
+  if (残行 !== undefined) await repairTornTailRecorded(file, 残行)
+  return events
+}
+
+/**
  * 真相日志种类注册表（`spec/jsonl-io-discipline.md` 决策 4）。
  *
  * 本仓的 JSONL 真相日志**只有**下表这几种（`.repairs` 旁路账本有意不叫 `*.jsonl`，见 `jsonl.ts` 的
@@ -204,7 +233,7 @@ export const JSONL_LOGS: readonly JsonlLog[] = [
     file: 'packages/core/src/session/storage/log-io.ts',
     pathSources: ['projectMemoryFile', 'globalMemoryFile'],
     writeEntries: ['appendEventLine'],
-    readEntries: ['loadEventLines'],
+    readEntries: ['loadEventLines', 'loadEventLinesRepairing'],
     disciplines: {
       headerInSameWrite: true,
       singleWritePerAppend: true,
@@ -220,7 +249,7 @@ export const JSONL_LOGS: readonly JsonlLog[] = [
     file: 'packages/core/src/session/storage/log-io.ts',
     pathSources: ['globalWorkspaceRegistryFile'],
     writeEntries: ['appendEventLine'],
-    readEntries: ['loadEventLines'],
+    readEntries: ['loadEventLines', 'loadEventLinesRepairing'],
     disciplines: {
       headerInSameWrite: true,
       singleWritePerAppend: true,
@@ -238,7 +267,7 @@ export const JSONL_LOGS: readonly JsonlLog[] = [
     file: 'packages/core/src/session/storage/log-io.ts',
     pathSources: ['projectWorkflowsFile'],
     writeEntries: ['appendEventLine'],
-    readEntries: ['loadEventLines'],
+    readEntries: ['loadEventLines', 'loadEventLinesRepairing'],
     disciplines: {
       headerInSameWrite: true,
       singleWritePerAppend: true,

@@ -301,6 +301,65 @@
       "fixed": 0,
       "verdict": "pass",
       "evidence": "提问文件 .scratch/d-24-adversarial.md（D-24 批次对抗审查，commit 980cc526）；2 P1 未修（会话级 busy 让历史悬挂 intent 复活为「进行中」· 建会话成功但发送失败会留空会话且重试再建一个）+ 4 P2（token 只覆盖部分着色 · live-tail 仍是独立 .turn · [AC-64] 无渲染判据 · 色值来源未核实）；成立 3 条（[AC-61]/[AC-62]/[AC-63]+路由计数）"
+    },
+    {
+      "id": "W-02-1",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/workflow/orchestrator.ts",
+        "packages/core/src/agent/workflow/evidence-gate.ts",
+        "packages/core/src/agent/workflow/registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 7,
+      "fixed": 5,
+      "verdict": "fixed",
+      "evidence": "敌对话提问文件 .scratch/w-02-adversarial-batch1.md（worktree /tmp/daluo-adv-batch1 @4575459a；审查者执行权限被 dontAsk 拒绝，静态推演 + 行号取证；N2 与真实子 run 首事件由主代理本地复验）。7 条非阻塞：N1 define 绕过 tools 契约 · N2 zod 静默丢 __proto__ 依赖键 · N4 证据不校验会话归属 · N5 空 logFile 文案 · N6 测试薄弱 · N3 只落会话骨架仍 completed · N7 回显顺序；N1/N2/N4/N5/N6/N7 已修并补判据，N3 记为已知边界"
+    },
+    {
+      "id": "W-02-2",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/workflow/evidence-gate.ts"
+      ],
+      "rounds": 1,
+      "findings": 7,
+      "fixed": 6,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-02-adversarial-4.md（④ 撞名，claude-code adv-batch4；审查者执行权限被拒，静态推演）。7 条非阻塞：N1 孤立代理项 utf8 同摘要（已改 utf16le）· N2 缺确定性判据（已补）· N3 归属只查首条（已改全篇）· N4 归属方向口径（已改注释）· N5 命名口径未收敛到 subagent/async（本片不做，记 TODO）· N6 workflowId 32bit（已改全 UUID）· N7 id 超长（已限 128）；6 修 1 记"
+    },
+    {
+      "id": "W-02-3",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tool-deadline.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/workflow/registry.ts",
+        "packages/core/src/session/storage/log-io.ts",
+        "packages/core/src/workspace/workspace.ts"
+      ],
+      "rounds": 1,
+      "findings": 2,
+      "fixed": 2,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-02-adversarial-2.md（② 工具兜底，claude-code adv-batch2；审查者执行权限被拒，正文报告未完整回传、只收到补充段）：B1 注册表 torn-tail 永久写坏（阻塞，已修：loadEventLinesRepairing + 注册表/工作区接线 + 3 条判据）· N6 直跑把「未崩溃」再抛成 CLI 错误（已改中性文案）；补充段确认回归面无破坏、直跑 fail-loud 仍成立"
+    },
+    {
+      "id": "W-02-4",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/workflow/orchestrator.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "spec/workflow.md",
+        "spec/workflow-history.md"
+      ],
+      "rounds": 1,
+      "findings": 11,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-02-adversarial-3.md（③ barrier，claude-code adv-batch3；执行权限被拒，静态推演）。阻塞 2：B1 回显排序未落（已改码点序 + 回显/end/复现/注册表同源 + 2 条判据）· B2 历史 spec 仍写滑动窗口（已更正）；非阻塞 9：NaN 并发（已修）· localeCompare（已修）· 判据依赖缺省并发（已修）· 30ms 窗口（接受）· 平铺 DAG 门（记边界）· fatal start 无 end（记边界）· 空 DAG（已修）· skip 假过（确认无 bug）· upstream 同批（确认无 bug + 改注释）"
     }
   ]
 }

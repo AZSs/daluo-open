@@ -104,7 +104,7 @@
 | `D-26` | **可观测性：OTel → Langfuse Cloud**（默认关闭，`D-26`） | P1 | 中 | ✅ 2026-11-29（无依赖 OTLP/HTTP JSON：`telemetry/otlp.ts`；run=一条 trace、LLM=generation（TTFT/usage/finish/错误/重试计数 + **每次尝试一个子 span**）、工具=tool；**CLI/TUI 与 server 同一套**；标准 OTLP 头/端点同源；默认**不上传正文**（显式 `captureContent` 才带 prompt/回复，截断 16k；已接 `setInput/setOutput`）、失败静默；桌面端配置入口 `<configHome>/telemetry.json`，env 优先。判据：配置 3 + 导出 4 + LlmClient 5 + 真 server 2（含只靠配置文件启用）；红证见 commit）。**v4 兼容**：OTLP + `x-langfuse-ingestion-version: 4`；trace 级属性传播到每个 span；root/generation/tool 带 `gen_ai.operation.name`（AC-6）。**未验**：真实 Langfuse Cloud 的 v4 看板（合成 trace HTTP 200 / validKey 已验；用户项目 keys 已按用户提供配置） |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
-| `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ⚙️ 进行中：**①⑤⑥ 已修 2026-11-29**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功；判据 57 条绿，详见章节）。**待修**：④ / ② / ③ |
+| `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ✅ 2026-11-29：**①⑤⑥**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功）+ **④**（文件名对原 id 单射 + 全篇会话归属）+ **②**（工具层统一兜底 + 注册表读失败/残行修复）+ **③**（barrier 定案 + 回显码点序）。三轮对抗审查 `W-02-2/3/4`；判据见章节。 |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -1809,6 +1809,27 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   且在落 `workflow/start` **之前**拒绝；合法子集按声明顺序传入。
 - **⑥ 证据门**：`inspectNodeEvidence` 多 `eventCount` + `logFile`；零事件判 `failed` 并点名日志路径；
   证据一律读 `RunOutput.logFile`（不再读工具自拼路径）。
+- **④ 子日志撞名**（2026-11-29 补）：`nodeLogFileName` = sanitize 前缀 + 原 id sha256 前 10 位
+  （**utf16le** 编码：utf8 会让孤立代理项零成本同摘要），对原 `subagentId` 单射；`api/v1` 与 `api_v1`
+  不再共用同一个 `.jsonl`。`workflowId` 改**全 UUID**（原 32bit 是跨进程残留短板）；node id 上限 128。
+  证据门按**全篇**事件校验会话归属（`sessionMismatch`），只覆盖「读到别人」方向（如实划界）。
+  判据：命名单射/确定性/代理项 4 条 + 同 DAG 两条不同日志 1 条 + 归属 3 条。
+- **② 工具错误结果化**（2026-11-29 补）：`tool-deadline.ts` 的 `安全run` 成为**唯一** `tool.run` 调用点，
+  两条路径（无超时 / 带超时 race）的抛错都转成 `{kind:'error'}`；workflow 工具出口统一兜底，注册表
+  坏行/高版本头 → `action=<动作> 执行失败（<原始错误>）——工具错误（已结果化）`，内联 DAG 不受影响。
+  另修对抗 B1：`loadEventLinesRepairing`（读侧容忍 + 立即物理截断），注册表/工作区读入口接入——
+  残行不再在下次 append 后变中间坏行、永久写坏日志。
+  判据：`tool-deadline.test.ts` 4 条（旧实现 3 红）+ `tool-dispatch-limits.test.ts` 真入口 1 条 +
+  `workflow-defs-tool.test.ts` 坏注册表 2 条（旧实现红）。
+- **对抗补漏**（`W-02-1`，2026-11-29 补）：define 复用 tools 契约（空数组/trim）· zod 静默丢
+  `__proto__` 依赖键的 define/读侧双拦 · 证据门校验会话归属（`sessionMismatch`）· 空 logFile 兜底 ·
+  夹具补 `session/created` + ⑤ 断言不落任何编排事件；N3（只落会话骨架仍 completed）记为已知边界。
+- **③ barrier 定案 + 回显确定性**（2026-11-29 补，对抗审查 B1/B2/N1/N2）：裁定「逐批 barrier」是正解
+  （确定性 + 波间门边界），spec 正文与 `workflow-history.md` 的「滑动窗口」矛盾已消；
+  `{"slow":1,"fast":1,"c":129}` 记为**已知代价**（低延迟逃生阀：改 DAG / 未来 opt-in，本期不做）。
+  回显/`workflow/end`/复现摘要/注册表列表统一按 **id 码点序**（`compareNodeIds`，不用 `localeCompare`）；
+  `maxConcurrency` 非整数（含 NaN）与空 nodes fail loud（不再静默全 skip/空跑成功）。
+  判据：barrier 2 条 + 回显确定性 2 条 + NaN/空 DAG/node id 超长 3 条。
 
 **验证方式**：
 - `packages/core/test/agent/workflow-orchestrator.test.ts`：toString 的级联 skipped / 中断收尾 / 波间门

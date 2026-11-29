@@ -44,6 +44,18 @@ export interface NodeEvidence {
   eventCount: number
   /** 证据来自哪份日志（错误文案里点名，便于主控自己去核）。 */
   logFile?: string
+  /**
+   * 事件里的 `sessionId` 与期望的 node 不符 ⇒ **读到的是别人的日志**（④ 撞名的下游症状）。
+   *
+   * 为什么要查：事件条数只能证明「有东西」，证明不了「是本 node 的东西」。撞名时子 run 会在
+   * 前一个 node 的会话里续跑（`ensureSession` 返回历史 sessionId），证据门若只看 `mutated` 会
+   * 跟着「更绿」。带期望值后，这种串会话会**响亮失败**而不是假绿。
+   *
+   * **覆盖方向（如实划界）**：本校验只覆盖「我读到了别人的日志」；**不**覆盖「别人把事件写进了我的
+   * 日志」（那要靠文件名对原 id 单射，见 `nodeLogFileName`）。它依赖 `EventLog.append` 的写侧
+   * sessionId 一致性 + 下面「全篇事件都查」的读侧检查；不是完整隔离。
+   */
+  sessionMismatch?: { expected: string; actual: string }
   /** node 是否改过**需要验证**的文件（成功改动；纯文档不算——缺口的对象是代码改动）。 */
   mutated: boolean
   /**
@@ -70,11 +82,21 @@ export interface NodeEvidence {
 export function inspectNodeEvidence(
   events: readonly SessionEvent[],
   logFile?: string,
+  expectedSessionId?: string,
 ): NodeEvidence {
   const 核验 = inspectVerification(events, NODE_EVIDENCE_TOOLS)
+  // **全篇查**，不只首条：截头/手改的日志可能首条恰好对、后续是别的会话
+  //（`loadEventsDetailed` 只校验 schema/seq，不校验 sessionId 一致——一致性靠写侧 `EventLog.append`）。
+  const 异session = expectedSessionId === undefined
+    ? undefined
+    : events.find((e) => e.sessionId !== expectedSessionId)
+  const sessionMismatch = expectedSessionId !== undefined && 异session !== undefined
+    ? { expected: expectedSessionId, actual: 异session.sessionId }
+    : undefined
   return {
     eventCount: events.length,
     ...(logFile === undefined ? {} : { logFile }),
+    ...(sessionMismatch === undefined ? {} : { sessionMismatch }),
     mutated: 核验.mutated,
     files: lastMutatedFiles(events, NODE_EVIDENCE_TOOLS),
     ...(核验.verifiedBy !== undefined ? { verifiedBy: 核验.verifiedBy } : {}),
@@ -105,7 +127,13 @@ export function nodeDeliveryVerdict(evidence: NodeEvidence): NodeDeliveryVerdict
   if (evidence.eventCount === 0) {
     return {
       status: 'failed',
-      reason: `子会话日志没有任何事件（${evidence.logFile ?? '路径未知'}）——node 未真正执行，或日志写到了别处；拒绝把「零证据」当只读交付`,
+      reason: `子会话日志没有任何事件（${evidence.logFile === undefined || evidence.logFile === '' ? '路径未知' : evidence.logFile}）——node 未真正执行，或日志写到了别处；拒绝把「零证据」当只读交付`,
+    }
+  }
+  if (evidence.sessionMismatch !== undefined) {
+    return {
+      status: 'failed',
+      reason: `读到的是别的会话的日志（期望 ${evidence.sessionMismatch.expected}，实际 ${evidence.sessionMismatch.actual}）——拒绝把别人的事件算成本 node 的证据`,
     }
   }
   // 只读 node 不适用码门——否则「什么都验不了」的探索型 node 会被一律判死（上游同样 skip）

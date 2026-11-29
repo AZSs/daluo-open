@@ -11,13 +11,13 @@
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Tool, ToolOutcome } from '../tool.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import type { AskOrigin } from '../../session/event/schema.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
-import { validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
+import { compareNodeIds, validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
@@ -153,9 +153,12 @@ export function 下游提示(task: string, upstream: Readonly<Record<string, str
   return `${task}\n${段.join('\n')}`
 }
 
-function renderResults(results: WorkflowResults): string {
+export function renderResults(results: WorkflowResults): string {
   const mark: Record<string, string> = { completed: '✓', failed: '✗', skipped: '⏭' }
-  const lines = Object.entries(results).map(([id, r]) => {
+  // 按 id 码点序回显：`results` 的插入顺序是**完成时序**（并发 node 谁先回来谁先写），
+  // 不排序则同一份 DAG 两次跑落进 `tool/result` 的正文行序会抖；`workflow/end` 已排序，
+  // 同一份数据两处必须同口径（③ 对抗审查 B1）。
+  const lines = Object.entries(results).sort(([a], [b]) => compareNodeIds(a, b)).map(([id, r]) => {
     const head = `${mark[r.status] ?? '?'} ${id} [${r.status}]`
     return r.result ? `${head}: ${r.result.slice(0, 500)}` : head
   })
@@ -177,8 +180,33 @@ function renderDefinitions(defs: Map<string, WorkflowDefinition>): string {
 /** 注册表文件缺失装配时的统一错误（不静默假装有注册表）。 */
 const 注册表未装配 = 'workflow: 本载体未装配流程注册表（definitionsFile 缺失）——内联 nodes 仍可用'
 
+/**
+ * node 子会话日志文件名（④）。
+ *
+ * **为什么不能只 sanitize**：`api/v1` 与 `api_v1` 都变成 `api_v1` ⇒ 同一条 `.jsonl`。
+ * 后果不是「文件名不好看」：同批两个 node 抢同一个写入者（`WriterBusyError`，文案却甩给「另一个进程」）；
+ * 先后跑则后一个 `EventLog.restore` 会把前一个 node 的事件一起重放 ⇒ 证据门可能读到**别人的**
+ * 验证通过，两道门同时失效且不报错。
+ *
+ * **判据**：对**原 subagentId** 单射。做法 = 可读前缀（sanitize）+ 原文 sha256 前 10 位。
+ * 摘要**无条件**加（不只在不安全字符出现时加）：否则 node id 恰好长成「别人的 sanitize 结果 + 摘要」
+ * 仍可能撞（`api/v1` 的产物 vs 名为 `api_v1-<那个摘要>` 的 node）。10 位 = 40 bit，单次编排
+ * （≤100 node）碰撞概率可忽略；真要更严就抬位数，单射性不依赖这一点。
+ */
+export function nodeLogFileName(subagentId: string): string {
+  const 净 = subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')
+  /**
+   * **按 utf16le 编哈希，不按默认 utf8**：utf8 把孤立代理项（`\uD800` 与 `\uD801`）都编成
+   * `EF BF BD`（替换字符）⇒ 两个不同的 id 得到同一摘要，**零成本撞名**（对抗审查 ④-N1）。
+   * utf16le 逐码元无损，单射性交给摘要本身。
+   */
+  const 摘要 = createHash('sha256').update(subagentId, 'utf16le').digest('hex').slice(0, 10)
+  return `${净}-${摘要}.jsonl`
+}
+
 export function createWorkflowTool(deps: WorkflowDeps): Tool {
-  return {
+  /** 原生工具面（run 体在下面）；导出时再包一层「工具错误是结果」的统一兜底（②）。 */
+  const 原生: Tool = {
     name: WORKFLOW,
     readOnly: false,
     capability: 'workflow', // 装配 workflow 行为指引（WORKFLOW_PROMPT，spec/workflow.md 主动引导）
@@ -286,7 +314,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       const 工具声明错 = 校验节点工具声明(parsed.nodes, deps.subagentTools)
       if (工具声明错 !== undefined) return { kind: 'error', message: 工具声明错 }
 
-      const workflowId = `wf-${randomUUID().slice(0, 8)}`
+      // 全 UUID：子日志文件名与 sessionId 都从它派生；8 hex（32bit）跨进程相撞时，
+      // 「文件名/期望 sessionId」会一起撞（归属校验也失效）。36 字符成本可忽略。
+      const workflowId = `wf-${randomUUID()}`
       await deps.annotate({ type: 'workflow/start', workflowId, nodes: parsed.nodes, dependsOn: parsed.dependsOn })
 
       // 波间门（spec/workflow.md 演进「波间门」）：波边界上由**主控自己**跑该波声明的验证命令。
@@ -325,7 +355,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           await deps.annotate({ type: 'subagent/start', subagentId, task: node.task })
           // 持久 session（对齐 subagent）：子会话真相保留可审计；subagentId 含 / 需 sanitize 成文件名
           mkdirSync(SUBAGENTS_DIR, { recursive: true })
-          const logFile = join(SUBAGENTS_DIR, `${subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')}.jsonl`)
+          const logFile = join(SUBAGENTS_DIR, nodeLogFileName(subagentId))
           /**
            * ⑤：`tools === undefined` = 没声明 ⇒ 继承全部；声明了 ⇒ 按**声明顺序**取（校验已保证每个名字
            * 都在本载体的工具面里）。不再用 `named.length > 0` 把「有没有声明」和「声明了非空」压成一条。
@@ -362,8 +392,10 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
              * 注入方把日志写到别处时，读自拼路径会得到空日志、三道门同时失效；②空日志不再等于
              * 「只读 node」（`nodeDeliveryVerdict` 会判 failed 并点名「没有任何事件」）。
              */
-            const 证据日志 = result.logFile
-            const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志)
+            // 空串/类型外的 undefined 不拿去 `EventLog.restore`（会先炸成不可读的 TypeError）——
+            // 退回工具自拼路径：读不到就按「零事件」failed，路径也在理由里点名（不假绿）。
+            const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
+            const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
             const 裁决 = nodeDeliveryVerdict(证据)
             if (裁决.status === 'failed') {
               // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
@@ -403,7 +435,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
       const resultsSorted = Object.entries(results)
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareNodeIds(a, b))
         .map(([nodeId, r]) => ({ nodeId, status: r.status, ...(r.result ? { result: r.result } : {}) }))
       try {
         await deps.annotate({ type: 'workflow/end', workflowId, results: resultsSorted })
@@ -418,8 +450,33 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       const 复现摘要 =
         复现记录.length === 0
           ? ''
-          : `\n${formatRechecks([...复现记录].sort((a, b) => a.nodeId.localeCompare(b.nodeId))).join('\n')}`
+          : `\n${formatRechecks([...复现记录].sort((a, b) => compareNodeIds(a.nodeId, b.nodeId))).join('\n')}`
       return { kind: 'success', output: renderResults(results) + 门摘要 + 复现摘要 }
+    },
+  }
+
+  /**
+   * ② **工具错误是结果不是崩溃**（`tool.ts:3`）：注册表读失败、`annotate` 写日志失败、
+   * 波间门执行器抛错这类「可预期但会 throw」的路径，此前会穿透 `tool-dispatch` → `Scheduler.run`
+   * （那里也没有兜底）把整个会话 run 崩掉。这里统一转成 `{kind:'error'}` 回给模型，并保留原始
+   * 错误文案（例如 `corrupt workflow-defs log at …` / `format version 99`）让它能照着改。
+   * 后缀用中性的「工具错误（已结果化）」而不是「未崩溃」：直跑入口会把这段 message 再抛成
+   * CLI 错误，写「未崩溃」会与退出码自相矛盾（② 对抗审查）。
+   *
+   * 与编排层分工：`runWorkflow` 对 **node 失败**（worker 报错/证据不足）仍返回 `failed` 结果、
+   * 同批其它 node 照跑；只有**编排层致命错**（execute 注入面抛错）才上抛——上抛到这里就被收口，
+   * 所以「fatal 不溶解」是编排层的判据，不是「工具必须把异常抛给调度器」。
+   */
+  return {
+    ...原生,
+    async run(input, signal) {
+      try {
+        return await 原生.run(input, signal)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const action = typeof input.action === 'string' && input.action !== '' ? input.action : 'run'
+        return { kind: 'error', message: `workflow: action=${action} 执行失败（${message}）——工具错误（已结果化）` }
+      }
     },
   }
 }
