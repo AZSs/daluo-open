@@ -111,7 +111,7 @@
 | `V-02` | 环境感知补一项：上下文压力阈值提示（60/80/90 档） | P0 | 小 | ✅ 2026-11-29（AC-1..8；10 项真变异全红） |
 | `V-03` | provider 广度：Ollama / DashScope / Gemini（先量后加） | P1 | 中 | ⬜ 未开始 |
 | `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ✅ 2026-11-29（AC-1..4；9 项真变异全红） |
-| `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ⬜ 未开始 |
+| `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ✅ 2026-11-29（契约包 + 假渠道 e2e + POPO 发送面真接线；10 变异全红） |
 | `V-06` | 云端形态决策（云端前置）：远端 server vs 远端 workspace | P1 | 小 | ✅ 2026-11-29（选 A；三前置定死；对抗 P1×7 已收口，客户端缺陷转 `V-09`） |
 | `V-07` | 工具组按需激活（meta-tool） | P2 | 中 | ⬜ 未开始 |
 | `V-08` | 文档检索最小面（RAG 前置） | P2 | 大 | ⬜ 未开始 |
@@ -2049,6 +2049,14 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 
 **判据**：① 现有 POPO 行为**不回退**（既有判据全绿）；② 假渠道端到端（收→跑→回）一条；
 ③ 多实例锁语义不退化（`spec/popo-channel.md` 的判据）；④ 渠道失败不影响主会话。
+
+**落地（2026-11-29，首片）**：新包 `packages/channel`（`@daluo/channel`，零运行时依赖）导出
+`ChannelInbound` / `ChannelAdapter` / `ChannelBinding` / `BindingStore` / `chatKeyOf` / `DedupeWindow` /
+`SerialQueues` / `ChannelRouter`；假渠道 e2e 钉住映射、去重（含在飞）、串行与控制旁路；POPO 的**发送面**
+真接到 `PopoChannelAdapter`（`apply` 经注入 seam 走契约，既有判据全绿）。对抗挖出 2 条 P1
+（契约键 `direct:id` 与 POPO `1:id` 不等价、适配未接装配）已按实际改写：`ChannelRouter` 支持
+`keyOf` 注入保留平台键格式，spec 删掉「同口径」；入站与 `ChatStateStore` 迁移列为非目标。
+受检：channel + POPO 95 tests；`check:architecture` 370 边。
 
 ### `V-06` 云端形态决策（P1，小）—— 云端前置
 
