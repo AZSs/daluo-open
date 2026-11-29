@@ -23,7 +23,8 @@ function 抛错结算(tool: Tool, error: unknown): ToolOutcome {
 }
 
 /**
- * **唯一的 `tool.run` 调用点**（②）：无 `timeoutMs` 与带超时两条路径都从这里走。
+ * **dispatch 执行面的唯一 `tool.run` 入口**（②）：无 `timeoutMs` 与带超时两条路径都从这里走
+ * （`workflow/direct-run.ts` 有意直调 `run` 以保证 fail-loud，不走这里）。
  *
  * 为什么兜底必须在这一层：`Tool.run` 的契约是返回 `ToolOutcome`，但工具（或它调用的库）真抛时，
  * 以前异常会穿过 `tool-dispatch` → `Scheduler.run`（那里也没有兜底）把**整个会话 run** 崩掉——

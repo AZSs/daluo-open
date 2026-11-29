@@ -170,7 +170,8 @@ function renderDefinitions(defs: Map<string, WorkflowDefinition>): string {
   if (defs.size === 0) {
     return '注册表为空——先用 action:define 注册一条流程（name + nodes + dependsOn），之后可跨会话用 action:run + name 复跑'
   }
-  const lines = [...defs.values()].map((d) => {
+  // 与 SDK `createWorkflowRegistry.list` 同口径：注册表列表按名字码点序（不是 fold 事件序）
+  const lines = [...defs.values()].sort((a, b) => compareNodeIds(a.name, b.name)).map((d) => {
     const 边 = Object.entries(d.dependsOn).flatMap(([to, froms]) => froms.map((from) => `${from}→${to}`))
     return `- ${d.name}（${d.nodes.length} 个 node${边.length > 0 ? `；依赖边 ${边.join('、')}` : ''}）`
   })

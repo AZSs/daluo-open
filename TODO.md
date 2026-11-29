@@ -1795,7 +1795,7 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
    拒绝做这一步时，结论只能是「**未能归因**」，不能写成「与我无关」。
 
 
-### `W-02` workflow 编排簇审查修复（①⑤⑥ 已完成 2026-11-29）
+### `W-02` workflow 编排簇审查修复（六项已完成 2026-11-29）
 
 **来源**：对 `agent/workflow/orchestrator.ts`、`agent/tools/workflow.ts`、`agent/workflow/evidence-gate.ts`
 的对抗性审查。①⑤⑥ 是**同一条失败链**：`results` 撞对象原型 ⇒ node 从结果表里消失 ⇒ `tools` 声明被剥掉后
@@ -1821,6 +1821,11 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   残行不再在下次 append 后变中间坏行、永久写坏日志。
   判据：`tool-deadline.test.ts` 4 条（旧实现 3 红）+ `tool-dispatch-limits.test.ts` 真入口 1 条 +
   `workflow-defs-tool.test.ts` 坏注册表 2 条（旧实现红）。
+- **最终复审收口**（`W-02-5`，2026-11-29 补）：P1 stale 残行修复可能删掉并发写入的完整事件
+  （registry append 无尾换行 × `repairTornTail` fallback）——已修 `repairTornTail`（给定行号且该行已合法
+  就放弃）+ registry 补尾换行 + 2 条判据；记忆日志切 `loadEventLinesRepairing`（同类 B1）并补判据；
+  N6 UUID / 命名 golden digest / 空 logFile / parseSpec 工具级的判据补强；`renderDefinitions` 排序；
+  spec 文案与「唯一调用点」口径对齐。
 - **对抗补漏**（`W-02-1`，2026-11-29 补）：define 复用 tools 契约（空数组/trim）· zod 静默丢
   `__proto__` 依赖键的 define/读侧双拦 · 证据门校验会话归属（`sessionMismatch`）· 空 logFile 兜底 ·
   夹具补 `session/created` + ⑤ 断言不落任何编排事件；N3（只落会话骨架仍 completed）记为已知边界。

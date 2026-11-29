@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { loadEvents } from '../../../src/session/storage/jsonl.ts'
+import { loadEvents, repairTornTail } from '../../../src/session/storage/jsonl.ts'
 
 /**
  * torn tail 容忍（spec/agent-complete.md G3 + spec/jsonl-store.md 演进）：
@@ -142,5 +142,23 @@ describe('崩溃恢复完整链路（G3 端到端）', () => {
     const content = await (await import('node:fs/promises')).readFile(file, 'utf8')
     expect(content).not.toContain('{"broken":') // 残行已清除
     expect(content.endsWith('\n')).toBe(true) // 以换行结尾
+  })
+})
+
+describe('repairTornTail 的 stale 行号（P1：不凭读时快照删当前文件）', () => {
+  it('★ 行号指向的那一行现在已是**合法事件** ⇒ 整份文件逐字节不变（不许 fallback 删掉它）', async () => {
+    const file = join(await tempDir(), 's.jsonl')
+    // 读者当时看到的是第 2 行残行；别的进程已把它修好并在同一行号上写了一条完整事件（无尾换行）
+    const 完整 = HEADER + '{"seq":1,"type":"x"}\n' + '{"seq":2,"type":"y"}'
+    await writeFile(file, 完整, 'utf8')
+    await repairTornTail(file, 3) // 读者当时记下的「第 3 行是残行」
+    expect(await readFile(file, 'utf8')).toBe(完整)
+  })
+
+  it('行号确实指向残行 ⇒ 仍按行号截断（issue #33 的「残行带结尾换行」不回归）', async () => {
+    const file = join(await tempDir(), 's.jsonl')
+    await writeFile(file, HEADER + '{"seq":1,"type":"x"}\n' + '{"seq":2,"ty\n', 'utf8')
+    await repairTornTail(file, 3) // 第 1 行版本头、第 2 行完整事件、第 3 行残行
+    expect(await readFile(file, 'utf8')).toBe(HEADER + '{"seq":1,"type":"x"}\n')
   })
 })

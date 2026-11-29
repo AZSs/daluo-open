@@ -59,7 +59,15 @@ export type ExecuteNode = (
  * 排序口径只有这一份：结果回显、`workflow/end`、复现摘要、注册表列表都调它。
  */
 export function compareNodeIds(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
+  // 按**码点**比，而不是 JS 字符串的 UTF-16 码元序（emoji 等星面字符在码元序里会排错位）。
+  const 甲 = [...a]
+  const 乙 = [...b]
+  const 共 = Math.min(甲.length, 乙.length)
+  for (let i = 0; i < 共; i += 1) {
+    const 差 = 甲[i]!.codePointAt(0)! - 乙[i]!.codePointAt(0)!
+    if (差 !== 0) return 差 < 0 ? -1 : 1
+  }
+  return 甲.length - 乙.length
 }
 
 /** 校验：node id 唯一 + dependsOn 引用存在 + 无环 + node 数上限。环 → fail loud（不静默）。 */
