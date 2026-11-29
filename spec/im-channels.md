@@ -91,7 +91,11 @@
 没有 ask 通道；fail-closed 的真实行为是给**模型**回一条 tool error（`permission-ask-flow.ts:83-85`），
 **不会调用 `adapter.send`**。所以「把拒绝原因送到群」需要新写，不是「现有路径直接覆盖」。
 
-落点：渠道插件在发起 run 时声明「无交互通道」；run 结束后由插件读该轮的终止原因，`send` 一条固定文案回群。
+落点：**不给插件读日志、也不让它反猜文案**——服务端在 `/chat` 响应里回一个结构化字段
+`deniedWithoutChannel`（本轮被「无交互通道」fail-safe 拒掉的次数，缺省不出现 = 零行为变化），
+插件据它 `send` 一条固定文案回群。计数与识别都在服务端，标记常量单点在
+`packages/core/src/agent/denial.ts`（`无通道拒绝标记` / `是无通道拒绝`），产出方
+`permission-ask-flow.ts` 也引用它。
 
 ## 形态选择
 
@@ -143,6 +147,9 @@
 4. **审批 fail-closed**：需要审批的调用 ⇒ 该轮以拒绝收尾、**命令真的没执行**（事件日志可查），
    且群里收到一条「需在本机批准」的 `send`（假 transport 断言）。
 5. **配置非法**：缺 appId/appSecret/白名单 ⇒ 启动 fail loud，不进入「看起来在跑但其实没连上」。
+6. **桥**：白名单外的人发消息 ⇒ 拒并回投，且**不调 `/chat`、不建绑定**；正常回合 ⇒ 回投 `reply` 并把
+   `logFile` 落成续跑键（第二轮把它原样传回）；`/chat` 失败 ⇒ 把可读原因回投到群并上抛。
+7. **审批回投**：`/chat` 报 `deniedWithoutChannel > 0` ⇒ 群里先看到「需在本机批准」再看到回复。
 
 ### 真实冒烟（`*.smoke.test.ts`，非确定，结论记 `TODO.md`）
 

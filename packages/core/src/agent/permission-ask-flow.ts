@@ -13,7 +13,7 @@ import type { Context } from '@daluo/cordis'
 import { dispatchPreExecute, type ToolPreExecution } from '../hooks/decision-points.ts'
 import type { AskOrigin } from '../session/event/schema.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
-import { POLICY_DENY_PREFIX } from './denial.ts'
+import { POLICY_DENY_PREFIX, 无通道拒绝标记 } from './denial.ts'
 import { permissionOptionsFor, type PermissionOption, type RiskLevel } from './permission-options.ts'
 import { parametersToZod } from './tool-schema.ts'
 import type { Tool } from './tool.ts'
@@ -81,7 +81,7 @@ export async function resolvePermissionAsk(args: {
 }): Promise<{ kind: 'allow'; input: unknown } | { kind: 'complete'; output: unknown } | { kind: 'deny'; error: string }> {
   // 一条通道都没有 ⇒ 现状逐字不变（fail-safe deny，且**不写事件**——这条路径本来就不经过通道）
   if (args.askPermission === undefined && args.askUser === undefined) {
-    return { kind: 'deny', error: `${POLICY_DENY_PREFIX}无交互通道，已拒绝——fail-safe（${args.first.question}）` }
+    return { kind: 'deny', error: `${POLICY_DENY_PREFIX}${无通道拒绝标记}（${args.first.question}）` }
   }
 
   /**
