@@ -67,7 +67,7 @@ describe('飞书桥', () => {
     expect(r).toEqual({ kind: '已拒绝', 原因: '不在白名单' })
     expect(调用).toHaveLength(0)
     expect(Object.keys(写入)).toHaveLength(0)
-    expect(发出).toEqual([{ conversationId: 'oc_1', text: 拒绝文案('ou_bob') }])
+    expect(发出).toEqual([{ conversationId: 'oc_1', text: 拒绝文案() }])
   })
 
   it('★ 正常回合：回投 reply，并把 logFile 续跑键落盘（lastUsedAt 用注入时钟）', async () => {

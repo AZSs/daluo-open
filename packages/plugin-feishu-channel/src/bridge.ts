@@ -27,8 +27,12 @@ export interface 桥依赖 {
 }
 
 /** 群里看到这些文案——写给用户，不是给日志。 */
-export const 拒绝文案 = (senderId: string): string =>
-  `⛔ ${senderId} 不在本机器人的白名单里，不能触发它。管理员在飞书渠道配置的 allowFrom 里加人。`
+/**
+ * 白名单拒绝文案。**不回显 senderId**：群里贴出谁的 id 既没必要也可被用来刷屏；
+ * 具体是谁被拒只进日志。
+ */
+export const 拒绝文案 = (): string =>
+  '⛔ 你不在本机器人的白名单里，不能触发它。管理员在飞书渠道配置的 allowFrom 里加人。'
 
 export const 审批文案 = (次数: number): string =>
   `⚠ 这一轮有 ${String(次数)} 次操作需要在本机批准（IM 渠道没有审批按钮，已按拒绝收尾）。请在本机的大罗里重跑并确认。`
@@ -65,7 +69,8 @@ export class 飞书桥 {
     const 会话id = inbound.conversationId
 
     if (!配置.allowFrom.includes(inbound.senderId)) {
-      await 适配器.send({ conversationId: 会话id, text: 拒绝文案(inbound.senderId) })
+      this.依赖.日志?.(`飞书桥：拒绝非白名单成员 ${inbound.senderId}（chat=${inbound.conversationId}）`)
+      await 适配器.send({ conversationId: 会话id, text: 拒绝文案() })
       return { kind: '已拒绝', 原因: '不在白名单' }
     }
 

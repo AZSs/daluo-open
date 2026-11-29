@@ -110,8 +110,10 @@
 
 - **这是本仓第一个外部运行时依赖**。POPO 的 STOMP 是自写的（`packages/plugin-popo-channel/src/stomp.ts`），
   因为那条协议有公开规范；飞书长连接没有，性质不同。
-- **只许用三个面**：`WSClient.start`、`EventDispatcher.register`、`Client.im.v1.message.create`。
-  不用它的卡片构造器、不用它的缓存实现（token 缓存与请求重试仍由我们自己控制）。
+- **SDK 只用在长连接**：`WSClient` 的 `start()/close()` + `EventDispatcher.register` + `onError/onReady`。
+  **发送面不碰 SDK**：换 `tenant_access_token` 与 `POST /open-apis/im/v1/messages` 两条 HTTP 自己发
+  （token 缓存、失效清理、超长按 UTF-8 字节分片都归我们；这样发送面能完全注入地测）。
+  不用它的卡片构造器与缓存实现。
 - **3 秒 handler 限制**：SDK 回调里**只做入队**（`ChannelInbound` 一产出就返回），
   run 在后台跑、跑完另发一条消息。回调里 await 一轮对话 = 必然触发超时重推。
 - **集群模式不广播**：同一 app 多个客户端随机一个收到事件；本产品单实例部署，不受影响，但要在状态页写清。
@@ -133,6 +135,12 @@
 重开触发条件——判据：接一个新平台时逐字段对照，若出现①需要**插件自己注册 HTTP 路由**（webhook 形态），
 或②需要维护**跨事件状态机**才能产出 `ChannelInbound`，则先量这份差异再决定；否则维持插件形态。
 
+### 装配（2026-11-29 落地）
+
+`apply(ctx, config, 依赖?)`：坏配置**直接抛**（fail loud）；`enabled:false` 不建连接；
+启动时把长连接事件交给桥；状态页（`ctx.pluginPage.json`）读**自己的绑定目录**列「哪个群连着哪个会话」；
+返回的 dispose 幂等（关连接 + 注销状态页）。依赖（发送器/客户端/长连接/绑定）全部可注入，测试不碰网络。
+
 ## 首片范围（飞书）
 
 为什么先飞书：企业内最常见；与 POPO 的「长连接 + 消息事件」形状最接近。字段已按「平台事实取源」表取源，
@@ -150,6 +158,8 @@
 6. **桥**：白名单外的人发消息 ⇒ 拒并回投，且**不调 `/chat`、不建绑定**；正常回合 ⇒ 回投 `reply` 并把
    `logFile` 落成续跑键（第二轮把它原样传回）；`/chat` 失败 ⇒ 把可读原因回投到群并上抛。
 7. **审批回投**：`/chat` 报 `deniedWithoutChannel > 0` ⇒ 群里先看到「需在本机批准」再看到回复。
+8. **装配**：坏配置抛；`enabled:false` 不建连；启动后入站事件经桥回投；状态页列出绑定；`dispose` 幂等。
+9. **发送面**：token 只换一次并在过期/失效时重取；空文本不发；超长文本按 UTF-8 字节分片且不切坏多字节字符。
 
 ### 真实冒烟（`*.smoke.test.ts`，非确定，结论记 `TODO.md`）
 
