@@ -10,7 +10,10 @@ import { readFileTool } from '../../src/agent/tools/read-file.ts'
 import { editTool } from '../../src/agent/tools/edit.ts'
 import { multieditTool } from '../../src/agent/tools/multiedit.ts'
 import { writeFileTool } from '../../src/agent/tools/write-file.ts'
-import { gateFileAccess, type FileStamp } from '../../src/agent/file-gate.ts'
+import { gateFileAccess, 校验写前指纹, type FileStamp } from '../../src/agent/file-gate.ts'
+import { 扫描文件变动 } from '../../src/agent/file-change-reminder.ts'
+import { 字节指纹 } from '../../src/agent/content-hash.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /**
  * S1 写前指纹校验（跨 session 乐观并发控制）。
@@ -201,5 +204,107 @@ describe('S1-B2：CAS 与落盘同临界区（两 session 同时写只允许一�
     expect(错误(out)).toContain('文件已变化')
     const { readFile } = await import('node:fs/promises')
     expect(await readFile(f1, 'utf8'), '第一个文件必须零写盘').toBe('a\n')
+  })
+})
+
+
+describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹', () => {
+  it('★ 两个 session 并发**新建**同一路径 ⇒ 恰好一个 error（expected-absent CAS）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cas-new-race-'))
+    dirs.push(dir)
+    const file = join(dir, 'new.ts')
+    const A = 新会话()
+    const B = 新会话()
+    const [ra, rb] = await Promise.all([
+      调用(A, 'write_file', { path: file, content: 'A\n' }),
+      调用(B, 'write_file', { path: file, content: 'B\n' }),
+    ])
+    const errors = [错误(ra), 错误(rb)].filter((e) => e !== '')
+    expect(errors, '新文件也只能有一个赢').toHaveLength(1)
+    expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toMatch(/^[AB]\n$/)
+  })
+
+  it('★ edit 的锁内复核：注入过期指纹 ⇒ 直接 error（不靠 gate 拒）', async () => {
+    const file = await tempFile('v2\n')
+    const out = await editTool.run({
+      path: file,
+      old_string: 'v2',
+      new_string: 'v3',
+      __expectedFileStamps: { [file]: { mtimeMs: 1 } },
+    })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('mtime 与读时不一致')
+    expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toBe('v2\n')
+  })
+
+  it('★ multiedit 的锁内复核：注入过期指纹 ⇒ error 且带 MULTIEDIT 前缀、零写盘', async () => {
+    const file = await tempFile('v2\n')
+    const out = await multieditTool.run({
+      edits: [{ path: file, old_string: 'v2', new_string: 'v3' }],
+      __expectedFileStamps: { [file]: { mtimeMs: 1 } },
+    })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toMatch(/multiedit/i)
+    expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toBe('v2\n')
+  })
+
+  it('校验写前指纹：expected-absent 但文件已存在 ⇒ error；文件不存在 ⇒ 放行；非 ENOENT 不吞', async () => {
+    const file = await tempFile('x\n')
+    expect(await 校验写前指纹({ __expectedFileStamps: { [file]: { absent: true } } }, file)).toContain('已出现')
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cas-absent-'))
+    dirs.push(dir)
+    const ghost = join(dir, 'ghost.ts')
+    expect(await 校验写前指纹({ __expectedFileStamps: { [ghost]: { absent: true } } }, ghost)).toBeUndefined()
+  })
+
+  it('★ 自己写完之后保留内容基线：外部等长改写 + mtime 回拨 ⇒ 仍被 hash 拒', async () => {
+    const file = await tempFile('v1\n')
+    const A = 新会话()
+    await 调用(A, 'read_file', { path: file })
+    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v2\n' }))).toBe('')
+    const st = await stat(file)
+    await writeFile(file, 'v3\n', 'utf8') // 同 size
+    await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000)
+    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v4\n' }))).toContain('内容与读时不一致')
+  })
+
+  it('★ 提醒扫描：mtime 与 size 都相同、内容变了也要报（不许漏报）', async () => {
+    const file = '/tmp/never-read-by-scan.txt'
+    const 旧 = Buffer.from('v1\n')
+    const 新 = Buffer.from('v2\n') // 同 size
+    const state: Map<string, FileStamp> = new Map([[file, {
+      mtimeMs: 1000, size: 旧.byteLength, dirty: false, contentHash: 字节指纹(旧), content: 'v1\n',
+    }]])
+    const 提醒 = await 扫描文件变动({ state, 读文件: async () => ({ mtimeMs: 1000, bytes: 新 }) })
+    expect(提醒).toHaveLength(1)
+    expect(提醒[0]).toContain('外部文件变动')
+  })
+
+  it('dispatch 真的把期望指纹注入给 edit / multiedit（不是只给 write_file）', async () => {
+    const file = await tempFile('a\n')
+    const 捕获: Record<string, unknown>[] = []
+    const stub = (name: string): Tool => ({
+      name, description: 'stub', parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' }, edits: { type: 'array', items: { type: 'object' } } },
+      },
+      readOnly: false, fileAccess: { op: 'edit' },
+      run: async (input) => { 捕获.push(input); return { kind: 'success', output: 'ok' } },
+    })
+    const A = 新会话()
+    const reg = new ToolRegistry()
+    reg.register(readFileTool)
+    reg.register(stub('edit'))
+    reg.register(stub('multiedit'))
+    const 调 = (toolName: string, input: Record<string, unknown>) =>
+      executeCall(new Context(), reg, { toolCallId: `c-${Math.random()}`, toolName, input }, A.readSet, A.state)
+    await 调('read_file', { path: file })
+    await 调('edit', { path: file })
+    await 调('multiedit', { edits: [{ path: file, old_string: 'a', new_string: 'b' }] })
+    expect(捕获).toHaveLength(2)
+    for (const input of 捕获) {
+      const 表 = input.__expectedFileStamps as Record<string, unknown>
+      expect(表?.[file], `${String(input.path ?? 'edits')} 必须拿到注入戳`).toBeDefined()
+    }
   })
 })

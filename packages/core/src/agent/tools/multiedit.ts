@@ -103,7 +103,7 @@ export const multieditTool: Tool = {
           // S1-B2：每个文件在锁内复核期望指纹（任一不符 ⇒ 整批零写盘）
           const 指纹错 = await 校验写前指纹(input, p, 字节)
           if (指纹错 !== undefined) {
-            失败 = 指纹错
+            失败 = `${MULTIEDIT}: ${指纹错}`
             return
           }
           const 解码 = 解码文本(字节, 文件字符集声明(p, 字节))

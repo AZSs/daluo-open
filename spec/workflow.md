@@ -332,10 +332,16 @@ contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦
 - **B2 锁内复核**：gate 在工具锁外，两个 node 可以都通过再依次进锁写（lost update）。dispatch 在锁外
   算好期望指纹注入 `__expectedFileStamps`；`write_file`/`edit`/`multiedit` 在**各自的串行段内**、读到
   底稿之后调 `校验写前指纹` 复核，不一致即 error（比较与写在同临界区）。
-- **判据**：`file-cas-cross-session.test.ts` 12 条（真 read→同 size 改写+utimes 回拨→hash 拒且重读拿到
-  新内容、两 session 并发写恰好一个赢、edit 入口、multiedit 整批零写盘、拒绝后戳标脏）。
+- **判据**：`file-cas-cross-session.test.ts` 19 条（真 read→同 size 改写+utimes 回拨→hash 拒且重读拿到
+  新内容、两 session 并发写恰好一个赢、**两个 session 并发新建同一路径也恰好一个赢**、edit/multiedit
+  的锁内复核（直接注入过期指纹即 error）、dispatch 对 edit/multiedit 的注入接线、写后保留基线）。
+- **S1 复审补强（adv-s1b）**：新文件用 `ExpectedWriteStamp.absent` 做 create-CAS（别人抢先创建 ⇒ error）；
+  自己的写/编辑之后也建内容基线（不再只剩 mtime+size）；提醒扫描每轮都算 hash（同 mtime 同 size 的
+  内容变化不漏报），刷新基线置 `dirty` 避免假「未变」stub；锁内复核只吞 ENOENT，其余 IO 错误上抛。
 - **已知边界**：局部读/截断读没有全文 hash（只有 mtime+size）→ 同 size + mtime 保持型改动可穿透；
-  `multiedit` 相对路径的 gate 键按 `process.cwd()`（与工具会话 cwd 可能不同）；删除后重建走新文件分支。
+  `multiedit` 相对路径的 gate 键按 `process.cwd()`（与工具会话 cwd 可能不同，且 gate 的 read-first 会先拒
+  ⇒ fail-closed）；锁内 `readFile`→`stat` 之间仍有跨进程 TOCTOU；插件自研 `fileAccess` 写工具不自动复核；
+  删除后重建走新文件分支（无旧内容可覆盖）。
 
 ## 演进：改造总清单 S5 — 并发可配（D5，2026-11-29）
 
