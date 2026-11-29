@@ -1,0 +1,15 @@
+{
+  "name": "@daluo/channel",
+  "private": true,
+  "version": "0.1.0",
+  "description": "大罗渠道契约 — 与 IM 平台无关的入站/出站形状 + 会话映射/去重/串行纯内存原语（V-05）",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "license": "MIT"
+}

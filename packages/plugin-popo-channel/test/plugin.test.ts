@@ -40,10 +40,18 @@ afterEach(async () => {
 
 class FakeSocket implements WebSocketLike {
   readonly sent: string[] = []
+  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
   closed = false
   readyState = 1
   binaryType = 'blob'
-  addEventListener(): void {}
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+  emit(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) listener(event)
+  }
   send(data: string): void {
     this.sent.push(data)
   }
@@ -368,6 +376,68 @@ describe('让路后的自动接回（AC-9）', () => {
       expect(h.sockets, '59s 时还没到重试点').toHaveLength(0)
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+
+/** STOMP / 事件帧（与 long-connection.test.ts 同形；aesKey 留空时事件是明文 JSON）。 */
+const 帧 = (command: string, headers: Record<string, string>, body = ''): string =>
+  `${command}\n${Object.entries(headers).map(([key, value]) => `${key}:${value}`).join('\n')}\n\n${body}\0`
+
+const 事件帧 = (messageId: string, event: unknown): string =>
+  帧('MESSAGE', { destination: '/robots/msg/OpenClaw/r-1', 'message-id': messageId }, JSON.stringify({
+    messageId,
+    messageType: 'ROBOT_EVENT',
+    timestamp: Date.now(),
+    data: event,
+  }))
+
+/**
+ * `V-05` P1-2：**回复路径真走渠道契约**。
+ *
+ * 用注入 `channelAdapter` + 假 socket 驱动一条真实入站：bridge 的 sendText 依赖必须落到
+ * `ChannelAdapter.send`。若 `apply` 退回内联 `api.sendText`（本轮审查点名的退化），这个 spy
+ * 收不到调用、断言直接红——这正是「接线」而不是「多导出一个类」的判据。
+ */
+describe('V-05：POPO 回复路径走渠道契约（apply 真接线）', () => {
+  it('入站消息 → 跑一轮 → 回复经注入的 ChannelAdapter.send（conversationId + text）', async () => {
+    const h = harness()
+    const 发送s: { conversationId: string; text: string }[] = []
+    const 渠道 = {
+      name: 'spy',
+      async send(to: { conversationId: string; text: string }): Promise<void> {
+        发送s.push(to)
+      },
+    }
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = String(input)
+      if (url.endsWith('/chat')) {
+        return new Response(JSON.stringify({ reply: '契约回复', logFile: 's-1.jsonl' }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        })
+      }
+      return h.overrides.fetchImpl!(input, init)
+    }) as typeof fetch
+
+    const dispose = apply(
+      h.ctx,
+      { enabled: true, appKey: 'ak', appSecret: 'as' },
+      { ...h.overrides, fetchImpl, channelAdapter: 渠道 },
+    )
+    try {
+      await vi.waitFor(() => expect(h.sockets).toHaveLength(1))
+      const socket = h.sockets[0]!
+      socket.emit('open', {})
+      socket.emit('message', { data: 帧('CONNECTED', {}) })
+      await vi.waitFor(() => expect(socket.sent.join('\n')).toContain('SUBSCRIBE'))
+      socket.emit('message', {
+        data: 事件帧('m-1', { eventType: 'IM_P2P_TO_ROBOT_MSG', eventData: { sessionId: 'u1', notify: '你好' } }),
+      })
+      await vi.waitFor(() => expect(发送s).toHaveLength(1))
+      expect(发送s[0]).toEqual({ conversationId: 'u1', text: '契约回复' })
+    } finally {
+      dispose()
     }
   })
 })

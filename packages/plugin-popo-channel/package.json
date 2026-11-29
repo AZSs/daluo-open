@@ -24,6 +24,9 @@
     "url": null,
     "note": "切片 2 搬运上游 lib/popo-api.js（token/onceToken/send-msg）、lib/popo-ws.js（长连接状态机/去重）、lib/stomp.js（帧编解码）、lib/popo-crypto.js（AES 解密），改写为 TS 并注入 fetch/WebSocket/定时器；文件头注明来源与改写说明，见 README 差异表。上游包未声明作者/仓库。"
   },
+  "dependencies": {
+    "@daluo/channel": "*"
+  },
   "engines": {
     "node": ">=22.18.0"
   }

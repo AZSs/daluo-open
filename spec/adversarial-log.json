@@ -571,6 +571,22 @@
       "fixed": 12,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v06：P1×7（TUI 非客户端、拖拽本地路径、远端 recents 起本地 host、凭证不隔离、A2 容器丢日志、多客户端实为单操作员、A2 被写成团队）+ P2×7；文档按证据降级并新增已知缺陷表。未修 2 条：三条客户端缺陷转 V-09、令牌轮换待立 spec。"
+    },
+    {
+      "id": "V-05",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/channel/src/index.ts",
+        "packages/plugin-popo-channel/src/index.ts",
+        "packages/plugin-popo-channel/src/channel-adapter.ts",
+        "scripts/architecture-policy.json",
+        "scripts/check-spec-scenarios.ts"
+      ],
+      "rounds": 1,
+      "findings": 11,
+      "fixed": 10,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v05：P1×2（契约键 direct:id 与 POPO 1:id 不等价且 spec 写反；POPO 适配未接生产路径）+ P2×9（在飞去重/队列清理/空串/默认文件名/AST 扫描/control 边界等）。修复后 10 项真变异全红（在飞去重失效以 30s 超时暴露）。留存：入站未迁、ChatStateStore↔BindingStore 薄适配未做（spec 非目标）。"
     }
   ]
 }
