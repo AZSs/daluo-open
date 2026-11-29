@@ -1,0 +1,31 @@
+/**
+ * 飞书渠道插件（`L-01` 首片）：长连接收消息 → `ChannelInbound` → 大罗 `/chat` → 回复发回飞书。
+ *
+ * 首片边界（`spec/im-channels.md`）：
+ * - **只做文本**；不依赖 @ 判定（`mentions` 的「是否 @ 到我」未取到可靠证据）；
+ * - `allowFrom` 白名单（首次引入的访问控制），非白名单**不进会话**并回投原因；
+ * - 需要审批的操作 **fail-closed**，并新写一条「需在本机批准」回投；
+ * - 长连接走官方 `@larksuiteoapi/node-sdk`（长连接不是公开协议），本仓**唯一外部运行时依赖**。
+ */
+export const PLUGIN_NAME = 'feishu-channel'
+
+export { 解析飞书配置, type 飞书配置, type 配置解析 } from './config.ts'
+export { 转ChannelInbound, 去at标签, type 转换结果 } from './event.ts'
+export {
+  建长连接,
+  官方Sdk依赖,
+  接收消息事件,
+  type 事件处理,
+  type 长连接客户端,
+  type 长连接依赖,
+} from './long-connection.ts'
+export {
+  绑定文件名,
+  绑定文件路径,
+  解析绑定文件,
+  读取绑定文件,
+  写入绑定文件,
+  文件绑定存储,
+  空绑定文件,
+  type 绑定文件,
+} from './bindings.ts'
