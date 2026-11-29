@@ -96,7 +96,8 @@ function 基目录(p: string): string {
 
 function 覆盖字面(glob: string, 字面: string): boolean {
   const 前缀 = 字面前缀(glob)
-  return 字面.startsWith(前缀) // 保守：前缀对上就算「可能相交」
+  // 字面量作为**目录**声明时也覆盖其下路径（`src` 与 `src/**` 相交）
+  return 字面.startsWith(前缀) || 前缀.startsWith(`${字面}/`)
 }
 
 function 一对写集相交(a: string, b: string): boolean {
@@ -104,12 +105,17 @@ function 一对写集相交(a: string, b: string): boolean {
   const B = 归一写路径(b)
   const aGlob = /[*?[\]{}]/.test(A)
   const bGlob = /[*?[\]{}]/.test(B)
-  if (!aGlob && !bGlob) return A === B
+  if (!aGlob && !bGlob) {
+    // 字面 vs 字面：相等，或一方是另一方的目录前缀（`src` 覆盖 `src/a.ts`）
+    return A === B || A.startsWith(`${B}/`) || B.startsWith(`${A}/`)
+  }
   if (!aGlob) return 覆盖字面(B, A)
   if (!bGlob) return 覆盖字面(A, B)
   // 两个 glob：基目录相同 / 一方在另一方之内 ⇒ 可能相交（保守，宁可多一条边也不漏冲突）
   const ab = 基目录(A)
   const bb = 基目录(B)
+  // 根锚定（`**/*.ts` 的前缀为空）覆盖一切：空基目录必须判相交，否则最常见的根 glob 全漏
+  if (ab === '' || bb === '') return true
   return ab === bb || ab.startsWith(`${bb}/`) || bb.startsWith(`${ab}/`)
 }
 
@@ -212,6 +218,11 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true; spec: Workflow
   return { ok: true, spec: 最终 }
 }
 
+/** 并发上限的合法性（S5）：返回拒绝文案或 undefined。工具层在落 `workflow/start` 前先用它。 */
+export function maxConcurrencyRefusal(n: number): string | undefined {
+  return Number.isInteger(n) && n >= 1 ? undefined : `workflow: maxConcurrency 须为 ≥ 1 的整数（收到 ${String(n)}）`
+}
+
 /** 空依赖列表的共享常量（`依赖列` 的零分配返回）。 */
 const 无依赖: readonly string[] = Object.freeze([])
 
@@ -251,9 +262,8 @@ export async function runWorkflow(
   const maxConcurrency = opts.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY
   // NaN/小数是**静默全 skip**的入口（`running.size < NaN` 恒 false ⇒ 一条都不派 ⇒ 末尾全标
   // 「未调度」却返回成功）。与 `< 1` 同一条 fail loud，别让非法并发数伪装成「跑完了」。
-  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
-    throw new Error(`workflow: maxConcurrency 须为 ≥ 1 的整数（收到 ${String(maxConcurrency)}）`)
-  }
+  const 并发拒绝 = maxConcurrencyRefusal(maxConcurrency)
+  if (并发拒绝 !== undefined) throw new Error(并发拒绝)
   const nodes = new Map(spec.nodes.map((n) => [n.id, n]))
   const dependents = new Map<string, string[]>()
   for (const [id, deps] of Object.entries(spec.dependsOn)) {

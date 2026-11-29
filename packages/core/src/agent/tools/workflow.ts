@@ -17,7 +17,7 @@ import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import type { AskOrigin } from '../../session/event/schema.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
-import { compareNodeIds, validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
+import { compareNodeIds, maxConcurrencyRefusal, validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
@@ -65,7 +65,7 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
      * 会静默放大成「继承全部」。
      */
     let tools: string[] | undefined
-    if (Object.hasOwn(n, 'tools')) {
+    if (n?.tools !== undefined) {
       if (!Array.isArray(n.tools)) return { error: `workflow: node '${id}' 的 tools 须为字符串数组` }
       tools = []
       for (const t of n.tools) {
@@ -78,13 +78,13 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     const verify = typeof n?.verify === 'string' && n.verify.trim() !== '' ? n.verify.trim() : undefined
     /** S3/D4：node 级模型（透传子 run 的 roleModel）。 */
     let model: string | undefined
-    if (Object.hasOwn(n, 'model')) {
+    if (n?.model !== undefined) {
       if (typeof n.model !== 'string' || n.model.trim() === '') return { error: `workflow: node '${id}' 的 model 须为非空字符串` }
       model = n.model.trim()
     }
     /** S3/D4：该 node 会改的路径/目录 glob（S7 用来算写集冲突边）。 */
     let writes: string[] | undefined
-    if (Object.hasOwn(n, 'writes')) {
+    if (n?.writes !== undefined) {
       if (!Array.isArray(n.writes)) return { error: `workflow: node '${id}' 的 writes 须为字符串数组` }
       writes = []
       for (const w of n.writes) {
@@ -94,7 +94,7 @@ function parseSpec(input: Record<string, unknown>): WorkflowSpec | { error: stri
     }
     /** S3/D4：失败重试次数（S8 消费）；只重试 failed，不重试 skipped。 */
     let retries: number | undefined
-    if (Object.hasOwn(n, 'retries')) {
+    if (n?.retries !== undefined) {
       if (typeof n.retries !== 'number' || !Number.isInteger(n.retries) || n.retries < 0) {
         return { error: `workflow: node '${id}' 的 retries 须为 ≥ 0 的整数` }
       }
@@ -175,7 +175,7 @@ export const WORKFLOW_UPSTREAM_MAX_CHARS = 4_000
 export function 下游提示(task: string, upstream: Readonly<Record<string, string>>): string {
   const 条目 = Object.entries(upstream).filter(([, v]) => v.trim() !== '')
   if (条目.length === 0) return task
-  const 段: string[] = ['', '【上游产出（你声明依赖的那些 node 的返回值，当输入用——不要复述它）】']
+  const 段: string[] = ['', '【上游产出（你依赖的 node 的返回值，当输入用——不要复述它；若这条边只是写集冲突自动加的排序边，产出可忽略）】']
   let 累计 = 0
   for (const [id, v] of 条目) {
     const 剩 = WORKFLOW_UPSTREAM_MAX_CHARS - 累计
@@ -213,6 +213,16 @@ function renderDefinitions(defs: Map<string, WorkflowDefinition>): string {
     return `- ${d.name}（${d.nodes.length} 个 node${边.length > 0 ? `；依赖边 ${边.join('、')}` : ''}）`
   })
   return `已注册流程（${defs.size}）：\n${lines.join('\n')}`
+}
+
+/** `DALUO_WORKFLOW_MAX_CONCURRENCY`（S5）：宿主/载体共用的解析；非法值 fail loud，不静默回落 8。 */
+export const WORKFLOW_MAX_CONCURRENCY_ENV = 'DALUO_WORKFLOW_MAX_CONCURRENCY'
+export function resolveWorkflowMaxConcurrency(raw: string | undefined): number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined
+  const n = Number(raw)
+  const 拒绝 = maxConcurrencyRefusal(n)
+  if (拒绝 !== undefined) throw new Error(`${WORKFLOW_MAX_CONCURRENCY_ENV} 非法：${拒绝}`)
+  return n
 }
 
 /** 注册表文件缺失装配时的统一错误（不静默假装有注册表）。 */
@@ -353,11 +363,16 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
         parsed = parseSpec(input)
       }
       if ('error' in parsed) return { kind: 'error', message: parsed.error }
+      // S5：非法并发上限在落 `workflow/start` **之前**拒绝（不留半截编排事件；runWorkflow 内仍是直调后盾）
+      if (deps.maxConcurrency !== undefined) {
+        const 拒绝 = maxConcurrencyRefusal(deps.maxConcurrency)
+        if (拒绝 !== undefined) return { kind: 'error', message: 拒绝 }
+      }
       const validation = validateWorkflow(parsed)
       if (!validation.ok) return { kind: 'error', message: validation.error }
       // S7：用加过写集冲突边的最终图（workflow/start、调度与 waves 必须同一张图）
       parsed = validation.spec
-      // ⑤：声明的工具面必须真能兑现（空数组 / 错名 / 本载体无工具面都在这里 fail loud，不落事件）
+      // ⑤/S3：声明的工具面必须真能兑现（错名 / 本载体无工具面 fail loud；显式 [] = 零工具，合法）
       const 工具声明错 = 校验节点工具声明(parsed.nodes, deps.subagentTools)
       if (工具声明错 !== undefined) return { kind: 'error', message: 工具声明错 }
 

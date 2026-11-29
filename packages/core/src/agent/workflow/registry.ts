@@ -41,8 +41,8 @@ const RegisteredNodeSchema = WorkflowNodeSchema.extend({
   id: z.string().trim().min(1),
   task: z.string().trim().min(1),
   /**
-   * `tools` 与内联路径**同一契约**（⑤续，2026-11-29 对抗审查）：`[]` 不可执行、名字前后空白
-   * 会让「内联能跑、注册后跑不了」（内联 parseSpec 会 trim）。存储侧就归一，别把脏定义留给 run 期。
+   * `tools` 与内联路径**同一契约**（S3/D4）：显式 `[]` = 零工具（**合法**，纯推理/只读任务）；
+   * 名字前后空白会让「内联能跑、注册后跑不了」（内联 parseSpec 会 trim）。存储侧就归一。
    */
   tools: z.array(z.string().trim().min(1, '工具名不能为空')).optional(),
   model: z.string().trim().min(1).optional(),

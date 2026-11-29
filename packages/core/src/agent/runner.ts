@@ -50,7 +50,7 @@ import {
 import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/scheduler/steps/detect-text-loop.ts'
 import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
 import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
-import { createWorkflowTool } from './tools/workflow.ts'
+import { createWorkflowTool, resolveWorkflowMaxConcurrency, WORKFLOW_MAX_CONCURRENCY_ENV } from './tools/workflow.ts'
 import { runRegisteredWorkflow } from './workflow/direct-run.ts'
 import { projectWorkflowsFile, sessionsDirOf } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
@@ -195,6 +195,11 @@ export interface RunInput {
    * 子代理 run（workflow 内部 node 发起）不设此位 → 子代理无 workflow 工具 → 单层防递归（同 subagent 防线）。
    */
   enableWorkflow?: boolean
+  /**
+   * workflow 编排并发上限（S5）：programmatic 覆盖；缺省读 `DALUO_WORKFLOW_MAX_CONCURRENCY`，
+   * 再缺省内核 8。只限「同时在跑的 workflow 子代理 run」，不含 node 内工具并发，也不占后台子代理 20 槽。
+   */
+  workflowMaxConcurrency?: number
   /**
    * **直跑一条注册流程**（`daluo run --workflow <name>`；`spec/workflow.md` 演进「流程注册表」的 CLI 入口）：
    * 装配好 workflow 工具后**直接执行**它，不进 scheduler——没有模型回合、没有 `message/user`（日志里是
@@ -853,10 +858,13 @@ export class AgentRunner {
       // 波间门（spec/workflow.md 演进「波间门」）：门由**主控自己**跑命令——用调用方装配的**那份 bash 工具**
       // 真跑（不新造第二套命令执行策略）。没装配 bash 工具 ⇒ 门不跑（不拦；命令行仍留痕于工具汇总）。
       const 装配的bash = (input.tools ?? []).find((t) => t.name === BASH)
+      const workflowMaxConcurrency = input.workflowMaxConcurrency
+        ?? resolveWorkflowMaxConcurrency(process.env[WORKFLOW_MAX_CONCURRENCY_ENV])
       const workflowTool = createWorkflowTool({
         annotate: annotator,
         subagentTools: input.tools,
         runSubagent,
+        ...(workflowMaxConcurrency === undefined ? {} : { maxConcurrency: workflowMaxConcurrency }),
         ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
         // 项目级流程注册表（spec/workflow.md 演进节）：路径是 run 级事实（env.cwd 可被运行中改写，
         // 但 workflow 装配在 run 开头一次完成），按装配时刻的 cwd 定。

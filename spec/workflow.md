@@ -34,7 +34,7 @@ agent 面对「多个独立子任务 + 依赖关系」时，串行 subagent 慢�
 
 ## Out of Scope
 
-条件/循环（脚本式，回到命令式）；异步续轮 / 进程崩溃 resume（v1 foreground await）；workflow 嵌套（单层）；写集冲突检测（codex 靠 prompt 自觉，大罗不做）；持久 roster（v1 一次性 DAG 执行）。
+条件/循环（脚本式，回到命令式）；异步续轮 / 进程崩溃 resume（v1 foreground await）；workflow 嵌套（单层）；写集冲突检测已由 S7 落地（自动加边；仍不做文件级锁）；持久 roster（v1 一次性 DAG 执行）。
 
 ## 演进：指引补「多工件产出」的并行形态（2026-09-15）
 
@@ -267,7 +267,7 @@ nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['
 
 | # | 发现 | 处置 |
 |---|---|---|
-| N1 | `define` 绕过 ⑤ 的 tools 契约：`tools: []` 能注册成功，`" read_file "` 原样存盘 ⇒ 内联能跑、注册后跑不了 | `RegisteredNodeSchema.tools` 加 `trim().min(1)` + 数组 `min(1)`（与内联 `parseSpec` 同一归一/拒收口径）；3 条判据 |
+| N1 | `define` 绕过 ⑤ 的 tools 契约：`" read_file "` 原样存盘 ⇒ 内联能跑、注册后跑不了 | `RegisteredNodeSchema.tools` 加 `trim().min(1)`（名字归一）；空数组在 **S3 已反转为合法零工具**（旧 min(1) 已删）；判据改为 define 零工具成功 + trim |
 | N2 | zod 4.6.7 的 `z.record` **静默跳过** `__proto__` 键（实测只剩其它键）⇒ define 成功但依赖边消失 | define 前对原始 dependsOn 检查自有 `__proto__` 键并拒绝；读侧 parse 前同一判据 fail loud（手写/旧日志也不静默丢边）；2 条判据 |
 | N4 | 证据只数事件、不校验 `sessionId`：撞名时子 run 在前一个 node 的会话里续跑，证据门会假绿 | `inspectNodeEvidence` 增 `expectedSessionId` → `sessionMismatch`；裁决先判归属；工具传 `subagentId`；单测 + 工具级判据 |
 | N5 | `RunOutput.logFile` 空串时理由不点名路径；undefined 会先炸 TypeError | 空串/非字符串退回工具自拼路径（读不到仍 failed 且点名）；1 条判据 |
@@ -440,3 +440,18 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 **判据**（`workflow.test.ts`「节点级重试 + 中断」4 条）：retries=1 首次抛错 ⇒ 跑 2 次、report
 attempt 1 failed / 2 completed、end completed；unverified 不重试；nodeSignal 只停 b、a 照常；
 retries>10 fail loud。
+
+
+**S5 对抗复审补强（adv-s5f）**：①**真接线**——`RunInput.workflowMaxConcurrency` 覆盖 +
+`DALUO_WORKFLOW_MAX_CONCURRENCY`（runner 统一解析，`scripts/config-registry.ts` 已登记旋钮；
+CLI/TUI/server/SDK 都走同一 runner）；②非法并发在落 `workflow/start` **之前**拒绝（`maxConcurrencyRefusal`
+共享判据，工具层与 `runWorkflow` 同源）——不留半截编排事件；③峰值判据补「5 个 node 都真跑」；
+④口径写清：只限「同时在跑的 node 子 run」，不含 node 内工具并发（每个 node 还有 `DEFAULT_MAX_PARALLEL_TOOLS`），
+也不占后台子代理的 20 槽；`null` 也 fail loud（不静默当未配置）。
+
+**S7 对抗复审补强（adv-s7f）**：①根锚定 glob（`**/*.ts` 前缀为空）与目录字面量（`src` 覆盖
+`src/a.ts`、`src/**` 覆盖 `src`）此前**漏判**，已修 `写集相交`（空基目录 ⇒ 相交；字面-字面加目录前缀；
+glob-字面加「字面前缀以字面+/ 开头」）；补 3 条负向判据；②`spec/workflow.md` 的 Out of Scope 原文
+「写集冲突检测大罗不做」已与 S7 矛盾，改为「已由 S7 落地（自动加边；仍不做文件级锁）」；③自动边是
+**排序**语义，`下游提示` 文案已写明「若只是写集冲突排序边，产出可忽略」；④「b 等 a」补手动闸判据
+（不靠微任务序）。

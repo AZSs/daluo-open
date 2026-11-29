@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
-import { createWorkflowTool, nodeLogFileName, renderResults } from '../../src/agent/tools/workflow.ts'
+import { createWorkflowTool, nodeLogFileName, renderResults, resolveWorkflowMaxConcurrency, WORKFLOW_MAX_CONCURRENCY_ENV } from '../../src/agent/tools/workflow.ts'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
@@ -271,11 +271,13 @@ describe('并发可配（S5/D5：装配方 deps.maxConcurrency）', () => {
   it('★ maxConcurrency: 2 ⇒ 实测最大并发 = 2（5 个独立 node）', async () => {
     let 在跑 = 0
     let 峰值 = 0
+    let 调用次数 = 0
     const tool = createWorkflowTool({
       annotate: async () => {},
       subagentTools: [],
       maxConcurrency: 2,
       runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        调用次数 += 1
         在跑 += 1
         峰值 = Math.max(峰值, 在跑)
         await new Promise((r) => setTimeout(r, 15))
@@ -290,20 +292,34 @@ describe('并发可配（S5/D5：装配方 deps.maxConcurrency）', () => {
     })
     expect(out.kind).toBe('success')
     expect(峰值, '受装配方上限约束').toBe(2)
+    expect(调用次数, '5 个 node 都真跑了（不是静默 skip 伪装成功）').toBe(5)
+    expect(out.kind === 'success' ? String(out.output).match(/\[completed\]/g)?.length : 0).toBe(5)
   })
 
-  it('非法 maxConcurrency（0 / NaN）⇒ error 结果，不崩（runWorkflow fail loud 被工具出口收口）', async () => {
-    for (const maxConcurrency of [0, Number.NaN]) {
+  it('非法 maxConcurrency（0 / NaN / null）⇒ error 且**不落任何编排事件**（校验前移）', async () => {
+    for (const maxConcurrency of [0, Number.NaN, null] as unknown[]) {
+      const events: EventBody[] = []
+      let 派过 = 0
       const tool = createWorkflowTool({
-        annotate: async () => {},
+        annotate: async (e: EventBody) => { events.push(e) },
         subagentTools: [],
-        maxConcurrency,
-        runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }),
+        maxConcurrency: maxConcurrency as number,
+        runSubagent: async () => { 派过 += 1; return { reply: 'x', logFile: 'x', sessionId: 'x' } },
       })
       const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
       expect(out.kind, String(maxConcurrency)).toBe('error')
       expect(out.kind === 'error' ? out.message : '').toContain('maxConcurrency')
+      expect(events, '非法并发不许留半截 workflow/start').toEqual([])
+      expect(派过).toBe(0)
     }
+  })
+
+  it('env 解析：合法数字 / 空串 = 未配置 / 非法 fail loud（不静默回落 8）', () => {
+    expect(resolveWorkflowMaxConcurrency(undefined)).toBeUndefined()
+    expect(resolveWorkflowMaxConcurrency('')).toBeUndefined()
+    expect(resolveWorkflowMaxConcurrency('2')).toBe(2)
+    expect(() => resolveWorkflowMaxConcurrency('0')).toThrow(WORKFLOW_MAX_CONCURRENCY_ENV)
+    expect(() => resolveWorkflowMaxConcurrency('abc')).toThrow(WORKFLOW_MAX_CONCURRENCY_ENV)
   })
 })
 
@@ -451,6 +467,35 @@ describe('写集冲突自动加边（S7，工具层）', () => {
     expect(start?.type === 'workflow/start' ? start.dependsOn : undefined).toMatchObject({ b: ['a'] })
     expect(顺序[0], 'b 必须等 a 先跑').toContain('/a')
   })
+
+  it('★ 自动边真的让 b 等 a（手动闸，不靠微任务序）', async () => {
+    let 放行a: () => void = () => {}
+    const a闸 = new Promise<void>((r) => { 放行a = r })
+    let b开跑 = false
+    let a开跑 = false
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        if (sessionId?.endsWith('/a')) { a开跑 = true; await a闸 }
+        if (sessionId?.endsWith('/b')) b开跑 = true
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const 跑 = tool.run({
+      nodes: [
+        { id: 'a', task: 't', writes: ['src/x.ts'] },
+        { id: 'b', task: 't', writes: ['src/x.ts'] },
+      ],
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(a开跑).toBe(true)
+    expect(b开跑, 'a 未结算前 b 不许起跑（自动边 = 真依赖）').toBe(false)
+    放行a()
+    expect((await 跑).kind).toBe('success')
+    expect(b开跑).toBe(true)
+  })
 })
 
 describe('node 声明面（S3/D4：model / writes / retries）', () => {
@@ -491,7 +536,7 @@ describe('node 声明面（S3/D4：model / writes / retries）', () => {
     expect(node?.retries).toBe(2)
   })
 
-  it('非法 model / writes / retries ⇒ error，且不落任何编排事件', async () => {
+  it('非法 model / writes / retries ⇒ error，且不落任何编排事件、不派子代理', async () => {
     const cases = [
       { model: '' },
       { model: 1 },
@@ -502,14 +547,47 @@ describe('node 声明面（S3/D4：model / writes / retries）', () => {
       { retries: '2' },
     ]
     for (const extra of cases) {
+      const events: EventBody[] = []
+      let 派过 = 0
       const tool = createWorkflowTool({
-        annotate: async () => { throw new Error('不该落事件') },
+        annotate: async (e: EventBody) => { events.push(e) },
         subagentTools: [],
-        runSubagent: async () => { throw new Error('不该派子代理') },
+        runSubagent: async () => { 派过 += 1; throw new Error('不该派子代理') },
       })
       const out = await tool.run({ nodes: [{ id: 'a', task: 't', ...extra }] })
       expect(out.kind, JSON.stringify(extra)).toBe('error')
+      expect(events, '校验失败不落事件').toEqual([])
+      expect(派过).toBe(0)
     }
+  })
+
+  it('tools: [] / model / writes / retries 经事件契约往返不丢（SessionEvent.parse）', async () => {
+    const { SessionEvent } = await import('../../src/session/event/schema.ts')
+    const 解析 = SessionEvent.parse({
+      sessionId: 's', seq: 1, ts: new Date().toISOString(), type: 'workflow/start', workflowId: 'w',
+      nodes: [{ id: 'a', task: 't', tools: [], model: 'm', writes: ['src/**'], retries: 1 }],
+      dependsOn: {},
+    })
+    if (解析.type !== 'workflow/start') throw new Error('类型收窄')
+    expect(解析.nodes[0]).toMatchObject({ tools: [], model: 'm', writes: ['src/**'], retries: 1 })
+  })
+
+  it('显式 undefined 的 tools 等价「未声明」（JSON 不会产生，但 SDK 直调可能）', async () => {
+    const received: (readonly Tool[] | undefined)[] = []
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [{
+        name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+        run: async () => ({ kind: 'success', output: 'x' }),
+      }],
+      runSubagent: async ({ logFile, sessionId, tools }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[] }) => {
+        received.push(tools)
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    expect((await tool.run({ nodes: [{ id: 'a', task: 't', tools: undefined }] })).kind).toBe('success')
+    expect(received[0]?.map((t) => t.name)).toEqual(['read_file'])
   })
 })
 

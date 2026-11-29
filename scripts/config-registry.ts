@@ -81,6 +81,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_LSP_SERVERS', 用途: 'LSP server 声明', 缺省: '空', 落点: 'spec/c3-lsp.md' },
   { 名: 'DALUO_LSP_DETECT', 用途: 'LSP server 自动探测（0 = 只认显式配置）', 缺省: '开', 落点: 'spec/c3-lsp.md' },
   { 名: 'DALUO_MAX_CONCURRENT_SUBAGENTS', 用途: '子代理并发上限', 缺省: '`G5-04` 的内置缺省', 落点: 'spec/a3-subagent.md' },
+  { 名: 'DALUO_WORKFLOW_MAX_CONCURRENCY', 用途: 'workflow 编排并发上限（只限同时在跑的 node 子 run，不含 node 内工具并发/后台子代理槽）', 缺省: '8（S5 旋钮；非法值 fail loud）', 落点: 'spec/workflow.md' },
   { 名: 'DALUO_MEMORY', 用途: '记忆面总闸（写 0 = 不建 memory 库、不挂 remember/recall/forget，自动抽取随之消失）', 缺省: '开（不设 = 开；坏值 fail loud）', 落点: 'spec/a4-memory.md' },
   { 名: 'DALUO_MCP_SERVERS', 用途: 'MCP server 声明', 缺省: '空', 落点: 'spec/mcp-client.md' },
   { 名: 'DALUO_PLAN_MODE', 用途: '计划模式缺省档（off/auto/always）', 缺省: 'auto（改动型 + 大工作区才进）', 落点: 'spec/plan-mode.md' },

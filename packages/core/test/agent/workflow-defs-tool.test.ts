@@ -253,6 +253,27 @@ describe('注册表定义复用 tools / dependsOn 契约', () => {
     expect((await readWorkflowDefinitions(file)).get('writes-edge')?.dependsOn).toMatchObject({ b: ['a'] })
   })
 
+  it('define tools: [] 后按名跑 ⇒ 子 run 真的拿到 0 个工具（S3）', async () => {
+    const { tool, file } = await 装配()
+    await tool.run({ action: 'define', name: 'zero', nodes: [{ id: 'a', task: 't', tools: [] }] })
+    const received: (readonly Tool[] | undefined)[] = []
+    const 新会话 = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [{
+        name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+        run: async () => ({ kind: 'success', output: 'x' }),
+      }],
+      runSubagent: async ({ logFile, sessionId, tools }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[] }) => {
+        received.push(tools)
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+      definitionsFile: file,
+    })
+    expect((await 新会话.run({ name: 'zero' })).kind).toBe('success')
+    expect(received[0]).toEqual([])
+  })
+
   it('define 的工具名会被 trim（内联能跑 ⇔ 注册后能跑）', async () => {
     const { tool, file } = await 装配()
     const out = await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })

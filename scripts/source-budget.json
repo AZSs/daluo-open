@@ -2,7 +2,7 @@
   "redline": 1500,
   "files": {
     "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1327,
+    "packages/core/src/agent/runner.ts": 1335,
     "packages/core/src/session/event/schema.ts": 1046,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -10,6 +10,13 @@
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1327,
+      "to": 1335,
+      "reason": "改造总清单 S5（并发可配）真接线：`RunInput.workflowMaxConcurrency` 字段 + 注释 4 行，装配 workflow 工具时解析 `DALUO_WORKFLOW_MAX_CONCURRENCY`（1 行）并透传 deps（1 行）——共 +8。不加这个字段，宿主（CLI/TUI/server/SDK）根本调不到并发旋钮（adv-s5f 的阻塞项）。**治本路径**：把 workflow 工具装配段（含 bash 门执行器/注册表路径/并发解析/直跑入口）抽成 `agent/workflow/assemble.ts`，触发条件 = 下一次再往这段加字段或分支。"
+    },
     {
       "date": "2026-11-29",
       "file": "packages/core/src/session/event/schema.ts",
