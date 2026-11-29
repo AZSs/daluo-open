@@ -65,3 +65,18 @@ describe('[AC-23] 可选能力：缺了不影响桥本身（D-10）', () => {
     expect(取桌面桥({ daluoDesktop: { ...基础, pathForFile: () => 42 } })?.pathForFile?.({} as File)).toBe('')
   })
 })
+
+/**
+ * `V-09` AC-1：**远端标记必须在桥的字段过滤里幸存**（形状校验别把它当未知键丢掉）。
+ * 只认布尔：`'true'`/`1` 这类垃圾值当没有（缺省 = 本地），避免误关本地入口。
+ */
+describe('[AC-1] 桌面桥保留 远程 标记', () => {
+  it('★ 远程:true / false 原样保留；非布尔缺省为 undefined（本地）', () => {
+    const 基础 = { pickDirectory: async () => null }
+    expect(取桌面桥({ daluoDesktop: { ...基础, 远程: true } })?.远程).toBe(true)
+    expect(取桌面桥({ daluoDesktop: { ...基础, 远程: false } })?.远程).toBe(false)
+    expect(取桌面桥({ daluoDesktop: { ...基础, 远程: 'true' } })?.远程).toBeUndefined()
+    expect(取桌面桥({ daluoDesktop: { ...基础, 远程: 1 } })?.远程).toBeUndefined()
+    expect(取桌面桥({ daluoDesktop: 基础 })?.远程).toBeUndefined()
+  })
+})

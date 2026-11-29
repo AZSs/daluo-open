@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { fetchGitFacts } from '../api.ts'
 import { 取桌面桥 } from '../desktopBridge.ts'
+import { 目录选择被拒原因 } from '../remoteWindow.ts'
 import {
   checkoutBranch,
   fetchGitBranches,
@@ -106,6 +107,12 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
   /** 桌面独有：系统对话框里选/新建目录，选完直接切根（与点列表项同一条收尾）。 */
   const 打开文件夹 = async (): Promise<void> => {
     if (桌面 === null) return
+    // 远端窗口（`V-09` AC-2）：本机目录选择器的结果对远端 `/workspace` 没有意义 ⇒ 拒绝并说明。
+    const 拒因 = 目录选择被拒原因(桌面)
+    if (拒因 !== undefined) {
+      set错误(拒因)
+      return
+    }
     set忙(true)
     set错误(null)
     try {

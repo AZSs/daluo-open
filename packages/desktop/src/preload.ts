@@ -8,6 +8,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 import { 解析拖入路径 } from './file-ops.ts'
+import { 是远端参数 } from './remote-mode.ts'
 
 contextBridge.exposeInMainWorld('daluoDesktop', {
   /** 打开系统目录选择器；用户取消返回 `null`。 */
@@ -29,4 +30,10 @@ contextBridge.exposeInMainWorld('daluoDesktop', {
       return ''
     }
   },
+  /**
+   * **只读**的「这个窗口连的是远端」标记（`V-09`）：由窗口槽通过
+   * `webPreferences.additionalArguments` 注入 `--daluo-remote`，页面据此关掉本机路径入口。
+   * 它只是标记，**不携带任何远端地址/凭证**。
+   */
+  远程: 是远端参数(process.argv),
 })

@@ -31,6 +31,18 @@ import { join, relative } from 'node:path'
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
   { spec: 'spec/channel.md', 测试: ['packages/channel/test/channel.test.ts', 'packages/plugin-popo-channel/test/channel-adapter.test.ts'] },
+  {
+    spec: 'spec/remote-client.md',
+    测试: [
+      'packages/web/test/dropPaths.test.ts',
+      'packages/web/test/desktopBridge.test.ts',
+      'packages/web/test/remoteWindow.test.ts',
+      'packages/desktop/test/window-slot.test.ts',
+      'packages/desktop/test/remote-mode.test.ts',
+      'packages/desktop/test/projects.test.ts',
+      'packages/desktop/test/remote-host.test.ts',
+    ],
+  },
   { spec: 'spec/repl-tool.md', 测试: ['packages/core/test/agent/repl-tool.test.ts', 'packages/core/test/agent/repl-wiring.test.ts'] },
   { spec: 'spec/onboarding.md', 测试: ['packages/cli/test/onboarding-input.test.ts', 'packages/cli/test/onboarding.test.ts'] },
   /**

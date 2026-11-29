@@ -587,6 +587,25 @@
       "fixed": 10,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v05：P1×2（契约键 direct:id 与 POPO 1:id 不等价且 spec 写反；POPO 适配未接生产路径）+ P2×9（在飞去重/队列清理/空串/默认文件名/AST 扫描/control 边界等）。修复后 10 项真变异全红（在飞去重失效以 30s 超时暴露）。留存：入站未迁、ChatStateStore↔BindingStore 薄适配未做（spec 非目标）。"
+    },
+    {
+      "id": "V-09",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/desktop/src/main.ts",
+        "packages/desktop/src/preload.ts",
+        "packages/desktop/src/window-slot.ts",
+        "packages/desktop/src/remote-host.ts",
+        "packages/desktop/src/remote-mode.ts",
+        "packages/web/src/dropPaths.ts",
+        "packages/web/src/desktopBridge.ts",
+        "packages/web/src/remoteWindow.ts"
+      ],
+      "rounds": 1,
+      "findings": 13,
+      "fixed": 10,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v09：P1×2（DALUO_REMOTE 主窗口未标记；「远端根不进最近项目」的核查结论被推翻——主窗口 host 在远端模式下是远端）+ P2×6（Dock 拖目录、远端上传按 text 解码损坏二进制、接线无测等）。修复后 8 项真变异全红（含 DALUO_REMOTE 三入口、最近项目过滤、二进制字节逐一相同）。留存：main.ts 接线无 Electron 级测试、preload 只测纯函数。"
     }
   ]
 }
