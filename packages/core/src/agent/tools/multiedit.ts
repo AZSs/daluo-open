@@ -9,6 +9,7 @@ import type { Tool } from '../tool.ts'
 import { 解析路径 } from './agent-path.ts'
 import { EDIT, MULTIEDIT, READ_FILE } from './names.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
+import { 校验写前指纹 } from '../file-gate.ts'
 import { applyEdits, type EditOp } from './edit-core.ts'
 import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
 
@@ -99,6 +100,12 @@ export const multieditTool: Tool = {
         const contents = new Map<string, string>()
         for (const p of 申请了) {
           const 字节 = await readFile(p)
+          // S1-B2：每个文件在锁内复核期望指纹（任一不符 ⇒ 整批零写盘）
+          const 指纹错 = await 校验写前指纹(input, p, 字节)
+          if (指纹错 !== undefined) {
+            失败 = 指纹错
+            return
+          }
           const 解码 = 解码文本(字节, 文件字符集声明(p, 字节))
           if (!解码可写回(解码)) {
             失败 = `${MULTIEDIT}: ${p} 的编码无法安全写回（${解码.如实 ?? `检测到 ${解码.编码}`}），为避免写成乱码本次**没有改动**`

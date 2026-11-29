@@ -7,6 +7,8 @@ import { Context } from '@daluo/cordis'
 import { executeCall } from '../../src/agent/tool-dispatch.ts'
 import { ToolRegistry } from '../../src/agent/tool-registry.ts'
 import { readFileTool } from '../../src/agent/tools/read-file.ts'
+import { editTool } from '../../src/agent/tools/edit.ts'
+import { multieditTool } from '../../src/agent/tools/multiedit.ts'
 import { writeFileTool } from '../../src/agent/tools/write-file.ts'
 import { gateFileAccess, type FileStamp } from '../../src/agent/file-gate.ts'
 
@@ -37,6 +39,8 @@ const registry = (() => {
   const r = new ToolRegistry()
   r.register(readFileTool)
   r.register(writeFileTool)
+  r.register(editTool)
+  r.register(multieditTool)
   return r
 })()
 
@@ -109,5 +113,93 @@ describe('S1 跨 session 写前校验', () => {
     const out = await gateFileAccess({ op: 'write', path: file, state, readSet: new Set([file]) })
     expect(out.action).toBe('deny')
     expect(out.action === 'deny' ? out.message : '').toContain('大小与读时不一致')
+  })
+})
+
+
+describe('S1-B1：拒绝后必须可恢复（重读不能还是「未变」stub）', () => {
+  it('★ 同 mtime 同 size 换内容 ⇒ read 门不再 dedupe（hash 分支）', async () => {
+    const file = await tempFile('v1\n')
+    const st = await stat(file)
+    const state: Map<string, FileStamp> = new Map([[file, {
+      mtimeMs: st.mtimeMs, size: st.size, dirty: false, contentHash: '读时的旧哈希',
+    }]])
+    const out = await gateFileAccess({ op: 'read', path: file, state, readSet: new Set([file]) })
+    expect(out.action, 'mtime/size 都没变但 hash 不符 ⇒ 必须真读').toBe('run')
+  })
+
+  it('★ 真 read → 同 size 改写 + utimes 精确回拨 → write 被内容 hash 拒，重读拿到新内容', async () => {
+    const file = await tempFile('v1\n')
+    const A = 新会话()
+    await 调用(A, 'read_file', { path: file })
+    const st = await stat(file)
+    await writeFile(file, 'v2\n', 'utf8') // 同 size（3 字节）
+    await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000) // mtime 精确还原
+    const out = await 调用(A, 'write_file', { path: file, content: 'v3\n' })
+    expect(错误(out), 'mtime/size 都相同，只有 contentHash 能抓').toContain('内容与读时不一致')
+    const 重读 = await 调用(A, 'read_file', { path: file })
+    expect(String(重读.output)).toContain('v2')
+  })
+
+  it('★ 写门拒绝后把戳标脏：下一次 read 不再命中 dedupe', async () => {
+    const file = await tempFile('v1\n')
+    const A = 新会话()
+    await 调用(A, 'read_file', { path: file })
+    await writeFile(file, 'v2-longer\n', 'utf8')
+    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v3\n' }))).toContain('文件已变化')
+    expect(A.state.get(file)?.dirty, '拒绝必须让旧戳失效').toBe(true)
+    const 重读 = await 调用(A, 'read_file', { path: file })
+    expect(String(重读.output), '重读要拿到磁盘新内容，不是「内容未变」').toContain('v2-longer')
+    expect(String(重读.output)).not.toContain('内容与上次')
+  })
+})
+
+describe('S1-B2：CAS 与落盘同临界区（两 session 同时写只允许一个赢）', () => {
+  it('★ A、B 都读 v1 后同时写 ⇒ 恰好一个 error，磁盘是赢家内容', async () => {
+    const file = await tempFile('v1\n')
+    const A = 新会话()
+    const B = 新会话()
+    await 调用(A, 'read_file', { path: file })
+    await 调用(B, 'read_file', { path: file })
+    const [ra, rb] = await Promise.all([
+      调用(A, 'write_file', { path: file, content: 'A\n' }),
+      调用(B, 'write_file', { path: file, content: 'B\n' }),
+    ])
+    const errors = [错误(ra), 错误(rb)].filter((e) => e !== '')
+    expect(errors, '必须有一个失败（不允许双成功丢更新）').toHaveLength(1)
+    expect(['A\n', 'B\n']).toContain(await (await import('node:fs/promises')).readFile(file, 'utf8'))
+  })
+
+  it('★ A 读 → B 写 → A edit：old_string 还在也必须拒（S1 原场景的 edit 入口）', async () => {
+    const file = await tempFile('v1\nhello\n')
+    const A = 新会话()
+    const B = 新会话()
+    await 调用(A, 'read_file', { path: file })
+    await 调用(B, 'read_file', { path: file })
+    await 调用(B, 'write_file', { path: file, content: 'v2\nhello\n' })
+    const out = await 调用(A, 'edit', { path: file, old_string: 'hello', new_string: 'hi' })
+    expect(错误(out)).toContain('文件已变化')
+    expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toBe('v2\nhello\n')
+  })
+
+  it('★ multiedit 多文件：第二个文件已变 ⇒ 整批拒、第一个文件不动', async () => {
+    const f1 = await tempFile('a\n')
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cas-multi-'))
+    dirs.push(dir)
+    const f2 = join(dir, 'y.ts')
+    await writeFile(f2, 'b\n', 'utf8')
+    const A = 新会话()
+    const B = 新会话()
+    await 调用(A, 'read_file', { path: f1 })
+    await 调用(A, 'read_file', { path: f2 })
+    await 调用(B, 'read_file', { path: f2 })
+    await 调用(B, 'write_file', { path: f2, content: 'b2\n' })
+    const out = await 调用(A, 'multiedit', { edits: [
+      { path: f1, old_string: 'a', new_string: 'A' },
+      { path: f2, old_string: 'b', new_string: 'B' },
+    ] })
+    expect(错误(out)).toContain('文件已变化')
+    const { readFile } = await import('node:fs/promises')
+    expect(await readFile(f1, 'utf8'), '第一个文件必须零写盘').toBe('a\n')
   })
 })

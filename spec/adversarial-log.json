@@ -376,6 +376,23 @@
       "fixed": 10,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-02-adversarial-final.md（最终提交复审，claude-code adv-final @33493ed7；执行权限被拒，静态推演）。P1 stale 残行修复会删并发写入的完整事件（registry append 无尾换行 × repairTornTail fallback）——已修：repairTornTail 给定行号且该行已合法时直接放弃 + registry 两处 append 补尾换行 + 2 条判据；记忆日志切 loadEventLinesRepairing（同类 B1）+ 判据；N6 UUID 断言 / 命名 golden digest / 空 logFile / parseSpec 工具级判据补强；renderDefinitions 按名字排序；spec 文案与「唯一调用点」口径修正；memory/workspace 修复后重 stat。其余：30ms 窗口与多进程在途写记边界"
+    },
+    {
+      "id": "W-03-S1",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/file-gate.ts",
+        "packages/core/src/agent/tool-dispatch.ts",
+        "packages/core/src/agent/tools/write-file.ts",
+        "packages/core/src/agent/tools/edit.ts",
+        "packages/core/src/agent/tools/multiedit.ts",
+        "packages/core/src/agent/file-change-reminder.ts"
+      ],
+      "rounds": 1,
+      "findings": 10,
+      "fixed": 2,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s1-adversarial.md（改造总清单 S1 写前 CAS；claude-code adv-s1，执行权限被拒、静态推演）。2 阻塞已修：B1 拒绝后 read 去重/提醒仍按 mtime ⇒ 不可恢复（去重加 size/hash + deny 标脏 + 提醒用 size/hash）；B2 CAS 在锁外 ⇒ 并行 node 丢更新（dispatch 注入期望指纹，write/edit/multiedit 锁内复核）。非阻塞 N1-N8 见文件；N3 局部读无 hash、N4 multiedit 相对路径键记为边界"
     }
   ]
 }
