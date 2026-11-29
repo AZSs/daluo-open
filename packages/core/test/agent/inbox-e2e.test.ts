@@ -113,7 +113,7 @@ describe('inbox E2E：steering 真改变下一轮请求', () => {
     // ② 投递回执在日志里，且该项已不再待发（否则下一轮还会重复送上）
     const log = await EventLog.restore(logFile)
     const delivered = log.state.messages.filter((m) => m.role === 'user' && m.inboxId !== undefined)
-    expect(delivered).toEqual([{ role: 'user', content: '停一下，先看 b.ts', inboxId: expect.any(String) }])
+    expect(delivered).toEqual([{ role: 'user', content: '停一下，先看 b.ts', inboxId: expect.any(String), seq: expect.any(Number) }])
     expect(pendingInputs(log)).toEqual([])
   })
 })
@@ -143,7 +143,7 @@ describe('inbox E2E：queued 项是**下一回合**的输入', () => {
     const log = await EventLog.restore(logFile)
     expect(pendingInputs(log)).toEqual([])
     const users = log.state.messages.filter((m) => m.role === 'user')
-    expect(users.at(-1)).toEqual({ role: 'user', content: '接着把 b.ts 也改了', inboxId: queuedId })
+    expect(users.at(-1)).toEqual({ role: 'user', content: '接着把 b.ts 也改了', inboxId: queuedId, seq: expect.any(Number) })
   })
 
   it('`consumeQueue: false` → 不消费（队列留着，只有一回合）', async () => {

@@ -312,7 +312,7 @@ describe('forkSession（spec 决策 2 四判据）', () => {
       content: 'fork 之后继续问',
     })
     const again = await EventLog.restore(join(dir, 's-fork.jsonl'))
-    expect(again.state.messages.at(-1)).toEqual({ role: 'user', content: 'fork 之后继续问' })
+    expect(again.state.messages.at(-1)).toEqual({ role: 'user', content: 'fork 之后继续问', seq: lastSeq + 1 })
   })
 
   it('缺省 atSeq = 源末条（fork 整个会话）', async () => {

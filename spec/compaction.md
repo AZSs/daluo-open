@@ -310,3 +310,64 @@ policy/file-gate**。后果：一次被拒绝的 `read_file ~/.ssh/id_rsa`、或
 
 **测试**：`compaction.test.ts`（被 policy 拒绝的 read_file 不进清单；`{error}` 结果不进清单；
 工作区外路径不进 attachments 且如实记「未重注」；对照：工作区内成功读过的文件仍照旧重注）。
+
+## 演进：折叠边界给出**被折叠事件的 seq 区间**（`V-01`，2026-11-29）
+
+**问题**：`P0-5` 起 `session_read` 已能按 `from_seq`/`to_seq` 读回原始事件，`foldedNote` 也已说「折叠了 N 条、
+原文在日志里、先检索再按 seq 读回」。但摘要**不给区间**——模型得先 `session_search` 猜一个关键词命中，
+才拿到 `file#seq` 再回读；忘了当时关键词时这一跳可能走不通。`P0-5` 只补了「回读」，没补「读哪一段」。
+
+**做法**（纯派生：不改 `SessionEvent` schema、不新增事件/存储）：
+1. **投影消息带来源事件 seq**（`FoldedUserMessage.seq` / `FoldedAssistantMessage.seq`，可选）。四类消息投影
+   （`message/user` / `context/injected` / `message/assistant` / `session/branch-summary`）都从 `event.seq` 赋值；
+   摘要消息自身取 `compaction/summary` 的 `event.seq`——它是这条投影消息的真相来源事件。
+2. `foldEvent` 的 `compaction/summary` 分支：既有 `折叠条数` 之外再算**折叠区间**，交给
+   `foldedNote(N, {from,to})` 渲染 `seq a..b`，并直指 `session_read` 的 `from_seq=a / to_seq=b`：
+   - **左界 `from`** = 被折消息来源 seq 的**最小值**（这批对话在日志里最早出现的位置；跨层时能把
+     上一层保留窗口一并覆盖）。
+   - **右界 `to`** = **保留窗口第一条消息的 seq − 1**（折叠段在日志里延伸保留窗口之前）；`keepMessages = 0`
+     时取**本次 `compaction/summary` 事件 seq − 1**。**不取"被折消息的最大 seq"**：被折前缀最后一条若是
+     assistant tool-call，它那条 `tool/result` 的 seq 比消息大一条、却同样被 `toolCalls.delete` 掉——
+     只看消息 max 会把这条被折的工具结果漏在区间外（`session_read` 读不到它）。
+   - 两个边界都覆盖折叠段里夹着的 `tool/result` / 元数据事件；`to` 与"被折消息 max"取大值，保证
+     跨层时被折的摘要事件本身不漏。
+   - 摘要里不承诺「一次读完」：`session_read` 有单次上限，note 措辞改为「超出按返回的续读点分页继续」。
+3. `foldedNote` 保留**不带区间**的降级措辞（任一被折消息缺 seq，例如 SDK 手搓的投影）——宁可不给坐标，
+   也不给错坐标。
+
+**为什么不另存一个并行 `number[]`/新状态字段**：`compactSession` 的 reclaim 估算是**在 fold 态的浅拷贝上
+干跑 `foldEvent`**（`compaction.ts` 的 `干跑态`）。并行数组在浅拷贝里共享引用，需要每个拷贝点记得同步、
+否则「真 fold」与「干跑 fold」会算出不同区间；把 seq 挂在消息对象上则跟着消息一起被拷贝/替换，没有对齐不变式。
+代价是投影消息多一个可选字段（非事件契约）。
+
+**为什么区间不会串**：每次压缩只对**当时投影的被折前缀**算 min/max，保留窗口（后缀）不在其中；多次压缩时
+上一条摘要消息带的是**它自己那条 `compaction/summary` 的 seq**，下一层折到它时，区间自然从上一层保留窗口的
+起点接上（两层实测 `2..9` → `10..17`）——各层各算各的，不把别层的边界搬进来。
+**为什么老日志零迁移**：输入只有已落盘事件的 `seq` 与既有 `keepMessages`，重放同一份日志得到同一区间；
+没有新字段、没有新事件、没有派生存储（`spec/no-second-truth.md` 的不变量不变）。
+
+**判据**（`packages/core/test/session/compaction-recall.test.ts`）：
+- [AC-1] 真压缩后摘要含 `seq a..b`，且等于被折叠消息的事件范围（保留窗口的 seq 在区间外）。
+- [AC-2] 按该 `from_seq`/`to_seq` 用 `session_read` 读回的事件与日志真相深比较相等（原文逐字节相同）。
+- [AC-3] 连压两层：每层边界各给自己那一段（第一层 `2..9`、第二层 `10..17`），互不包含；折到第一层边界
+  重放时仍读出第一层区间。
+- [AC-4] 日志只经磁盘重放（`EventLog.restore`）后区间不变；在重放态上再压一层，区间仍正确。
+- [AC-5] 被折前缀末条是 assistant tool-call 时，它那条 `tool/result` 也在区间内（否则被删了却读不到），
+  按区间 `session_read` 能读回该事件。
+- [AC-6] 被折前缀含 `context/injected` 块时区间仍正确（该块也带来源 seq）。
+- [AC-7] 被折前缀含 `session/branch-summary` 消息时区间仍正确（该消息也带来源 seq）。
+- [AC-8] 刚压完紧接再压（不追加消息）：被折的摘要消息自身 seq 取自 `compaction/summary` 事件；
+  跨层区间仍包含该摘要事件（`6..8`）。
+- [AC-9] `keepMessages = 0`（全折叠）时右界落到摘要事件前一条，夹着的元数据事件也在区间内。
+- [AC-10] 投影消息缺 seq（SDK 手搓）⇒ 走降级措辞，不输出 `seq a..b` 或 `from_seq`。
+
+**边界（如实记）**：
+- 区间是**连续 seq 跨度**：跨度内夹着的 `tool/result`／元数据事件也在其中（同一段日志的一部分，按区间读回
+  无害；被折轮次的工具结果正是靠右界=保留窗口前一条才不漏）。跨层再压时还有一个已知的超集：上一条摘要消息带的是 `compaction/summary` 的 seq（较新），而它折掉的
+  前一层保留消息 seq 更早——若紧接着再压且保留窗口夹在两者之间，仍**可见**的那条消息会落在区间内
+  （实测：`[摘要 seq8, 消息 seq6]` 折掉、保留 `seq7` ⇒ 区间 `6..8`，`seq7` 可见却在内）。单区间无法
+  既包含 6 与 8 又排除 7；按 `from_seq..to_seq` 读回是**无害超集**，端点始终是被折消息的真实 seq。
+  自动压缩（总有新消息追加在摘要之后）不会碰到这条；只有「刚压完立刻再压」这类手动连压才可能。
+- 区间指「**本次压缩**折掉的那批」。历史各层的边界行会随旧摘要正文被 `ruleSummary` 的 `剥掉折叠边界` 剥掉
+  （既有设计：噪音不逐层累积）——所以连压多次后，可见区间是最近一层的；更早的原文仍走
+  `session_search` + `session_read` 回查。
