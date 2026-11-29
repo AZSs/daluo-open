@@ -128,7 +128,9 @@ function 刷新基线(state: FileState, path: string, 种子: FileStamp, mtimeMs
   const 内容 = 解码基线(bytes)
   // `size` 必须一起刷新：它是 S1 写前 CAS 的一级判据；只刷 mtime/hash 会让「提醒已把当前内容展示给
   // 模型、它照着改」仍然被大小判据拒掉（file-change-reminder-runner 的真实用例抓到的）。
-  const 新: FileStamp = { ...种子, mtimeMs, size: bytes.byteLength, contentHash: 字节指纹(bytes) }
+  // `dirty: true`：提醒已经把新内容展示给模型，但上一次 `read_file` 的正文是旧版 ——
+  // 若下次 read 命中 dedupe 会回「内容与上次 read_file 一致」（假话）。标脏强制它真读一次。
+  const 新: FileStamp = { ...种子, mtimeMs, size: bytes.byteLength, dirty: true, contentHash: 字节指纹(bytes) }
   if (内容 === undefined) delete 新.content
   else 新.content = 内容
   state.set(path, 新)
@@ -157,12 +159,13 @@ export async function 扫描文件变动(opts: 扫描选项): Promise<string[]> 
      * 这里已经读了 bytes，size 与 hash 是现成的。
      */
     const size变了 = 盘.bytes.byteLength !== 种子.size
-    if (mtime === 种子.mtimeMs && !size变了) {
-      种子.mtimeMs = mtime // 只碰 mtime / 完全未变：刷新基线、不提醒
+    // 本轮已经读了 bytes ⇒ hash 基本免费；mtime/size 相同但内容变了（rsync -t / cp -p）也要报
+    const hash = 字节指纹(盘.bytes)
+    if (mtime === 种子.mtimeMs && !size变了 && hash === 种子.contentHash) {
+      种子.mtimeMs = mtime // 完全未变：刷新基线、不提醒
       opts.state.set(path, 种子)
       continue
     }
-    const hash = 字节指纹(盘.bytes)
     if (hash === 种子.contentHash) {
       种子.mtimeMs = mtime // 只碰 mtime：刷新基线、不提醒
       opts.state.set(path, 种子)

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   FILE_UNCHANGED_STUB, gateFileAccess, recordFileState, 取会话文件态, type FileState,
 } from '../../src/agent/file-gate.ts'
+import { 字节指纹 } from '../../src/agent/content-hash.ts'
 
 /** 文件状态门（对齐 claudecode file_unchanged/读后 mtime 防陈旧）。 */
 
@@ -231,7 +232,7 @@ describe('完整读的内容基线（issue #90）', () => {
     expect(局部.content).toBeUndefined()
   })
 
-  it('★ 写/编辑后清掉基线（那之后的变化是我方造成的，不该报成外部改动）', async () => {
+  it('★ 写/编辑后**重建**基线（内容 = 刚写下的版本；CAS 后续仍要能判外部变化）', async () => {
     const dir = await tempDir()
     const p = join(dir, 'a.txt')
     await writeFile(p, 'v1\n', 'utf8')
@@ -241,8 +242,9 @@ describe('完整读的内容基线（issue #90）', () => {
 
     await writeFile(p, 'v2\n', 'utf8')
     await recordFileState({ op: 'write', path: p, state })
-    expect(state.get(p)?.contentHash).toBeUndefined()
-    expect(state.get(p)?.content).toBeUndefined()
+    // 旧实现清掉基线 ⇒ 之后外部等长改写 + mtime 回拨时 CAS 只剩 mtime+size（S1 复审 N2）
+    expect(state.get(p)?.contentHash).toBe(字节指纹(await readFile(p)))
+    expect(state.get(p)?.content).toBe('v2\n')
   })
 
   it('★ 截断的整读不建基线（模型只看到前一段，不能拿全文比对）', async () => {

@@ -1856,7 +1856,8 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   CAS（旧实现只比 `cur > mtime`，mtime 回拨/同毫秒替换会漏）。对抗 `W-03-S1` 又抓到并修掉两处：
   B1 拒绝后读去重/提醒仍按 mtime ⇒ 模型无法恢复（去重加 size/hash + deny 标脏 + 提醒用 size/hash）；
   B2 CAS 在锁外 ⇒ 并行 node 丢更新（dispatch 注入期望指纹，三个写工具锁内复核）。
-  判据 12 条（`file-cas-cross-session.test.ts`）；边界：局部读无 hash、multiedit 相对路径键。
+  判据 19 条（`file-cas-cross-session.test.ts`，含新文件并发 create-CAS、edit/multiedit 的锁内红测）；
+  边界：局部读无 hash、multiedit 相对路径键、跨进程 read→stat TOCTOU、插件 fileAccess 不自动复核。
 - **S2 原型污染** ✅ 已核实（前序 `4575459a`）：`results` 空原型 + `Object.hasOwn`，toString 三形态
   （级联 skipped / 中断收尾 / 波间门）有判据；`__proto__` node id fail loud。与本清单的差异：我们选择
   **支持** `toString`/`constructor`（判据按自有属性），而不是拒绝所有 `Object.prototype` 同名 id。

@@ -407,7 +407,11 @@ export async function executeCall(
   if (fileOp === 'write' || fileOp === 'edit') {
     for (const p of filePathsList) {
       const st = fileState.get(p.path)
-      if (st === undefined) continue
+      if (st === undefined) {
+        // 新文件创建：gate 放行时磁盘不存在；拿锁后若已被别人创建，锁内复核必须报错（S1 复审阻塞 1）
+        if (fileOp === 'write') 期望戳[p.path] = { absent: true }
+        continue
+      }
       期望戳[p.path] = {
         mtimeMs: st.mtimeMs,
         size: st.size,

@@ -81,7 +81,9 @@ export function 新建会话文件态(): 会话文件态 {
  * 后一个基于旧底稿整份覆盖，前一个的更新静默丢失（lost update）。锁内复核把「比较 + 写」放进同一临界区。
  */
 export interface ExpectedWriteStamp {
-  mtimeMs: number
+  /** `true` = 读/通过 gate 时文件**不存在**（新文件创建）；拿锁后它出现了 ⇒ 有人抢先创建。 */
+  absent?: true
+  mtimeMs?: number
   size?: number
   contentHash?: string
 }
@@ -99,7 +101,15 @@ export async function 校验写前指纹(
   if (表 === null || typeof 表 !== 'object') return undefined
   const 期望 = (表 as Record<string, ExpectedWriteStamp | undefined>)[path]
   if (期望 === undefined) return undefined
-  const st = await statPath(path).catch(() => null)
+  const st = await statPath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error // 权限/IO 错误不能当成「文件不存在」放行
+  })
+  if (期望.absent === true) {
+    return st === null
+      ? undefined
+      : `文件在你写之前已出现（可能是另一个 node 刚创建），请先重新 ${READ_FILE} 再决定：${path}`
+  }
   if (st === null) return undefined // 已被删除：交给工具按新文件处理（S1 只守「基于旧内容的覆盖」）
   if (st.mtimeMs !== 期望.mtimeMs) {
     return `文件已变化（拿锁后 mtime 与读时不一致），请先重新 ${READ_FILE} 再操作：${path}`
@@ -308,6 +318,17 @@ export async function recordFileState(
     })
     return
   }
-  // 写入/编辑后：内容变化是我方造成的 ⇒ 清掉外部改动基线（下次 read 重建）。
-  opts.state.set(opts.path, { mtimeMs: cur, size: meta.size, slice: prev?.slice, dirty: true })
+  /**
+   * 写入/编辑后**保留内容基线**（S1 复审 N2）：旧实现把 contentHash 清掉，于是「自己写完之后」
+   * 再遇到外部等长改写 + mtime 保持时，CAS 只剩 mtime+size 可判。这里读一次刚写下的内容建基线；
+   * 提醒扫描比的是「当前盘面 vs 这次写下的内容」，不会把我方改动误报成外部改动（mtime 已同步）。
+   */
+  const 基线 = await 读内容基线(opts.path)
+  opts.state.set(opts.path, {
+    mtimeMs: cur,
+    size: meta.size,
+    slice: prev?.slice,
+    dirty: true,
+    ...(基线 === undefined ? {} : { contentHash: 基线.hash, ...(基线.content === undefined ? {} : { content: 基线.content }) }),
+  })
 }
