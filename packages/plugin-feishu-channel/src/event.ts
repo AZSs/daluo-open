@@ -1,15 +1,31 @@
 /**
  * 飞书事件 → `ChannelInbound` 的**纯映射**（`spec/im-channels.md` 首片）。
  *
- * 字段来源见 spec 的「平台事实取源」表。**@ 提案不在首片**：`mentions[]` 的「是否 @ 到我」没有可靠证据
- * （第三方转载只写了 `mentions[].key`），所以首片接**白名单用户在已绑定会话里的所有文本消息**，
- * 由 `allowFrom` 兜住谁能触发——不假装做了 @ 过滤。
+ * ## 关键事实：这里收的是 SDK **拍平后**的 handler 入参
+ * `@larksuiteoapi/node-sdk` 的 `EventDispatcher` 在调 handler 之前会把 v2 信封拆开：
+ * `{header, event}` 的字段被合并到**顶层**（`event_type` / `event_id` / `create_time` / `sender` / `message`），
+ * 原始 webhook 体里的 `schema`、`header`、`event` 三个包裹**都不存在**。
+ * 出处：安装版 `@larksuiteoapi/node-sdk` 的 `types/index.d.ts`（`EventHandles['im.message.receive_v1']`）。
+ * 第一版按原始信封解析，生产会 100% 忽略每条消息——测试用自己臆造的信封所以全绿。
+ *
+ * ## 群触发闸（产品防误触发）
+ * 群里「白名单用户」跟同事的正常对话不该逐句变成 prompt。缺省 `prefix`（消息以 `大罗` 开头才算），
+ * 也支持 `mention`（拿 `mentions[].id` 对 `botOpenId`）与 `all`（显式自担风险）。私聊不设闸。
  */
 import type { ChannelInbound } from '@daluo/channel'
 
+import type { 飞书配置, 飞书id类型 } from './config.ts'
+
+export interface 映射选项 {
+  readonly allowFromIdType: 飞书id类型
+  readonly groupTrigger: 飞书配置['groupTrigger']
+  readonly triggerPrefix: string
+  readonly botOpenId: string
+}
+
 export interface 转换结果 {
   readonly inbound?: ChannelInbound
-  /** v2 信封的 `header.event_id`（去重键）；缺了就 undefined（契约语义：不去重，如实记）。 */
+  /** 事件 id（审计/事件级去重用）；**不是**消息 id。 */
   readonly eventId?: string
   /** 没转成时说明原因——调用方必须记日志，不许静默吞。 */
   readonly 忽略原因?: string
@@ -19,36 +35,58 @@ const 记录 = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
 const 文本 = (v: unknown): string => (typeof v === 'string' ? v : '')
 
-/** 事件时间戳（毫秒，字符串）→ ISO；解析不出就用调用方给的时钟。 */
+/** 时间戳 → ISO：只认 2000–2100 年之间的毫秒值，其余回落到调用方时钟（`toISOString` 越界会抛）。 */
 const 时间 = (v: unknown, 现在: () => number): string => {
   const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : Number.NaN
-  return new Date(Number.isFinite(n) && n > 0 ? n : 现在()).toISOString()
+  const 下限 = Date.UTC(2000, 0, 1)
+  const 上限 = Date.UTC(2100, 0, 1)
+  return new Date(Number.isFinite(n) && n >= 下限 && n < 上限 ? n : 现在()).toISOString()
 }
 
 /** 去掉飞书文本里的 `<at ...>名字</at>` 包裹（只剥标签，保留被 @ 的名字可读）。 */
 export const 去at标签 = (text: string): string => text.replace(/<\/?at[^>]*>/g, '').trim()
 
-/** `chat_type` → 契约的两种会话类型；`topic_group` 也算群（首片不区分话题）。 */
+/** `chat_type` → 契约的两种会话类型；`topic` / `topic_group` 都算群（首片不区分话题）。 */
 const 会话类型 = (chatType: string): ChannelInbound['conversationType'] | undefined => {
   if (chatType === 'p2p') return 'direct'
-  if (chatType === 'group' || chatType === 'topic_group') return 'group'
+  if (chatType === 'group' || chatType === 'topic' || chatType === 'topic_group') return 'group'
   return undefined
 }
 
-/**
- * 只处理两件事：`schema=2.0` 的 `im.message.receive_v1` 文本消息。
- * 其余（非文本/非消息事件/字段缺失）返回 `忽略原因`，由调用方决定记日志还是丢弃。
- */
-export function 转ChannelInbound(raw: unknown, 现在: () => number = Date.now): 转换结果 {
-  const 信封 = 记录(raw)
-  const header = 记录(信封.header)
-  const eventId = 文本(header.event_id)
-  if (文本(信封.schema) !== '2.0') return { 忽略原因: '不是 v2 事件（schema !== "2.0"）' }
-  if (文本(header.event_type) !== 'im.message.receive_v1') {
-    return { 忽略原因: `不是接收消息事件（event_type=${文本(header.event_type) || '缺失'}）` }
+/** 群触发判定。返回 `{ 放行文本 }` 或 `{ 忽略原因 }`；私聊不设闸。 */
+const 过触发闸 = (
+  text: string,
+  chatType: ChannelInbound['conversationType'],
+  mentions: readonly unknown[],
+  选项: 映射选项,
+): { readonly 文本: string } | { readonly 原因: string } => {
+  if (chatType === 'direct') return { 文本: text }
+  if (选项.groupTrigger === 'all') return { 文本: text }
+  if (选项.groupTrigger === 'prefix') {
+    const 前缀 = 选项.triggerPrefix
+    if (前缀 !== '' && text.trimStart().startsWith(前缀)) {
+      const 余 = text.trimStart().slice(前缀.length).replace(/^[：:，,\s]+/, '')
+      return 余 === '' ? { 原因: `群里只有触发词「${前缀}」、没有内容` } : { 文本: 余 }
+    }
+    return { 原因: `群消息没以触发词「${前缀}」开头（groupTrigger=prefix；私聊不设闸）` }
   }
-  const event = 记录(信封.event)
-  const message = 记录(event.message)
+  // mention：拿 mentions[].id 与 botOpenId 比（SDK 类型里 id 含 open_id/user_id/union_id）
+  const 被提及 = mentions.some((m) => 文本(记录(记录(m).id)[选项.allowFromIdType]) === 选项.botOpenId)
+  return 被提及 ? { 文本: text } : { 原因: '群消息没有 @ 到本机器人（groupTrigger=mention）' }
+}
+
+/**
+ * 只处理 `im.message.receive_v1` 的文本消息；其余返回 `忽略原因`，
+ * 由调用方决定记日志还是丢弃（不静默吞）。
+ */
+export function 转ChannelInbound(raw: unknown, 选项: 映射选项, 现在: () => number = Date.now): 转换结果 {
+  const data = 记录(raw)
+  const eventType = 文本(data.event_type)
+  if (eventType !== 'im.message.receive_v1') {
+    return { 忽略原因: `不是接收消息事件（event_type=${eventType || '缺失'}）` }
+  }
+  const eventId = 文本(data.event_id)
+  const message = 记录(data.message)
   const chatId = 文本(message.chat_id)
   if (chatId === '') return { 忽略原因: '缺 chat_id' }
   const chatType = 会话类型(文本(message.chat_type))
@@ -62,27 +100,31 @@ export function 转ChannelInbound(raw: unknown, 现在: () => number = Date.now)
   } catch {
     return { 忽略原因: 'content 不是合法 JSON' }
   }
-  const text = 去at标签(文本(内容.text))
-  if (text === '') return { 忽略原因: '文本为空' }
-  /**
-   * 发送者位置**未完全核实**：飞书 v2 里在 `event.sender.sender_id`，但第三方转载的「接收消息」
-   * 字段表只列了 `message`。两处都认；都没有 ⇒ 拒绝（拿不到人就没法走白名单，不能"默认放行"）。
-   */
-  const senderRecord = 记录(记录(event.sender).sender_id)
-  const senderId = 文本(senderRecord.open_id) || 文本(senderRecord.user_id) || 文本(记录(message.sender_id).open_id)
-  if (senderId === '') return { 忽略原因: '缺发送者 id（open_id/user_id 都没取到——字段位置未核实）' }
+  const 原文 = 去at标签(文本(内容.text))
+  if (原文 === '') return { 忽略原因: '文本为空' }
 
+  // 白名单 id 口径显式：三种 id 都在时按配置取，取不到就拒（拿不到人就没法授权，不默认放行）
+  const senderRecord = 记录(记录(data.sender).sender_id)
+  const senderId = 文本(senderRecord[选项.allowFromIdType])
+  if (senderId === '') {
+    return { 忽略原因: `取不到发送者的 ${选项.allowFromIdType}（allowFromIdType 与实际授权口径不一致？）` }
+  }
+
+  const 过闸 = 过触发闸(原文, chatType, Array.isArray(message.mentions) ? message.mentions : [], 选项)
+  if ('原因' in 过闸) return { 忽略原因: 过闸.原因 }
+
+  const messageId = 文本(message.message_id)
   return {
-    eventId: eventId === '' ? undefined : eventId,
+    ...(eventId === '' ? {} : { eventId }),
     inbound: {
       channel: 'feishu',
       conversationId: chatId,
       conversationType: chatType,
       senderId,
-      // 契约：平台消息 id 有就用于去重。v2 的去重键是 header.event_id；没有就退回 message_id。
-      ...(eventId !== '' ? { messageId: eventId } : 文本(message.message_id) !== '' ? { messageId: 文本(message.message_id) } : {}),
-      text,
-      receivedAt: 时间(header.create_time, 现在),
+      // 契约：messageId 是**平台消息 id**（不是事件 id）——去重与后续回查都用它
+      ...(messageId === '' ? {} : { messageId }),
+      text: 过闸.文本,
+      receivedAt: 时间(data.create_time, 现在),
     },
   }
 }

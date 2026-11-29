@@ -9,8 +9,8 @@
  */
 export const PLUGIN_NAME = 'feishu-channel'
 
-export { 解析飞书配置, type 飞书配置, type 配置解析 } from './config.ts'
-export { 转ChannelInbound, 去at标签, type 转换结果 } from './event.ts'
+export { defaultConfigDir, 解析飞书配置, type 飞书id类型, type 飞书配置, type 群触发方式, type 配置解析 } from './config.ts'
+export { 转ChannelInbound, 去at标签, type 映射选项, type 转换结果 } from './event.ts'
 export {
   建长连接,
   官方Sdk依赖,
@@ -20,12 +20,14 @@ export {
   type 长连接依赖,
 } from './long-connection.ts'
 export {
-  绑定文件名,
-  绑定文件路径,
-  解析绑定文件,
-  读取绑定文件,
-  写入绑定文件,
+  列全部,
   文件绑定存储,
-  空绑定文件,
-  type 绑定文件,
+  绑定目录,
+  绑定目录名,
+  最多会话,
+  写一条,
+  删一条,
+  键文件名,
+  读一条,
+  解析一条,
 } from './bindings.ts'

@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
 import type { 飞书配置 } from '../src/config.ts'
-import { 建长连接, 接收消息事件, type 长连接依赖 } from '../src/long-connection.ts'
+import { 建长连接, 官方Sdk依赖, 接收消息事件, type 长连接依赖 } from '../src/long-connection.ts'
 
 /** 长连接接缝（L-01 首片）：SDK 被关进一个文件，这条测「事件进来之后做什么」与 3 秒纪律。 */
 
 const 配置: 飞书配置 = {
   enabled: true,
-  appId: 'app',
+  appId: 'cli_0123456789abcdef',
   appSecret: 'sec',
   allowFrom: ['ou_a'],
+  allowFromIdType: 'open_id',
+  groupTrigger: 'prefix',
+  triggerPrefix: '大罗',
+  botOpenId: '',
   daluoBaseUrl: 'http://127.0.0.1:3000',
   daluoToken: '',
 }
@@ -47,7 +51,7 @@ describe('飞书长连接接缝', () => {
       },
     }
     const 客户端 = 建长连接(依赖, 配置, () => undefined)
-    expect(用到).toEqual({ appId: 'app', appSecret: 'sec' })
+    expect(用到).toEqual({ appId: 'cli_0123456789abcdef', appSecret: 'sec' })
     客户端.start()
   })
 
@@ -86,5 +90,29 @@ describe('飞书长连接接缝', () => {
     客户端.start()
     expect(假.启动次数()).toBe(1)
     expect(假.收到).toHaveLength(1)
+  })
+})
+
+describe('官方 SDK 接缝', () => {
+  it('★ 构造 + close 不抛（SDK 确实有 close；未 start 时不建连）', () => {
+    const 依赖 = 官方Sdk依赖({ onError: () => undefined })
+    const 客户端 = 依赖.create({ appId: 'cli_x', appSecret: 'sec' }, () => undefined)
+    expect(() => { 客户端.close() }).not.toThrow()
+  })
+})
+
+describe('3 秒纪律（运行时兜住类型管不住的 async handler）', () => {
+  it('★ 处理器返回 Promise ⇒ onError 报错（SDK 会 await 它 ⇒ 超时重推）', () => {
+    const 错误: Error[] = []
+    const 依赖: 长连接依赖 = {
+      create(_c, 处理) {
+        return { start: () => { void 处理({ 事件: 1 }) }, close: () => undefined }
+      },
+    }
+    const 客户端 = 建长连接(依赖, 配置, async () => { await Promise.resolve() }, {
+      onError: (e) => 错误.push(e),
+    })
+    客户端.start()
+    expect(错误.map((e) => e.message).join()).toContain('Promise')
   })
 })
