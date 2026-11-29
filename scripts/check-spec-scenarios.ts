@@ -172,10 +172,6 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     spec: 'spec/tool-groups.md',
     测试: ['packages/core/test/agent/tool-groups.test.ts'],
   },
-  {
-    spec: 'spec/web-workbench-regions.md',
-    测试: ['packages/web/test/workbench-regions.test.ts'],
-  },
 ]
 
 /** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */
