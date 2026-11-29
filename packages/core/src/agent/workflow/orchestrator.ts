@@ -334,7 +334,11 @@ export async function runWorkflow(
   // S13：先播种「续跑已完成」的结果，再把它们的下游 indegree 减掉（下游可立即就绪）
   for (const n of spec.nodes) {
     const r = opts.resumeFrom?.[n.id]
-    if (r?.status !== 'completed') continue
+    if (r?.status !== 'completed' || r.result === undefined) continue
+    // 向下闭合校验（adv-s12s14 N5）：依赖没全 resume（要重跑）时不能把本 node 当已完成，
+    // 否则它的下游会与待重跑的上游同批执行、吃到旧产出。
+    const 依赖全完成 = 依赖列(spec, n.id).every((d) => opts.resumeFrom?.[d]?.status === 'completed')
+    if (!依赖全完成) continue
     results[n.id] = { status: 'completed', result: r.result }
   }
   for (const n of spec.nodes) {

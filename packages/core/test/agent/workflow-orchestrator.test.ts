@@ -337,6 +337,21 @@ describe('波次计划（S12：computeWaves 与调度/门同构）', () => {
     expect(computeWaves(spec, 8)).toEqual([['a'], ['b']])
   })
 
+  it('★ diamond + 并发 1：waves 与真实门序列逐波一致（不只零依赖图）', async () => {
+    const spec: WorkflowSpec = {
+      nodes: [node('a'), node('b'), node('c'), node('d')],
+      dependsOn: { b: ['a'], c: ['a'], d: ['b', 'c'] },
+    }
+    const waves = computeWaves(spec, 1)
+    expect(waves).toEqual([['a'], ['b'], ['c'], ['d']])
+    const 门的批次: string[][] = []
+    await runWorkflow(spec, async (n) => ({ status: 'completed', result: n.id }), {
+      maxConcurrency: 1,
+      gate: async ({ nodeIds }) => { 门的批次.push([...nodeIds]); return { ok: true } },
+    })
+    expect(门的批次).toEqual(waves.slice(0, -1))
+  })
+
   it('★ waves 与波间门逐波一致（末波不评门）', async () => {
     const spec: WorkflowSpec = { nodes: [node('a'), node('b'), node('c')], dependsOn: {} }
     const waves = computeWaves(spec, 2)
@@ -368,6 +383,27 @@ describe('断点续跑（S13）', () => {
     expect(upstreamSeen['b']?.['a'], 'a 的产出仍喂下游').toBe('A-result')
     expect(results['a']).toMatchObject({ status: 'completed', result: 'A-result' })
     expect(results['b']).toMatchObject({ status: 'completed', result: 'B-result' })
+  })
+
+  it('★ resume 集必须向下闭合：只 resume b 却漏了上游 a ⇒ b 被忽略、重跑', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b')], dependsOn: { b: ['a'] } }
+    const executed: string[] = []
+    const results = await runWorkflow(spec, async (n) => {
+      executed.push(n.id)
+      return { status: 'completed', result: `${n.id}-new` }
+    }, { resumeFrom: { b: { status: 'completed', result: 'B-old' } } })
+    expect(executed).toEqual(['a', 'b'])
+    expect(results['b']).toMatchObject({ status: 'completed', result: 'b-new' })
+  })
+
+  it('★ completed 但没有 result ⇒ 不 resume（否则下游 upstream 饿死）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a')], dependsOn: {} }
+    const executed: string[] = []
+    await runWorkflow(spec, async (n) => {
+      executed.push(n.id)
+      return { status: 'completed', result: 'fresh' }
+    }, { resumeFrom: { a: { status: 'completed' } } })
+    expect(executed).toEqual(['a'])
   })
 
   it('resumeFrom 里非 completed 的条目被忽略（重跑）', async () => {

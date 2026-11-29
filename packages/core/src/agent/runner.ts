@@ -50,7 +50,7 @@ import {
 import { DETECT_TEXT_LOOP_STEP_ID, detectTextLoopStep } from '../session/scheduler/steps/detect-text-loop.ts'
 import { recoverTextLoopStep } from '../session/scheduler/steps/recover-text-loop.ts'
 import { createSubagentTool, resolveSubagentRoles, type EventBody } from './tools/subagent.ts'
-import { createWorkflowTool, resolveWorkflowMaxConcurrency, WORKFLOW_MAX_CONCURRENCY_ENV } from './tools/workflow.ts'
+import { createWorkflowTool, resolveWorkflowMaxConcurrency, 续跑结果自日志, WORKFLOW_MAX_CONCURRENCY_ENV } from './tools/workflow.ts'
 import { runRegisteredWorkflow } from './workflow/direct-run.ts'
 import { projectWorkflowsFile, sessionsDirOf } from '../session/project-paths.ts'
 import { subagentStopTool } from './tools/agent-query.ts'
@@ -200,6 +200,11 @@ export interface RunInput {
    * 再缺省内核 8。只限「同时在跑的 workflow 子代理 run」，不含 node 内工具并发，也不占后台子代理 20 槽。
    */
   workflowMaxConcurrency?: number
+  /**
+   * 断点续跑（S13）：读本会话日志里**最后一条** `workflow/end`，把 completed 的 node 结果喂给
+   * `runWorkflow.resumeFrom`（已完成的不重跑，产出仍喂下游）。缺省 false。
+   */
+  resumeWorkflow?: boolean
   /**
    * **直跑一条注册流程**（`daluo run --workflow <name>`；`spec/workflow.md` 演进「流程注册表」的 CLI 入口）：
    * 装配好 workflow 工具后**直接执行**它，不进 scheduler——没有模型回合、没有 `message/user`（日志里是
@@ -866,9 +871,10 @@ export class AgentRunner {
         runSubagent,
         ...(workflowMaxConcurrency === undefined ? {} : { maxConcurrency: workflowMaxConcurrency }),
         ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
-        // S14：宿主契约补齐——node 能拿会话 cwd 跑自己的 worktree、能接收 messageInbox
+        // S14：node 继承会话 cwd（宿主可整体把 env.cwd 指到 worktree；不是 per-node cwd）
         ...(input.env?.cwd === undefined ? {} : { cwd: input.env.cwd }),
-        ...(input.messageInbox === undefined ? {} : { messageInbox: input.messageInbox }),
+        // S13：断点续跑——从本会话日志的最后一条 workflow/end 取 completed 结果
+        ...(input.resumeWorkflow === true ? { resumeFrom: () => 续跑结果自日志(log.snapshot()) } : {}),
         // 项目级流程注册表（spec/workflow.md 演进节）：路径是 run 级事实（env.cwd 可被运行中改写，
         // 但 workflow 装配在 run 开头一次完成），按装配时刻的 cwd 定。
         definitionsFile: projectWorkflowsFile(input.env?.cwd ?? process.cwd()),

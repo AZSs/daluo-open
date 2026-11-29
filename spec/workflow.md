@@ -175,14 +175,14 @@ key 为 `__proto__` 时赋值命中原型 setter ⇒ 依赖边被静默抹掉，
 
 **落法**：
 - `inspectNodeEvidence(events, logFile?)` 返回 `eventCount` 与 `logFile`；
-- `eventCount === 0` ⇒ `failed`，理由点名「子会话日志没有任何事件（路径）」；
+- `eventCount === 0` ⇒ `unverified`（S11/D3；早期实现曾判 failed），理由点名「子会话日志没有任何事件（路径）」；
 - `workflow.ts` 一律读 `RunOutput.logFile`（子 run 自报的落点）作为证据来源；
 - 有事件但无文件改动 ⇒ 仍按只读 node `completed`（不误伤探索型 node）。
 
 **判据**（`workflow-orchestrator.test.ts` / `workflow.test.ts` / `workflow-evidence-gate.test.ts`）：
 ①toString 的级联 skipped / 中断收尾 / 波间门三形态各有自有结果；`__proto__` 报自有错误而非「有环」；
 ⑤空数组 / 错名 / 非字符串 / 无工具面四形态都 error 且不落 `subagent/start`，合法子集按声明顺序；
-⑥返回不存在的日志 ⇒ node failed 且下游 skipped；返回别处坏日志 ⇒ 读的是返回值（报 corrupt，不是 completed）。
+⑥返回不存在的日志 ⇒ node unverified（S11 起）且下游 skipped；返回别处坏日志 ⇒ 读的是返回值（报 corrupt，不是 completed）。
 
 ## 演进：④ node 子会话日志文件名（2026-11-29）
 
@@ -492,3 +492,24 @@ waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves�
 传进 deps。`cwd` 让每个 node 能跑自己的 worktree（S7 的第三层强隔离）。
 
 **判据**：`workflow.test.ts`「cwd / messageInbox 透传」；typecheck 覆盖宿主实现面。
+
+**S8/S11 对抗复审补强（adv-s8s11）**：
+- **重试日志命名**：把 attempt 拼进字符串 id 会让 `a` 的第 2 次与 node `a#attempt-2` 的第 1 次撞名
+  （复刻 ④）。改为 `nodeLogFileName(id, attempt)` 对 `JSON.stringify([id, attempt])` 哈希；补判据。
+- **真实中断语义**：真实 runner 在 abort 时是**优雅返回**（不是抛），子日志已有部分事件 ⇒ 证据门会判
+  completed。现在 run 返回后先看**合并 signal**：已 abort ⇒ failed（不再重试）；补「优雅中止」判据。
+  重试判断同时看 workflow 级 signal；复现记录按 node 只留最后一次尝试。
+- **直跑退出码**：S11 把零证据改成 unverified 后，CLI 只认 failed ⇒ 从「非 0」回归成「0」。抽出
+  `packages/cli/src/workflow-exit.ts`，failed/unverified 都算未完成；补 3 条判据。
+- **spec 分叉**：⑥ 与证据门判定表里「零事件 ⇒ failed」已改为 unverified（S11/D3）。
+
+**S12/S13/S14 对抗复审补强（adv-s12s14）**：
+- **S13 生产入口**：`RunInput.resumeWorkflow` + CLI `--resume-workflow`；runner 用
+  `续跑结果自日志`（本会话最后一条 `workflow/end` 的 completed）构造 `resumeFrom`。
+- **resume 集校验**：只播种「依赖也全部 completed」且 `result !== undefined` 的条目——不向下闭合的
+  集合会把下游与待重跑的上游同批执行；无 result 会饿死下游。
+- **S14 契约修正**：`resumeFrom` 只属 `WorkflowDeps`（曾误入 `runSubagent` 入参）；
+  **不把父 `messageInbox` 透传给 node**（会抢父 steer；node 用自己日志的缺省收件箱）；
+  `cwd` 是**会话级/统一指定**，不是 per-node worktree（spec 措辞已改）。
+- **S12 消费方**：`trace-tree` 的 workflow span 记 `attrs.waves`（进度条分母）；补 diamond + 并发 1
+  与门逐波一致的判据。

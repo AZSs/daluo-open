@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Tool, ToolOutcome } from '../tool.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
-import type { AskOrigin } from '../../session/event/schema.ts'
+import type { AskOrigin, SessionEvent } from '../../session/event/schema.ts'
 import type { InboxMessage } from '../../session/inbox.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
 import { compareNodeIds, computeWaves, maxConcurrencyRefusal, validateWorkflow, runWorkflow, WORKFLOW_MAX_CONCURRENCY, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
@@ -40,11 +40,6 @@ export interface WorkflowDeps {
     roleModel?: string
     /** 子 run 的收件箱（S14）：让 node 也能被 send_message 续写/唤醒。 */
     messageInbox?: () => InboxMessage | undefined
-  /**
-   * 断点续跑（S13）：宿主从上一份 `workflow/end` 读出结果并返回；已 completed 的 node 不重跑，
-   * 产出继续喂下游。缺省不传 = 全量重跑。
-   */
-  resumeFrom?: () => WorkflowResults | Promise<WorkflowResults>
     origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>
   }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
@@ -68,13 +63,30 @@ export interface WorkflowDeps {
   nodeSignal?: (nodeId: string) => AbortSignal | undefined
   /** 子 run 的工作目录（S14）：宿主可给每个 node 自己的工作树；缺省不传（runner 用会话 cwd）。 */
   cwd?: string
-  /** 子 run 的收件箱（S14）：node 也能被 send_message 续写。 */
-  messageInbox?: () => InboxMessage | undefined
   /**
    * 断点续跑（S13）：宿主从上一份 `workflow/end` 读出结果并返回；已 completed 的 node 不重跑，
    * 产出继续喂下游。缺省不传 = 全量重跑。
    */
   resumeFrom?: () => WorkflowResults | Promise<WorkflowResults>
+}
+
+/**
+ * 从会话日志取「上一份 `workflow/end` 里 completed 的 node 结果」（S13 的生产入口）。
+ *
+ * 只取最后一条 `workflow/end`（同一次会话可能跑过多次编排）；没有 result 的 completed 条目**不取**
+ * ——否则续跑会把它当完成、下游 upstream 却拿不到任何产出（饿死下游）。DAG 外的 id 由 runWorkflow
+ * 按当前 spec 过滤（不会写进结果表）。
+ */
+export function 续跑结果自日志(events: readonly SessionEvent[]): WorkflowResults {
+  const ends = events.filter((e) => e.type === 'workflow/end')
+  const last = ends[ends.length - 1]
+  if (last === undefined || last.type !== 'workflow/end') return Object.create(null) as WorkflowResults
+  const out = Object.create(null) as WorkflowResults
+  for (const r of last.results) {
+    if (r.status !== 'completed' || r.result === undefined) continue
+    out[r.nodeId] = { status: 'completed', result: r.result }
+  }
+  return out
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -270,15 +282,17 @@ const 注册表未装配 = 'workflow: 本载体未装配流程注册表（defini
  * 仍可能撞（`api/v1` 的产物 vs 名为 `api_v1-<那个摘要>` 的 node）。10 位 = 40 bit，单次编排
  * （≤100 node）碰撞概率可忽略；真要更严就抬位数，单射性不依赖这一点。
  */
-export function nodeLogFileName(subagentId: string): string {
+export function nodeLogFileName(subagentId: string, attempt = 1): string {
   const 净 = subagentId.replace(/[^a-zA-Z0-9._-]/g, '_')
   /**
    * **按 utf16le 编哈希，不按默认 utf8**：utf8 把孤立代理项（`\uD800` 与 `\uD801`）都编成
    * `EF BF BD`（替换字符）⇒ 两个不同的 id 得到同一摘要，**零成本撞名**（对抗审查 ④-N1）。
    * utf16le 逐码元无损，单射性交给摘要本身。
    */
-  const 摘要 = createHash('sha256').update(subagentId, 'utf16le').digest('hex').slice(0, 10)
-  return `${净}-${摘要}.jsonl`
+  // attempt 作为**结构化参数**参与哈希（不是拼进 id 字符串）：否则 node `a#attempt-2` 的第 1 次尝试
+  // 与 node `a` 的第 2 次尝试会拿到同一文件名（复刻 ④ 撞名）。JSON 数组编码对 (string,int) 单射。
+  const 摘要 = createHash('sha256').update(JSON.stringify([subagentId, attempt]), 'utf16le').digest('hex').slice(0, 10)
+  return `${净}${attempt === 1 ? '' : `-a${attempt}`}-${摘要}.jsonl`
 }
 
 export function createWorkflowTool(deps: WorkflowDeps): Tool {
@@ -416,7 +430,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       // 装配方没给命令执行器 ⇒ 门不跑；**没声明 verify 的波也不跑门**（声明式 opt-in = 本片的逃生阀）。
       const runCommand = deps.runCommand
       const 门记录: WaveGateRecord[] = []
-      const 复现记录: RecheckRecord[] = []
+      const 复现记录 = new Map<string, RecheckRecord>()
       const nodeById = new Map(parsed.nodes.map((n) => [n.id, n]))
       const gateOpts =
         runCommand === undefined
@@ -482,7 +496,6 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
                 sessionId: subagentId,
                 ...(node.model === undefined ? {} : { roleModel: node.model }),
                 ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
-                ...(deps.messageInbox === undefined ? {} : { messageInbox: deps.messageInbox }),
                 // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
                 // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
                 // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；
@@ -499,6 +512,18 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
                * ⑥ 两处修正：读 `RunOutput.logFile`（子 run 自报落点）；空日志不再等于「只读 node」。
                * S11/D3：取不到证据判 unverified（已结算，下游级联 skipped）。
                */
+              /**
+               * **被中断的 run 不能当 completed**（adv-s8s11 B2）：真实 runner 在 abort 时是**优雅返回**
+               * （request-step 返回 end），子日志里已有 session/created + 部分事件；证据门会把它当
+               * 「只读 node」判 completed。这里先看合并后的 signal：已中止 ⇒ failed（且不再重试）。
+               */
+              if (本node信号?.aborted === true) {
+                await deps.annotate({
+                  type: 'subagent/report', subagentId, result: '__subagent_error__: node 被中断（signal 已 abort），未完成交付',
+                  status: 'failed', failureKind: 'subagent-error', attempt,
+                })
+                return { status: 'failed' as const, result: 'node 被中断（signal 已 abort），未完成交付' }
+              }
               const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
               const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
               const 裁决 = nodeDeliveryVerdict(证据)
@@ -521,7 +546,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               // 跑过并通过」，主控拿 worker 自报的那条命令**亲手再跑一遍**。不可复现 ⇒ failed，下游级联 skipped。
               const 复现 = await recheckNodeDelivery({ evidence: 证据, ...(runCommand === undefined ? {} : { runCommand }) })
               if (复现.status !== 'not-run') {
-                复现记录.push({
+                // 同一 node 重试时只留**最后一次尝试**的复现结论（否则汇总里同一 node 既 ❌ 又 ✅）
+                复现记录.set(node.id, {
                   nodeId: node.id,
                   command: 复现.command,
                   ok: 复现.status === 'reproduced',
@@ -554,10 +580,10 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           let 最后: { status: 'completed' | 'failed' | 'unverified'; result?: string } = { status: 'failed', result: '未执行' }
           for (let attempt = 1; attempt <= 最大尝试; attempt += 1) {
             // 第一次沿用原文件名；重试用独立文件（防上一次的事件污染证据门）
-            const logFile = join(SUBAGENTS_DIR, nodeLogFileName(attempt === 1 ? subagentId : `${subagentId}#attempt-${attempt}`))
+            const logFile = join(SUBAGENTS_DIR, nodeLogFileName(subagentId, attempt))
             最后 = await 一次(attempt, logFile)
             if (最后.status === 'failed' && attempt < 最大尝试) {
-              if (nodeSignal?.aborted === true) {
+              if (signal?.aborted === true || nodeSignal?.aborted === true) {
                 return { status: 'failed' as const, result: `${最后.result ?? ''}（node 被单独中断，不再重试）` }
               }
               continue
@@ -590,9 +616,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       // 复现记录按 nodeId **规范序**（node 是并行跑的，完成时序不同会让重放 diff 不稳——同上面 resultsSorted 的理由）。
       const 门摘要 = 门记录.length === 0 ? '' : `\n${门记录.flatMap(formatWaveGate).join('\n')}`
       const 复现摘要 =
-        复现记录.length === 0
+        复现记录.size === 0
           ? ''
-          : `\n${formatRechecks([...复现记录].sort((a, b) => compareNodeIds(a.nodeId, b.nodeId))).join('\n')}`
+          : `\n${formatRechecks([...复现记录.values()].sort((a, b) => compareNodeIds(a.nodeId, b.nodeId))).join('\n')}`
       return { kind: 'success', output: renderResults(results) + 门摘要 + 复现摘要 }
     },
   }
