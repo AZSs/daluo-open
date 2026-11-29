@@ -17,9 +17,14 @@ export interface ReadSlice {
   limit?: number
 }
 
-/** 文件戳：mtime（stale 判定）+ 上次 read 窗口 + dirty（我方 write/edit 后内容已非上次 read → 去重失效）。 */
+/** 文件戳：mtime/size/内容指纹（stale 判定）+ 上次 read 窗口 + dirty（我方 write/edit 后内容已非上次 read → 去重失效）。 */
 export interface FileStamp {
   mtimeMs: number
+  /**
+   * 读时的字节大小。与 mtime 一起构成**乐观并发控制（S1）**的廉价判据：
+   * 只比 mtime 会漏「mtime 回拨 / 同毫秒替换」（rsync/恢复工具/快速连续写都会）。
+   */
+  size?: number
   slice?: ReadSlice
   dirty: boolean
   /**
@@ -114,11 +119,11 @@ export async function statMtimeMs(path: string): Promise<number | null> {
   }
 }
 
-/** stat 结果（mtime + 是否普通文件）；ENOENT → null。 */
-async function statPath(path: string): Promise<{ mtimeMs: number; isFile: boolean } | null> {
+/** stat 结果（mtime + size + 是否普通文件）；ENOENT → null。 */
+async function statPath(path: string): Promise<{ mtimeMs: number; size: number; isFile: boolean } | null> {
   try {
     const st = await stat(path)
-    return { mtimeMs: st.mtimeMs, isFile: st.isFile() }
+    return { mtimeMs: st.mtimeMs, size: st.size, isFile: st.isFile() }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT') return null
@@ -164,6 +169,7 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
     return { action: 'deny', message: `${NOT_A_REGULAR_FILE}：${opts.path}` }
   }
   const cur = st?.mtimeMs ?? null
+  const curSize = st?.size ?? null
 
   if (opts.op === 'read') {
     const stamp = opts.state.get(opts.path)
@@ -182,9 +188,24 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
     return { action: 'deny', message: `${label} 需先 ${READ_FILE}：${opts.path}（本会话没读过它，或读过的内容已被压缩出上下文）` }
   }
   const stamp = opts.state.get(opts.path)
-  // 读后被改（外部或我方另一路径写）：mtime 新于记录 → 拒重读（防基于陈旧内容覆盖/替换）
-  if (stamp && cur !== null && cur > stamp.mtimeMs) {
-    return { action: 'deny', message: `文件已变化（读后 mtime 更新），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+  /**
+   * **写前 CAS（S1）**：与读时记下的指纹不一致就拒，不只比「mtime 是否更新」。
+   * 只比 `cur > mtime` 会漏两种真实形态：①mtime 被回拨（rsync/恢复/`utimes`）；②同一毫秒内替换。
+   * 判据按代价从低到高：mtime → size → 内容 hash（整读时才有；局部读没有全文基线）。
+   */
+  if (stamp && cur !== null) {
+    if (cur !== stamp.mtimeMs) {
+      return { action: 'deny', message: `文件已变化（mtime 与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+    }
+    if (stamp.size !== undefined && curSize !== null && curSize !== stamp.size) {
+      return { action: 'deny', message: `文件已变化（大小与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+    }
+    if (stamp.contentHash !== undefined) {
+      const 现 = await 读内容基线(opts.path)
+      if (现 === undefined || 现.hash !== stamp.contentHash) {
+        return { action: 'deny', message: `文件已变化（内容与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+      }
+    }
   }
   return { action: 'run' }
 }
@@ -210,8 +231,9 @@ async function 读内容基线(path: string): Promise<{ hash: string; content?: 
 export async function recordFileState(
   opts: { op: 'read' | 'write' | 'edit'; path: string; slice?: ReadSlice; state: FileState; viaShell?: boolean; truncated?: boolean },
 ): Promise<void> {
-  const cur = await statMtimeMs(opts.path)
-  if (cur === null) return // 刚被删/不存在：不记（下次 read 自然 miss）
+  const meta = await statPath(opts.path)
+  if (meta === null) return // 刚被删/不存在：不记（下次 read 自然 miss）
+  const cur = meta.mtimeMs
   const prev = opts.state.get(opts.path)
   if (opts.op === 'read') {
     // 完整读才留内容基线（局部读的窗口内容不等于文件内容；issue #90）。
@@ -220,6 +242,7 @@ export async function recordFileState(
     const 基线 = opts.slice === undefined && opts.truncated !== true ? await 读内容基线(opts.path) : undefined
     opts.state.set(opts.path, {
       mtimeMs: cur,
+      size: meta.size,
       slice: opts.slice,
       dirty: false,
       ...(opts.viaShell === true ? { viaShell: true } : {}),
@@ -228,5 +251,5 @@ export async function recordFileState(
     return
   }
   // 写入/编辑后：内容变化是我方造成的 ⇒ 清掉外部改动基线（下次 read 重建）。
-  opts.state.set(opts.path, { mtimeMs: cur, slice: prev?.slice, dirty: true })
+  opts.state.set(opts.path, { mtimeMs: cur, size: meta.size, slice: prev?.slice, dirty: true })
 }

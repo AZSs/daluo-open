@@ -286,3 +286,23 @@ throw，整份注册表永久打不开。工作区注册表（`workspace.ts` 两
 `JSONL_LOGS` 的 memory/workspace/workflow 三条 `readEntries` 同步认领。
 **判据**：`log-io.test.ts` 2 条（残行修复后再 append、再读仍成功；干净文件零改动）+
 `workflow-registry.test.ts` 1 条（残行修复后 define 再读仍成功，旧实现 throw）。
+
+## 演进：改造总清单 S1 — 写前指纹校验（跨 session CAS，2026-11-29）
+
+> 来源：`daluo-改造总清单.md` S1（P0 ★，唯一直接毁数据的一条）。workflow 每个 node 是**独立
+> session**（`${workflowId}/${nodeId}`），文件门状态按会话隔离 ⇒ 共享 `readSet` 防不住跨 node 的
+> 读后写覆盖。
+
+**缺口**：旧 `gateFileAccess` 的防陈旧只比 `cur > stamp.mtimeMs`。三种真实形态会静默放行：
+① mtime 被回拨（rsync / 恢复工具 / `utimes`）；② 同一毫秒内替换；③ 大小变了但 mtime 恰好相同。
+A 基于 v1 的推理会落进 B 的 v2 之上；`write_file` 直接整文件覆盖，`edit` 只要 `old_string` 还在就成功。
+
+**落法**：`FileStamp` 增 `size`；`recordFileState` 在读/写后都记 `size`；`gateFileAccess` 的
+write/edit 分支按代价从低到高做 CAS：**mtime → size → 内容 hash**（`contentHash` 只在整读时存在，
+局部读没有全文基线）。任一不符 ⇒ `deny` 并明确「请先重新 read_file」。新文件 write 仍免 read；
+dirty 戳（本会话自己写的）继续放行顺序写。
+
+**判据**（`packages/core/test/agent/file-cas-cross-session.test.ts`，6 条）：
+①A 读→B 写→A 写 ⇒ A error 且磁盘保留 B 的内容；②mtime 回拨 ⇒ 仍拦；③同 mtime/size 但
+contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦；⑤新文件 write 不需 read；
+⑥size 不一致直接拒。旧实现（`cur > mtime`）在 ②③ 上会绿着放行。
