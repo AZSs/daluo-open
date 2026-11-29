@@ -39,6 +39,8 @@ export const WorkflowStartSchema = BaseEventSchema.extend({
   workflowId: z.string(),
   nodes: z.array(WorkflowNodeSchema),
   dependsOn: z.record(z.string(), z.array(z.string())),
+  /** 调度波次（S12）：按**最终图**（含写集自动边）与并发上限算出的计划分母；老日志缺省。 */
+  waves: z.array(z.array(z.string())).optional(),
 })
 
 /** workflow/end（演进加入，spec/workflow.md）：完整执行结果（含 skipped 的 node）。 */

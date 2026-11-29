@@ -455,3 +455,40 @@ glob-字面加「字面前缀以字面+/ 开头」）；补 3 条负向判据；
 「写集冲突检测大罗不做」已与 S7 矛盾，改为「已由 S7 落地（自动加边；仍不做文件级锁）」；③自动边是
 **排序**语义，`下游提示` 文案已写明「若只是写集冲突排序边，产出可忽略」；④「b 等 a」补手动闸判据
 （不靠微任务序）。
+
+## 演进：改造总清单 S12 — 波次进事件（2026-11-29）
+
+**要什么**：`workflow/start` 带 `waves: string[][]`，宿主进度条能显示「第 N / M 波」，不用自己重跑拓扑；
+waves 必须按**加边后的最终图**、且与波间门逐波一致。
+
+**落法**：`computeWaves(spec, maxConcurrency)` 与 `runWorkflow` 的逐批 barrier **同构**——每轮从 `ready`
+取前 `maxConcurrency` 个成波，结算后按 `dependents` 顺序补就绪下游；所有 node 视为成功（这是计划的
+分母）。工具在 `workflow/start` 前算好并写入（并发取 `deps.maxConcurrency ?? 8`），schema 加可选
+`waves`（老日志零迁移）。**末波不评门**：判据比对 `waves.slice(0,-1)` 与真实 gate 调用序列。
+
+**判据**：`workflow-orchestrator.test.ts`「波次计划」3 条（并发 2 切批 / 写集自动边改变波次 /
+waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves」。
+
+## 演进：改造总清单 S13 — workflow 断点续跑（2026-11-29）
+
+**要什么**：`runWorkflow(spec, execute, { resumeFrom?: WorkflowResults })`：已 `completed` 的 node 不重跑，
+但它们的产出仍喂下游 `upstream`（否则下游拿到空上下文）。
+
+**落法**：播种 `resumeFrom` 里 status=completed 的结果进 `results`，并把它们的下游 indegree 减掉；
+`ready` 过滤掉已有结果的 node；fill 循环再加 `有结果(id) => skip` 兜底。failed/skipped/unverified
+的条目忽略（重跑）。工具面 `WorkflowDeps.resumeFrom?: () => WorkflowResults | Promise<WorkflowResults>`
+（宿主从上一份 `workflow/end` 读结果），透传 `runWorkflow`。
+
+**判据**：orchestrator 2 条（completed 不重跑且 upstream 非空 / 非 completed 被忽略重跑）+
+工具层 1 条（completed node 不派子代理、产出进下游 prompt）。
+
+## 演进：改造总清单 S14 — `WorkflowDeps` 契约补齐（2026-11-29）
+
+**缺口**：`runSubagent` 的声明只有 `{prompt, logFile, tools?, sessionId?, origin?}`，实现里却靠对象展开
+传了 `signal`（TS 多余属性检查绕过）；宿主照类型实现就会**漏掉中断**。`cwd` 缺席还堵死 worktree 隔离。
+
+**落法**：契约补 `signal?` / `cwd?` / `roleModel?` / `messageInbox?`；`WorkflowDeps` 增 `cwd?` /
+`messageInbox?` 并透传（signal/roleModel 已在 S8/S3 接线）；runner 装配时把会话 cwd 与 messageInbox
+传进 deps。`cwd` 让每个 node 能跑自己的 worktree（S7 的第三层强隔离）。
+
+**判据**：`workflow.test.ts`「cwd / messageInbox 透传」；typecheck 覆盖宿主实现面。

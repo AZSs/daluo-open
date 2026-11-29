@@ -16,8 +16,9 @@ import type { Tool, ToolOutcome } from '../tool.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import type { AskOrigin } from '../../session/event/schema.ts'
+import type { InboxMessage } from '../../session/inbox.ts'
 import { SUBAGENTS_DIR } from '../async-agent.ts'
-import { compareNodeIds, maxConcurrencyRefusal, validateWorkflow, runWorkflow, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
+import { compareNodeIds, computeWaves, maxConcurrencyRefusal, validateWorkflow, runWorkflow, WORKFLOW_MAX_CONCURRENCY, type WorkflowSpec, type WorkflowResults } from '../workflow/orchestrator.ts'
 import { inspectNodeEvidence, nodeDeliveryVerdict } from '../workflow/evidence-gate.ts'
 import { evaluateWaveGate, formatWaveGate, type WaveGateRecord } from '../workflow/wave-gate.ts'
 import { recheckNodeDelivery, formatRechecks, type RecheckRecord } from '../workflow/recheck-gate.ts'
@@ -26,7 +27,26 @@ import { EventLog } from '../../session/event-log.ts'
 import { WORKFLOW } from './names.ts'
 
 export interface WorkflowDeps {
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; roleModel?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'> }) => Promise<RunOutput>
+  runSubagent: (input: {
+    prompt: string
+    logFile: string
+    tools?: readonly Tool[]
+    sessionId?: string
+    /** 中断传播（S14）：workflow 级 / node 级合并后的 signal。 */
+    signal?: AbortSignal
+    /** 子 run 的工作目录（S14）：宿主可给每个 node 自己的工作树，冲突从根上消失。 */
+    cwd?: string
+    /** 子 run 的模型（S3/D4）。 */
+    roleModel?: string
+    /** 子 run 的收件箱（S14）：让 node 也能被 send_message 续写/唤醒。 */
+    messageInbox?: () => InboxMessage | undefined
+  /**
+   * 断点续跑（S13）：宿主从上一份 `workflow/end` 读出结果并返回；已 completed 的 node 不重跑，
+   * 产出继续喂下游。缺省不传 = 全量重跑。
+   */
+  resumeFrom?: () => WorkflowResults | Promise<WorkflowResults>
+    origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>
+  }) => Promise<RunOutput>
   annotate: (event: EventBody) => Promise<void>
   subagentTools?: readonly Tool[]
   /** 主控侧**所有真跑命令的门共用的一份执行器**（spec/workflow.md 演进「波间门」+「复现门」）：
@@ -46,6 +66,15 @@ export interface WorkflowDeps {
    * 缺省不传 = 只有 workflow 级 signal。
    */
   nodeSignal?: (nodeId: string) => AbortSignal | undefined
+  /** 子 run 的工作目录（S14）：宿主可给每个 node 自己的工作树；缺省不传（runner 用会话 cwd）。 */
+  cwd?: string
+  /** 子 run 的收件箱（S14）：node 也能被 send_message 续写。 */
+  messageInbox?: () => InboxMessage | undefined
+  /**
+   * 断点续跑（S13）：宿主从上一份 `workflow/end` 读出结果并返回；已 completed 的 node 不重跑，
+   * 产出继续喂下游。缺省不传 = 全量重跑。
+   */
+  resumeFrom?: () => WorkflowResults | Promise<WorkflowResults>
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -379,7 +408,9 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       // 全 UUID：子日志文件名与 sessionId 都从它派生；8 hex（32bit）跨进程相撞时，
       // 「文件名/期望 sessionId」会一起撞（归属校验也失效）。36 字符成本可忽略。
       const workflowId = `wf-${randomUUID()}`
-      await deps.annotate({ type: 'workflow/start', workflowId, nodes: parsed.nodes, dependsOn: parsed.dependsOn })
+      // S12：波次进事件（按最终图 + 实际并发上限算；与 runWorkflow 的逐批 barrier 同构）
+      const waves = computeWaves(parsed, deps.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY)
+      await deps.annotate({ type: 'workflow/start', workflowId, nodes: parsed.nodes, dependsOn: parsed.dependsOn, waves })
 
       // 波间门（spec/workflow.md 演进「波间门」）：波边界上由**主控自己**跑该波声明的验证命令。
       // 装配方没给命令执行器 ⇒ 门不跑；**没声明 verify 的波也不跑门**（声明式 opt-in = 本片的逃生阀）。
@@ -410,6 +441,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
               },
             }
 
+      const resumeFrom = deps.resumeFrom === undefined ? undefined : await deps.resumeFrom()
       const results = await runWorkflow(
         parsed,
         async (node, { upstream }) => {
@@ -449,6 +481,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
                 tools,
                 sessionId: subagentId,
                 ...(node.model === undefined ? {} : { roleModel: node.model }),
+                ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }),
+                ...(deps.messageInbox === undefined ? {} : { messageInbox: deps.messageInbox }),
                 // 来源（S-06；`spec/permission-provenance.md` 决策 2/3）：node 命中的 `ask` 由此标明
                 // 「哪个 workflow 的哪个 node、哪一次编排派的」。`kind` 是闭集里的 `workflow-node`
                 // （不是 `subagent`——node 的寻址与生命周期与一次性子代理不同）；
@@ -537,6 +571,7 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           ...gateOpts,
           ...(signal !== undefined ? { signal } : {}),
           ...(deps.maxConcurrency === undefined ? {} : { maxConcurrency: deps.maxConcurrency }),
+          ...(resumeFrom === undefined ? {} : { resumeFrom }),
         },
       )
 

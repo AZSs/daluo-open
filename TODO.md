@@ -105,7 +105,7 @@
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 | `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ✅ 2026-11-29：**①⑤⑥**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功）+ **④**（文件名对原 id 单射 + 全篇会话归属）+ **②**（工具层统一兜底 + 注册表读失败/残行修复）+ **③**（barrier 定案 + 回显码点序）。三轮对抗审查 `W-02-2/3/4`；判据见章节。 |
-| `W-03` | **daluo 改造总清单 S1–S14**（来自 `/Users/zhangzhi/Downloads/daluo-改造总清单.md`） | P0 | 大 | ⚙️ 进行中 2026-11-29：**S1**（跨 session 写前 CAS + B1/B2）、**S3**（tools 三态 + model/writes/retries + roleModel）、**S5**（deps.maxConcurrency）、**S7**（writes 写集自动加边）、**S10**（report 结构化）、**S11**（unverified 三态）已完成；**S8**（节点重试/中断）已完成；其余见章节 |
+| `W-03` | **daluo 改造总清单 S1–S14**（来自 `/Users/zhangzhi/Downloads/daluo-改造总清单.md`） | P0 | 大 | ✅ 2026-11-29 全部完成：S1（写前 CAS）、S2/S4/S6/S9（已核实）、S3（声明面）、S5（并发）、S7（写集边）、S8（重试/中断）、S10（report 结构化）、S11（unverified）、S12（waves）、S13（断点续跑）、S14（deps 契约）；对抗见章节 |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -1886,6 +1886,12 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
 - **S8 节点级重试/中断** ✅ 2026-11-29：`execute` 按 `retries` 循环（只重试 failed；每次独立子日志，
   report 带 attempt）；`WorkflowDeps.nodeSignal` 与 workflow signal 用 `AbortSignal.any` 合并，只停该 node；
   上限 10。判据 4 条。
+- **S12 波次进事件** ✅ 2026-11-29：`computeWaves` 与逐批 barrier 同构（最终图 + 并发上限），
+  `workflow/start.waves` 可选字段；判据 3 条（含 waves 与 gate 逐波一致）。
+- **S13 断点续跑** ✅ 2026-11-29：`runWorkflow({resumeFrom})` 跳过 completed 但产出仍进 upstream；
+  `WorkflowDeps.resumeFrom` 工具 seam；判据 3 条。
+- **S14 deps 契约补齐** ✅ 2026-11-29：`runSubagent` 补 signal/cwd/roleModel/messageInbox，
+  `WorkflowDeps` 透传 cwd/messageInbox；runner 装配接线；判据 1 条 + typecheck。
 - **S11 unverified 三态** ✅ 2026-11-29：D3 定为「已结算 + 级联 skipped（fail-closed）」；
   `NodeDeliveryVerdict`/`WorkflowNodeStatus`/`workflow-end` 增 unverified；零事件 ⇒ unverified
   （不是 completed/failed），report `status:'unverified'` + `__evidence_unverified__` 前缀，下游 skipped。
