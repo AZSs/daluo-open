@@ -186,6 +186,7 @@ describe('结构化落痕（A2b-6）', () => {
     const report = events[1]!
     if (report.type !== 'subagent/report') throw new Error('类型收窄')
     expect(report.result).toContain('HTTP 400')
+    expect(report).toMatchObject({ status: 'failed', failureKind: 'subagent-error' })
   })
 
   it('★ 截断 → 降级 inconclusive：即使验证者已打过 VERDICT: verified，也不算通过', async () => {

@@ -384,12 +384,21 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 **落法**：
 - 事件契约拆出 `session/event/schema-subagent.ts`（`subagent/start` + `subagent/report`；只依赖 z +
   `BaseEventSchema` + `LlmUsageSchema`，单向无循环），`schema.ts` 原样 re-export；schema.ts 1021 行（ceiling 1046）。
-- **全部 9 个生产点**一起加：`subagent.ts` 5 处（成功/失败/看门狗/交接失败/灾难 catch）、
-  `workflow.ts` 4 处（证据缺失/复现失败/成功/子代理抛错）。成功带 `usage/cost/attempt`；失败带 `failureKind`。
+- **全部 10 个生产点**一起加：`subagent.ts` 5 处（成功/失败/看门狗/交接失败/灾难 catch）、
+  `workflow.ts` 4 处（证据缺失/复现失败/成功/子代理抛错）、`verify.ts` 1 处（验证者抛错）。
+  成功带 `usage/cost/attempt`；失败带 `failureKind`。**展示消费者也要读 status**：`trace-tree` 的
+  subagent span 与 `workflow/end` 的 unverified 节点按 status 映射 failed/inconclusive（不再一律 ok）。
 - `subagent.ts` 的 `收完` 保留 `RunOutput.usage/cost`（此前中间对象只留 status/reply，节点用量丢失）。
+
+**边界（adv-s10f 如实记）**：后台/交接接管/续写(send)/task/team 路径**不产 report**（跨 run 撞 seq 的既有
+纪律），它们的 usage/cost 仍不进主日志；`status` 只表达「子 run 没抛异常」，不看 `RunOutput.stopReason`
+（预算/熔断优雅停仍是 completed——stopReason→unverified 归后续片）；`attempt` 目前只有 workflow node 带
+且固定 1（S8 重试后 >1），普通子代理缺省按 1；老日志「回退 result 前缀」是口头契约（仓内暂无消费方）。
 
 **判据**：
 - `subagent.test.ts`：成功 report 带 status/usage/cost；灾难失败 status=failed/failureKind=subagent-error。
+- `verify-tool.test.ts`：验证者抛错 report status=failed/failureKind=subagent-error。
+- `trace-tree.test.ts`：failed→failed / unverified→inconclusive / 老日志缺 status→ok。
 - `workflow.test.ts`：「成功 report 带 status/usage/cost/attempt」「抛错带 failureKind」。
 - `workflow-evidence-gate.test.ts`：证据缺失 report status=failed/failureKind=evidence-missing/attempt=1；
   **关键回归**：模型正常回复以 `__evidence_missing__` 开头 ⇒ status 仍 completed（魔法前缀不再是判据）。

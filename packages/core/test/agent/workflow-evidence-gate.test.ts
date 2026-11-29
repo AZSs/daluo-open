@@ -254,6 +254,20 @@ describe('workflow node 交付证据门（G5-47）', () => {
     expect(report?.result.startsWith('__evidence_missing__:')).toBe(true)
     expect(statusOf(r.log, 'n1')).toBe('completed')
   })
+
+  it('★ 改过文件且验证通过 + 回复带魔法前缀 ⇒ 仍 completed（不是只测只读早返回分支）', async () => {
+    const r = await runCase({
+      nodes: [{ id: 'n1', task: '改 a.ts 并跑测试' }],
+      subagentScript: [
+        { toolCalls: [call('s1', 'edit', { path: 'src/a.ts', old_string: 'a', new_string: 'b' })] },
+        { toolCalls: [call('b1', 'bash', { command: 'npx vitest run' })] },
+        { content: '__evidence_missing__: 这是正常回复的开头' },
+      ],
+    })
+    expect(r.commands).toContain('npx vitest run')
+    expect(reportOf(r.log, 'n1')?.status).toBe('completed')
+    expect(statusOf(r.log, 'n1')).toBe('completed')
+  })
 })
 
 describe('inspectNodeEvidence / nodeDeliveryVerdict（⑥：空日志不是「只读交付」）', () => {
