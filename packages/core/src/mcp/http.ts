@@ -30,6 +30,14 @@ export interface McpHttpConfig {
   fetch?: typeof fetch
   /** 装配用 server 名（显式才作工具名前缀 mcp__<serverName>__<tool>；缺省 = raw 名）。 */
   serverName?: string
+  /**
+   * **无状态模式**（缺省 false = 现有长连路径，行为不变）。
+   *
+   * true 时 `listTools` / `callTool` **每次调用各自新建一次会话**
+   * （initialize → notifications/initialized → 该请求），会话 id 只在本次调用内使用、不写回实例。
+   * 适用于「server 不支持/不需要会话复用」「多个进程共享一个 endpoint」「按调用水平扩展」的场景。
+   */
+  stateless?: boolean
 }
 
 interface Exchange {
@@ -49,6 +57,13 @@ export class McpHttpClient implements McpRpcClient {
   private sessionId: string | undefined
   private closed = false
   private nextId = 1
+  /**
+   * 运行时附加 header（`setRuntimeHeaders` 整体替换）。
+   *
+   * **在途请求用发起时的快照**：`setRuntimeHeaders` 赋的是**新对象**，而每次请求在发 fetch 前把
+   * 这份引用展开进 headers ⇒ 在飞请求不会被后续 set 改到。
+   */
+  private runtimeHeaders: Record<string, string> = {}
 
   constructor(cfg: McpHttpConfig) {
     this.cfg = cfg
@@ -60,8 +75,12 @@ export class McpHttpClient implements McpRpcClient {
     return this.cfg.log ?? (() => undefined)
   }
 
-  /** 连接并握手（幂等 + opening dedupe 防并发双 initialize）。失败 fail loud。 */
+  /** 连接并握手（幂等 + opening dedupe 防并发双 initialize）。失败 fail loud。无状态模式 = 不握手。 */
   async open(): Promise<void> {
+    if (this.cfg.stateless === true) {
+      if (this.closed) throw new Error('MCP 已关闭')
+      return // 无状态：每次 listTools/callTool 各自握手（见 statelessExchange）
+    }
     if (this.opened) return
     if (this.opening) return this.opening
     this.opening = (async () => {
@@ -86,18 +105,20 @@ export class McpHttpClient implements McpRpcClient {
     return this.opening
   }
 
-  /** 列工具声明。须先 open（自动 open）。 */
+  /** 列工具声明。须先 open（自动 open；无状态模式每次新会话）。 */
   async listTools(): Promise<McpToolDecl[]> {
-    if (!this.opened) await this.open()
-    const ex = await this.exchange(this.nextId++, 'tools/list', {})
+    const ex = this.cfg.stateless === true
+      ? await this.statelessExchange('tools/list', {})
+      : await this.statefulExchange('tools/list', {})
     const tools = (ex.result as { tools?: McpToolDecl[] } | null)?.tools ?? []
     return tools
   }
 
   /** 调工具。返回文本内容 + 是否错误 + 落盘的图像引用（spec/mcp-client.md 演进节）。 */
   async callTool(name: string, args: Record<string, unknown>): Promise<McpToolText> {
-    if (!this.opened) await this.open()
-    const ex = await this.exchange(this.nextId++, 'tools/call', { name, arguments: args })
+    const ex = this.cfg.stateless === true
+      ? await this.statelessExchange('tools/call', { name, arguments: args })
+      : await this.statefulExchange('tools/call', { name, arguments: args })
     return mcpTextOfResult(
       // `structuredContent` 要带上：server 的「我在等」自报走它（spec/repeat-reminder.md 决策 10）
       ex.result as { content?: McpContentBlock[]; isError?: boolean; structuredContent?: unknown } | null,
@@ -112,35 +133,53 @@ export class McpHttpClient implements McpRpcClient {
     this.opened = false
   }
 
-  /** best-effort 通知（无 id POST）：发 notifications/initialized 等；任何结果/错误都忽略（容忍 202/空/非 2xx）。 */
-  private async notifyVoid(method: string, params: unknown): Promise<void> {
-    if (this.closed) return
-    try {
-      const response = await this.doFetch(this.cfg.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          ...this.cfg.headers,
-          ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
-      })
-      // 读掉 body（防连接不释放）；结果一律忽略
-      await response.text().catch(() => '')
-    } catch {
-      // best-effort——通知失败不影响会话（部分 server 不依赖 initialized）
-    }
+  /**
+   * 整体替换**后续请求**的运行时 header（`undefined` / 空对象 = 回到静态 `cfg.headers`）。
+   *
+   * 叠加顺序：内置 Content-Type/Accept → `cfg.headers` → 本函数的运行时值 → `Mcp-Session-Id`
+   * （协议头最后，运行时 header 不能顶掉会话标识）。
+   */
+  setRuntimeHeaders(headers?: Record<string, string>): void {
+    this.runtimeHeaders = { ...(headers ?? {}) }
+  }
+
+  /** 长连路径：确保已握手，再发一次业务请求。 */
+  private async statefulExchange(method: string, params: unknown): Promise<Exchange> {
+    if (!this.opened) await this.open()
+    return this.exchange(this.nextId++, method, params)
   }
 
   /**
-   * 发一次带 id 的 JSON-RPC 请求（POST + 响应解析），返回 result + session 头。
-   * 响应分发：JSON（application/json）单响应 / SSE（text/event-stream）扫 data: 行按 id 匹配。
-   * 错误：非 2xx → 'MCP HTTP <status>: <body前200>'; 202/空 body → 清晰错（不静默成功）；
-   * 超时（AbortController abort）→ 'MCP HTTP 请求超时'。notifications（无 id）v1 不做。
+   * 无状态路径：**一次调用 = 一次完整会话**（initialize → notifications/initialized → 业务请求）。
+   *
+   * 会话 id 只在本次调用内传播（显式传参给 exchange/notifyVoid），**绝不写回 `this.sessionId`**——
+   * 「不跨调用复用」因此是结构上的，不靠调用方自觉。
    */
-  private async exchange(id: number, method: string, params: unknown): Promise<Exchange> {
+  private async statelessExchange(method: string, params: unknown): Promise<Exchange> {
     if (this.closed) throw new Error('MCP 已关闭')
+    const init = await this.exchange(
+      this.nextId++,
+      'initialize',
+      { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'daluo', version: '0.1.0' } },
+      { sessionId: null },
+    )
+    const sid = init.sessionHeader
+    const pv = (init.result as { protocolVersion?: string } | null)?.protocolVersion
+    if (pv && pv !== PROTOCOL_VERSION) this.log(`[warn] server protocolVersion=${pv}（client 用 ${PROTOCOL_VERSION}，接受不硬拒）`)
+    await this.notifyVoid('notifications/initialized', {}, sid)
+    return this.exchange(this.nextId++, method, params, { sessionId: sid })
+  }
+
+  /** best-effort 通知（无 id POST）：发 notifications/initialized 等；任何结果/错误都忽略（容忍 202/空/非 2xx）。 */
+  private async notifyVoid(method: string, params: unknown, sessionIdOverride?: string | null): Promise<void> {
+    if (this.closed) return
+    const sessionId = sessionIdOverride === null ? undefined : (sessionIdOverride ?? this.sessionId)
+    const runtimeHeaders = this.runtimeHeaders // 发起时快照（set 换对象，不影响在途）
+    /**
+     * **通知也要有超时**（对抗审查 P1）：无状态路径 `await` 这条通知，若 server 收下请求却不回
+     * （真实场景：initialize 后挂住、反代不 flush），没有 AbortController 就会把整次 `callTool` 挂死。
+     * 通知是 best-effort：超时/失败**只记日志、继续**（stateful 那条 `void` 发后不管，同一个语义）。
+     */
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     try {
@@ -150,7 +189,49 @@ export class McpHttpClient implements McpRpcClient {
           'Content-Type': 'application/json',
           Accept: 'application/json, text/event-stream',
           ...this.cfg.headers,
-          ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
+          ...runtimeHeaders,
+          ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method, params }),
+        signal: controller.signal,
+      })
+      // 读掉 body（防连接不释放）；结果一律忽略
+      await response.text().catch(() => '')
+    } catch (error) {
+      // best-effort——通知失败不影响会话（部分 server 不依赖 initialized）
+      this.log(`[warn] ${method} 通知失败（忽略）：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * 发一次带 id 的 JSON-RPC 请求（POST + 响应解析），返回 result + session 头。
+   * 响应分发：JSON（application/json）单响应 / SSE（text/event-stream）扫 data: 行按 id 匹配。
+   * 错误：非 2xx → 'MCP HTTP <status>: <body前200>'; 202/空 body → 清晰错（不静默成功）；
+   * 超时（AbortController abort）→ 'MCP HTTP 请求超时'。notifications（无 id）v1 不做。
+   */
+  private async exchange(
+    id: number,
+    method: string,
+    params: unknown,
+    opts: { sessionId?: string | null } = {},
+  ): Promise<Exchange> {
+    if (this.closed) throw new Error('MCP 已关闭')
+    // `sessionId: null` = 本次请求**不带**会话头（无状态 initialize）；缺省 = 用实例会话（长连路径）
+    const sessionId = opts.sessionId === null ? undefined : (opts.sessionId ?? this.sessionId)
+    const runtimeHeaders = this.runtimeHeaders // 发起时快照（set 换对象，不影响在途）
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    try {
+      const response = await this.doFetch(this.cfg.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          ...this.cfg.headers,
+          ...runtimeHeaders,
+          ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
         },
         body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
         signal: controller.signal,
