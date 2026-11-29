@@ -11,6 +11,14 @@ export interface ChatRequest {
   prompt: string
   /** 流式（spec/streaming.md 演进节）：页面发 true，增量经 `/live` 出；缺省 false（不改既有 API 行为）。 */
   stream?: boolean
+  /**
+   * **本次 run 没有审批通道**（`L-01` 的 IM 渠道用）：true ⇒ 服务端**不装**任何 ask 通道，
+   * 需要审批的操作走 `permission-ask-flow` 的 fail-safe 分支**立即拒绝**（并带 `无通道拒绝标记`），
+   * 而不是挂 5 分钟等一个永远不会来的回答。
+   *
+   * 缺省 false = 既有行为逐字不变。只有「外部渠道（IM/脚本）明确没有审批 UI」时才该传。
+   */
+  noApprovalChannel?: boolean
   sessionId?: string
   logFile?: string
   /**

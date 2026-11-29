@@ -45,6 +45,7 @@ import {
   type AskChannel,
   type DiagnosticsProbeFn,
   type SessionIndex,
+  无审批通道错误,
 } from '@daluo/core/internal'
 import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
 import { createLspAssemblyForEnv } from '@daluo/lsp'
@@ -283,8 +284,14 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
             // `review` 这一态**必须有人可问**（`spec/permission-response.md` 刀58 的教训：
             // 「需人工 review」若没有人工通道，就等于一条 error）。低档（workspace/read-only）下
             // Guardian 照审，拿不准时走页面已有的审批通道问人：允许 → 执行，拒绝/超时 → error（fail-safe 不破）。
-            guardianConfirm: (question: string) =>
-              (deps.opts.askUser ?? ((q: string) => deps.singleActiveChannel()?.askUser(q) ?? Promise.resolve(false)))(question),
+            guardianConfirm: (question: string) => {
+              // IM 渠道（`noApprovalChannel`）没有审批 UI：立即按拒绝收尾，不挂 5 分钟
+              const 通道 = deps.singleActiveChannel()
+              // IM 渠道：抛带类型的错误，让 Guardian 用「没有审批通道」收尾（而不是假称"用户拒绝"），
+              // 服务端据此计数、渠道据计数回投「需在本机批准」
+              if (通道?.noApproval === true) throw new 无审批通道错误()
+              return (deps.opts.askUser ?? ((q: string) => 通道?.askUser(q) ?? Promise.resolve(false)))(question)
+            },
           }
         : {}),
       ...((deps.opts.afterEditDiag ?? probe) ? { afterEditDiag: deps.opts.afterEditDiag ?? probe } : {}),

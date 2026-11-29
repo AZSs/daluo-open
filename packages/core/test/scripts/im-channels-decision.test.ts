@@ -74,8 +74,9 @@ describe('IM 渠道立项（L-01）的文档判据', () => {
       .filter((行) => 行.startsWith('| ') && !行.startsWith('| 事实') && !行.startsWith('|---'))
     expect(行.length, '取源表为空').toBeGreaterThanOrEqual(6)
     for (const 行内容 of 行) {
-      expect(行内容, `这行没有出处：${行内容}`).toContain('https://')
-      expect(/官方已读|第三方转载/.test(行内容), `这行没有取证状态：${行内容}`).toBe(true)
+      // 出处可以是官方链接，也可以是**本地已装 SDK 的类型**（后者比文档更硬，允许它）
+      expect(/https:\/\/|@larksuiteoapi\/node-sdk/.test(行内容), `这行没有出处：${行内容}`).toBe(true)
+      expect(/官方已读|第三方转载|已装 SDK 类型/.test(行内容), `这行没有取证状态：${行内容}`).toBe(true)
     }
     // 没取到的必须列出来（「假装已核实」是这类文档最常见的问题）
     expect(取源).toContain('仍未核实的点')

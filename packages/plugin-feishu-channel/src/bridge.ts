@@ -7,7 +7,7 @@
  *    这里据此发一条「需在本机批准」——否则群里只看到模型说「请批准」，分不清是真的被拒了还是它在说教。
  * 3. **失败也要回投**：连不上/非 2xx 一律把原因发回群，不吞（用户会以为是模型没回）。
  */
-import { SerialQueues, chatKeyOf, type BindingStore, type ChannelAdapter, type ChannelInbound } from '@daluo/channel'
+import { DedupeWindow, SerialQueues, chatKeyOf, type BindingStore, type ChannelAdapter, type ChannelInbound } from '@daluo/channel'
 
 import type { 飞书配置 } from './config.ts'
 import type { 客户端接口 } from './daluo-client.ts'
@@ -15,6 +15,7 @@ import type { 客户端接口 } from './daluo-client.ts'
 export type 处理结果 =
   | { readonly kind: '已回复'; readonly reply: string; readonly 审批未达: number }
   | { readonly kind: '已拒绝'; readonly 原因: '不在白名单' }
+  | { readonly kind: '已忽略重复' }
 
 export interface 桥依赖 {
   readonly 配置: 飞书配置
@@ -43,6 +44,8 @@ export class 飞书桥 {
    * 第二条一定看到第一条写下的 `logFile`。（服务端一轮只能跑一个，并发也只会撞 409 busy。）
    */
   private readonly 队列 = new SerialQueues()
+  /** 飞书会重推同一 `event_id`；没 id 的消息不去重（契约语义：平台不给就不假装幂等）。 */
+  private readonly 去重 = new DedupeWindow(512)
 
   constructor(依赖: 桥依赖) {
     this.依赖 = 依赖
@@ -51,6 +54,8 @@ export class 飞书桥 {
 
   /** 处理一条入站。返回结果供调用方记日志（不回投的内容都在这里体现）。 */
   处理(inbound: ChannelInbound): Promise<处理结果> {
+    // 重推先去重（在入队之前：重推没必要排在一轮 10 分钟对话后面）
+    if (this.去重.seen(inbound.messageId)) return Promise.resolve({ kind: '已忽略重复' })
     const chatKey = chatKeyOf(inbound.conversationType, inbound.conversationId)
     return this.队列.run(chatKey, () => this.处理一条(inbound, chatKey))
   }
@@ -75,8 +80,16 @@ export class 飞书桥 {
       throw error
     }
 
-    // 绑定先落盘再回投：回复发出去之后进程挂掉，下一轮仍能续上同一个会话
-    await 绑定.put(chatKey, { sessionFile: 结果.logFile, lastUsedAt: new Date(this.现在()).toISOString() })
+    // 绑定先落盘再回投：回复发出去之后进程挂掉，下一轮仍能续上同一个会话。
+    // 落盘失败**不能吞**：续跑键丢了意味着用户没说出的话被判成"没问"——回投失败文案并上抛。
+    try {
+      await 绑定.put(chatKey, { sessionFile: 结果.logFile, lastUsedAt: new Date(this.现在()).toISOString() })
+    } catch (error) {
+      const 原因 = `绑定落盘失败（${error instanceof Error ? error.message : String(error)}）——这一轮不会续跑`
+      this.依赖.日志?.(`飞书桥：${原因}`)
+      await 适配器.send({ conversationId: 会话id, text: 失败文案(原因) }).catch(() => undefined)
+      throw error
+    }
 
     if (结果.deniedWithoutChannel > 0) {
       await 适配器.send({ conversationId: 会话id, text: 审批文案(结果.deniedWithoutChannel) })

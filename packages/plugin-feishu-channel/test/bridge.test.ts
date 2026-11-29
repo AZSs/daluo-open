@@ -104,6 +104,16 @@ describe('飞书桥', () => {
     expect(断.发出[0]!.text).toContain('被中断')
   })
 
+  it('★ 同一 messageId 重推：只处理一次（不去会话、不再回投）', async () => {
+    const { 桥, 发出, 调用 } = 搭(async () => ({ reply: '一次', logFile: 's-1.jsonl', deniedWithoutChannel: 0, interrupted: false }))
+    const 甲 = await 桥.处理(入站({ messageId: 'om_same' }))
+    const 乙 = await 桥.处理(入站({ messageId: 'om_same' }))
+    expect(甲.kind).toBe('已回复')
+    expect(乙).toEqual({ kind: '已忽略重复' })
+    expect(调用).toHaveLength(1)
+    expect(发出).toHaveLength(1)
+  })
+
   it('★ /chat 失败：把可读原因回投到群，并上抛（调用方记日志）', async () => {
     const { 桥, 发出, 写入 } = 搭(async () => {
       throw new Error('写者忙')
@@ -137,7 +147,10 @@ describe('按会话串行', () => {
         },
       },
     })
-    await Promise.all([桥.处理(入站({ text: '第一条' })), 桥.处理(入站({ text: '第二条' }))])
+    await Promise.all([
+      桥.处理(入站({ text: '第一条', messageId: 'om_a' })),
+      桥.处理(入站({ text: '第二条', messageId: 'om_b' })),
+    ])
     expect(调用.map((c) => c.prompt)).toEqual(['第一条', '第二条'])
     // 第二条必须带上第一条的会话键
     expect(调用[1]!.logFile).toBe('s-1.jsonl')

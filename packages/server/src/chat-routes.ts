@@ -215,6 +215,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             }
           }
           streamed = chat.stream === true
+          // IM 渠道明确「没有审批通道」⇒ 三个 ask 面都不装，让 fail-safe 立即命中（而不是等 5 分钟超时）
+          const 无审批通道 = chat.noApprovalChannel === true
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
           // logFile 门与 /events 的 session 同构（spec/b3-server.md）：用户可控的文件名必须走
@@ -473,7 +475,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
               // `L-01`：外部渠道（IM）拿不到审批通道，被 fail-safe 拒了几次要让调用方知道——
               // 否则渠道侧只能看到一条「模型说要批准」的正文，分不清是真的被拒了还是模型在说教。
-              if (event.agent === undefined && !event.ok && 是无通道拒绝(event.preview)) 无通道拒绝数++
+              // 子代理/verify/teammate 里的拒绝也算：主代理常把活派下去，漏算会让群里少报关键事实
+              if (!event.ok && 是无通道拒绝(event.preview)) 无通道拒绝数++
             },
             // 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）：`/running` 的 `phase='post'`
             // 让界面在这 10–20 秒里显示「收尾中」，而不是靠"最后一条助手消息有没有正文"去猜。
@@ -529,7 +532,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
             // **按本会话 logFile 取通道**（issue #70）：通道是每 run 一个的，不能用「当前那一个」——
             // 并发会话会互相覆盖，且任一 run 收尾清空会掐断别人的询问。
-            askUser: deps.opts.askUser ?? ((question: string) => deps.channels.get(logFile)?.askUser(question) ?? Promise.resolve(false)),
+            ...(无审批通道
+              ? {}
+              : { askUser: deps.opts.askUser ?? ((question: string) => deps.channels.get(logFile)?.askUser(question) ?? Promise.resolve(false)) }),
             // 结构化权限确认（spec/permission-response.md）：**优先于** askUser —— 它带请求方给的选项
             // （允许一次 / 本会话总是允许 / 改后批准 / 拒绝）与「改后批准」；UI 经 `/answer` 回 `optionId`。
             // **但显式注入的 `askUser` 不许被内建通道顶掉**：那条接缝（嵌入方与既有判据在用）一旦被内建的
@@ -537,17 +542,21 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 实测踩到：`server-assembly.test.ts` 的 askUser 接缝用例从断言失败变成 30s 超时。
             // 「显式传入则覆盖（显式优先）」这条既有约定必须逐字遵守，覆盖不了就**不装**。
             // 通道尚未就绪（理论上工具执行前一定就绪）⇒ deny：fail-safe 偏拒，不放行。
-            ...(deps.opts.askPermission !== undefined
-              ? { askPermission: deps.opts.askPermission }
-              : deps.opts.askUser === undefined
-                ? {
-                    askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
-                      deps.channels.get(logFile)?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
-                  }
-                : {}),
+            ...(无审批通道
+              ? {}
+              : deps.opts.askPermission !== undefined
+                ? { askPermission: deps.opts.askPermission }
+                : deps.opts.askUser === undefined
+                  ? {
+                      askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
+                        deps.channels.get(logFile)?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
+                    }
+                  : {}),
             // 授予的**读门**：与本会话通道同一个账本（写门在通道）——「批了就不再问」靠这一行兑现
             sessionGrants: deps.grantsFor(logFile),
-            askQuestion: deps.opts.askQuestion ?? ((question) => deps.channels.get(logFile)?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            ...(无审批通道
+              ? {}
+              : { askQuestion: deps.opts.askQuestion ?? ((question) => deps.channels.get(logFile)?.askQuestion(question) ?? Promise.resolve({ answer: '' })) }),
             // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
             // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
             // **为什么不把缺省改成流式**（我第一版那么做了，被 5 条既有装配判据当场拦下）：缺省一变，
@@ -565,6 +574,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onSessionLog: (sessionLog) => {
               const 本会话通道 = createAskChannel(sessionLog, {
                 ...(deps.opts.askTimeoutMs !== undefined ? { timeoutMs: deps.opts.askTimeoutMs } : {}),
+                // IM 渠道没有审批 UI：让 Guardian / doom-loop 的 confirm 看到标记就立即按拒绝收尾
+                ...(无审批通道 ? { noApproval: true } : {}),
                 // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
                 grants: deps.grantsFor(logFile),
                 // issue #60：提问没有 per-request 信号 ⇒ 通道级 run signal 兜底（中断后提问一个 tick 内收尾）

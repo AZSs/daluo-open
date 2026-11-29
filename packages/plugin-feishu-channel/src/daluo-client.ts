@@ -33,6 +33,11 @@ export interface 客户端选项 {
   /** 单轮超时（缺省 10 分钟；一轮真对话可能很久）。 */
   readonly timeoutMs?: number
   readonly fetchImpl?: typeof fetch
+  /**
+   * 告诉服务端「这次 run 没有审批通道」（缺省 true）：IM 渠道没有审批 UI，
+   * 不传的话服务端会挂 5 分钟等一个永远不来的回答，最后记成"用户拒绝"。
+   */
+  readonly noApprovalChannel?: boolean
 }
 
 export interface 客户端接口 {
@@ -44,17 +49,19 @@ export class 大罗客户端 implements 客户端接口 {
   private readonly token: string
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
+  private readonly noApprovalChannel: boolean
 
   constructor(选项: 客户端选项) {
     this.baseUrl = 选项.baseUrl.replace(/\/+$/, '')
     this.token = 选项.token ?? ''
     this.timeoutMs = 选项.timeoutMs ?? 600_000
     this.fetchImpl = 选项.fetchImpl ?? fetch
+    this.noApprovalChannel = 选项.noApprovalChannel !== false
   }
 
   async 跑一轮(prompt: string, logFile?: string): Promise<回合结果> {
     if (prompt.trim() === '') throw new 大罗调用错误('prompt 为空', 0)
-    const body: Record<string, unknown> = { prompt }
+    const body: Record<string, unknown> = { prompt, ...(this.noApprovalChannel ? { noApprovalChannel: true } : {}) }
     if (logFile !== undefined && logFile !== '') body.logFile = logFile
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     if (this.token !== '') headers.authorization = `Bearer ${this.token}`

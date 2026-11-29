@@ -22,7 +22,12 @@ describe('大罗 /chat 客户端', () => {
     expect(r).toEqual({ reply: '好了', logFile: 's-1.jsonl', deniedWithoutChannel: 2, interrupted: false })
     expect(假.收到[0]!.url).toBe('http://127.0.0.1:3000/chat')
     expect((假.收到[0]!.init.headers as Record<string, string>).authorization).toBe('Bearer t')
-    expect(JSON.parse(String(假.收到[0]!.init.body))).toEqual({ prompt: '跑 check', logFile: 's-0.jsonl' })
+    expect(JSON.parse(String(假.收到[0]!.init.body))).toEqual({
+      prompt: '跑 check',
+      logFile: 's-0.jsonl',
+      // IM 渠道没有审批 UI：必须带这个标记，否则服务端会挂 5 分钟等一个不会来的回答
+      noApprovalChannel: true,
+    })
   })
 
   it('没有 deniedWithoutChannel 字段 ⇒ 0（缺省不出现 = 零行为变化）', async () => {

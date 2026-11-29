@@ -30,6 +30,8 @@ describe('飞书配置', () => {
     if ('错误' in 声明错) expect(声明错.错误).toContain('union_id')
     const 好配 = 解析飞书配置({ ...好, allowFromIdType: 'user_id', allowFrom: ['u_alice'] })
     expect('配置' in 好配).toBe(true)
+    // user_id 不能长得像 open_id/union_id（否则同样的「配了却不生效」）
+    expect((解析飞书配置({ ...好, allowFromIdType: 'user_id', allowFrom: ['ou_alice'] }) as { 错误: string }).错误).toContain('user_id')
   })
 
   it('groupTrigger：缺省 prefix；mention 档缺 botOpenId 直接报错', () => {
