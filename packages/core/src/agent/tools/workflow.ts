@@ -35,6 +35,12 @@ export interface WorkflowDeps {
   /** 项目级流程注册表文件（`.daluo/workflows.jsonl`，spec/workflow.md 演进「流程注册表」）。
    *  装配方传 `projectWorkflowsFile(cwd)`；缺省 ⇒ 按名跑/define/remove/list 返回明确错误（不静默假装有）。 */
   definitionsFile?: string
+  /**
+   * 编排并发上限（S5 / D5：**装配方**定，不给模型选）。缺省 = `WORKFLOW_MAX_CONCURRENCY`（8）。
+   * 本地个人额度容易撞 rate limit、同工作区并发冲突也高——宿主按自己的算力/额度往下调。
+   * 非法值（<1 / 非整数）由 `runWorkflow` fail loud，工具出口转 error 结果。
+   */
+  maxConcurrency?: number
 }
 
 /** 从工具 input 解析 WorkflowSpec（dispatch 层 schema 已校验结构，这里做语义校验）。 */
@@ -465,7 +471,11 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
           }
         },
         // 中断传播（`G5-21`）：编排是最长的工具调用 —— 父 run 停了，未开跑的 node 不再派出去
-        { ...gateOpts, ...(signal !== undefined ? { signal } : {}) },
+        {
+          ...gateOpts,
+          ...(signal !== undefined ? { signal } : {}),
+          ...(deps.maxConcurrency === undefined ? {} : { maxConcurrency: deps.maxConcurrency }),
+        },
       )
 
       // results 按 nodeId 规范序（防子代理完成时序导致重放 diff 不稳）
