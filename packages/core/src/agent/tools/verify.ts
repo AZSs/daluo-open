@@ -236,7 +236,10 @@ export function createVerifyWorkTool(deps: VerifyWorkDeps): Tool {
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error)
           // 验证者没跑完 = **没有结论**：落 report（让失败在日志里可见），不落 verdict（不伪造结论）。
-          await deps.annotate?.({ type: 'subagent/report', subagentId: verifierId, result: `__verifier_error__: ${msg}` })
+          await deps.annotate?.({
+            type: 'subagent/report', subagentId: verifierId, result: `__verifier_error__: ${msg}`,
+            status: 'failed', failureKind: 'subagent-error',
+          })
           throw new Error(msg) // 由下面统一转成工具 error 结果（保持「失败不崩 run」的既有语义）
         }
         const parsed = parseVerdict(out.reply)

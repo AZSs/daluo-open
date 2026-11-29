@@ -209,7 +209,8 @@ export function buildTraceTree(events: readonly SessionEvent[]): TraceTree {
     if (event.type === 'subagent/report') {
       const span = 开着.get(`agent:${event.subagentId}`)
       if (span !== undefined) {
-        span.status = 'ok'
+        // S10：report 的 status 是权威（failed/unverified 不再显示成 ok）；老日志缺 status 时回退 ok
+        span.status = event.status === 'failed' ? 'failed' : event.status === 'unverified' ? 'inconclusive' : 'ok'
         span.toSeq = seq
         if (ts !== undefined) span.endedAt = ts
         const ms = 跨度(span.startedAt, ts)
@@ -250,7 +251,8 @@ export function buildTraceTree(events: readonly SessionEvent[]): TraceTree {
       const span = 开着.get(`wf:${event.workflowId}`)
       if (span !== undefined) {
         const 失败节点 = event.results.filter((r) => r.status === 'failed').length
-        span.status = 失败节点 > 0 ? 'failed' : 'ok'
+        const 未核实节点 = event.results.filter((r) => r.status === 'unverified').length
+        span.status = 失败节点 > 0 ? 'failed' : 未核实节点 > 0 ? 'inconclusive' : 'ok'
         span.toSeq = seq
         if (ts !== undefined) span.endedAt = ts
         const ms = 跨度(span.startedAt, ts)
@@ -259,7 +261,7 @@ export function buildTraceTree(events: readonly SessionEvent[]): TraceTree {
           const 节点 = span.children.find((n) => n.name === 结果.nodeId)
           if (节点 === undefined) continue
           // skipped = 没跑但**不是失败**（编排决定跳过）；completed = ok
-          节点.status = 结果.status === 'failed' ? 'failed' : 'ok'
+          节点.status = 结果.status === 'failed' ? 'failed' : 结果.status === 'unverified' ? 'inconclusive' : 'ok'
           节点.toSeq = seq
         }
         开着.delete(`wf:${event.workflowId}`)

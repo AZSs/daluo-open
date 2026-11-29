@@ -1877,8 +1877,8 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   加 `j→i`（glob 保守相交 + 幂等 + 加边后环检测），返回 `validation.spec`；工具/注册表/`runWorkflow`
   都用最终图。判据 8 条（同文件/glob/不相交/已有依赖/幂等/未声明 + workflow/start + define 落盘）。
 - **S10 report 结构化** ✅ 2026-11-29：事件增 status/failureKind/usage/cost/attempt（D2 一次加完；
-  usage 复用 LlmUsage）；拆出 `schema-subagent.ts`；**9 个生产点**全加（subagent 5 + workflow 4），
-  `收完` 不再丢 RunOutput.usage/cost。判据 5 条，含「回复以 `__evidence_missing__` 开头仍 status=completed」。
+  usage 复用 LlmUsage）；拆出 `schema-subagent.ts`；**10 个生产点**全加（subagent 5 + workflow 4 + verifier 1），
+  `收完` 不再丢 RunOutput.usage/cost。`trace-tree` 展示层改读 status（failed/inconclusive）。判据 8 条，含「回复以 `__evidence_missing__` 开头仍 status=completed」与「改过文件且验证通过也如此」。
 - **S11 unverified 三态** ✅ 2026-11-29：D3 定为「已结算 + 级联 skipped（fail-closed）」；
   `NodeDeliveryVerdict`/`WorkflowNodeStatus`/`workflow-end` 增 unverified；零事件 ⇒ unverified
   （不是 completed/failed），report `status:'unverified'` + `__evidence_unverified__` 前缀，下游 skipped。

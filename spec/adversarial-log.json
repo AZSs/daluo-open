@@ -410,6 +410,23 @@
       "fixed": 6,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-03-s1b-adversarial.md（S1 修复轮复审，claude-code adv-s1b，静态推演）。2 阻塞已修：新文件并发创建双成功（expected-absent CAS + 判据）· edit/multiedit 锁内复核无红测（直接注入过期指纹的 call-site 判据 + 注入接线判据）。非阻塞：提醒同 mtime+size 漏报（每轮算 hash）· 写后保留 contentHash + 判据 · 刷新基线置 dirty · 只吞 ENOENT · multiedit 前缀；multiedit 相对路径键、锁内 read→stat TOCTOU、插件 fileAccess 记为边界"
+    },
+    {
+      "id": "W-03-S10",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/session/event/schema.ts",
+        "packages/core/src/session/event/schema-subagent.ts",
+        "packages/core/src/agent/tools/subagent.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/tools/verify.ts",
+        "packages/core/src/session/trace-tree.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 3,
+      "verdict": "fixed",
+      "evidence": "提问文件 .scratch/w-03-s10-adversarial.md（S10 report 结构化，claude-code adv-s10f，静态推演）。阻塞：verify.ts 第 10 个生产点未带结构化字段 + trace-tree 不读 status ⇒ 验证者失败显示 ok（已修：verify 加 status/failureKind；trace-tree 按 status 映射 failed/inconclusive；workflow-end unverified 也映射；补 3 条判据；口径 9→10）。非阻塞：后台/续写/task/team usage 仍丢、status 不看 stopReason、attempt 仅 workflow、A1/A2/A5 断言缺口 —— spec 如实记边界"
     }
   ]
 }

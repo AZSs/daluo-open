@@ -139,6 +139,22 @@ describe('buildTraceTree：子代理', () => {
     expect(b).toMatchObject({ kind: 'subagent', name: 'sub-b', status: 'unfinished' })
   })
 
+  it('★ report.status 是权威：failed/unverified 不再显示成 ok（老日志缺 status 仍 ok）', () => {
+    const tree = buildTraceTree([
+      user(1),
+      ev(2, { type: 'subagent/start', subagentId: 'fail', task: 'x' }),
+      ev(3, { type: 'subagent/report', subagentId: 'fail', result: 'boom', status: 'failed', failureKind: 'subagent-error' }),
+      ev(4, { type: 'subagent/start', subagentId: 'unv', task: 'y' }),
+      ev(5, { type: 'subagent/report', subagentId: 'unv', result: '没有证据', status: 'unverified' }),
+      ev(6, { type: 'subagent/start', subagentId: 'old', task: 'z' }),
+      ev(7, { type: 'subagent/report', subagentId: 'old', result: '读完了' }),
+    ])
+    const [f, u, o] = tree.runs[0]?.children ?? []
+    expect(f).toMatchObject({ name: 'fail', status: 'failed' })
+    expect(u).toMatchObject({ name: 'unv', status: 'inconclusive' })
+    expect(o).toMatchObject({ name: 'old', status: 'ok' })
+  })
+
   it('verify_work 的验证者用 verify/verdict 收尾（不是 subagent/report）', () => {
     const tree = buildTraceTree([
       user(1),
