@@ -77,7 +77,9 @@ async function 起面板(o: {
     name: 'xterm-256color',
     cols: o.cols ?? 100,
     rows: o.rows ?? 30,
-    cwd: ROOT,
+    // **测试自己的临时工作区**：会话落在 `<cwd>/.daluo/sessions`，用仓库根会把 e2e 会话写进用户的
+    // 工作区（实测每跑一次 `npm run check` 就留一对「你好 / 给一段长的」）。
+    cwd: dir,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(home, '.config'),
