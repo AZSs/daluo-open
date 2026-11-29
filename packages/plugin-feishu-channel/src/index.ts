@@ -7,11 +7,11 @@
  * - 需要审批的操作 **fail-closed**，并新写一条「需在本机批准」回投；
  * - 长连接走官方 `@larksuiteoapi/node-sdk`（长连接不是公开协议），本仓**唯一外部运行时依赖**。
  */
-export const PLUGIN_NAME = 'feishu-channel'
-
 export { defaultConfigDir, 解析飞书配置, type 飞书id类型, type 飞书配置, type 群触发方式, type 配置解析 } from './config.ts'
 export { 转ChannelInbound, 去at标签, type 映射选项, type 转换结果 } from './event.ts'
 export { 大罗客户端, 大罗调用错误, type 客户端接口, type 回合结果 } from './daluo-client.ts'
+export { 创建飞书发送器, 切片, 单条上限字节, 飞书发送错误, type 发送器, type 发送器选项 } from './sender.ts'
+export { apply, PLUGIN_NAME, type 飞书插件宿主, type 飞书插件依赖, type 飞书插件状态 } from './plugin.ts'
 export { 失败文案, 审批文案, 飞书桥, 拒绝文案, type 处理结果, type 桥依赖 } from './bridge.ts'
 export {
   建长连接,
@@ -33,3 +33,8 @@ export {
   读一条,
   解析一条,
 } from './bindings.ts'
+
+/** 插件对象（与 `plugin-popo-channel` 同形：宿主按 `apply` 装配）。 */
+import { apply as 装配 } from './plugin.ts'
+export const plugin = { name: 'feishu-channel', apply: 装配 }
+export default plugin
