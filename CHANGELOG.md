@@ -5,6 +5,62 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+> 按《daluo 改造总清单》完成 S1–S14，并收口四个已知边界与「字符串当身份」的系统性病根。
+> 以**workflow 编排**为主：写前 CAS、声明面、并发/写集、重试/中断、结构化 report、unverified、
+> 波次、断点续跑、deps 契约。另含 CLI/SDK 的行为变更（见 Changed）。
+
+### Added
+
+- **workflow 写前指纹校验（S1）**：`write_file`/`edit` 落盘前按 **mtime → size → 内容 hash** 复核读时
+  指纹，不一致返回 error（跨 session/node 的读后写不再静默覆盖）；新文件创建有 `absent` CAS；外部变动
+  提醒会刷新基线，拒绝后可正常重读恢复。
+- **node 声明面（S3/D4）**：`nodes[]` 支持 `model`（透传子 run `roleModel`）、`writes`（写集 glob）、
+  `retries`（失败重试次数，上限 10）；`tools: []` = **零工具**（纯推理/只读任务），未知工具名 fail loud。
+- **workflow 并发可配（S5/D5）**：`WorkflowDeps.maxConcurrency`、`RunInput.workflowMaxConcurrency`、
+  环境变量 `DALUO_WORKFLOW_MAX_CONCURRENCY`（缺省仍 8；非法值 fail loud）。
+- **写集冲突自动加边（S7）**：两份 `writes` 相交且无既有依赖的 node，按声明序自动加边（最终图进
+  `workflow/start`/注册表/调度）；根 `**`、目录字面量、字面 vs glob 都能判相交。
+- **节点级重试/中断（S8）**：`retries` 只重试 failed（每次独立子日志、report 带 `attempt`）；
+  `WorkflowDeps.nodeSignal(nodeId)` 只停该 node；被中断的 run 不会误判 completed。
+- **`subagent/report` 结构化（S10/D2）**：新增可选 `status` / `failureKind` / `usage` / `cost` / `attempt`
+  （10 个生产点全覆盖；`result` 魔法前缀保留一版兼容）；`trace-tree` 按 status 显示失败/未核实。
+- **`unverified` 三态（S11/D3）**：取不到证据（日志零事件/只有会话骨架/非空 `stopReason`）⇒
+  `unverified`（已结算、下游级联 skipped）；`workflow/end` 与 `subagent/report` 都带该状态；
+  `stopReason='verification-missing'` 仍按证据门判 failed。
+- **波次进事件（S12）**：`workflow/start` 带 `waves`（按加边后的最终图与并发上限算，进度条分母）。
+- **断点续跑（S13）**：`runWorkflow({ resumeFrom })` 跳过已 completed 的 node 但产出仍喂下游；
+  生产入口 `RunInput.resumeWorkflow` + CLI `--resume-workflow`（读本会话最后一条 `workflow/end`）。
+- **`WorkflowDeps` 契约补齐（S14）**：`runSubagent` 入参补 `signal`/`cwd`/`roleModel`/`messageInbox`；
+  装配方透传会话 cwd。
+
+### Changed
+
+- **`tools: []` 语义**：从「继承全部工具」改为「显式零工具」（按改造清单 S3；此前为空数组等于放大权限）。
+- **零证据/骨架/被截断的 node**：不再判 `completed`，改判 `unverified`；CLI 直跑注册流程时
+  `failed`/`unverified` 都算未完成（退出码非 0）。
+- **编排致命错**：仍上抛（G5-42），但会补一条 `workflow/end`（部分结果 + 未跑 skipped「编排致命错误」），
+  不再留「有 start 无 end」。
+- **波间门**：orchestrator 仍只拦非末波；工具层对末波（含平铺 DAG）的 `verify` 做终态裁决，
+  **按命令归属**只把声明失败命令的 node 判 failed。
+- **路径/写集归一**：文件门键统一走 `normalizePath`（会话 cwd 绝对化）；写集相交统一走
+  `writeSetsIntersect`（S1 multiedit 相对路径、S7 根 glob 的旧漏判已修）。
+- **`subagent/report` 消费**：展示层用 `reportVerdict`（status 优先，老日志按前缀回退），不再各自匹配前缀。
+
+### Fixed
+
+- 原型污染：`toString`/`constructor` 等 node id 不再让级联 skipped/波间门/中断收尾丢结果；
+  `__proto__` 明确拒收（不再误报「有环」）。
+- 子会话日志撞名（`api/v1` vs `api_v1`、重试 `attempt` vs 节点名）不再串日志/串证据；同批不再撞
+  WriterBusy、跨批不再重放别人的证据（全篇 sessionId 归属校验）。
+- 注册表坏行/高版本头不再穿出工具契约崩整轮 run；torn-tail 读后立即截断（注册表/工作区/记忆日志），
+  不再在下次 append 后变成中间坏行永久写坏。
+- 工具 `run` 抛错统一结果化（`tool-deadline` 安全执行），任何工具不再把异常穿透到 scheduler 崩会话。
+- 外部变动提醒在 mtime 被回拨/同毫秒替换时仍能识别内容变化；自己写后重建内容基线，后续外部改动仍可判。
+- 注册表 `define` 的 `tools` 契约与内联一致（trim/零工具）；`__proto__` 依赖键 define/读侧双拦。
+- `workflow/start` 的 waves / 结果回显 / `workflow/end` 统一确定序（码点序；批次按声明序）。
+
 ## [0.3.1] - 2026-11-27
 
 > `0.3.0` 之后 6 个提交：清掉跨工具契约留下的 4 条遗留，并修掉一个**把偶发红说成「负载问题」**的真实缺陷。
