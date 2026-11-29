@@ -43,6 +43,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
+import { contextPressureBand, contextPressureEnabled, contextPressurePart } from './context-pressure.ts'
 import { nestedDocParts } from './nested-docs.ts'
 import { backgroundNoticeParts } from './background-notice.ts'
 import { backgroundRegistry } from './background.ts'
@@ -370,6 +371,49 @@ if (log.state.planMode) {
             type: 'context/injected',
             content: block,
           })
+        }
+      }
+      /**
+       * **上下文压力档位**（`V-02`，spec/system-prompt.md 演进「上下文压力档位」）——**独立小事件**，
+       * 不并进主 parts 块（P1 审查修复）：主块是 date/skill/workspace/记忆的合成体，把压力并进去，
+       * 跨 60→80 时新块与旧块不是前缀关系 ⇒ 会**整段重新追加**（静态块每跨一档重发一次，最多 3 次）。
+       * 独立事件只有档位+建议几十字，跨档的增量就真的只是这几十字。
+       *
+       * 口径与发送前压缩**同一套**：`measureContextTokens().promptTokens`（历史 + 静态 system + 工具定义）
+       * 比 `contextThresholdTokens`。没给 `compactBudget` = 窗口未知 ⇒ 零注入（不拿缺省窗口编档位）。
+       * 开关**先校验**（坏值一律 fail loud），与有没有预算无关。
+       */
+      const 压力开着 = contextPressureEnabled(process.env)
+      if (压力开着 && ctx.compactBudget !== undefined) {
+        const 压力预算 = ctx.compactBudget
+        const 首条系统 = chatMessages[0]
+        const systemChars = 首条系统?.role === 'system' && typeof 首条系统.content === 'string' ? 首条系统.content.length : 0
+        const 压力锚点 = contextAnchorTokens(log.snapshot())
+        const 压力账 = measureContextTokens({
+          messages: chatMessages,
+          ...(压力锚点 === undefined ? {} : { lastPromptTokens: 压力锚点 }),
+          // 开销字符 = 静态 system + 工具定义 JSON（与下面发送前预算那段同一算式）
+          overheadChars: systemChars + 工具面字符数,
+          estimateChars: (chars) => (ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)),
+        })
+        const 压力档 = contextPressureBand(压力账.promptTokens, contextThresholdTokens(压力预算))
+        if (压力档 !== undefined) {
+          const 压力块 = buildContextBlock([contextPressurePart(压力档, contextThresholdTokens(压力预算))])
+          if (压力块 !== undefined) {
+            // 去重沿用既有逐字窗口（同一档+同一阈值 ⇒ 同文本 ⇒ 不重复追加）
+            const 历史 = log.state.messages
+              .filter((m) => m.role === 'user' && m.source === 'context')
+              .map((m) => (m as { content: string }).content)
+            if (shouldInjectContext(历史, 压力块)) {
+              await log.append({
+                sessionId: log.state.sessionId ?? '',
+                seq: log.nextSeq(),
+                ts: new Date().toISOString(),
+                type: 'context/injected',
+                content: 压力块,
+              })
+            }
+          }
         }
       }
       // 无论追加与否都从日志重建一次：追加了就是「块进历史」，没追加就是原样（幂等）。

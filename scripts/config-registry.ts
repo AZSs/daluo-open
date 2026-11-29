@@ -55,6 +55,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_BASH_ENV_PASSTHROUGH', 用途: 'bash 工具放行哪些父进程环境变量进子进程', 缺省: '只放行白名单那几项', 落点: 'spec/authorization.md' },
   { 名: 'DALUO_COMPUTER_USE', 用途: '计算机使用（cua）驱动开关', 缺省: '关', 落点: 'spec/mcp-client.md', 默认关的子系统: true },
   { 名: 'DALUO_COMPUTER_USE_ALLOWED_APPS', 用途: 'computer use 允许操作的应用（逗号分隔：名称 / bundle id / 绝对路径 / pid）', 缺省: '空（不授权任何应用）', 落点: 'spec/mcp-client.md' },
+  { 名: 'DALUO_CONTEXT_PRESSURE', 用途: '上下文压力档位提示（用量跨压缩阈值 60/80/90% 时各注入一块；块文本只带档位与窗口）；写 0 关', 缺省: '开（不设 = 开；0/false/off/no 关；坏值 fail loud）', 落点: 'spec/system-prompt.md' },
   { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md', 默认关的子系统: true },
   { 名: 'DALUO_DANGER', 用途: '危险模式：不挂 Guardian 审查 + 权限档固定 danger-full（policy 硬墙仍在）', 缺省: '关', 落点: 'spec/permission-response.md', 默认关的子系统: true },
   { 名: 'DALUO_ESCALATION_TTL_MS', 用途: '会话内权限提升的 TTL（毫秒；到期自动回落到初始档。缺省不设 = 整会话有效）', 缺省: '不设（行为与改动前逐字相同）', 落点: 'spec/authorization.md' },
