@@ -127,6 +127,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 | `web_fetch` | false | 抓取一个 URL（SSRF 防护内置于 net/） |
 | `task_stop` | false | 停一个 bash 后台任务 |
 | `session_search` | true | 跨会话检索（只读派生索引） |
+| `docs_search` | true | 文档检索（只读派生索引；命中给 `path:line`，见 `spec/doc-retrieval.md`） |
 | `session_read` | true | 按 seq 读回会话原始事件（原文回查） |
 | `git_commit` | false | 会话归属收窄的唯一 git 写动作（无 push） |
 | `repo_graph` | true | 代码结构图查询（只读派生索引） |

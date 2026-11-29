@@ -644,6 +644,28 @@
       "fixed": 11,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v07：P0（组校验按每个收窄子会话的工具面重跑 ⇒ 验证者/子代理启动即抛）+ P1×4（REPL 内层绕过组门、lint 未用 import、spec 边界缺失、TODO）+ P2×8（MCP 无会话暴露、workflow runCommand 绕过、空事件契约、fold 事件内重复等）。修复后 7 项真变异全红。留存：daluo mcp 纯函数层验证未跑真 stdio E2E、并发 load_tools 窗口未测（fold 去重无害，spec 已记）。"
+    },
+    {
+      "id": "V-08",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/doc-retrieval.md",
+        "spec/tools.md",
+        "scripts/config-registry.ts",
+        "packages/core/src/docs/doc-index.ts",
+        "packages/core/src/agent/tools/docs-search.ts",
+        "packages/core/src/agent/tools/names.ts",
+        "packages/core/src/agent/assembly.ts",
+        "packages/core/src/search/text-score.ts",
+        "packages/core/src/search/derived-index.ts",
+        "packages/core/test/docs/doc-index.test.ts",
+        "packages/core/test/agent/tools/docs-search.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 15,
+      "fixed": 15,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-v08-r1：P0×1（指纹用 mtimeMs:size，同毫秒同字节数改写会命中「文件里已不存在的内容」，违反 C3——会话索引正因此改用 mtimeNs:size:ino，我在注释里却写成「同款」）+ P1×5（ensure 的能力性失败不报 indexError、spec 写 docs.db 而代码是 docs.sqlite、预算截断/目录读失败会让 sync 把没扫到的源当「已删除」清掉、AC-2 只测未接线的纯函数而真实路径每次全量读盘、零召回一律加「索引可能落后」的假告警且 via 标错）+ P2×9（application_id 与会话共用、Number(docKey)||0 产生打不开的行号、localeCompare 排序不可复现、硬链接重复、预算只记第一个触发项、目录读失败=空目录、off 时每次全量读盘、无索引文案猜原因、TODO 的 AC/测试数失真）。已修 15：指纹改纳秒+inode、sync 返回成败且支持「保留未出现的源」、ensure 暴露 最近错误、via/零召回语义改正、application_id 参数化（文档用独立值）、行号 ≥1 校验、字节序排序、inode 去重、目录读失败单列、spec 文件名与决策 4 改成事实、TODO 数改准。红证：三次变异（指纹恒定→AC-2 红、单文件预算失效→AC-6 红、吞边界错→AC-8 红）还原后 14 条全绿。另：新增配置旋钮 DALUO_DOC_INDEX 已登记 config-registry 并重生成 knob-names.generated.ts；无索引时输出不再猜「off」。"
     }
   ]
 }

@@ -5,7 +5,7 @@
   },
   "scopes": {
     ".scratch/": 27262976,
-    "spec/": 5242880,
+    "spec/": 5505024,
     "TODO-archive/": 3145728
   },
   "notes": [
@@ -16,6 +16,10 @@
     {
       "date": "2026-11-25",
       "reason": "截图治理：清掉 **150 张没有任何引用**的验收截图（27.6MB，占 .scratch 的 55%），tracked 从 70.61MB 降到 43.01MB。口径定案（`spec/tracked-budget-scope.md`）：**截图/位图证据不入库**——`.scratch` 只留文本（md / mjs / json）与仍被 md 引用的少量图；新截图放仓外（PR/issue 附件或本机 /tmp）。分项上限随之下调 .scratch 52MB→26MB，把腾出的余量**锁死**（只降不升，防止它再长回去）。"
+    },
+    {
+      "date": "2026-11-29",
+      "reason": "V-08 新增 spec/doc-retrieval.md 与对抗台账条目，spec/ 越线（上限 5.00MiB 已无余量，每份设计 spec 都会撞）。分项上限上调至 5.25MiB 并留 note；同时说明：上一笔同类上调随 6b2764cd 的回滚一并消失，本笔是重新登记。再涨应清 `*-history.md`，不是继续放。"
     }
   ]
 }

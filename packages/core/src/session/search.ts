@@ -14,6 +14,7 @@ import { loadEvents } from './storage/jsonl.ts'
 import { 是会话日志名 } from './compress.ts'
 import { isTextPart, type SessionEvent } from './event/schema.ts'
 import { splitQueryTerms } from './search-terms.ts'
+import { scoreText, snippetOf } from '../search/text-score.ts'
 import type { SessionIndex } from './search-index.ts'
 
 export interface SessionSearchHit {
@@ -141,42 +142,12 @@ export async function scanDocs(
 }
 
 /** query terms 命中文本的得分（content 整句命中加权；term 命中累加；user 命中 +1——用户消息是意图/指令，比 assistant 回复更有检索价值）。 */
-function scoreText(text: string, terms: readonly string[], query: string, role: 'user' | 'assistant' | 'tool'): number {
-  const lower = text.toLowerCase()
-  let score = 0
-  if (lower.includes(query.toLowerCase())) score += 3
-  for (const t of terms) {
-    if (lower.includes(t.toLowerCase())) score += 1
-  }
-  if (score > 0 && role === 'user') score += 1
-  return score
-}
-
-/** 首个命中位置 ±80 字符的 snippet。 */
-function snippetOf(text: string, terms: readonly string[], query: string): string {
-  const lower = text.toLowerCase()
-  let idx = lower.indexOf(query.toLowerCase())
-  if (idx < 0) {
-    for (const t of terms) {
-      const i = lower.indexOf(t.toLowerCase())
-      if (i >= 0) {
-        idx = i
-        break
-      }
-    }
-  }
-  if (idx < 0) idx = 0
-  const start = Math.max(0, idx - 40)
-  const end = Math.min(text.length, idx + 80)
-  return (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ') + (end < text.length ? '…' : '')
-}
-
 /** 排序（两条召回路径共用）：打分 → score desc + ts desc tiebreak → top-limit。 */
 export function scoreDocs(docs: readonly Doc[], query: string, limit: number): SessionSearchHit[] {
   const terms = splitQueryTerms(query)
   const hits: SessionSearchHit[] = []
   for (const d of docs) {
-    const score = scoreText(d.text, terms, query, d.role)
+    const score = scoreText(d.text, terms, query, d.role === 'user' ? 1 : 0)
     if (score <= 0) continue
     hits.push({
       file: basename(d.file),
