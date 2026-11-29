@@ -29,6 +29,22 @@ describe('validateWorkflow', () => {
     const nodes = Array.from({ length: WORKFLOW_MAX_NODES + 1 }, (_, i) => node(`n${i}`))
     expect(validateWorkflow({ nodes, dependsOn: {} })).toMatchObject({ ok: false })
   })
+
+  it('node id 叫 toString / constructor（撞 Object 原型）⇒ 依赖边照常校验为合法 DAG', () => {
+    expect(validateWorkflow({ nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } })).toEqual({ ok: true })
+    expect(validateWorkflow({ nodes: [node('a'), node('constructor')], dependsOn: { constructor: ['a'] } })).toEqual({ ok: true })
+    // 没声明 dependsOn 的 toString 节点不能被「继承来的函数」当成有环/有依赖
+    expect(validateWorkflow({ nodes: [node('toString')], dependsOn: {} })).toEqual({ ok: true })
+  })
+
+  it('node id 为 __proto__ ⇒ fail loud（不静默污染原型、不误报有环）', () => {
+    // 模型输入经 JSON.parse 到达时 `__proto__` 是**自有属性**——parseSpec 若用普通对象赋值会撞 setter
+    const dependsOn = JSON.parse('{"__proto__":["a"]}') as Record<string, string[]>
+    const verdict = validateWorkflow({ nodes: [node('a'), node('__proto__')], dependsOn })
+    expect(verdict).toMatchObject({ ok: false })
+    expect(verdict.ok === false ? verdict.error : '').toContain('__proto__')
+    expect(verdict.ok === false ? verdict.error : '').not.toContain('环')
+  })
 })
 
 describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
@@ -72,6 +88,56 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
     expect(results['b']?.status).toBe('skipped')
     expect(results['c']?.status).toBe('skipped') // 级联 skip
     expect(results['a']?.status).toBe('failed')
+  })
+
+  /**
+   * ① 原型污染：`results` 是普通对象时，node id 叫 `toString` 会让 `results['toString']` 命中
+   * `Object.prototype.toString`（恒真）⇒ 级联 skipped 不进、末位兜底不填、中断收尾不填。
+   * 判据必须落在**自有属性**上：结果里真有这个 node，状态是 skipped，而不是被当成「已完成」。
+   */
+  it('node id 叫 toString：上游失败 ⇒ 它被级联 skipped（自有结果，不被原型函数顶掉）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } }
+    const executed: string[] = []
+    const results = await runWorkflow(spec, async (n) => {
+      executed.push(n.id)
+      return { status: 'failed', result: 'a 失败' }
+    })
+    expect(executed).toEqual(['a'])
+    expect(Object.keys(results).sort()).toEqual(['a', 'toString'])
+    expect(results['toString']).toMatchObject({ status: 'skipped' })
+  })
+
+  it('node id 叫 toString：中断收尾也要把它如实标 skipped', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } }
+    const 控制器 = new AbortController()
+    控制器.abort()
+    const results = await runWorkflow(spec, async () => ({ status: 'completed' }), { signal: 控制器.signal })
+    expect(Object.keys(results).sort()).toEqual(['a', 'toString'])
+    expect(results['toString']).toMatchObject({ status: 'skipped' })
+    expect(results['a']).toMatchObject({ status: 'skipped' })
+  })
+
+  it('node id 叫 toString：波间门必须评估（不能把它当成已有结果而跳过门）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } }
+    const executed: string[] = []
+    const gateCalls: string[][] = []
+    const results = await runWorkflow(
+      spec,
+      async (n) => {
+        executed.push(n.id)
+        return { status: 'completed', result: n.id }
+      },
+      {
+        gate: async ({ nodeIds }) => {
+          gateCalls.push([...nodeIds])
+          return { ok: false, reason: '门没过' }
+        },
+      },
+    )
+    // a 完成、toString 就绪：本批之后还有 node 没跑 ⇒ 门必须评估一次并拦住 toString
+    expect(gateCalls.length).toBe(1)
+    expect(executed).toEqual(['a'])
+    expect(results['toString']).toMatchObject({ status: 'skipped' })
   })
 
   it('并发上限：一波 > maxConcurrency 时受控', async () => {

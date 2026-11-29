@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@daluo/cordis'
@@ -8,6 +8,8 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
+import type { Tool } from '../../src/agent/tool.ts'
+import { 写子会话日志 } from './workflow-log-fixture.ts'
 
 /** workflow 工具（spec/workflow.md）：声明式 DAG 编排——事件溯源 + 失败传播 + 单层防线。 */
 
@@ -15,8 +17,10 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('合法 DAG（2 并行 + 1 依赖）→ 事件序列 workflow/start → subagent×N → workflow/end + 汇总', async () => {
     const events: { type: string; workflowId?: string; subagentId?: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
-    const runSubagent = async ({ prompt }: { prompt: string; logFile: string; tools?: readonly unknown[] }) =>
-      ({ reply: `REPLY(${prompt})`, logFile: 'x', sessionId: 'x' })
+    const runSubagent = async ({ prompt, logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly unknown[] }) => {
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: `REPLY(${prompt})`, logFile, sessionId: sessionId ?? 'x' }
+    }
 
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     const out = await tool.run({
@@ -47,9 +51,10 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('★ 依赖边是数据管道：下游 prompt 带**上游产出**；无依赖的 node 不被注入', async () => {
     const 提示: Record<string, string> = {}
     const annotate = async (): Promise<void> => {}
-    const runSubagent = async ({ prompt, sessionId }: { prompt: string; sessionId?: string }) => {
+    const runSubagent = async ({ prompt, sessionId, logFile }: { prompt: string; sessionId?: string; logFile: string }) => {
       提示[sessionId ?? '?'] = prompt
-      return { reply: sessionId?.endsWith('/a') ? '上游结论：X=42' : '下游完成', logFile: 'x', sessionId: 'x' }
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: sessionId?.endsWith('/a') ? '上游结论：X=42' : '下游完成', logFile, sessionId: sessionId ?? 'x' }
     }
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     const out = await tool.run({
@@ -69,9 +74,10 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('★ 上游产出超上限 ⇒ 如实截断 + 报原文长度 + 指路（不静默截）', async () => {
     const 提示: Record<string, string> = {}
     const annotate = async (): Promise<void> => {}
-    const runSubagent = async ({ prompt, sessionId }: { prompt: string; sessionId?: string }) => {
+    const runSubagent = async ({ prompt, sessionId, logFile }: { prompt: string; sessionId?: string; logFile: string }) => {
       提示[sessionId ?? '?'] = prompt
-      return { reply: sessionId?.endsWith('/a') ? 'X'.repeat(9_000) : 'ok', logFile: 'x', sessionId: 'x' }
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: sessionId?.endsWith('/a') ? 'X'.repeat(9_000) : 'ok', logFile, sessionId: sessionId ?? 'x' }
     }
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: ['a'] } })
@@ -88,9 +94,10 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('★ 中断传播：node 收到同一个 signal；已中止 ⇒ 不再派新 node', async () => {
     const 收到: (AbortSignal | undefined)[] = []
     const annotate = async (): Promise<void> => {}
-    const runSubagent = async ({ sessionId, signal }: { prompt: string; sessionId?: string; signal?: AbortSignal }) => {
+    const runSubagent = async ({ sessionId, signal, logFile }: { prompt: string; sessionId?: string; signal?: AbortSignal; logFile: string }) => {
       收到.push(signal)
-      return { reply: `ok:${sessionId ?? ''}`, logFile: 'x', sessionId: 'x' }
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: `ok:${sessionId ?? ''}`, logFile, sessionId: sessionId ?? 'x' }
     }
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     const 控制器 = new AbortController()
@@ -102,9 +109,10 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('★ 已中止的 signal：编排**不派** node（不在被叫停之后继续烧 token）', async () => {
     const 跑过: string[] = []
     const annotate = async (): Promise<void> => {}
-    const runSubagent = async ({ sessionId }: { prompt: string; sessionId?: string }) => {
+    const runSubagent = async ({ sessionId, logFile }: { prompt: string; sessionId?: string; logFile: string }) => {
       跑过.push(sessionId ?? '?')
-      return { reply: 'ok', logFile: 'x', sessionId: 'x' }
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
     }
     const tool = createWorkflowTool({ annotate, runSubagent, subagentTools: [] })
     const 控制器 = new AbortController()
@@ -117,8 +125,6 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
   it('依赖失败 → 下游 skipped（不跑子代理），workflow/end 记录 skipped', async () => {
     const events: { type: string }[] = []
     const annotate = async (e: EventBody) => { events.push(e as never) }
-    const runSubagent = async ({ prompt }: { prompt: string; logFile: string }) =>
-      prompt === 'ta' ? { reply: '__fail__', logFile: 'x', sessionId: 'x' } : { reply: 'ok', logFile: 'x', sessionId: 'x' }
 
     // 让 a 失败：注入会抛错的 runSubagent
     const failingRun = async ({ prompt }: { prompt: string; logFile: string }) => {
@@ -169,14 +175,147 @@ describe('createWorkflowTool（单元，stub runSubagent/annotate）', () => {
     const seen: string[] = []
     const tool = createWorkflowTool({
       annotate: async () => {},
-      runSubagent: async ({ sessionId }: { sessionId?: string; prompt: string; logFile: string }) => {
+      runSubagent: async ({ sessionId, logFile }: { sessionId?: string; prompt: string; logFile: string }) => {
         if (sessionId) seen.push(sessionId)
-        return { reply: 'ok', logFile: 'x', sessionId: 'x' }
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
       },
     })
     await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }] })
     expect(seen.length).toBe(2)
     expect(seen.every((s) => s.startsWith('wf-') && s.includes('/'))).toBe(true)
+  })
+})
+
+describe('node 工具声明（⑤：声明语义不静默）', () => {
+  const 工具 = (name: string): Tool => ({
+    name,
+    description: name,
+    parameters: { type: 'object', properties: {} },
+    readOnly: true,
+    run: async () => ({ kind: 'success', output: `ran ${name}` }),
+  })
+
+  function 装配(subagentTools: readonly Tool[] | undefined) {
+    const received: (readonly Tool[] | undefined)[] = []
+    const started: string[] = []
+    const runSubagent = async ({ logFile, sessionId, tools }: {
+      prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[]
+    }) => {
+      received.push(tools)
+      await 写子会话日志(logFile, sessionId ?? 'child')
+      return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+    }
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { if (e.type === 'subagent/start') started.push(e.subagentId) },
+      runSubagent,
+      ...(subagentTools === undefined ? {} : { subagentTools }),
+    })
+    return { tool, received, started }
+  }
+
+  it('未声明 tools ⇒ 继承全部子代理工具', async () => {
+    const { tool, received } = 装配([工具('read_file'), 工具('edit')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    expect(out.kind).toBe('success')
+    expect(received[0]?.map((t) => t.name)).toEqual(['read_file', 'edit'])
+  })
+
+  it('声明子集 ⇒ 只传这些（按声明顺序，不夹带）', async () => {
+    const { tool, received } = 装配([工具('read_file'), 工具('edit'), 工具('bash')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['bash', 'read_file'] }] })
+    expect(out.kind).toBe('success')
+    expect(received[0]?.map((t) => t.name)).toEqual(['bash', 'read_file'])
+  })
+
+  it('声明空数组 ⇒ error（显式「零工具」不是「继承全部」，也不是空跑成功）', async () => {
+    const { tool, started } = 装配([工具('read_file')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: [] }] })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('tools')
+    expect(started.length, '校验失败不落 subagent/start').toBe(0)
+  })
+
+  it('声明了不存在的工具名 ⇒ error 点名（不静默 filter 成零工具空跑）', async () => {
+    const { tool, started } = 装配([工具('read_file')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file', 'ghost_tool'] }] })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('ghost_tool')
+    expect(started.length).toBe(0)
+  })
+
+  it('tools 含非字符串 ⇒ error（不静默丢掉那一项）', async () => {
+    const { tool } = 装配([工具('read_file')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file', 123] }] })
+    expect(out.kind).toBe('error')
+  })
+
+  it('本载体未装配 subagentTools 却声明 tools ⇒ error（无法解析就不假装继承）', async () => {
+    const { tool, started } = 装配(undefined)
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file'] }] })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('subagentTools')
+    expect(started.length).toBe(0)
+  })
+})
+
+describe('node 交付证据门（⑥：空日志 ≠ 只读交付）', () => {
+  it('子会话日志零事件 ⇒ node failed，下游级联 skipped（不把空日志当只读放行）', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      // 关键：RunOutput 指向一个根本不存在的日志（真实里等于「子 run 什么都没落」）
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        void logFile
+        return { reply: '我说我做完了', logFile: join(tmpdir(), `daluo-missing-${sessionId ?? 'x'}.jsonl`), sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: ['a'] } })
+    expect(out.kind).toBe('success')
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    expect(end.results.find((r) => r.nodeId === 'a')?.status).toBe('failed')
+    expect(end.results.find((r) => r.nodeId === 'a')?.result ?? '').toContain('没有任何事件')
+    expect(end.results.find((r) => r.nodeId === 'b')?.status).toBe('skipped')
+  })
+
+  it('★ 证据读的是 runSubagent **返回的** logFile（注入方写别处也核得到）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-logfile-'))
+    try {
+      const 真实日志 = join(dir, 'real-child.jsonl')
+      // 在「返回的那条路径」上放一份**坏日志**：读它必然报错 ⇒ node failed。
+      // 旧实现读的是工具自己拼的路径（不存在）⇒ 空日志 ⇒ 误判 completed，测试即红。
+      await writeFile(真实日志, 'not-json\n', 'utf8')
+      const events: EventBody[] = []
+      const tool = createWorkflowTool({
+        annotate: async (e: EventBody) => { events.push(e) },
+        subagentTools: [],
+        runSubagent: async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+          return { reply: '我说我干完了', logFile: 真实日志, sessionId: sessionId ?? 'x' }
+        },
+      })
+      const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
+      expect(out.kind).toBe('success')
+      const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+      const a = end.results.find((r) => r.nodeId === 'a')
+      expect(a?.status).toBe('failed')
+      expect(a?.result ?? '').toContain('corrupt')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('只读 node（日志有事件、无文件改动）⇒ completed（不误伤探索型 node）', async () => {
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: '看完了', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }] })
+    expect(out.kind === 'success' ? String(out.output) : '').toContain('✓ a [completed]')
   })
 })
 

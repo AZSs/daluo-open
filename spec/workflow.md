@@ -128,3 +128,56 @@ fail loud、node 数上限 100 fail loud（编排错误 fatal）；**drain 的�
 ## 演进：注册表进策展面 —— 宿主侧的 `createWorkflowRegistry`（2026-11-10）
 
 > 这一节已迁出（2026-11）：正文见 `workflow-history.md`（同名小节）。
+
+## 演进：编排簇审查修复 ①⑤⑥（2026-11-29）
+
+> 来源：对 `orchestrator.ts` / `tools/workflow.ts` / `evidence-gate.ts` 的对抗性审查，三条是**同一条失败链**——
+> node 从结果表里消失 → 零工具空跑 → 空跑被判成功。故同一批修、同一批判据。
+
+### ① 原型安全：node id 撞 `Object.prototype` 不许把判据顶成真
+
+**缺口**：`results` 是普通对象，四处「有没有结果」用 `results[id]` / `=== undefined` 判。node id 叫
+`toString` 时 `results['toString']` 命中继承函数（恒真）⇒ 级联 `skipped` 不进结果、中断收尾不填、
+末位兜底不填、波间门认为它已完成（门根本不评估）。同源：`parseSpec` 用普通对象建 `dependsOn`，
+key 为 `__proto__` 时赋值命中原型 setter ⇒ 依赖边被静默抹掉，validate 再把「依赖数 1、dependent 0」
+误报成「有环」。
+
+**落法**：
+- `results` 用 `Object.create(null)`；「有没有结果」统一 `Object.hasOwn`（`orchestrator.ts` 的 `有结果`）。
+- dependsOn 读取统一走 `依赖列(spec, id)`（只认自有属性）——`validateWorkflow` 与 `runWorkflow` 同一份。
+- `parseSpec` 的 `dependsOn` 用**空原型对象**，`__proto__` 赋值只会建自有键、不再改原型。
+- `__proto__` 作为 **node id 明确拒收**（fail loud 并点名）：即便调度层能跑，`workflow/start` 的
+  zod `z.record` 落盘也会丢这个键（回放对不上），没有业务理由支持它。
+- `toString` / `constructor` 等**正常支持**（判据钉在自有属性上）。
+
+### ⑤ `tools` 声明的三态不许压成一态
+
+**缺口**：`parseSpec` 只把「非空 tools 数组」写进 node ⇒ `tools: []` 剥成 `undefined` ⇒ 走缺省拿到
+**全部**工具；名字写错被 filter 成 `[]` ⇒ **零工具空跑**，仍报 completed。`named.length > 0`
+把「有没有声明」和「声明了非空」压成一个判断。
+
+**落法**（`校验节点工具声明`，在 `workflow/start` 落事件**之前** fail loud）：
+- `undefined` = 没声明 ⇒ 继承全部子代理工具（原行为保留）；
+- `[]` = 显式零工具 ⇒ error（不可执行；要继承就别声明）；
+- 未知工具名 ⇒ error 并点名 + 列出可用工具；
+- 非字符串/空名 ⇒ error（不再静默丢掉那一项）；
+- 装配方没给 `subagentTools` 却声明了 tools ⇒ error（不假装「继承全部」）；
+- 合法子集按**声明顺序**取（重复名去重）。
+
+### ⑥ 证据门：零事件不是「只读交付」
+
+**缺口**：`nodeDeliveryVerdict` 用 `if (!evidence.mutated) return completed` 把「只读 node」与
+「日志一个事件都没有」并成一条分支；`EventLog.restore` 对 ENOENT 返回空日志不抛。且 `workflow.ts`
+读的是工具自己拼的 `logFile`，忽略 `runSubagent` 返回的 `RunOutput.logFile`——注入方写别处时，
+证据门/复现门读到空日志，三道门同时失效且不报异常。
+
+**落法**：
+- `inspectNodeEvidence(events, logFile?)` 返回 `eventCount` 与 `logFile`；
+- `eventCount === 0` ⇒ `failed`，理由点名「子会话日志没有任何事件（路径）」；
+- `workflow.ts` 一律读 `RunOutput.logFile`（子 run 自报的落点）作为证据来源；
+- 有事件但无文件改动 ⇒ 仍按只读 node `completed`（不误伤探索型 node）。
+
+**判据**（`workflow-orchestrator.test.ts` / `workflow.test.ts` / `workflow-evidence-gate.test.ts`）：
+①toString 的级联 skipped / 中断收尾 / 波间门三形态各有自有结果；`__proto__` 报自有错误而非「有环」；
+⑤空数组 / 错名 / 非字符串 / 无工具面四形态都 error 且不落 `subagent/start`，合法子集按声明顺序；
+⑥返回不存在的日志 ⇒ node failed 且下游 skipped；返回别处坏日志 ⇒ 读的是返回值（报 corrupt，不是 completed）。

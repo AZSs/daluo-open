@@ -104,6 +104,7 @@
 | `D-26` | **可观测性：OTel → Langfuse Cloud**（默认关闭，`D-26`） | P1 | 中 | ✅ 2026-11-29（无依赖 OTLP/HTTP JSON：`telemetry/otlp.ts`；run=一条 trace、LLM=generation（TTFT/usage/finish/错误/重试计数 + **每次尝试一个子 span**）、工具=tool；**CLI/TUI 与 server 同一套**；标准 OTLP 头/端点同源；默认**不上传正文**（显式 `captureContent` 才带 prompt/回复，截断 16k；已接 `setInput/setOutput`）、失败静默；桌面端配置入口 `<configHome>/telemetry.json`，env 优先。判据：配置 3 + 导出 4 + LlmClient 5 + 真 server 2（含只靠配置文件启用）；红证见 commit）。**v4 兼容**：OTLP + `x-langfuse-ingestion-version: 4`；trace 级属性传播到每个 span；root/generation/tool 带 `gen_ai.operation.name`（AC-6）。**未验**：真实 Langfuse Cloud 的 v4 看板（合成 trace HTTP 200 / validKey 已验；用户项目 keys 已按用户提供配置） |
 | `U-22` | 皮肤设置分区整页白掉（渲染期未声明状态） | P0 | 小 | ✅ 2026-11-27（补 `useState` + 假 React 渲染判据，红证 `提示 is not defined`；`postmortem/0015`） |
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
+| `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ⚙️ 进行中：**①⑤⑥ 已修 2026-11-29**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功；判据 57 条绿，详见章节）。**待修**：④ / ② / ③ |
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -1793,3 +1794,26 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
    要真隔离就得在工作树里重新装依赖（或至少确认 `@daluo/*` 解析到工作树自己的 `packages/`）。
    拒绝做这一步时，结论只能是「**未能归因**」，不能写成「与我无关」。
 
+
+### `W-02` workflow 编排簇审查修复（①⑤⑥ 已完成 2026-11-29）
+
+**来源**：对 `agent/workflow/orchestrator.ts`、`agent/tools/workflow.ts`、`agent/workflow/evidence-gate.ts`
+的对抗性审查。①⑤⑥ 是**同一条失败链**：`results` 撞对象原型 ⇒ node 从结果表里消失 ⇒ `tools` 声明被剥掉后
+零工具空跑 ⇒ 空日志又被证据门判成「只读交付、completed」。所以同批修。
+
+**做了什么**（实现 + 判据同 commit，spec 见 `spec/workflow.md` 的「演进：编排簇审查修复 ①⑤⑥」）：
+- **① 原型安全**：`results` 改空原型对象，「有没有结果」统一 `Object.hasOwn`；dependsOn 读取统一
+  `依赖列`（只认自有属性）；`parseSpec` 用空原型建 dependsOn；`__proto__` 作为 node id fail loud 且
+  不再误报「有环」；`toString` / `constructor` 正常支持。
+- **⑤ tools 三态**：`undefined` = 继承全部 / `[]` = error / 未知名 / 非字符串 / 未装配工具面都 fail loud，
+  且在落 `workflow/start` **之前**拒绝；合法子集按声明顺序传入。
+- **⑥ 证据门**：`inspectNodeEvidence` 多 `eventCount` + `logFile`；零事件判 `failed` 并点名日志路径；
+  证据一律读 `RunOutput.logFile`（不再读工具自拼路径）。
+
+**验证方式**：
+- `packages/core/test/agent/workflow-orchestrator.test.ts`：toString 的级联 skipped / 中断收尾 / 波间门
+  三形态 + `__proto__` 拒收（红测先行：旧实现 4 条红）。
+- `packages/core/test/agent/workflow.test.ts`：「node 工具声明」6 条 +「证据门」3 条（旧实现 7 条红）。
+- `packages/core/test/agent/workflow-evidence-gate.test.ts`：零事件判 failed + 理由点名路径。
+- 五个 workflow 测试文件 **57/57 绿**；`npm run typecheck` 0 错。测试替身统一改走
+  `test/agent/workflow-log-fixture.ts`（写一份最小合法子会话日志），不再用 `logFile: 'x'` 冒充真子 run。
