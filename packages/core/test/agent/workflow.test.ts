@@ -348,6 +348,85 @@ describe('subagent/report 结构化（S10/D2）', () => {
   })
 })
 
+describe('节点级重试 + 中断（S8）', () => {
+  it('★ retries: 1 且首次抛错 ⇒ 共跑 2 次，最终 completed；report 带 attempt 1/2', async () => {
+    const attempts: number[] = []
+    const events: EventBody[] = []
+    let 次 = 0
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        次 += 1
+        attempts.push(次)
+        if (次 === 1) throw new Error('网络抖动')
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', retries: 1 }] })
+    expect(out.kind).toBe('success')
+    expect(attempts).toEqual([1, 2])
+    const reports = events.filter((e) => e.type === 'subagent/report')
+    expect(reports.map((r) => (r.type === 'subagent/report' ? [r.attempt, r.status] : null))).toEqual([
+      [1, 'failed'],
+      [2, 'completed'],
+    ])
+    const end = events.find((e) => e.type === 'workflow/end') as unknown as { results: { nodeId: string; status: string }[] }
+    expect(end.results[0]?.status).toBe('completed')
+  })
+
+  it('unverified 不重试（取不到证据，重试也不会变）', async () => {
+    let 次 = 0
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        次 += 1
+        return { reply: 'ok', logFile: join(tmpdir(), `daluo-missing-${sessionId ?? 'x'}.jsonl`), sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', retries: 2 }] })
+    expect(次, 'unverified 不再尝试').toBe(1)
+    expect(out.kind === 'success' ? String(out.output) : '').toContain('unverified')
+  })
+
+  it('★ nodeSignal 只停该 node：b 被单独中断，a 照常完成（workflow 级 signal 不被污染）', async () => {
+    const 控制器 = new AbortController()
+    控制器.abort()
+    const 收到: Record<string, boolean | undefined> = {}
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      nodeSignal: (nodeId) => (nodeId === 'b' ? 控制器.signal : undefined),
+      runSubagent: async ({ logFile, sessionId, signal }: { prompt: string; logFile: string; sessionId?: string; signal?: AbortSignal }) => {
+        收到[sessionId ?? '?'] = signal?.aborted
+        if (signal?.aborted === true) throw new Error('被节点级 signal 停止')
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't' }, { id: 'b', task: 't' }] })
+    expect(out.kind).toBe('success')
+    expect(收到[Object.keys(收到).find((k) => k.endsWith('/a'))!], 'a 的 signal 不该被 b 的停污染').not.toBe(true)
+    expect(收到[Object.keys(收到).find((k) => k.endsWith('/b'))!]).toBe(true)
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('✓ a')
+    expect(text).toContain('✗ b')
+  })
+
+  it('retries 超上限（>10）⇒ error（fail loud，不进无限重试）', async () => {
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async () => { throw new Error('不该跑') },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', retries: 11 }] })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('retries')
+  })
+})
+
 describe('写集冲突自动加边（S7，工具层）', () => {
   it('★ 两个 node 声明写同一文件 ⇒ workflow/start 的 dependsOn 带自动边，后走的 node 等前面的', async () => {
     const events: EventBody[] = []
