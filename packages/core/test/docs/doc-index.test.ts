@@ -9,6 +9,8 @@ import {
   DOC_IGNORE_DIRS,
   DocIndex,
   docIndexFileOf,
+  命中路径前缀,
+  解析路径前缀,
   文档指纹,
   扫描目录,
   搜索文档,
@@ -160,6 +162,48 @@ describe('文档索引：扫描与增量', () => {
     const 结果 = await 扫描目录(dir)
     expect(结果.entries.map((e) => e.path)).toEqual(['ok.md'])
     expect(结果.skipped.some((s) => s.startsWith('gbk.md') && s.includes('UTF-8'))).toBe(true)
+  })
+
+  it('[AC-15] ★ path 前缀按目录语义过滤（查询期过滤，不是索引期）', async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, 'spec'))
+    await writeFile(join(dir, 'spec', 'agent.md'), '部署流程\n')
+    await writeFile(join(dir, 'spec-other.md'), '部署流程\n')
+    const index = new DocIndex(docIndexFileOf(dir))
+    try {
+      const 全部 = await 搜索文档(dir, '部署流程', 10, index)
+      expect(全部.hits.map((h) => h.path).sort()).toEqual(['spec-other.md', 'spec/agent.md'])
+      const 只看spec = await 搜索文档(dir, '部署流程', 10, index, { 路径前缀: 'spec' })
+      expect(只看spec.hits.map((h) => h.path)).toEqual(['spec/agent.md'])
+      // C2：过滤只发生在查询期——**直接读库**证明非 spec 行仍在索引里
+      // （不靠「换回无前缀再搜一次」：那会先全量 sync 自愈，区分不了「真没写进去」与「写进去了但被覆盖」）
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(docIndexFileOf(dir))
+      try {
+        const 行 = db.prepare('SELECT COUNT(*) AS n FROM docs WHERE source = ?').get('spec-other.md') as { n: number }
+        expect(行.n).toBeGreaterThan(0)
+      } finally {
+        db.close()
+      }
+      // 换回无前缀照样能看到两份（同一份索引，没有重建）
+      expect((await 搜索文档(dir, '部署流程', 10, index)).hits).toHaveLength(2)
+    } finally {
+      index.close()
+    }
+    // core 层也归一（直接调 API 传 `./spec` 不该静默零命中）
+    expect(命中路径前缀('spec/agent.md', './spec')).toBe(true)
+    expect(命中路径前缀('spec/agent.md', 'spec//agent')).toBe(false)
+    expect(命中路径前缀('spec//agent.md', 'spec')).toBe(true)
+    // 前缀可以是**具体文件**（等于它的那一行）
+    expect(命中路径前缀('spec/agent.md', 'spec/agent.md')).toBe(true)
+    // 非法前缀在纯函数层一律不匹配（error 由工具层报）
+    expect(解析路径前缀('/etc')).toMatchObject({ 错误: expect.stringContaining('绝对路径') })
+    expect(命中路径前缀('spec/agent.md', '../spec')).toBe(false)
+    // 目录语义：spec 不匹配 spec-other.md、也不匹配 spec/agent-runner.md
+    expect(命中路径前缀('spec/agent.md', 'spec')).toBe(true)
+    expect(命中路径前缀('spec-other.md', 'spec')).toBe(false)
+    expect(命中路径前缀('spec/agent-runner.md', 'spec/agent')).toBe(false)
+    expect(命中路径前缀('spec/agent/x.md', 'spec/agent')).toBe(true)
   })
 
   it('[AC-11] ★ 索引路径的检索是只读派生：不创建也不写入会话事件目录', async () => {

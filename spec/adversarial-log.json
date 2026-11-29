@@ -661,11 +661,11 @@
         "packages/core/test/docs/doc-index.test.ts",
         "packages/core/test/agent/tools/docs-search.test.ts"
       ],
-      "rounds": 1,
-      "findings": 15,
-      "fixed": 15,
+      "rounds": 2,
+      "findings": 23,
+      "fixed": 23,
       "verdict": "fixed",
-      "evidence": "Claude Code 对抗审查 adv-v08-r1：P0×1（指纹用 mtimeMs:size，同毫秒同字节数改写会命中「文件里已不存在的内容」，违反 C3——会话索引正因此改用 mtimeNs:size:ino，我在注释里却写成「同款」）+ P1×5（ensure 的能力性失败不报 indexError、spec 写 docs.db 而代码是 docs.sqlite、预算截断/目录读失败会让 sync 把没扫到的源当「已删除」清掉、AC-2 只测未接线的纯函数而真实路径每次全量读盘、零召回一律加「索引可能落后」的假告警且 via 标错）+ P2×9（application_id 与会话共用、Number(docKey)||0 产生打不开的行号、localeCompare 排序不可复现、硬链接重复、预算只记第一个触发项、目录读失败=空目录、off 时每次全量读盘、无索引文案猜原因、TODO 的 AC/测试数失真）。已修 15：指纹改纳秒+inode、sync 返回成败且支持「保留未出现的源」、ensure 暴露 最近错误、via/零召回语义改正、application_id 参数化（文档用独立值）、行号 ≥1 校验、字节序排序、inode 去重、目录读失败单列、spec 文件名与决策 4 改成事实、TODO 数改准。红证：三次变异（指纹恒定→AC-2 红、单文件预算失效→AC-6 红、吞边界错→AC-8 红）还原后 14 条全绿。另：新增配置旋钮 DALUO_DOC_INDEX 已登记 config-registry 并重生成 knob-names.generated.ts；无索引时输出不再猜「off」。"
+      "evidence": "Claude Code 对抗审查 adv-v08-r1：P0×1（指纹用 mtimeMs:size，同毫秒同字节数改写会命中「文件里已不存在的内容」，违反 C3——会话索引正因此改用 mtimeNs:size:ino，我在注释里却写成「同款」）+ P1×5（ensure 的能力性失败不报 indexError、spec 写 docs.db 而代码是 docs.sqlite、预算截断/目录读失败会让 sync 把没扫到的源当「已删除」清掉、AC-2 只测未接线的纯函数而真实路径每次全量读盘、零召回一律加「索引可能落后」的假告警且 via 标错）+ P2×9（application_id 与会话共用、Number(docKey)||0 产生打不开的行号、localeCompare 排序不可复现、硬链接重复、预算只记第一个触发项、目录读失败=空目录、off 时每次全量读盘、无索引文案猜原因、TODO 的 AC/测试数失真）。已修 15：指纹改纳秒+inode、sync 返回成败且支持「保留未出现的源」、ensure 暴露 最近错误、via/零召回语义改正、application_id 参数化（文档用独立值）、行号 ≥1 校验、字节序排序、inode 去重、目录读失败单列、spec 文件名与决策 4 改成事实、TODO 数改准。红证：三次变异（指纹恒定→AC-2 红、单文件预算失效→AC-6 红、吞边界错→AC-8 红）还原后 14 条全绿。另：新增配置旋钮 DALUO_DOC_INDEX 已登记 config-registry 并重生成 knob-names.generated.ts；无索引时输出不再猜「off」。 追加（2026-11-29）：补 `path` 目录前缀（AC-15）——只做查询期过滤（C2），目录语义（`spec/agent` 不匹配 `spec/agent-runner.md`），绝对路径/`..` 一律报错；两次变异各自打红 AC-15。 第二轮 adv-path-r1（`path` 前缀）：P1×2（归一化只长在工具层⇒core 直接调用传 `./spec` 会静默零命中；path 不校验目录存在⇒拼错前缀等于「没找到」）+ P2×6（截断时仍说「缩小目录」在 C2 下不可操作、截断下零命中是绝对断言、C2 判据靠下次 sync 自愈、spec 残留 docs.db、大小写敏感未文档化、纯防御分支未测）。已修 8：`解析路径前缀` 下沉到 core 单点（去空段/`.`/`\\`、拒绝对与 `..`），`命中路径前缀` 自身也归一；工具层校验目录存在（不存在 fail loud）并写明大小写敏感；截断文案改成「调大预算/减少文件数（path 不减少扫描）」、零命中改「已扫描部分里没找到」；C2 判据改成**直接读库**证明非前缀行仍在；spec 的 docs.db 改回 docs.sqlite 并补 AC-16。审查同时核实正确项：过滤在 limit 截断之前（不漏结果）、path 不影响 sync 写入/删除、目录语义确实不用裸 startsWith。"
     },
     {
       "id": "X-01",

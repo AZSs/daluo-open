@@ -197,11 +197,62 @@ export interface 文档命中 {
   readonly score: number
 }
 
+/**
+ * 解析并归一化路径前缀（**core 单点**，工具层不再自己写一份）。
+ *
+ * - 去反斜杠、去前导 `./`、丢空段与 `.`（`spec//agent` / `spec/./x` 等价于 `spec/agent` / `spec/x`）
+ * - `.` / `./` / 空串 ⇒ 不限定范围（`前缀 === undefined`）
+ * - 绝对路径 / 含 `..` ⇒ `错误`（调用方 fail loud，不静默零命中）
+ *
+ * 为什么归一要下沉到这里：`搜索文档`/`检所` 是公开 API，IM/云端那批会直接调，
+ * 只在工具层归一的话，直接调用者传 `./spec` 就会得到**静默零命中**——「没找到」与「真的没有」分不开。
+ */
+export interface 前缀解析 {
+  readonly 前缀?: string
+  readonly 错误?: string
+}
+
+export function 解析路径前缀(raw: unknown): 前缀解析 {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== 'string') return { 错误: `path 必须是字符串（收到 ${typeof raw}）` }
+  let 值 = raw.trim().replace(/\\/g, '/')
+  if (值 === '') return {}
+  if (值.startsWith('/') || /^[A-Za-z]:/.test(值)) {
+    return { 错误: `path 必须是仓库相对路径，不能是绝对路径（收到 ${JSON.stringify(raw)}）` }
+  }
+  while (值.startsWith('./')) 值 = 值.slice(2)
+  const 段 = 值.split('/').filter((x) => x !== '' && x !== '.')
+  if (段.includes('..')) return { 错误: `path 里不许出现 ..（收到 ${JSON.stringify(raw)}）` }
+  if (段.length === 0) return {}
+  return { 前缀: 段.join('/') }
+}
+
+/**
+ * 路径前缀（目录语义）：等于它，或落在它下面；`spec/agent` 不匹配 `spec/agent-runner.md`。
+ * 传入的 `前缀` 会先归一再比（幂等；非法前缀一律不匹配）。
+ */
+export const 命中路径前缀 = (path: string, 前缀: string | undefined): boolean => {
+  if (前缀 === undefined || 前缀 === '') return true
+  const 解析 = 解析路径前缀(前缀)
+  if (解析.错误 !== undefined) return false
+  const 归一 = 解析.前缀
+  if (归一 === undefined) return true
+  if (path === 归一) return true
+  return path.startsWith(`${归一}/`)
+}
+
 /** 把文档行打分排序成命中（两条召回路径共用这一个排序口径）。 */
-export function 打分命中(rows: readonly DocRow[], query: string, limit: number): 文档命中[] {
+export function 打分命中(
+  rows: readonly DocRow[],
+  query: string,
+  limit: number,
+  选项: { readonly 路径前缀?: string } = {},
+): 文档命中[] {
   const terms = splitQueryTerms(query)
   const hits: 文档命中[] = []
   for (const row of rows) {
+    // 过滤只在查询期做（C2：绝不把过滤子集写进索引）
+    if (!命中路径前缀(row.source, 选项.路径前缀)) continue
     const score = scoreText(row.text, terms, query)
     if (score <= 0) continue
     const line = Number(row.docKey)
@@ -229,11 +280,17 @@ export interface 检索结果 {
  * 统一检索入口：有索引走索引，没有就扫描——两条路的**排序口径完全相同**（`打分命中` 单点）。
  * `via` 如实标出，调用方必须把它写进输出（AC-8）。
  */
-export async function 搜索文档(root: string, query: string, limit: number, index?: DocIndex): Promise<检索结果> {
-  if (index !== undefined) return index.检索(root, query, limit)
+export async function 搜索文档(
+  root: string,
+  query: string,
+  limit: number,
+  index?: DocIndex,
+  选项: { readonly 路径前缀?: string } = {},
+): Promise<检索结果> {
+  if (index !== undefined) return index.检索(root, query, limit, 选项)
   const 扫描 = await 扫描目录(root)
   return {
-    hits: 打分命中(扫描.entries.flatMap((e) => e.docs), query, limit),
+    hits: 打分命中(扫描.entries.flatMap((e) => e.docs), query, limit, 选项),
     filesScanned: 扫描.filesScanned,
     skipped: 扫描.skipped,
     truncated: 扫描.truncated,
@@ -249,7 +306,7 @@ export class DocIndex {
     this.index = new DerivedIndex(file, { appId: 文档索引appId })
   }
 
-  async 检索(root: string, query: string, limit: number): Promise<检索结果> {
+  async 检索(root: string, query: string, limit: number, 选项: { readonly 路径前缀?: string } = {}): Promise<检索结果> {
     const 扫描 = await 扫描目录(root)
     const terms = splitQueryTerms(query)
     let indexError: string | undefined
@@ -268,7 +325,7 @@ export class DocIndex {
       if (同步成功) {
         return {
           // 索引已同步到本次真相：召回为零就是真的没命中，不再编「可能落后」
-          hits: 打分命中(this.index.query(terms), query, limit),
+          hits: 打分命中(this.index.query(terms), query, limit, 选项),
           filesScanned: 扫描.filesScanned,
           skipped: 扫描.skipped,
           truncated: 扫描.truncated,
@@ -284,7 +341,7 @@ export class DocIndex {
     }
     const 全rows = 扫描.entries.flatMap((e) => e.docs)
     return {
-      hits: 打分命中(全rows, query, limit),
+      hits: 打分命中(全rows, query, limit, 选项),
       filesScanned: 扫描.filesScanned,
       skipped: 扫描.skipped,
       truncated: 扫描.truncated,

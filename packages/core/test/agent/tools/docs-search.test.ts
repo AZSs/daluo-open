@@ -80,6 +80,47 @@ describe('docs_search 工具', () => {
     expect(文本).not.toContain('条命中')
   })
 
+  it('[AC-15] ★ path 缩小范围；绝对路径 / `..` 报错（不静默当整仓）', async () => {
+    const dir = await tempDir()
+    await mkdir(join(dir, 'spec'))
+    await writeFile(join(dir, 'spec', 'agent.md'), '部署流程\n')
+    await writeFile(join(dir, 'spec-other.md'), '部署流程\n')
+    const tool = createDocsSearchTool(dir)
+
+    const 限定 = 输出(await tool.run({ query: '部署流程', path: 'spec' }))
+    expect(限定).toContain('spec/agent.md')
+    expect(限定).not.toContain('spec-other.md')
+
+    for (const 坏 of ['/etc', '../x', 'a/../b']) {
+      const 结果 = await tool.run({ query: '部署流程', path: 坏 })
+      expect(结果.kind).toBe('error')
+      expect(输出(结果)).toContain('path')
+    }
+
+    // 等价的写法要归一：`./spec/`、`spec//`、`spec/./` 都等于 `spec`
+    for (const 等价 of ['./spec/', 'spec//', 'spec/./', ' spec ']) {
+      const 文本 = 输出(await tool.run({ query: '部署流程', path: 等价 }))
+      expect(文本, 等价).toContain('spec/agent.md')
+      expect(文本, 等价).not.toContain('spec-other.md')
+    }
+
+    // `.` / `./` 等于「不限定范围」（不是「只匹配 . 开头的路径」）
+    for (const 全仓 of ['.', './']) {
+      const 文本 = 输出(await tool.run({ query: '部署流程', path: 全仓 }))
+      expect(文本, 全仓).toContain('spec/agent.md')
+      expect(文本, 全仓).toContain('spec-other.md')
+    }
+  })
+
+  it('[AC-16] ★ path 指向不存在的目录 ⇒ 报错（拼错前缀不算「没找到」）', async () => {
+    const dir = await tempDir()
+    await writeFile(join(dir, 'a.md'), '部署流程\n')
+    const tool = createDocsSearchTool(dir)
+    const 结果 = await tool.run({ query: '部署流程', path: 'spec' })
+    expect(结果.kind).toBe('error')
+    expect(输出(结果)).toContain('不存在')
+  })
+
   it('[AC-12] ★ limit 为 0 / 负数 / 非数时报错，不静默回落缺省', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.md'), '关键词\n')
