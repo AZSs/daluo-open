@@ -11,6 +11,8 @@ export const PLUGIN_NAME = 'feishu-channel'
 
 export { defaultConfigDir, 解析飞书配置, type 飞书id类型, type 飞书配置, type 群触发方式, type 配置解析 } from './config.ts'
 export { 转ChannelInbound, 去at标签, type 映射选项, type 转换结果 } from './event.ts'
+export { 大罗客户端, 大罗调用错误, type 客户端接口, type 回合结果 } from './daluo-client.ts'
+export { 失败文案, 审批文案, 飞书桥, 拒绝文案, type 处理结果, type 桥依赖 } from './bridge.ts'
 export {
   建长连接,
   官方Sdk依赖,

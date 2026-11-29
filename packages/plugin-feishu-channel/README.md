@@ -16,6 +16,14 @@
 - **会话绑定**落 `<userConfigDir>/feishu-channel-bindings/<key>.json`（一键一文件，多进程各写各的不会互相覆盖）；
   它是「进程外运行态」：不进事件日志、可丢弃、不能从日志重建。
 
+## 已做
+
+- 事件 → `ChannelInbound`（SDK 拍平载荷，测试用 SDK 类型钉形状）
+- 白名单（`allowFrom` + `allowFromIdType`）、群触发闸、一键一文件绑定
+- `/chat` 桥：非白名单**不建绑定**直接拒并回投；正常回合回投 `reply` 并落续跑键；
+  失败把可读原因回投到群并上抛
+- 审批 fail-closed 回投：服务端 `/chat` 回 `deniedWithoutChannel`，群里先看到「需在本机批准」
+
 ## 未做（下一步）
 
-`/chat` 桥、白名单拒绝回投、审批 fail-closed 回投、插件入口与 CLI 装配、真机联调（真飞书群 + 真 LLM）。
+插件入口与 CLI 装配、状态页、真机联调（真飞书群 + 真 LLM）。

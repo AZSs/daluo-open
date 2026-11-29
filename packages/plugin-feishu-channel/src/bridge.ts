@@ -1,0 +1,84 @@
+/**
+ * 飞书 → 大罗的桥（`L-01` 首片）：白名单 → `/chat` 跑一轮 → 回复回投。
+ *
+ * 三条纪律：
+ * 1. **非白名单不进会话**（连绑定都不建）：拒掉并回投原因，不许静默。
+ * 2. **审批 fail-closed 要回投**：服务端把「无通道被拒」的次数放在 `deniedWithoutChannel`，
+ *    这里据此发一条「需在本机批准」——否则群里只看到模型说「请批准」，分不清是真的被拒了还是它在说教。
+ * 3. **失败也要回投**：连不上/非 2xx 一律把原因发回群，不吞（用户会以为是模型没回）。
+ */
+import { chatKeyOf, type BindingStore, type ChannelAdapter, type ChannelInbound } from '@daluo/channel'
+
+import type { 飞书配置 } from './config.ts'
+import type { 客户端接口 } from './daluo-client.ts'
+
+export type 处理结果 =
+  | { readonly kind: '已回复'; readonly reply: string; readonly 审批未达: number }
+  | { readonly kind: '已拒绝'; readonly 原因: '不在白名单' }
+
+export interface 桥依赖 {
+  readonly 配置: 飞书配置
+  readonly 客户端: 客户端接口
+  readonly 适配器: Pick<ChannelAdapter, 'send'>
+  readonly 绑定: BindingStore
+  readonly 现在?: () => number
+  readonly 日志?: (line: string) => void
+}
+
+/** 群里看到这些文案——写给用户，不是给日志。 */
+export const 拒绝文案 = (senderId: string): string =>
+  `⛔ ${senderId} 不在本机器人的白名单里，不能触发它。管理员在飞书渠道配置的 allowFrom 里加人。`
+
+export const 审批文案 = (次数: number): string =>
+  `⚠ 这一轮有 ${String(次数)} 次操作需要在本机批准（IM 渠道没有审批按钮，已按拒绝收尾）。请在本机的大罗里重跑并确认。`
+
+export const 失败文案 = (原因: string): string => `大罗出错了：${原因}`
+
+export class 飞书桥 {
+  private readonly 依赖: 桥依赖
+  private readonly 现在: () => number
+
+  constructor(依赖: 桥依赖) {
+    this.依赖 = 依赖
+    this.现在 = 依赖.现在 ?? Date.now
+  }
+
+  /** 处理一条入站。返回结果供调用方记日志（不回投的内容都在这里体现）。 */
+  async 处理(inbound: ChannelInbound): Promise<处理结果> {
+    const { 配置, 客户端, 适配器, 绑定 } = this.依赖
+    const 会话id = inbound.conversationId
+
+    if (!配置.allowFrom.includes(inbound.senderId)) {
+      await 适配器.send({ conversationId: 会话id, text: 拒绝文案(inbound.senderId) })
+      return { kind: '已拒绝', 原因: '不在白名单' }
+    }
+
+    const chatKey = chatKeyOf(inbound.conversationType, inbound.conversationId)
+    const 已有 = await 绑定.get(chatKey)
+    let 结果
+    try {
+      结果 = await 客户端.跑一轮(inbound.text, 已有?.sessionFile)
+    } catch (error) {
+      const 原因 = error instanceof Error ? error.message : String(error)
+      this.依赖.日志?.(`飞书桥：/chat 失败——${原因}`)
+      await 适配器.send({ conversationId: 会话id, text: 失败文案(原因) })
+      throw error
+    }
+
+    // 绑定先落盘再回投：回复发出去之后进程挂掉，下一轮仍能续上同一个会话
+    await 绑定.put(chatKey, { sessionFile: 结果.logFile, lastUsedAt: new Date(this.现在()).toISOString() })
+
+    if (结果.deniedWithoutChannel > 0) {
+      await 适配器.send({ conversationId: 会话id, text: 审批文案(结果.deniedWithoutChannel) })
+    }
+    if (结果.reply.trim() === '') {
+      await 适配器.send({
+        conversationId: 会话id,
+        text: 结果.interrupted ? '（这一轮被中断了，没有文本回复）' : '（这一轮没有文本回复：只调了工具）',
+      })
+      return { kind: '已回复', reply: '', 审批未达: 结果.deniedWithoutChannel }
+    }
+    await 适配器.send({ conversationId: 会话id, text: 结果.reply })
+    return { kind: '已回复', reply: 结果.reply, 审批未达: 结果.deniedWithoutChannel }
+  }
+}

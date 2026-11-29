@@ -64,6 +64,7 @@ import {
   type DiagnosticsProbeFn,
   type SessionGrants,
   type UserImage,
+  是无通道拒绝,
 } from '@daluo/core/internal'
 import { 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
@@ -413,6 +414,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(runMeta !== undefined ? { meta: runMeta } : {}),
           })
           const abort = 本run.abort
+          let 无通道拒绝数 = 0
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
@@ -469,6 +471,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onToolResult: (event) => {
               deps.telemetry?.endTool(event.toolCallId, { status: event.ok ? 'ok' : 'error' })
               if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
+              // `L-01`：外部渠道（IM）拿不到审批通道，被 fail-safe 拒了几次要让调用方知道——
+              // 否则渠道侧只能看到一条「模型说要批准」的正文，分不清是真的被拒了还是模型在说教。
+              if (event.agent === undefined && !event.ok && 是无通道拒绝(event.preview)) 无通道拒绝数++
             },
             // 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）：`/running` 的 `phase='post'`
             // 让界面在这 10–20 秒里显示「收尾中」，而不是靠"最后一条助手消息有没有正文"去猜。
@@ -587,6 +592,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { agentProfile: { name: 档.name, scope: 档.scope } }
               : {}),
             ...(abort.signal.aborted ? { interrupted: true } : {}),
+            // 只有真的发生过才出现（缺省不出现 = 零行为变化）
+            ...(无通道拒绝数 > 0 ? { deniedWithoutChannel: 无通道拒绝数 } : {}),
           })
         } catch (error) {
           // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
