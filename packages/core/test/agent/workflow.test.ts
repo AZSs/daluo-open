@@ -883,6 +883,22 @@ describe('边界②：平铺 DAG / 末波的 verify 也要执行', () => {
     expect(text).toContain('末波波间门未通过')
   })
 
+  it('★ 不同命令一红一绿 ⇒ 只把声明红命令的 node 判 failed（不整波连坐）', async () => {
+    const tool = 平铺工具(async (command) =>
+      command.includes('vitest')
+        ? { kind: 'error', message: '测试红了' }
+        : { kind: 'success', output: '3 passed 0 failed' })
+    const out = await tool.run({
+      nodes: [
+        { id: 'a', task: 't', verify: 'npx vitest run' },
+        { id: 'b', task: 't', verify: 'npm run typecheck' },
+      ],
+    })
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text).toContain('✗ a')
+    expect(text).toContain('✓ b')
+  })
+
   it('平铺 DAG 的 verify 通过 ⇒ 仍 completed（不误伤）', async () => {
     const tool = 平铺工具(async () => ({ kind: 'success', output: '3 passed 0 failed' }))
     const out = await tool.run({
@@ -897,7 +913,55 @@ describe('边界②：平铺 DAG / 末波的 verify 也要执行', () => {
   })
 })
 
+describe('边界②×S13：resume 的 node 不重跑上一轮 verify', () => {
+  it('★ 上游 a 已 resume（verify 红）⇒ a 保持 completed，只验本轮执行的 b', async () => {
+    const 跑过命令: string[] = []
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      resumeFrom: () => ({ a: { status: 'completed', result: 'A-old' } }),
+      runCommand: async (command) => {
+        跑过命令.push(command)
+        return command.includes('vitest')
+          ? { kind: 'error', message: '红' }
+          : { kind: 'success', output: '3 passed 0 failed' }
+      },
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({
+      nodes: [
+        { id: 'a', task: 't', verify: 'npx vitest run' },
+        { id: 'b', task: 't', verify: 'npm run typecheck' },
+      ],
+      dependsOn: { b: ['a'] },
+    })
+    const text = out.kind === 'success' ? String(out.output) : ''
+    expect(text, 'a 上一轮已完成，不因上一轮 verify 在本轮翻红').toContain('✓ a')
+    expect(text).toContain('✓ b')
+    expect(跑过命令, '不重跑 a 的 verify').not.toContain('npx vitest run')
+  })
+})
+
 describe('边界③：fatal 也要补 workflow/end', () => {
+  it('★ resumeFrom 抛错 ⇒ 也要补 workflow/end（全 skipped）', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      resumeFrom: () => { throw new Error('resume log 读坏了') },
+      runSubagent: async () => { throw new Error('不该跑') },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    expect(out.kind).toBe('error')
+    expect(events.map((e) => e.type)).toEqual(['workflow/start', 'workflow/end'])
+    const end = events[1] as unknown as { results: { nodeId: string; status: string; result?: string }[] }
+    expect(end.results[0]).toMatchObject({ nodeId: 'a', status: 'skipped' })
+    expect(end.results[0]?.result ?? '').toContain('编排致命错误')
+  })
+
   it('★ annotate 在 subagent/start 抛错 ⇒ 工具 error，但日志有 workflow/end（不再是半截轨迹）', async () => {
     const events: EventBody[] = []
     let 已抛 = false

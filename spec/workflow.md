@@ -177,7 +177,7 @@ key 为 `__proto__` 时赋值命中原型 setter ⇒ 依赖边被静默抹掉，
 - `inspectNodeEvidence(events, logFile?)` 返回 `eventCount` 与 `logFile`；
 - `eventCount === 0` ⇒ `unverified`（S11/D3；早期实现曾判 failed），理由点名「子会话日志没有任何事件（路径）」；
 - `workflow.ts` 一律读 `RunOutput.logFile`（子 run 自报的落点）作为证据来源；
-- 有事件但无文件改动 ⇒ 仍按只读 node `completed`（不误伤探索型 node）。
+- 有**实质事件**（message/user、message/assistant 或 tool/*）、无文件改动、且 `stopReason` 为空 ⇒ 按只读 node `completed`（不误伤探索型 node）；只有会话骨架或非空 stopReason ⇒ `unverified`（见四个边界收口）。
 
 **判据**（`workflow-orchestrator.test.ts` / `workflow.test.ts` / `workflow-evidence-gate.test.ts`）：
 ①toString 的级联 skipped / 中断收尾 / 波间门三形态各有自有结果；`__proto__` 报自有错误而非「有环」；
@@ -254,12 +254,14 @@ nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['
 复现摘要、注册表列表**统一按 id 码点序**（`compareNodeIds`，不用 `localeCompare`——它随 locale/ICU 变）。
 判据：`workflow.test.ts`「结果回显的确定性」2 条（插入序相反 ⇒ 输出逐字相同；大小写/中文混排走码点序）。
 
-**已知边界**（对抗审查 N5/N6）：
+**边界（2026-11-29 收口后）**：
 - **平铺 DAG / 末波的 `verify`**：`runWorkflow` 的波间门仍只在「还有未跑 node」时评估（orchestrator 判据
-  不变）；但**工具层在 run 之后**对「声明了 verify 且从未被门评估、且已 completed」的 node 补跑一次终态
-  裁决——不过就把这些 node 判 `failed`（没有下一波可拦）。所以平铺 DAG 的 verify 现在**真的会跑**。
-- **fatal（`execute` 抛错）** 仍按 `G5-42` 上抛：不等同批其它 node 收尾，日志可能留下
-  `workflow/start` 而无 `workflow/end`（工具出口会转成 error 结果，不补写 end）。这是已知观感缺口。
+  不变）；**工具层在 run 之后**对「本轮执行过、声明 verify、从未被门评估、且 completed」的 node 补跑终态
+  裁决——**按命令归属**：只把声明失败命令的 node 判 `failed`，不整波连坐；resume 播种的 node 不重跑上一轮
+  verify。所以平铺 DAG 的 verify 现在**真的会跑**。
+- **fatal**：`execute` 抛错仍按 `G5-42` 上抛；但工具出口会补一条 `workflow/end`（fatal 的部分结果或
+  全 skipped「编排致命错误」），不再留半截轨迹。`resumeFrom`/末波门执行器抛错同样补。**未决**：同批
+  in-flight sibling 会在 end 之后继续落 `subagent/report`（日志仍可回放，但 end 不是最后一条）。
 
 ## 演进：批次一对抗补漏（2026-11-29）
 
@@ -392,8 +394,7 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 - `subagent.ts` 的 `收完` 保留 `RunOutput.usage/cost`（此前中间对象只留 status/reply，节点用量丢失）。
 
 **边界（adv-s10f 如实记）**：后台/交接接管/续写(send)/task/team 路径**不产 report**（跨 run 撞 seq 的既有
-纪律），它们的 usage/cost 仍不进主日志；`status` 只表达「子 run 没抛异常」，不看 `RunOutput.stopReason`
-（预算/熔断优雅停仍是 completed——stopReason→unverified 归后续片）；`attempt` 目前只有 workflow node 带
+纪律），它们的 usage/cost 仍不进主日志；`status` 本身只表达「子 run 没抛异常」；`RunOutput.stopReason` 由 **workflow 工具的证据门**额外消费（非空 ⇒ unverified，`verification-missing` 例外交证据门判 failed），普通 subagent 工具不消费；`attempt` 目前只有 workflow node 带
 且固定 1（S8 重试后 >1），普通子代理缺省按 1；老日志「回退 result 前缀」是口头契约（仓内暂无消费方）。
 
 **判据**：
@@ -408,7 +409,7 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 
 **决策 D3**：`unverified`（取不到证据）**是已结算**（写进 `results`，不会让下游永久等待），且
 **级联 skipped**（fail-closed：下游不得基于未核实的产出继续）。它与 `failed` 分开只为如实归因/UI：
-`failed` = 干了但没干好；`unverified` = 根本没取到证据（日志零事件/读错路径）。
+`failed` = 干了但没干好；`unverified` = 根本没取到可信证据（日志零事件/读错路径/只落会话骨架/stopReason 非空）。
 
 **落法**：
 - `NodeDeliveryVerdict` 增 `{status:'unverified'}`；`inspectNodeEvidence.eventCount === 0` ⇒ unverified；
@@ -522,14 +523,20 @@ waves 与 gate 逐波一致）；`workflow.test.ts`「workflow/start 带 waves�
    message/tool 事件）与 `stopReason`。只有骨架 ⇒ `unverified`；有活动但 `stopReason` 非空 ⇒ `unverified`；
    **例外 `verification-missing`** 仍交给证据门判 `failed`（failureKind=evidence-missing）。
    判据：证据门 3 条 + 工具层骨架/budget-turns 各 1 条。
-2. **平铺 DAG / 末波 verify**：工具层在 run 后对「声明 verify 但从未被门评估且 completed」的 node 补跑
-   `evaluateWaveGate`；不过 ⇒ 这些 node 终态 `failed`（理由「末波波间门未通过」）。判据：平铺 DAG
-   失败/通过各 1 条。
+2. **平铺 DAG / 末波 verify**：工具层在 run 后对「本轮执行过、声明 verify、从未被门评估且 completed」的
+   node 补跑 `evaluateWaveGate`；**按命令归属**，只把声明失败命令的 node 终态判 `failed`（不整波连坐）；
+   resume 播种的 node 不重跑上一轮 verify（否则上游翻红、下游已跑完）。父 run 已中止则不跑。判据：
+   平铺 DAG 失败/通过、**不同命令一红一绿只翻红**、resume 上游不翻红 各 1 条。
 3. **fatal 半截轨迹**：`runWorkflow` 的致命错改为抛 `WorkflowFatalError`（携带已产出的部分结果，未跑
-   node 标 skipped「编排致命错误」）；工具出口 catch 里补一条 `workflow/end` 再返回 error——**不吞异常**
-   （G5-42 不变），只是把轨迹收完整。判据：orchestrator partial + 工具「start → end」各 1 条。
-4. **判据强度 / 多进程**：barrier 用例的固定 30ms 睡眠改为「两个宏任务」——barrier 下不存在慢机假失败，
+   node 标 skipped「编排致命错误」）；工具把 `resumeFrom` + run + 末波门包进同一个 try，catch 里补一条
+   `workflow/end` 再返回 error——**不吞异常**（G5-42 不变），只是把轨迹收完整。判据：orchestrator
+   partial + 工具「start → end」+ resumeFrom 抛错也补 end 各 1 条。
+4. **判据强度 / 多进程**：barrier 用例的固定 30ms 睡眠改为「一个微任务 + 一个宏任务」——barrier 下不存在慢机假失败，
    滑动窗口突变会在微任务内起跑、必被抓到。**多进程**：workflow node 经 `runSubagent` 在**同进程**执行，
    `串行写` 与 fileState 都是进程内；跨进程编辑器不在 workflow node 场景内，其外部写由写前 mtime/size/hash
    CAS 兜（存在 read→stat 的跨进程 TOCTOU 窗口，未加跨进程锁，如实记为边界；不做压力验证——没有对应
    生产拓扑）。
+5. **如实记的残余**：`hasActivity` 对真实子 run 近乎恒真（最小日志必有 message/user），所以它主要抓
+   「截断/手改到只剩骨架」的日志；边界① 的实质收益来自 `stopReason`。`verification-missing` 例外依赖
+   mutation 检测（只认 write/edit/multiedit，**bash 改文件仍是既有洞**）。末波门对「非验证形状 / 带管道」
+   命令只留痕不执行（`unverifiable` 非 blocking），这类 verify 仍不会真跑。

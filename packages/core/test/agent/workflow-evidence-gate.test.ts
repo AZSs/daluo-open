@@ -304,6 +304,13 @@ describe('边界①：会话骨架与 stopReason 不能判 completed', () => {
     expect(裁决.status === 'unverified' ? 裁决.reason : '').toContain('budget-turns')
   })
 
+  it('verification-missing 例外：mutation 证据在 ⇒ failed（交给证据门），无 mutation ⇒ completed（已知洞）', () => {
+    const 改过 = { eventCount: 5, hasActivity: true, mutated: true, files: ['a.ts'], stopReason: 'verification-missing' }
+    expect(nodeDeliveryVerdict(改过).status).toBe('failed')
+    const 没改 = { eventCount: 5, hasActivity: true, mutated: false, files: [], stopReason: 'verification-missing' }
+    expect(nodeDeliveryVerdict(没改).status).toBe('completed')
+  })
+
   it('有活动且无 stopReason ⇒ 只读 node 仍 completed（不误伤）', () => {
     const 证据 = inspectNodeEvidence(有活动, '/x.jsonl', 'wf/a')
     expect(nodeDeliveryVerdict(证据).status).toBe('completed')

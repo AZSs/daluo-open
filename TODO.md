@@ -1906,6 +1906,9 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
 - `d69b59ed`：S3/S5/S7 对抗补漏（宿主可达 / 前移校验 / 根 glob 与目录字面量）
 - S2/S4/S6/S9 已核实在前序 `4575459a` / `33493ed7` / `cf3e50b2`（原型污染、注册表坏行、barrier 定案、子日志撞名）。
 - 对抗台账：`spec/adversarial-log.json` 的 `W-03-S1/S1b/S3/S5/S7/S8S11/S10/S12S14`。
+- **四边界对抗复审（adv-bounds）补漏**：末波门改为**按命令归属**（一红一绿只翻红，不整波连坐）；
+  resume 播种 node 不重跑上一轮 verify（`本次执行` 过滤，避免上游翻红/下游已完成）；fatal catch 扩到
+  `resumeFrom`/末波门；spec 旧文与新节矛盾回改；`hasActivity` 收紧为 message/tool。
 - **四个已知边界收口（2026-11-29 后续）**：①只落 session/created / 非空 stopReason ⇒ unverified
   （`verification-missing` 例外仍判 failed）；②平铺 DAG / 末波的 verify 在工具层补终态裁决（不过 ⇒
   该波 completed node failed）；③fatal 抛 `WorkflowFatalError`（带 partial），工具出口补 workflow/end，
