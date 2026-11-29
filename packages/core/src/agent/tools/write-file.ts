@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 import type { Tool } from '../tool.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
+import { 校验写前指纹 } from '../file-gate.ts'
 import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
 import { 解析路径 } from './agent-path.ts'
 import { READ_FILE, WRITE_FILE } from './names.ts'
@@ -75,6 +76,9 @@ export const writeFileTool: Tool = {
       await 串行写(path, async () => {
         let 载荷: string | Buffer = content
         const 原字节 = await readFile(path).catch(() => undefined)
+        // S1-B2：锁内复核 dispatch 注入的期望指纹（拿锁后再比一次，防「两 node 都过 gate」的丢更新）
+        const 指纹错 = await 校验写前指纹(input, path, 原字节)
+        if (指纹错 !== undefined) throw new Error(指纹错)
         if (原字节 !== undefined) {
           const 解码 = 解码文本(原字节, 文件字符集声明(path, 原字节))
           if (!解码可写回(解码)) {

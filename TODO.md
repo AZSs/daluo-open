@@ -1853,8 +1853,10 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
 
 **已完成/已核实**：
 - **S1 写前指纹校验** ✅ 2026-11-29：`FileStamp` 增 `size`，write/edit 门按 **mtime → size → 内容 hash**
-  CAS（旧实现只比 `cur > mtime`，mtime 回拨/同毫秒替换会漏）。判据 6 条
-  （`file-cas-cross-session.test.ts`）；红测：mtime 回拨与同 mtime 替换在旧实现下静默覆盖。
+  CAS（旧实现只比 `cur > mtime`，mtime 回拨/同毫秒替换会漏）。对抗 `W-03-S1` 又抓到并修掉两处：
+  B1 拒绝后读去重/提醒仍按 mtime ⇒ 模型无法恢复（去重加 size/hash + deny 标脏 + 提醒用 size/hash）；
+  B2 CAS 在锁外 ⇒ 并行 node 丢更新（dispatch 注入期望指纹，三个写工具锁内复核）。
+  判据 12 条（`file-cas-cross-session.test.ts`）；边界：局部读无 hash、multiedit 相对路径键。
 - **S2 原型污染** ✅ 已核实（前序 `4575459a`）：`results` 空原型 + `Object.hasOwn`，toString 三形态
   （级联 skipped / 中断收尾 / 波间门）有判据；`__proto__` node id fail loud。与本清单的差异：我们选择
   **支持** `toString`/`constructor`（判据按自有属性），而不是拒绝所有 `Object.prototype` 同名 id。

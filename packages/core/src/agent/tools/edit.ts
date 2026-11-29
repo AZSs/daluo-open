@@ -9,6 +9,7 @@ import { 解析路径 } from './agent-path.ts'
 import { EDIT, READ_FILE, WRITE_FILE } from './names.ts'
 import { applyEdits } from './edit-core.ts'
 import { 串行写, 原子写文件 } from './atomic-write.ts'
+import { 校验写前指纹 } from '../file-gate.ts'
 import { 解码文本, 解码可写回, 有BOM, 文件字符集声明, 编码回原样 } from '../../net/charset.ts'
 
 export const editTool: Tool = {
@@ -56,6 +57,9 @@ export const editTool: Tool = {
          * 两个工具对同一份文件用两套口径）。修法：与 `read_file` 同一个解码器，且**按原编码写回**。
          */
         const 字节 = await readFile(path)
+        // S1-B2：锁内复核期望指纹（拿锁后、基于最新底稿写之前）
+        const 指纹错 = await 校验写前指纹(input, path, 字节)
+        if (指纹错 !== undefined) return { kind: 'error' as const, message: 指纹错 }
         const 解码 = 解码文本(字节, 文件字符集声明(path, 字节))
         /**
          * **读之前就判能不能写回**（fail loud，`P0`）：Node 没有 gbk 之类的原生编码器，

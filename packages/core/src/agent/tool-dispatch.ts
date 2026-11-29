@@ -21,7 +21,7 @@ import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/d
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn, resultLimitFromEnv, 结果展示预览 } from './tool-result-budget.ts'
 import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
-import { gateFileAccess, recordFileState, type FileState, type ReadSlice } from './file-gate.ts'
+import { gateFileAccess, recordFileState, type ExpectedWriteStamp, type FileState, type ReadSlice } from './file-gate.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
 import { BASH } from './tools/names.ts'
 import { 整份查看的文件, 输出完整 } from './shell-views.ts'
@@ -399,6 +399,23 @@ export async function executeCall(
     }
   }
 
+  /**
+   * **S1-B2：给写工具注入「锁外算好的期望指纹」**。gate 在锁外，两个 node 可以都通过、再依次进锁写；
+   * 工具在**自己的串行段里**用 `校验写前指纹` 复核，把「比较 + 写」放进同一临界区。
+   */
+  const 期望戳: Record<string, ExpectedWriteStamp> = {}
+  if (fileOp === 'write' || fileOp === 'edit') {
+    for (const p of filePathsList) {
+      const st = fileState.get(p.path)
+      if (st === undefined) continue
+      期望戳[p.path] = {
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        ...(st.contentHash === undefined ? {} : { contentHash: st.contentHash }),
+      }
+    }
+  }
+
   // 段3 之前：**记录执行意图**（`P0-1`）。位置就是判据——在 pre-execute / ask / 文件门之后、
   // `tool.run` 之前：被拒的调用不留意图；于是恢复时「有意图无结果」= 执行真的开始过。
   if (onIntent !== undefined) await onIntent({ toolCallId: call.toolCallId, toolName: call.toolName, input })
@@ -428,6 +445,7 @@ export async function executeCall(
     const 注入: Record<string, unknown> = {}
     if (tool.shell === true && 会话日志 !== undefined) 注入.命令通道 = 建命令通道(call.toolCallId, 会话日志)
     if (tool.uiRequest === true && 会话日志 !== undefined) 注入.界面请求通道 = 建界面请求通道(call.toolCallId, 会话日志)
+    if (Object.keys(期望戳).length > 0) 注入.__expectedFileStamps = 期望戳
     const 带通道 = Object.keys(注入).length > 0
       ? { ...(parse.data as Record<string, unknown>), ...注入 }
       : parse.data

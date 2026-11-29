@@ -23,8 +23,9 @@ export interface FileStamp {
   /**
    * 读时的字节大小。与 mtime 一起构成**乐观并发控制（S1）**的廉价判据：
    * 只比 mtime 会漏「mtime 回拨 / 同毫秒替换」（rsync/恢复工具/快速连续写都会）。
+   * **必填**：可选会让未来新构造点漏填时静默跳过 size 判据。
    */
-  size?: number
+  size: number
   slice?: ReadSlice
   dirty: boolean
   /**
@@ -55,7 +56,7 @@ export type FileState = Map<string, FileStamp>
  * 模型的应对就是再读一遍：白烧 token、白等多一个来回，而文案还写着「需先 read_file」（它读过了）。
  *
  * **原裁定「跨 run 重新 read 更安全」（`spec/edit-tool.md:87`）不成立**：防陈旧靠的是下面这条
- * mtime 比对（`cur > stamp.mtimeMs` ⇒ 拒并要求重读），它**跟着 `fileState` 一起跨 run**，
+ * mtime/size/内容指纹比对（不一致 ⇒ 拒并要求重读），它**跟着 `fileState` 一起跨 run**，
  * 所以保留 readSet 并不削弱防陈旧——反而那条比对才不会因为「换了 run」被静默跳过。
  *
  * **仍然进程内、可丢弃**（`CLAUDE.md:34`）：进程死即灭，重启后模型手里也没有旧内容，重读是对的。
@@ -70,6 +71,47 @@ export interface 会话文件态 {
 /** 空态（新会话 / 已被淘汰后重建）。 */
 export function 新建会话文件态(): 会话文件态 {
   return { readSet: new Set(), fileState: new Map() }
+}
+
+/**
+ * **写工具锁内复核的期望指纹**（S1-B2）：dispatch 在锁外算好并注入 `input.__expectedFileStamps`，
+ * 工具在**自己的同路径串行段里**、读到底稿之后调 `校验写前指纹`。
+ *
+ * 为什么必须下沉：gate 在 `tool.run` 之前（锁外）。两个 node 可以都通过 gate、再依次进锁写 ——
+ * 后一个基于旧底稿整份覆盖，前一个的更新静默丢失（lost update）。锁内复核把「比较 + 写」放进同一临界区。
+ */
+export interface ExpectedWriteStamp {
+  mtimeMs: number
+  size?: number
+  contentHash?: string
+}
+
+/**
+ * 写工具锁内复核注入的期望指纹（没有注入 / 该路径没有戳 ⇒ 放行）。
+ * 返回错误文案（调用方转 error result）或 undefined。
+ */
+export async function 校验写前指纹(
+  input: Record<string, unknown>,
+  path: string,
+  现字节?: Uint8Array,
+): Promise<string | undefined> {
+  const 表 = input.__expectedFileStamps
+  if (表 === null || typeof 表 !== 'object') return undefined
+  const 期望 = (表 as Record<string, ExpectedWriteStamp | undefined>)[path]
+  if (期望 === undefined) return undefined
+  const st = await statPath(path).catch(() => null)
+  if (st === null) return undefined // 已被删除：交给工具按新文件处理（S1 只守「基于旧内容的覆盖」）
+  if (st.mtimeMs !== 期望.mtimeMs) {
+    return `文件已变化（拿锁后 mtime 与读时不一致），请先重新 ${READ_FILE} 再操作：${path}`
+  }
+  const bytes = 现字节 ?? new Uint8Array(await readFile(path))
+  if (期望.size !== undefined && bytes.byteLength !== 期望.size) {
+    return `文件已变化（拿锁后大小与读时不一致），请先重新 ${READ_FILE} 再操作：${path}`
+  }
+  if (期望.contentHash !== undefined && 字节指纹(bytes) !== 期望.contentHash) {
+    return `文件已变化（拿锁后内容与读时不一致），请先重新 ${READ_FILE} 再操作：${path}`
+  }
+  return undefined
 }
 
 /** 同时挂着状态表的上限：一个长跑进程（`serve`）会见到很多会话，不设界就是只增不减。 */
@@ -174,6 +216,17 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
   if (opts.op === 'read') {
     const stamp = opts.state.get(opts.path)
     if (stamp && stamp.viaShell !== true && !stamp.dirty && sameSlice(stamp.slice, opts.slice) && cur !== null && cur === stamp.mtimeMs) {
+      /**
+       * **mtime 相同不代表内容没变**（S1-B1）：`rsync -t` / `cp -p` / `touch -r` 会保留 mtime 改内容。
+       * 写门因此会拒绝，但若这里仍返回「内容未变」的 dedupe stub，模型按文案重读也拿不到新内容 ⇒
+       * 拒绝变成不可恢复的死锁。判据用 size（廉价）+ 有完整读基线时的内容 hash（读一次文件；dedupe
+       * 省的是 token，不是 I/O）。
+       */
+      if (curSize !== null && curSize !== stamp.size) return { action: 'run' }
+      if (stamp.contentHash !== undefined) {
+        const 现 = await 读内容基线(opts.path)
+        if (现 === undefined || 现.hash !== stamp.contentHash) return { action: 'run' }
+      }
       return { action: 'dedupe', output: FILE_UNCHANGED_STUB }
     }
     return { action: 'run' }
@@ -193,17 +246,22 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
    * 只比 `cur > mtime` 会漏两种真实形态：①mtime 被回拨（rsync/恢复/`utimes`）；②同一毫秒内替换。
    * 判据按代价从低到高：mtime → size → 内容 hash（整读时才有；局部读没有全文基线）。
    */
+  /** 拒绝后把戳标脏：否则重读会命中 dedupe（`!stamp.dirty` 是去重条件）而拿不到新内容（S1-B1）。 */
+  const 拒 = (message: string): FileGateDecision => {
+    if (stamp) opts.state.set(opts.path, { ...stamp, dirty: true })
+    return { action: 'deny', message }
+  }
   if (stamp && cur !== null) {
     if (cur !== stamp.mtimeMs) {
-      return { action: 'deny', message: `文件已变化（mtime 与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+      return 拒(`文件已变化（mtime 与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}`)
     }
-    if (stamp.size !== undefined && curSize !== null && curSize !== stamp.size) {
-      return { action: 'deny', message: `文件已变化（大小与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+    if (curSize !== null && curSize !== stamp.size) {
+      return 拒(`文件已变化（大小与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}`)
     }
     if (stamp.contentHash !== undefined) {
       const 现 = await 读内容基线(opts.path)
       if (现 === undefined || 现.hash !== stamp.contentHash) {
-        return { action: 'deny', message: `文件已变化（内容与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}` }
+        return 拒(`文件已变化（内容与读时不一致），请先重新 ${READ_FILE} 再操作：${opts.path}`)
       }
     }
   }

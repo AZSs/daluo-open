@@ -151,7 +151,17 @@ export async function 扫描文件变动(opts: 扫描选项): Promise<string[]> 
     const 盘 = await 读(path)
     if (盘 === null) continue // 删除 / 瞬时不可读：不动基线（issue 第 6 条）
     const mtime = 盘.mtimeMs
-    if (mtime === 种子.mtimeMs) continue
+    /**
+     * **mtime 相同不代表没变**（S1-B1）：`rsync -t` / `touch -r` 会保留 mtime 改内容。
+     * 只比 mtime 会让「写门拒绝 → 提示重读 → 重读却仍是未变 stub / 无提醒」的死锁继续存在。
+     * 这里已经读了 bytes，size 与 hash 是现成的。
+     */
+    const size变了 = 盘.bytes.byteLength !== 种子.size
+    if (mtime === 种子.mtimeMs && !size变了) {
+      种子.mtimeMs = mtime // 只碰 mtime / 完全未变：刷新基线、不提醒
+      opts.state.set(path, 种子)
+      continue
+    }
     const hash = 字节指纹(盘.bytes)
     if (hash === 种子.contentHash) {
       种子.mtimeMs = mtime // 只碰 mtime：刷新基线、不提醒

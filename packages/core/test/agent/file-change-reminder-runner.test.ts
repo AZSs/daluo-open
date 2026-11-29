@@ -96,7 +96,7 @@ describe('外部文件改动提醒的接线（issue #90）', () => {
     expect(注入[0], '带当前行号').toMatch(/\b1\|/)
 
     const 日志文本 = JSON.stringify(log.snapshot())
-    expect(日志文本, 'edit 不该被陈旧门拒').not.toContain('文件已变化（读后 mtime 更新）')
+    expect(日志文本, 'edit 不该被陈旧门拒').not.toMatch(/与读时不一致/)
     expect(await readFile(文件, 'utf8'), 'edit 真的落在新内容上').toBe('v2 已编辑\n第二行\n')
   }, 120_000)
 })

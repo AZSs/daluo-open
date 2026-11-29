@@ -323,3 +323,16 @@ contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦
 
 **判据**：`workflow.test.ts`「node 声明面」3 条 + 「声明空数组 ⇒ 零工具」；`workflow-defs-tool.test.ts`
 的 define `tools: []` 成功、model/writes/retries 落盘并可读回、按名跑透传 `roleModel`。
+
+
+**S1 对抗复审补强（B1/B2，2026-11-29）**：
+- **B1 可恢复性**：CAS 拒绝后，`read_file` 去重不能仍以 mtime 相等为准（外部工具可保留 mtime 改内容）。
+  现在去重另比 `size` 与 `contentHash`；任一 CAS 分支 deny 都把戳标 `dirty`，令下一次 read 真读；
+  外部变动提醒在 mtime 相等时也用 size/hash 识别并刷新基线。
+- **B2 锁内复核**：gate 在工具锁外，两个 node 可以都通过再依次进锁写（lost update）。dispatch 在锁外
+  算好期望指纹注入 `__expectedFileStamps`；`write_file`/`edit`/`multiedit` 在**各自的串行段内**、读到
+  底稿之后调 `校验写前指纹` 复核，不一致即 error（比较与写在同临界区）。
+- **判据**：`file-cas-cross-session.test.ts` 12 条（真 read→同 size 改写+utimes 回拨→hash 拒且重读拿到
+  新内容、两 session 并发写恰好一个赢、edit 入口、multiedit 整批零写盘、拒绝后戳标脏）。
+- **已知边界**：局部读/截断读没有全文 hash（只有 mtime+size）→ 同 size + mtime 保持型改动可穿透；
+  `multiedit` 相对路径的 gate 键按 `process.cwd()`（与工具会话 cwd 可能不同）；删除后重建走新文件分支。
