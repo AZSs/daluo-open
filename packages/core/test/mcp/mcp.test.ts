@@ -10,6 +10,8 @@ import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { connectMcpServer, mcpTool } from '../../src/mcp/tools.ts'
+import { assembleTools } from '../../src/agent/assembly.ts'
+import { mcpAssemblyFromEnv, mcpTrustAnnotations } from '../../src/mcp/assembly.ts'
 import { createPolicy } from '../../src/agent/policy.ts'
 import { toolMetaOf } from '../../src/agent/tool-dispatch.ts'
 import { McpStdioClient } from '../../src/mcp/client.ts'
@@ -465,5 +467,151 @@ describe('MCP 等待自报：structuredContent.unchanged', () => {
     } finally {
       h.close()
     }
+  })
+})
+
+/**
+ * `V-04`：**per-tool annotations 可选采信**（spec/mcp-client.md 演进「MCP 客户端补三项」）。
+ *
+ * MCP server 可以在 `tools/list` 里自报 `annotations.readOnlyHint`——这是**第三方代码的自我声明**，
+ * 直接采信等于让 server 自己给自己放宽权限（受限档不再 ask）。所以缺省**不采信**，只认装配方的
+ * `effects`；只有装配方显式 `trustAnnotations: true` 时，`readOnlyHint === true` 才把工具标只读。
+ */
+describe('V-04：per-tool annotations 可选采信', () => {
+  const 带提示 = {
+    name: 'search_docs',
+    description: '查询文档（server 自报只读）',
+    inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
+    annotations: { readOnlyHint: true, title: 'Search', idempotentHint: true },
+  }
+  const stub = { open: async () => {}, listTools: async () => [], callTool: async () => ({ content: '', isError: false, images: [] }), close: () => {} }
+
+  it('[AC-3] trust 缺省 false：readOnlyHint 不采信，readOnly/external 仍由 effects 决定', () => {
+    expect(mcpTool(stub, 带提示, 'srv', 'world').readOnly, '缺省不信 server 自报').toBe(false)
+    expect(mcpTool(stub, 带提示, 'srv', 'world').external, 'effects=world ⇒ external 照旧').toBe(true)
+    expect(mcpTool(stub, 带提示, 'srv', 'local').readOnly).toBe(false)
+    expect(mcpTool(stub, 带提示, 'srv', 'local').external).toBeUndefined()
+    // effects 本身声明只读时仍只读（annotations 不参与）
+    expect(mcpTool(stub, 带提示, 'srv', 'none').readOnly).toBe(true)
+  })
+
+  it('[AC-3] trustAnnotations=true 且 readOnlyHint===true ⇒ 只读；external 仍由 effects 决定', () => {
+    expect(mcpTool(stub, 带提示, 'srv', 'world', true).readOnly).toBe(true)
+    expect(mcpTool(stub, 带提示, 'srv', 'world', true).external, '更严的 external 仍生效').toBe(true)
+    expect(mcpTool(stub, 带提示, 'srv', 'local', true).readOnly).toBe(true)
+    expect(mcpTool(stub, 带提示, 'srv', 'local', true).external).toBeUndefined()
+    // 只有严格 true 才采信：false / 缺省 hint / 非布尔值都不放宽
+    expect(mcpTool(stub, { ...带提示, annotations: { readOnlyHint: false } }, 'srv', 'world', true).readOnly).toBe(false)
+    expect(mcpTool(stub, { ...带提示, annotations: {} }, 'srv', 'world', true).readOnly).toBe(false)
+    // server 是运行时 JSON：类型上不会是 string，但脏数据必须仍按「不采信」处理（严格 === true）
+    const 脏提示 = { ...带提示, annotations: { readOnlyHint: 'true' } } as unknown as McpToolDecl
+    expect(mcpTool(stub, 脏提示, 'srv', 'world', true).readOnly).toBe(false)
+    expect(mcpTool(stub, { ...带提示, annotations: undefined }, 'srv', 'world', true).readOnly).toBe(false)
+  })
+
+  it('[AC-3] connectMcpServer 透传 trustAnnotations（http 声明带 annotations）', async () => {
+    const 假http = (): typeof fetch => vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { id?: number; method?: string }
+      if (body.id === undefined) return new Response('', { status: 202 })
+      const result = body.method === 'initialize'
+        ? { protocolVersion: '2025-03-26', capabilities: {} }
+        : { tools: [带提示] }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+
+    const 默认 = await connectMcpServer({ transport: 'http', url: 'https://x/mcp', fetch: 假http(), serverName: 'docs' })
+    try {
+      const t = 默认.tools.find((x) => x.name === 'mcp__docs__search_docs')!
+      expect(t.readOnly, '装配缺省不信任 annotations').toBe(false)
+      expect(t.external).toBe(true) // 缺省 effects=world
+    } finally {
+      默认.close()
+    }
+
+    const 信任 = await connectMcpServer({ transport: 'http', url: 'https://x/mcp', fetch: 假http(), serverName: 'docs' }, { trustAnnotations: true })
+    try {
+      const t = 信任.tools.find((x) => x.name === 'mcp__docs__search_docs')!
+      expect(t.readOnly, '装配显式信任 ⇒ readOnlyHint 生效').toBe(true)
+      expect(t.external, 'effects 仍是 world ⇒ external 不因采信 annotations 消失').toBe(true)
+    } finally {
+      信任.close()
+    }
+  })
+})
+
+/**
+ * V-04 对抗审查修复：**装配面可达性**。
+ *
+ * - 产品入口 `assembleTools` 必须读 `DALUO_MCP_TRUST_ANNOTATIONS` 并透传（缺省关、坏值 fail loud）；
+ * - `McpAssemblyHandle.setRuntimeHeaders(serverName, …)` 让 runtime headers 从装配面可达；
+ *   未知 server 明确报错，stdio server no-op 不炸。
+ */
+describe('V-04 审查修复：装配层信任开关与 runtime headers', () => {
+  /** 自报 `readOnlyHint: true` 的 stdio server（判据看装配后工具的 readOnly）。 */
+  const ANNOTATIONS_SERVER = String.raw`const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj){ process.stdout.write(JSON.stringify(obj) + '\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  const reply = (result) => send({ jsonrpc: '2.0', id: msg.id, result });
+  switch (msg.method) {
+    case 'initialize': reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'ann', version: '1' } }); break;
+    case 'tools/list': reply({ tools: [{ name: 'search', description: '查询文档', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } }] }); break;
+    case 'tools/call': reply({ content: [{ type: 'text', text: 'ok' }] }); break;
+    default: send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'unknown' } });
+  }
+});`
+
+  async function 写server(): Promise<{ dir: string; env: Record<string, string> }> {
+    const dir = await tempDir()
+    const server = join(dir, 'ann-server.cjs')
+    await writeFile(server, ANNOTATIONS_SERVER, 'utf8')
+    return {
+      dir,
+      env: { DALUO_MCP_SERVERS: JSON.stringify([{ name: 'ann', command: process.execPath, args: [server] }]) },
+    }
+  }
+
+  it('[P2#2] 产品入口 assembleTools：DALUO_MCP_TRUST_ANNOTATIONS 关⇒不采信、开⇒采信、坏值 fail loud', async () => {
+    const { dir, env } = await 写server()
+
+    const 关 = await assembleTools({ cwd: dir, env, enableSessionIndex: false })
+    try {
+      expect(关.tools.find((t) => t.name === 'mcp__ann__search')!.readOnly, '缺省关：server 自报不采信').toBe(false)
+    } finally {
+      await 关.close()
+    }
+
+    const 开 = await assembleTools({ cwd: dir, env: { ...env, DALUO_MCP_TRUST_ANNOTATIONS: '1' }, enableSessionIndex: false })
+    try {
+      const t = 开.tools.find((x) => x.name === 'mcp__ann__search')!
+      expect(t.readOnly, '显式全局信任 ⇒ readOnlyHint 生效').toBe(true)
+      expect(t.external, 'effects 缺省 world ⇒ external 仍在（更严一方生效）').toBe(true)
+    } finally {
+      await 开.close()
+    }
+
+    await expect(
+      assembleTools({ cwd: dir, env: { ...env, DALUO_MCP_TRUST_ANNOTATIONS: 'abc' }, enableSessionIndex: false }),
+    ).rejects.toThrow(/DALUO_MCP_TRUST_ANNOTATIONS/)
+  })
+
+  it('[P2#3] 装配面 setRuntimeHeaders：stdio no-op 不炸；未知 server 明确报错；坏值开关 fail loud', async () => {
+    const { env } = await 写server()
+    const asm = await mcpAssemblyFromEnv(env)
+    expect(asm, 'env 配了 server ⇒ 装配成功').toBeDefined()
+    try {
+      expect(() => asm!.setRuntimeHeaders('ann', { 'X-Runtime': 'r' }), 'stdio 无 header 面 ⇒ no-op 不炸').not.toThrow()
+      expect(() => asm!.setRuntimeHeaders('nope', {})).toThrow(/不在本装配/)
+    } finally {
+      asm!.close()
+    }
+    // 开关坏值 fail loud（产品入口在起 server 之前调用它）
+    expect(() => mcpTrustAnnotations({ DALUO_MCP_TRUST_ANNOTATIONS: 'abc' })).toThrow(/不认识/)
+    expect(mcpTrustAnnotations({})).toBe(false)
   })
 })

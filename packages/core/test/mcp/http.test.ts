@@ -204,3 +204,286 @@ describe('McpHttpClient（自审回归：SSE keep-alive + session/protocol）', 
     client.close()
   })
 })
+
+/**
+ * `V-04`：无状态 HTTP + runtime headers（spec/mcp-client.md 演进「MCP 客户端补三项」）。
+ *
+ * 用**注入 fetch** 的 seam 做假 server：按请求体里的 `method` 分流、按 `Mcp-Session-Id` 计数会话。
+ * 真 demo server 的用例（上文）继续钉「长连路径零回归」。
+ */
+describe('V-04：无状态 HTTP（stateless）', () => {
+  type 已发请求 = { method?: string; headers: Record<string, string>; body: { id?: number; method?: string; params?: unknown } }
+
+  /** 假 server：initialize 回 `sess-<n>`；notification 202；tools/call 回文本。 */
+  function 假server(): { mock: typeof fetch; 已发: 已发请求[]; 会话数: () => number } {
+    const 已发: 已发请求[] = []
+    let n = 0
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as 已发请求['body']
+      const headers = (init.headers ?? {}) as Record<string, string>
+      已发.push({ method: body.method, headers, body })
+      if (body.id === undefined) return new Response('', { status: 202 }) // notifications/initialized
+      if (body.method === 'initialize') {
+        n += 1
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-03-26', capabilities: {} } }), {
+          status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': `sess-${n}` },
+        })
+      }
+      const result = body.method === 'tools/call'
+        ? { content: [{ type: 'text', text: 'ok' }] }
+        : { tools: [{ name: 'echo', description: 'e', inputSchema: { type: 'object', properties: {} } }] }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    return { mock, 已发, 会话数: () => n }
+  }
+
+  it('[AC-1] stateless：两次 callTool ⇒ 2 次 initialize；每次会话 id 互不串用', async () => {
+    const { mock, 已发 } = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: mock, stateless: true })
+    try {
+      await client.callTool('echo', { text: 'a' })
+      await client.callTool('echo', { text: 'b' })
+      const inits = 已发.filter((r) => r.method === 'initialize')
+      expect(inits, '无状态：每次调用各自握手').toHaveLength(2)
+      expect(inits.every((r) => r.headers['Mcp-Session-Id'] === undefined), 'initialize 不带上一会话 id').toBe(true)
+      const 调用 = 已发.filter((r) => r.method === 'tools/call')
+      expect(调用.map((r) => r.headers['Mcp-Session-Id']), '每次调用用自己那次的会话 id').toEqual(['sess-1', 'sess-2'])
+      expect(已发.filter((r) => r.method === 'notifications/initialized')).toHaveLength(2)
+    } finally {
+      client.close()
+    }
+  })
+
+  it('[AC-1] stateful 对照：两次 callTool 只 initialize 一次（长连路径不变）', async () => {
+    const { mock, 已发 } = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: mock })
+    try {
+      await client.callTool('echo', { text: 'a' })
+      await client.callTool('echo', { text: 'b' })
+      expect(已发.filter((r) => r.method === 'initialize')).toHaveLength(1)
+      const 调用 = 已发.filter((r) => r.method === 'tools/call')
+      expect(调用.map((r) => r.headers['Mcp-Session-Id']), '会话 id 跨调用复用').toEqual(['sess-1', 'sess-1'])
+    } finally {
+      client.close()
+    }
+  })
+})
+
+describe('V-04：runtime headers', () => {
+  type 已发请求 = { method?: string; headers: Record<string, string> }
+
+  function 假server(onCall?: (headers: Record<string, string>) => Promise<void> | void): { mock: typeof fetch; 已发: 已发请求[] } {
+    const 已发: 已发请求[] = []
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { id?: number; method?: string }
+      const headers = (init.headers ?? {}) as Record<string, string>
+      已发.push({ method: body.method, headers })
+      if (body.id === undefined) return new Response('', { status: 202 })
+      if (body.method === 'initialize') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-03-26', capabilities: {} } }), {
+          status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-r' },
+        })
+      }
+      if (body.method === 'tools/call') await onCall?.(headers)
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: 'ok' }] } }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    return { mock, 已发 }
+  }
+
+  it('[AC-2] set 后下一请求生效；set(undefined) 回静态；在途请求用发起时快照', async () => {
+    let 放行: () => void = () => undefined
+    let 闸门: Promise<void> | undefined
+    let 挂过一次 = false
+    const { mock, 已发 } = 假server(async () => {
+      if (挂过一次) return
+      挂过一次 = true
+      闸门 = new Promise<void>((resolve) => { 放行 = resolve })
+      await 闸门
+    })
+    const client = new McpHttpClient({
+      transport: 'http', url: 'https://x/mcp', fetch: mock,
+      headers: { 'X-Static': 'yes' }, // 静态配置
+    })
+    try {
+      // 打开会话（第一次 initialize，不挂）
+      const 首次 = client.callTool('echo', { text: 'first' })
+      // 等 tools/call 真发出去（此时 headers 已定；随后 set 不应影响它）
+      await vi.waitFor(() => expect(已发.some((r) => r.method === 'tools/call')).toBe(true))
+      client.setRuntimeHeaders({ 'X-Runtime': 'one', 'X-Static': 'overridden' })
+      放行()
+      await 首次
+      const 在途 = 已发.find((r) => r.method === 'tools/call')!.headers
+      expect(在途['X-Runtime'], '在途请求不被后续 set 影响').toBeUndefined()
+      expect(在途['X-Static']).toBe('yes')
+
+      // 下一次请求：runtime 叠加在静态之上（整体替换）
+      await client.callTool('echo', { text: 'second' })
+      const 后续 = 已发.at(-1)!.headers
+      expect(后续['X-Runtime']).toBe('one')
+      expect(后续['X-Static']).toBe('overridden')
+
+      // set(undefined) ⇒ 回到静态
+      client.setRuntimeHeaders(undefined)
+      await client.callTool('echo', { text: 'third' })
+      const 复位 = 已发.at(-1)!.headers
+      expect(复位['X-Runtime']).toBeUndefined()
+      expect(复位['X-Static']).toBe('yes')
+    } finally {
+      client.close()
+    }
+  })
+})
+
+/** V-04 对抗审查修复：通知超时、装配面 runtime headers、stateless 测试补洞。 */
+describe('V-04 审查修复', () => {
+  type 已发 = { method?: string; headers: Record<string, string> }
+  function 假server(): { mock: typeof fetch; 已发: 已发[] } {
+    const 已发: 已发[] = []
+    let n = 0
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { id?: number; method?: string }
+      const headers = (init.headers ?? {}) as Record<string, string>
+      已发.push({ method: body.method, headers })
+      if (body.id === undefined) return new Response('', { status: 202 })
+      if (body.method === 'initialize') {
+        n += 1
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-03-26', capabilities: {} } }), {
+          status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': `sess-${n}` },
+        })
+      }
+      const result = body.method === 'tools/call'
+        ? { content: [{ type: 'text', text: 'ok' }] }
+        : { tools: [{ name: 'echo', description: 'e', inputSchema: { type: 'object', properties: {} } }] }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    return { mock, 已发 }
+  }
+
+  it('P1：initialized 通知挂死 ⇒ callTool 仍在 timeoutMs 内完成（best-effort 继续）', async () => {
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { id?: number; method?: string }
+      if (body.id === undefined) {
+        // 通知：永不回，只在 abort 时拒绝（模拟「server 收下但不回 / 反代不 flush」）
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      }
+      const result = body.method === 'initialize'
+        ? { protocolVersion: '2025-03-26', capabilities: {} }
+        : { content: [{ type: 'text', text: 'ok' }] }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: mock, stateless: true, timeoutMs: 120 })
+    const started = Date.now()
+    try {
+      const out = await client.callTool('echo', { text: 'x' })
+      expect(out.content, '通知超时不影响业务调用').toBe('ok')
+      expect(Date.now() - started, '不被挂死的通知拖住').toBeLessThan(2_000)
+    } finally {
+      client.close()
+    }
+  })
+
+  it('P2#1：stateless 下 listTools 每次新会话；connectMcpServer({stateless}) 端到端', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: a.mock, stateless: true })
+    try {
+      await client.listTools()
+      await client.listTools()
+      expect(a.已发.filter((r) => r.method === 'initialize'), 'listTools 也每次新会话').toHaveLength(2)
+    } finally {
+      client.close()
+    }
+
+    const b = 假server()
+    const handle = await connectMcpServer({ transport: 'http', url: 'https://x/mcp', fetch: b.mock, serverName: 'demo', stateless: true })
+    try {
+      expect(b.已发.filter((r) => r.method === 'initialize'), 'connect 时 listTools 自建一次会话').toHaveLength(1)
+      const echo = handle.tools.find((t) => t.name === 'mcp__demo__echo')!
+      const out = await echo.run({ text: 'ns' })
+      expect(out).toEqual({ kind: 'success', output: 'ok' })
+      expect(b.已发.filter((r) => r.method === 'initialize'), '每次 tool run 再自建一次').toHaveLength(2)
+    } finally {
+      handle.close()
+    }
+  })
+
+  it('P2#4：initialized 通知带本次 session id + runtime headers', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: a.mock, stateless: true })
+    try {
+      client.setRuntimeHeaders({ 'X-Runtime': 'r1' })
+      await client.callTool('echo', { text: 'x' })
+      const 通知 = a.已发.find((r) => r.method === 'notifications/initialized')
+      expect(通知, '通知要发').toBeDefined()
+      expect(通知!.headers['Mcp-Session-Id'], '通知带本次会话 id').toBe('sess-1')
+      expect(通知!.headers['X-Runtime'], '通知也带 runtime headers').toBe('r1')
+    } finally {
+      client.close()
+    }
+  })
+
+  it('P2#4：runtime headers 不能顶掉 Mcp-Session-Id（协议头最后）', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: a.mock })
+    try {
+      await client.listTools() // 建立会话：sess-1
+      client.setRuntimeHeaders({ 'Mcp-Session-Id': 'evil' })
+      await client.callTool('echo', { text: 'x' })
+      expect(a.已发.at(-1)!.headers['Mcp-Session-Id'], '运行时 header 不得覆盖会话标识').toBe('sess-1')
+    } finally {
+      client.close()
+    }
+  })
+
+  it('P2#4：setRuntimeHeaders({}) 与 undefined 一样回静态', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({
+      transport: 'http', url: 'https://x/mcp', fetch: a.mock, headers: { 'X-Static': 'yes' },
+    })
+    try {
+      client.setRuntimeHeaders({ 'X-Runtime': 'r' })
+      await client.callTool('echo', { text: 'a' })
+      expect(a.已发.at(-1)!.headers['X-Runtime']).toBe('r')
+      client.setRuntimeHeaders({})
+      await client.callTool('echo', { text: 'b' })
+      expect(a.已发.at(-1)!.headers['X-Runtime']).toBeUndefined()
+      expect(a.已发.at(-1)!.headers['X-Static']).toBe('yes')
+      client.setRuntimeHeaders({ 'X-Runtime': 'r' })
+      client.setRuntimeHeaders(undefined)
+      await client.callTool('echo', { text: 'c' })
+      expect(a.已发.at(-1)!.headers['X-Runtime']).toBeUndefined()
+    } finally {
+      client.close()
+    }
+  })
+
+  it('P2#4：stateless close() 后再调用 ⇒ 明确抛「已关闭」', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: a.mock, stateless: true })
+    client.close()
+    await expect(client.callTool('echo', {})).rejects.toThrow(/已关闭/)
+    await expect(client.listTools()).rejects.toThrow(/已关闭/)
+  })
+
+  it('P2#3：McpServerHandle.setRuntimeHeaders 轮换后下一请求生效', async () => {
+    const a = 假server()
+    const handle = await connectMcpServer({ transport: 'http', url: 'https://x/mcp', fetch: a.mock, serverName: 'demo' })
+    try {
+      const echo = handle.tools.find((t) => t.name === 'mcp__demo__echo')!
+      await echo.run({ text: 'a' })
+      expect(a.已发.at(-1)!.headers['X-Runtime']).toBeUndefined()
+      handle.setRuntimeHeaders?.({ 'X-Runtime': 'r2' })
+      await echo.run({ text: 'b' })
+      expect(a.已发.at(-1)!.headers['X-Runtime'], '轮换后下一请求生效').toBe('r2')
+    } finally {
+      handle.close()
+    }
+  })
+})

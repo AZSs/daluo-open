@@ -17,7 +17,7 @@ import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
 import { createPowershellTool, resolvePowershell } from './tools/powershell.ts'
 import type { SessionIndex } from '../session/search-index.ts'
-import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
+import { mcpAssemblyFromEnv, mcpTrustAnnotations } from '../mcp/assembly.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createSessionReadTool } from './tools/session-read.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
@@ -120,8 +120,15 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
 
   // MCP 多 server（spec/mcp-client.md 演进）
   // 截图这类非文本块的落盘目录：`<cwd>/.daluo/tool-results/mcp-images`（spec/mcp-client.md 决策 6 演进）
+  /**
+   * MCP 全局信任开关（`DALUO_MCP_TRUST_ANNOTATIONS`，缺省关）。**参数先于连接求值**：坏值在这里
+   * fail loud，不会先起 server 再抛（见本函数头「必须在任何会起外部资源的装配之前」那条纪律）。
+   */
   const mcp = (input.enableMcp ?? true)
-    ? await mcpAssemblyFromEnv(env, { artifactDir: join(toolResultsDirOf(cwd), 'mcp-images') })
+    ? await mcpAssemblyFromEnv(env, {
+        artifactDir: join(toolResultsDirOf(cwd), 'mcp-images'),
+        trustAnnotations: mcpTrustAnnotations(env),
+      })
     : undefined
 
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启

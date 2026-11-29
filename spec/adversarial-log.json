@@ -541,6 +541,22 @@
       "fixed": 7,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v02（静态推演，沙箱拒绝执行）：P1 跨档整段快照重发、P2×7；实现者改为独立 context 小事件并补 AC-5..8，10 项真变异全红（含 P1 的『静态块只追加一次』）。留存：压缩后旧档位小文本靠静态提醒兜底，不回撤。"
+    },
+    {
+      "id": "V-04",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/mcp/http.ts",
+        "packages/core/src/mcp/tools.ts",
+        "packages/core/src/mcp/assembly.ts",
+        "packages/core/src/agent/assembly.ts",
+        "scripts/config-registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 10,
+      "fixed": 9,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v04：P1 stateless 的 initialized 通知无超时可挂死 + P2×7（listTools 无测、装配面不可达、会话头无测等）；修复后 9 项真变异全红（含 30s 超时真挂）。留存：stateless 不发 DELETE（session 清理归 server），全局信任开关无 per-server 覆盖（spec 已写明）。"
     }
   ]
 }

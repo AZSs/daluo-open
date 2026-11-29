@@ -110,7 +110,7 @@
 | `V-01` | 压缩摘要给出被折叠事件的 **seq 区间**（回读已有，补直达） | P0 | 小 | ✅ 2026-11-29（AC-1..10；7 项真变异全红） |
 | `V-02` | 环境感知补一项：上下文压力阈值提示（60/80/90 档） | P0 | 小 | ✅ 2026-11-29（AC-1..8；10 项真变异全红） |
 | `V-03` | provider 广度：Ollama / DashScope / Gemini（先量后加） | P1 | 中 | ⬜ 未开始 |
-| `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ⬜ 未开始 |
+| `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ✅ 2026-11-29（AC-1..4；9 项真变异全红） |
 | `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ⬜ 未开始 |
 | `V-06` | 云端形态决策（云端前置）：远端 server vs 远端 workspace | P1 | 小 | ⬜ 未开始 |
 | `V-07` | 工具组按需激活（meta-tool） | P2 | 中 | ⬜ 未开始 |
@@ -2018,12 +2018,21 @@ Ollama（本地/离线）、DashScope（通义）、Gemini 是真实需求；但
   Tool 运行选项 + 事件 + TUI/Web 三处 ⇒ 单独立项，排在 V 批之后；
 - 可做且便宜的三项：无状态 HTTP（每次调用临时会话）、runtime headers 轮换、per-tool annotations 可选采信。
 
-**做法**：① `HttpMCPConfig.stateless`：每次 `callTool` 新建会话、调用完关闭；
-② `McpHttpClient.setRuntimeHeaders()`：整体替换后续请求 header（在途不变）；
-③ `trustAnnotations`（缺省 false）：为 true 时按 tool 的 `readOnlyHint` 把该工具标只读，**与 `effects` 档并存且更严的一方生效**。
+**做法**：① `HttpMCPConfig.stateless`：每次 `callTool`/`listTools` 新建会话，调用结束即弃（**不发 DELETE**，会话清理归 server）；
+② `McpHttpClient.setRuntimeHeaders()`：整体替换后续请求 header（在途不变）；装配面 `McpServerHandle` 暴露同名可选方法；
+③ `trustAnnotations`（缺省 false，装配方可用显式开关 `DALUO_MCP_TRUST_ANNOTATIONS` 打开）：为 true 时按 tool 的 `readOnlyHint` 把该工具标只读，**与 `effects` 档并存且更严的一方生效**；stateless 不发 DELETE（会话清理归 server）。
 
 **判据**：① 无状态模式每次新会话、无跨调用状态（假 server 数会话 id 计数）；② header 轮换后下一请求生效、在途请求不变；
 ③ 不信任 annotations 时只读工具仍需授权；信任时只读放行；④ 两项能力都**不改**既有长连路径的行为。
+
+**落地（2026-11-29）**：
+- stateless：每次 `callTool`/`listTools` 独立会话（局部 sid 不写实例）；**不发 DELETE**，清理归 server。
+- runtime headers：整体替换、协议头（`Mcp-Session-Id`）最后、在途快照；装配面 `McpServerHandle.setRuntimeHeaders?` 与
+  `McpAssemblyHandle.setRuntimeHeaders(serverName, headers?)` 可达（未知名报错、stdio no-op）。
+- annotations：缺省不信任；产品入口用**显式全局开关** `DALUO_MCP_TRUST_ANNOTATIONS`（缺省关、坏值 fail loud），
+  且只放宽到 `readOnly`，`external` 仍由 `effects` 决定。
+- 对抗修复：stateless 的 initialized 通知加 `timeoutMs`（超时只记日志、不杀调用）；补会话头/空 header/关闭后调用等判据。
+  9 项真变异全红（含「通知挂死 30s」）。
 
 **边界**：`list_changed` 不做——触发条件 = 真出现「会话内必须接入新 MCP server」的现场，且要先解缓存四约束；
 progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool` 契约补进度通道。
