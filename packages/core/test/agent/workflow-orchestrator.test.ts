@@ -229,6 +229,18 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
     expect(results['c']).toMatchObject({ status: 'completed' })
   })
 
+  it('unverified（D3）也级联 skipped：下游不基于「未核实」的产出继续', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b')], dependsOn: { b: ['a'] } }
+    const executed: string[] = []
+    const results = await runWorkflow(spec, async (n) => {
+      executed.push(n.id)
+      return { status: 'unverified', result: '取不到证据' } as const
+    })
+    expect(executed).toEqual(['a'])
+    expect(results['a']).toMatchObject({ status: 'unverified' })
+    expect(results['b']).toMatchObject({ status: 'skipped' })
+  })
+
   it('execute 抛错 → runWorkflow 抛错（fatal 不溶解，编排层不吞）', async () => {
     const spec = { nodes: [node('a')], dependsOn: {} }
     await expect(

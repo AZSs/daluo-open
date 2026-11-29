@@ -47,7 +47,7 @@ export const WorkflowEndSchema = BaseEventSchema.extend({
   workflowId: z.string(),
   results: z.array(z.object({
     nodeId: z.string(),
-    status: z.enum(['completed', 'failed', 'skipped']),
+    status: z.enum(['completed', 'failed', 'skipped', 'unverified']),
     result: z.string().optional(),
   })),
 })

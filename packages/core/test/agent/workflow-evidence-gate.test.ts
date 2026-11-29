@@ -257,13 +257,13 @@ describe('workflow node 交付证据门（G5-47）', () => {
 })
 
 describe('inspectNodeEvidence / nodeDeliveryVerdict（⑥：空日志不是「只读交付」）', () => {
-  it('零事件 ⇒ 判 failed 且理由点名「没有任何事件」（此前与只读 node 合并成 completed）', async () => {
+  it('零事件 ⇒ 判 unverified（D3；不是 completed，也不是 failed）且理由点名「没有任何事件」', async () => {
     const 证据 = inspectNodeEvidence([], '/tmp/does-not-exist.jsonl')
     expect(证据).toMatchObject({ mutated: false, eventCount: 0 })
     const 裁决 = nodeDeliveryVerdict(证据)
-    expect(裁决.status).toBe('failed')
-    expect(裁决.status === 'failed' ? 裁决.reason : '').toContain('没有任何事件')
-    expect(裁决.status === 'failed' ? 裁决.reason : '').toContain('does-not-exist.jsonl')
+    expect(裁决.status).toBe('unverified')
+    expect(裁决.status === 'unverified' ? 裁决.reason : '').toContain('没有任何事件')
+    expect(裁决.status === 'unverified' ? 裁决.reason : '').toContain('does-not-exist.jsonl')
   })
 })
 

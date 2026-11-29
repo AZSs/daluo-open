@@ -11,7 +11,7 @@ export interface WorkflowSpec {
   dependsOn: Record<string, string[]>
 }
 
-export type WorkflowNodeStatus = 'completed' | 'failed' | 'skipped'
+export type WorkflowNodeStatus = 'completed' | 'failed' | 'skipped' | 'unverified'
 
 export interface WorkflowNodeResult {
   status: WorkflowNodeStatus
@@ -49,7 +49,7 @@ export const WORKFLOW_NODE_ID_MAX = 128
 export type ExecuteNode = (
   node: WorkflowNode,
   ctx: { upstream: Readonly<Record<string, string>> },
-) => Promise<{ status: 'completed' | 'failed'; result?: string }>
+) => Promise<{ status: 'completed' | 'failed' | 'unverified'; result?: string }>
 
 /**
  * node id 的**确定性排序**（码点序）。
@@ -262,7 +262,9 @@ export async function runWorkflow(
   const markSkipped = (id: string): void => {
     if (有结果(id) || skipped.has(id)) return
     skipped.add(id)
-    results[id] = { status: 'skipped', result: '上游 node 失败，跳过' }
+    // D3（S11）：unverified（取不到证据）与 failed 一样级联 skipped —— fail-closed，
+    // 下游绝不基于「未核实」的产出继续；区别只在结果表里的状态。
+    results[id] = { status: 'skipped', result: '上游 node 未完成（failed / unverified），跳过' }
     for (const d of dependents.get(id) ?? []) markSkipped(d)
   }
 
@@ -292,7 +294,7 @@ export async function runWorkflow(
 
     const ids = [...running]
     const outcomes = await Promise.all(
-      ids.map(async (id): Promise<{ id: string; status: 'completed' | 'failed' }> => {
+      ids.map(async (id): Promise<{ id: string; status: 'completed' | 'failed' | 'unverified' }> => {
         const node = nodes.get(id)!
         // 上游产出（`G5-18`）：只取**本 node 声明依赖**且已 completed 的那些，按声明顺序
         const upstream: Record<string, string> = {}
@@ -316,6 +318,7 @@ export async function runWorkflow(
           if (ni === 0 && !skipped.has(dep)) ready.push(dep)
         }
       } else {
+        // failed 与 unverified 都级联 skipped（D3 fail-closed）
         for (const dep of dependents.get(id) ?? []) markSkipped(dep)
       }
     }

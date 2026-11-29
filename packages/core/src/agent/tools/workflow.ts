@@ -186,7 +186,7 @@ export function 下游提示(task: string, upstream: Readonly<Record<string, str
 }
 
 export function renderResults(results: WorkflowResults): string {
-  const mark: Record<string, string> = { completed: '✓', failed: '✗', skipped: '⏭' }
+  const mark: Record<string, string> = { completed: '✓', failed: '✗', skipped: '⏭', unverified: '⚠' }
   // 按 id 码点序回显：`results` 的插入顺序是**完成时序**（并发 node 谁先回来谁先写），
   // 不排序则同一份 DAG 两次跑落进 `tool/result` 的正文行序会抖；`workflow/end` 已排序，
   // 同一份数据两处必须同口径（③ 对抗审查 B1）。
@@ -441,6 +441,14 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
             const 证据日志 = typeof result.logFile === 'string' && result.logFile !== '' ? result.logFile : logFile
             const 证据 = inspectNodeEvidence((await EventLog.restore(证据日志)).snapshot(), 证据日志, subagentId)
             const 裁决 = nodeDeliveryVerdict(证据)
+            if (裁决.status === 'unverified') {
+              // D3：取不到证据是 unverified（已结算，但下游级联 skipped）；与 failed 的 report 可区分
+              await deps.annotate({
+                type: 'subagent/report', subagentId, result: `__evidence_unverified__: ${裁决.reason}`,
+                status: 'unverified', attempt,
+              })
+              return { status: 'unverified' as const, result: 裁决.reason }
+            }
             if (裁决.status === 'failed') {
               // 与旁边既有的 `__subagent_error__:` 同形：标记可机械识别，回放看得出「为什么这是 failed」。
               // 此处**不做修复**（有界重派是另一片）：failed 交给主控，由它决定重派还是改计划。
