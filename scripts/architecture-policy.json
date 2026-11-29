@@ -66,7 +66,7 @@
     },
     {
       "date": "2026-11-29",
-      "note": "新增产品插件包 @daluo/plugin-feishu-channel（L-01 首片）：排在 cli 之后（与 plugin-popo-channel 同层）。src 对 @daluo/channel 只有 `import type`（擦除后零运行时依赖）；**首次引入外部运行时依赖** `@larksuiteoapi/node-sdk`（长连接不是公开协议，只能走官方 SDK，见 spec/im-channels.md 的方案决策），用面限定在 WSClient.start / EventDispatcher.register / Client.im.v1.message.create。"
+      "note": "新增产品插件包 @daluo/plugin-feishu-channel（L-01 首片）：排在 cli 之后（与 plugin-popo-channel 同层）。src 对 @daluo/channel 只有 `import type`（擦除后零运行时依赖）；首次引入外部运行时依赖 `@larksuiteoapi/node-sdk`（长连接不是公开协议，只能走官方 SDK，见 spec/im-channels.md）。用面限定：`WSClient` 的 `start()/close()` + `onError/onReady` 回调、`EventDispatcher.register`、`Client.im.v1.message.create`；不用它的卡片构造器与缓存实现。"
     }
   ]
 }

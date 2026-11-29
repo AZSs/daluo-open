@@ -20,8 +20,8 @@
 - AC-3：假设读「现状对照」，当核对它引用的三处实现，则每个路径**在磁盘上真实存在**；假设文档提到平台行为，则标了「未核实」或给出取源。
 - AC-4：假设读「首片范围（飞书）」，当检查验收项，则**确定性判据**与**真实冒烟判据**分列两栏，冒烟项写明结论记在哪。
 - AC-5：假设读「不做（明确否决）」，当检查每个否决项，则每条都写了理由（≥20 字且带「：」），不含「以后再说」。
-- AC-6：假设读「平台事实取源」表，当逐行检查，则每行都有 `https://` 出处与「官方已读 / 第三方转载」之一的状态，
-  且「仍未核实的点」非空（没取到的必须列出来，不许假装已核实）。
+- AC-6：假设读「平台事实取源」表，当逐行检查，则每行都有出处（`https://` 链接，或**本地已装 SDK 的类型路径**）
+  与「官方已读 / 第三方转载 / 已装 SDK 类型」之一的状态，且「仍未核实的点」非空（没取到的必须列出来，不许假装已核实）。
 
 ## Problem Statement
 
@@ -52,18 +52,25 @@
 ### 前置 1：身份——**IM 用户 ≠ 宿主操作员**，首片只做「一对一白名单」
 
 结论：首片只允许**一个平台用户 id**（操作员本人）触发；其余人发消息一律**拒绝并回投原因**，不进会话。
-白名单是**新能力**：`allowFrom: readonly string[]` 是 L-01 首次加进渠道插件配置的字段，
-同时在同一次提交里把 `spec/channel.md:93` 的「不做访问控制」改成「由 L-01 接走」。
+白名单是**新能力**：`allowFrom` 是 L-01 首次加进渠道插件配置的字段，并且**必须同时声明 id 口径**
+（`allowFromIdType: open_id | user_id | union_id`）——事件里三种 id 可能同时存在，
+口径写错会「配了却不生效」（不报错、只表现为 bot 没反应），所以配置期就按 id 形态 fail loud。
 多用户/多租户属 `L-03`，本片不做。
 
-落点：`packages/plugin-feishu-channel/src/config.ts`（新包）的 `allowFrom`；拒绝路径走适配器自己的 `send`，
+落点：`packages/plugin-feishu-channel/src/config.ts` 的 `allowFrom` + `allowFromIdType`；拒绝路径走适配器自己的 `send`，
 **不进入会话**（不在 `ChannelInbound` 里"带个标记"让下游拒——那会让拒掉的消息也进路由器）。
 
 ### 前置 2：会话归属——**一个群 = 一个绑定会话**，绑定是「进程外运行态」
 
-结论：`chatKeyOf(channel, conversationId)` → `sessionFile` 的绑定落 **用户级**
-`<userConfigDir>/channel-bindings.json`（与 POPO 的 `popo-channel-state.json` 同层，`packages/plugin-popo-channel/src/state.ts:2,38`），
-**不进事件日志**。作用域选用户级而不是 `.daluo/`（项目级）的理由：同一个群在不同 cwd 启动不该变成两个会话。
+结论：`chatKeyOf(conversationType, conversationId)` → `sessionFile` 的绑定落 **用户级**
+`<userConfigDir>/feishu-channel-bindings/<key>.json`（与 POPO 的 state 同层，
+`packages/plugin-popo-channel/src/state.ts:2,38`），**一键一文件**，**不进事件日志**。
+
+为什么不是一个整表 JSON：本仓明确存在同一台机器跑多个 daluo 进程装载插件的场景（POPO 为此有实例锁）。
+整表方案的 `put` 是「读旧快照 → 覆盖写整份」，两个进程各持旧快照写回时后写者会覆盖先写者的新键。
+一键一文件后不同群天然互不影响，不需要跨进程锁。保留上限：`最多会话`（缺省 16，按 `lastUsedAt` 淘汰最旧）。
+
+作用域选用户级而不是 `.daluo/`（项目级）的理由：同一个群在不同 cwd 启动不该变成两个会话。
 
 归类（按 `CLAUDE.md` 原则 1 的豁免口径）：**进程外运行态**——非会话真相、进程死即失效需重建、可丢弃，
 且**不能从日志重建**（事件日志里没有「群→会话」这条线）。所以它不是「可重建派生态」，不得拿「反正派生」当理由不持久化。
@@ -109,10 +116,14 @@
 - 路由、去重、串行、会话映射复用 `@daluo/channel`；
 - **首片只走飞书长连接（WebSocket）事件订阅**；**webhook 不做**——理由见「不做」。
 
-**@ 判定首片不做**（2026-11-29 取源后改的口径）：`mentions[]` 里「是否 @ 到我」没有可靠证据
-（第三方转载只写了 `mentions[].key`），所以首片接**白名单用户在已绑定会话里的所有文本消息**，
-不假装按 @ 过滤——谁能触发由 `allowFrom` 兜住。@ 过滤等取到可靠字段后再做，触发条件：
-拿到「被 @ 的机器人 id」的官方字段定义，并能写出可测判定。
+**群触发闸**（防「操作员在群里跟同事说话被逐句当 prompt」）：`groupTrigger` 三档，**缺省 `prefix`**
+（群消息以 `triggerPrefix`（缺省「大罗」）开头才算，触发词从 prompt 里剥掉）；`mention` 档按
+`mentions[].id.<allowFromIdType>` 对 `botOpenId` 判定（需配置 `botOpenId`，缺则 fail loud）；
+`all` 档全放（自担误触发风险）。**私聊不设闸**。
+
+补充取源：`mentions[].id` 含 `open_id/user_id/union_id`，这是**已装 SDK 的类型**
+（`@larksuiteoapi/node-sdk` 的 `EventHandles['im.message.receive_v1']`），不再是「没有可靠证据」；
+早先「只写了 key」的说法来自第三方转载，已被 SDK 类型推翻。
 
 **被拒形态：每个平台各写一套 server 入口（自带 HTTP 回调路由/会话管理）。**
 重开触发条件——判据：接一个新平台时逐字段对照，若出现①需要**插件自己注册 HTTP 路由**（webhook 形态），
@@ -135,7 +146,7 @@
 
 ### 真实冒烟（`*.smoke.test.ts`，非确定，结论记 `TODO.md`）
 
-6. 真飞书群里发一条消息（**不要求 @**）→ 一轮真对话（真 LLM）→ 回复回到同一个群；结论（群名/时间/是否取到发送者 id）记进 `TODO.md` 的 `L-01` 行。
+6. 真飞书群里发「大罗 跑一下 check」（带触发词）→ 一轮真对话（真 LLM）→ 回复回到同一个群；结论（群名/时间/是否取到发送者 id）记进 `TODO.md` 的 `L-01` 行。
 
 ## 后续渠道
 
@@ -159,6 +170,7 @@
 | 发送消息接口 | `POST /open-apis/im/v1/messages?receive_id_type=chat_id`，体 `{receive_id, msg_type:"text", content:"{\"text\":\"…\"}"}` | https://open.larksuite.com/document/server-docs/im-v1/message/create | 官方已读（Lark 国际站同构） |
 | 发送限频 | 向同一用户 5 QPS；向同一群组**群内机器人共享** 5 QPS | https://open.larksuite.com/document/server-docs/im-v1/message/create | 官方已读（Lark 国际站同构） |
 | 文本长度上限 | text 请求体 ≤ 150 KB（超限错误码 230025）；post/interactive ≤ 30 KB | https://github.com/riba2534/feishu-cli/blob/a7bb5c905064062576080382e0bc4cc339871c53/skills/feishu-cli-messaging/references/workflows/msg/references/message_content.md | 第三方转载，未在官方页确认 |
+| **`EventDispatcher` handler 入参是拍平对象** | `header`/`event` 的字段合并到顶层（`event_type`/`event_id`/`create_time`/`sender`/`message`），没有 `schema`/`header`/`event` 包裹 | 安装版 `@larksuiteoapi/node-sdk` 的 `types/index.d.ts`（`EventHandles['im.message.receive_v1']`） | 已装 SDK 类型（比文档更硬） |
 
 **仍未核实的点**（实现时逐条确认，不许按猜测写死）：
 
