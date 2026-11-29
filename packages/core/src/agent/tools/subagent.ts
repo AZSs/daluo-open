@@ -448,11 +448,21 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
          * 唯一收尾：子结果 + 隔离收尾 + 看门狗后缀合成同一形状（主链与后台 registry 共用）。
          * 不抛：失败转成 `{status:'failed'}`（后台那侧据此落终态，不靠异常控制流）。
          */
-        const 收完 = (async (): Promise<{ status: 'completed' | 'failed'; reply: string }> => {
+        const 收完 = (async (): Promise<{
+          status: 'completed' | 'failed'
+          reply: string
+          usage?: RunOutput['usage']
+          cost?: RunOutput['cost']
+        }> => {
           try {
             const r = await 子跑
             前台!.watchdog.stop()
-            return { status: 'completed', reply: r.reply + (await 收尾隔离()) + 看门狗后缀(前台!.watchdog, 看门狗提示) }
+            return {
+              status: 'completed',
+              reply: r.reply + (await 收尾隔离()) + 看门狗后缀(前台!.watchdog, 看门狗提示),
+              ...(r.usage === undefined ? {} : { usage: r.usage }),
+              ...(r.cost === undefined ? {} : { cost: r.cost }),
+            }
           } catch (error) {
             前台!.watchdog.stop()
             const note = await 收尾隔离()
@@ -468,7 +478,12 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
          * 交接**不** annotate `subagent/report`：父 run 正在收尾，跨 run 写父日志会撞 seq（后台路径的既有纪律）。
          * 后台槽满 ⇒ 交不出去，只能真中止并如实说（不假装还能继续）。
          */
-        let 结果: { status: 'completed' | 'failed'; reply: string }
+        let 结果: {
+          status: 'completed' | 'failed'
+          reply: string
+          usage?: RunOutput['usage']
+          cost?: RunOutput['cost']
+        }
         if (signal === undefined) {
           结果 = await 收完
         } else {
@@ -500,7 +515,10 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
             }
             交接控制器.abort()
             const r = await 收完
-            await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: 中断交接失败：${超限.message}` })
+            await deps.annotate({
+              type: 'subagent/report', subagentId, result: `__subagent_error__: 中断交接失败：${超限.message}`,
+              status: 'failed', failureKind: 'subagent-error',
+            })
             return {
               kind: 'error',
               message: `子代理运行中被中断，但无法转后台（${超限.message}）——已中止；会话日志：${logFile}（${r.reply.slice(0, 200)}）`,
@@ -512,15 +530,27 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         const 停顿中止 = 前台.watchdog.exhaustedReason()
         if (停顿中止 !== undefined) {
           const message = `subagent: ${停顿说明(停顿中止)}${看门狗提示.length > 0 ? `；${看门狗提示.join('；')}` : ''}`
-          await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
+          await deps.annotate({
+            type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}`,
+            status: 'failed', failureKind: 'subagent-error',
+          })
           return { kind: 'error', message }
         }
         if (结果.status === 'failed') {
-          await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${结果.reply}` })
+          await deps.annotate({
+            type: 'subagent/report', subagentId, result: `__subagent_error__: ${结果.reply}`,
+            status: 'failed', failureKind: 'subagent-error',
+            ...(结果.usage === undefined ? {} : { usage: 结果.usage }),
+            ...(结果.cost === undefined ? {} : { cost: 结果.cost }),
+          })
           return { kind: 'error', message: `subagent: 子代理执行失败（${结果.reply}）` }
         }
         // 结果回主（subagent/report）→ 返回 reply 给主代理继续
-        await deps.annotate({ type: 'subagent/report', subagentId, result: 结果.reply })
+        await deps.annotate({
+          type: 'subagent/report', subagentId, result: 结果.reply, status: 'completed',
+          ...(结果.usage === undefined ? {} : { usage: 结果.usage }),
+          ...(结果.cost === undefined ? {} : { cost: 结果.cost }),
+        })
         return { kind: 'success', output: 结果.reply }
       } catch (error) {
         // 子代理灾难性失败：仍落 report（保 start/report 成对可审计），结果带错误摘要；回主 error result 由 LLM 决策
@@ -531,7 +561,10 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         const 正文 = 停顿 !== undefined
           ? `subagent: ${停顿说明(停顿)}${看门狗提示.length > 0 ? `；${看门狗提示.join('；')}` : ''}（子代理执行中断：${message}）`
           : `subagent: 子代理执行失败（${message}）`
-        await deps.annotate({ type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}` })
+        await deps.annotate({
+          type: 'subagent/report', subagentId, result: `__subagent_error__: ${message}`,
+          status: 'failed', failureKind: 'subagent-error',
+        })
         return { kind: 'error', message: `${正文}${await 收尾隔离()}` }
       }
     },

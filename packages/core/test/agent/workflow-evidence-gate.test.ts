@@ -151,7 +151,13 @@ async function runCase(input: {
   }
 }
 
-type ReportEvent = { subagentId: string; result: string }
+type ReportEvent = {
+  subagentId: string
+  result: string
+  status?: string
+  failureKind?: string
+  attempt?: number
+}
 const reports = (log: EventLog): ReportEvent[] =>
   log.snapshot().filter((e) => e.type === 'subagent/report') as unknown as ReportEvent[]
 const reportOf = (log: EventLog, nodeId: string): ReportEvent | undefined =>
@@ -211,6 +217,7 @@ describe('workflow node 交付证据门（G5-47）', () => {
     expect(r.mutated).toEqual([]) // 确认真的没动手
     expect(statusOf(r.log, 'n1')).toBe('completed')
     expect(reportOf(r.log, 'n1')?.result).toBe('只读探查完成，仓库结构已看清')
+    expect(reportOf(r.log, 'n1')?.status).toBe('completed')
   })
 
   it('★④ 判 failed 时 subagent/report 落证据缺失标记（__evidence_missing__:）', async () => {
@@ -231,6 +238,21 @@ describe('workflow node 交付证据门（G5-47）', () => {
     // 理由要可行动（写明缺什么），不是空壳标记
     expect(report!.result).toContain('验证')
     expect(report!.result).toContain('src/a.ts')
+    // S10/D2：结构化裁决（result 前缀保留给老读者）
+    expect(report!.status).toBe('failed')
+    expect(report!.failureKind).toBe('evidence-missing')
+    expect(report!.attempt).toBe(1)
+  })
+
+  it('★ 模型正常回复以 __evidence_missing__ 开头 ⇒ status 仍是 completed（魔法前缀不再作判据）', async () => {
+    const r = await runCase({
+      nodes: [{ id: 'n1', task: '只读探查' }],
+      subagentScript: [{ content: '__evidence_missing__: 这是我正常回复的开头，不是失败标记' }],
+    })
+    const report = reportOf(r.log, 'n1')
+    expect(report?.status, 'status 以结构化字段为准').toBe('completed')
+    expect(report?.result.startsWith('__evidence_missing__:')).toBe(true)
+    expect(statusOf(r.log, 'n1')).toBe('completed')
   })
 })
 

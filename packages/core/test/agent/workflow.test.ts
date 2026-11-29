@@ -307,6 +307,47 @@ describe('并发可配（S5/D5：装配方 deps.maxConcurrency）', () => {
   })
 })
 
+describe('subagent/report 结构化（S10/D2）', () => {
+  it('成功 report 带 status/usage/cost/attempt；失败带 failureKind', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return {
+          reply: 'ok',
+          logFile,
+          sessionId: sessionId ?? 'x',
+          usage: { promptTokens: 5, completionTokens: 6 },
+          cost: { total: 0.25, currency: 'CNY' },
+        }
+      },
+    })
+    expect((await tool.run({ nodes: [{ id: 'a', task: 't' }] })).kind).toBe('success')
+    const report = events.find((e) => e.type === 'subagent/report')
+    expect(report).toMatchObject({
+      status: 'completed',
+      usage: { promptTokens: 5, completionTokens: 6 },
+      cost: { total: 0.25, currency: 'CNY' },
+      attempt: 1,
+    })
+  })
+
+  it('子代理抛错 ⇒ report status=failed + failureKind=subagent-error', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async () => { throw new Error('boom') },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    expect(events.find((e) => e.type === 'subagent/report')).toMatchObject({
+      status: 'failed', failureKind: 'subagent-error', attempt: 1,
+    })
+  })
+})
+
 describe('写集冲突自动加边（S7，工具层）', () => {
   it('★ 两个 node 声明写同一文件 ⇒ workflow/start 的 dependsOn 带自动边，后走的 node 等前面的', async () => {
     const events: EventBody[] = []

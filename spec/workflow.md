@@ -371,3 +371,25 @@ S1 的 CAS 只能兜「基于过期内容写」，静态可预知的冲突应提
 **判据**：`workflow-orchestrator.test.ts`「写集冲突自动加边」6 条（同文件/glob/不相交/已有依赖双向/
 幂等/未声明不猜）+ `workflow.test.ts`「workflow/start 带自动边且 b 等 a」+ `workflow-defs-tool.test.ts`
 「define 落盘带自动边」。
+
+## 演进：改造总清单 S10 — `subagent/report` 结构化（D2，2026-11-29）
+
+**决策 D2（最终形状，一次加完）**：`subagent/report` 在 `result` 之外新增可选
+`status: 'completed'|'failed'|'unverified'` / `failureKind?: 'evidence-missing'|'verify-not-reproduced'|'subagent-error'` /
+`usage?: LlmUsage` / `cost?: {total,currency}` / `attempt?: number`。
+**字段名以既有契约为准**：`usage` 复用 `LlmUsageSchema`（promptTokens/completionTokens），不另造
+草稿里的 inputTokens/outputTokens（同一件事只能有一份字段名）。`result` 前缀**保留一版**（老读者兼容），
+新读者以 `status` 为准。
+
+**落法**：
+- 事件契约拆出 `session/event/schema-subagent.ts`（`subagent/start` + `subagent/report`；只依赖 z +
+  `BaseEventSchema` + `LlmUsageSchema`，单向无循环），`schema.ts` 原样 re-export；schema.ts 1021 行（ceiling 1046）。
+- **全部 9 个生产点**一起加：`subagent.ts` 5 处（成功/失败/看门狗/交接失败/灾难 catch）、
+  `workflow.ts` 4 处（证据缺失/复现失败/成功/子代理抛错）。成功带 `usage/cost/attempt`；失败带 `failureKind`。
+- `subagent.ts` 的 `收完` 保留 `RunOutput.usage/cost`（此前中间对象只留 status/reply，节点用量丢失）。
+
+**判据**：
+- `subagent.test.ts`：成功 report 带 status/usage/cost；灾难失败 status=failed/failureKind=subagent-error。
+- `workflow.test.ts`：「成功 report 带 status/usage/cost/attempt」「抛错带 failureKind」。
+- `workflow-evidence-gate.test.ts`：证据缺失 report status=failed/failureKind=evidence-missing/attempt=1；
+  **关键回归**：模型正常回复以 `__evidence_missing__` 开头 ⇒ status 仍 completed（魔法前缀不再是判据）。
