@@ -126,8 +126,14 @@ describe('文档索引：扫描与增量', () => {
     await writeFile(join(dir, 'pic.png'), 'png')
     await writeFile(join(dir, 'real.md'), '真的\n')
 
+    // 嵌套仓库/worktree：子目录里有 .git 就整棵不进（里面是整份仓库副本）
+    await mkdir(join(dir, 'other-worktree'))
+    await mkdir(join(dir, 'other-worktree', '.git'))
+    await writeFile(join(dir, 'other-worktree', 'z.md'), '副本里的文档\n')
+
     const 结果 = await 扫描目录(dir)
     expect(结果.entries.map((e) => e.path)).toEqual(['real.md'])
+    expect(结果.skipped.some((s) => s.startsWith('other-worktree') && s.includes('worktree'))).toBe(true)
     expect(DOC_EXTENSIONS.length).toBeGreaterThan(0)
     expect(DOC_IGNORE_DIRS).toContain('.git')
   })
