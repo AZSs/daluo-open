@@ -307,6 +307,32 @@ describe('并发可配（S5/D5：装配方 deps.maxConcurrency）', () => {
   })
 })
 
+describe('写集冲突自动加边（S7，工具层）', () => {
+  it('★ 两个 node 声明写同一文件 ⇒ workflow/start 的 dependsOn 带自动边，后走的 node 等前面的', async () => {
+    const events: EventBody[] = []
+    const 顺序: string[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        顺序.push(sessionId ?? '?')
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({
+      nodes: [
+        { id: 'a', task: 't', writes: ['src/x.ts'] },
+        { id: 'b', task: 't', writes: ['src/x.ts'] },
+      ],
+    })
+    expect(out.kind).toBe('success')
+    const start = events.find((e) => e.type === 'workflow/start')
+    expect(start?.type === 'workflow/start' ? start.dependsOn : undefined).toMatchObject({ b: ['a'] })
+    expect(顺序[0], 'b 必须等 a 先跑').toContain('/a')
+  })
+})
+
 describe('node 声明面（S3/D4：model / writes / retries）', () => {
   it('model 透传子 run 的 roleModel，并进 workflow/start', async () => {
     const 收到: (string | undefined)[] = []

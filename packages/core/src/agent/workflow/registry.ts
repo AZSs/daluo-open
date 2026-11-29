@@ -151,6 +151,8 @@ export async function defineWorkflow(
   // 语义校验复用编排器同一份（重复 id / 依赖存在 / 环）——注册与内联执行不该有两套判据。
   const validation = validateWorkflow(definition as WorkflowSpec)
   if (!validation.ok) return { ok: false, error: validation.error }
+  // S7：写集冲突自动加边落进注册表（DAG 的「最终图」是真相；重读/重跑同一张图）
+  const 最终定义 = { ...definition, dependsOn: validation.spec.dependsOn }
 
   const 现有 = await readWorkflowDefinitions(file)
   if (!现有.has(definition.name) && 现有.size >= WORKFLOW_DEF_MAX) {
@@ -159,7 +161,7 @@ export async function defineWorkflow(
   const replaced = 现有.has(definition.name)
   // 尾换行：与 memory/workspace 的 append 同一纪律（appendEventLine 的「一行」以换行结尾；
   // 缺它会让残行修复的 stale 行号 fallback 有可乘之机——最终对抗审查 P1）
-  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/defined', definition }) + '\n')
+  await appendEventLine(file, JSON.stringify({ type: 'workflow-def/defined', definition: 最终定义 }) + '\n')
   return { ok: true, replaced }
 }
 

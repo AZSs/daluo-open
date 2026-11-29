@@ -40,10 +40,10 @@ describe('validateWorkflow', () => {
   })
 
   it('node id 叫 toString / constructor（撞 Object 原型）⇒ 依赖边照常校验为合法 DAG', () => {
-    expect(validateWorkflow({ nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } })).toEqual({ ok: true })
-    expect(validateWorkflow({ nodes: [node('a'), node('constructor')], dependsOn: { constructor: ['a'] } })).toEqual({ ok: true })
+    expect(validateWorkflow({ nodes: [node('a'), node('toString')], dependsOn: { toString: ['a'] } }).ok).toBe(true)
+    expect(validateWorkflow({ nodes: [node('a'), node('constructor')], dependsOn: { constructor: ['a'] } }).ok).toBe(true)
     // 没声明 dependsOn 的 toString 节点不能被「继承来的函数」当成有环/有依赖
-    expect(validateWorkflow({ nodes: [node('toString')], dependsOn: {} })).toEqual({ ok: true })
+    expect(validateWorkflow({ nodes: [node('toString')], dependsOn: {} }).ok).toBe(true)
   })
 
   it('node id 为 __proto__ ⇒ fail loud（不静默污染原型、不误报有环）', () => {
@@ -247,5 +247,56 @@ describe('runWorkflow（拓扑 + 并行 + 失败传播）', () => {
     const spec = { nodes: [node('a')], dependsOn: {} }
     await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: Number.NaN })).rejects.toThrow('maxConcurrency')
     await expect(runWorkflow(spec, async () => ({ status: 'completed' }), { maxConcurrency: 1.5 })).rejects.toThrow('maxConcurrency')
+  })
+})
+
+
+describe('写集冲突自动加边（S7）', () => {
+  const withWrites = (id: string, writes: string[]): WorkflowSpec['nodes'][number] => ({ id, task: `task ${id}`, writes })
+
+  function 加边(spec: WorkflowSpec): Record<string, string[]> {
+    const v = validateWorkflow(spec)
+    expect(v.ok, v.ok ? '' : v.error).toBe(true)
+    return v.ok ? v.spec.dependsOn : {}
+  }
+
+  it('同一文件且无既有依赖 ⇒ 后声明者多一条指向前者的边', () => {
+    const deps = 加边({ nodes: [withWrites('a', ['src/a.ts']), withWrites('b', ['src/a.ts'])], dependsOn: {} })
+    expect(deps['b']).toEqual(['a'])
+  })
+
+  it('目录 glob 与文件路径能判相交（src/router/** vs src/router/index.ts）', () => {
+    const deps = 加边({ nodes: [withWrites('a', ['src/router/**']), withWrites('b', ['src/router/index.ts'])], dependsOn: {} })
+    expect(deps['b']).toEqual(['a'])
+  })
+
+  it('不相交的写集不加边', () => {
+    const deps = 加边({ nodes: [withWrites('a', ['src/a.ts']), withWrites('b', ['src/b.ts'])], dependsOn: {} })
+    expect(deps['b']).toBeUndefined()
+  })
+
+  it('已有依赖关系（任一方向可达）⇒ 不重复加、也不加反向边', () => {
+    const 正向 = 加边({
+      nodes: [withWrites('a', ['x.ts']), withWrites('b', ['x.ts'])],
+      dependsOn: { b: ['a'] },
+    })
+    expect(正向['b']).toEqual(['a'])
+    const 反向 = 加边({
+      nodes: [withWrites('a', ['x.ts']), withWrites('b', ['x.ts'])],
+      dependsOn: { a: ['b'] },
+    })
+    expect(反向['a']).toEqual(['b'])
+    expect(反向['b']).toBeUndefined()
+  })
+
+  it('幂等：对加边后的图再校验，dependsOn 不变', () => {
+    const 一次 = 加边({ nodes: [withWrites('a', ['x/**']), withWrites('b', ['x/y.ts'])], dependsOn: {} })
+    const 二次 = 加边({ nodes: [withWrites('a', ['x/**']), withWrites('b', ['x/y.ts'])], dependsOn: 一次 })
+    expect(二次).toEqual(一次)
+  })
+
+  it('没声明 writes 的 node 不参与自动加边（未知写集不猜）', () => {
+    const deps = 加边({ nodes: [withWrites('a', ['x.ts']), node('b')], dependsOn: {} })
+    expect(deps['b']).toBeUndefined()
   })
 })

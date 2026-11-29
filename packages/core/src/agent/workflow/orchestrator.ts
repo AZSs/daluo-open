@@ -70,8 +70,77 @@ export function compareNodeIds(a: string, b: string): number {
   return 甲.length - 乙.length
 }
 
-/** 校验：node id 唯一 + dependsOn 引用存在 + 无环 + node 数上限。环 → fail loud（不静默）。 */
-export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false; error: string } {
+/** 写集路径归一（S7）：统一分隔符、去掉 `./` 与前导重复斜杠；不做绝对/相对换算（宿主应给同基准）。 */
+function 归一写路径(p: string): string {
+  let s = p.trim().replaceAll('\\', '/')
+  while (s.startsWith('./')) s = s.slice(2)
+  s = s.replace(/\/+/g, '/')
+  if (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1)
+  return s
+}
+
+/** glob 的**字面前缀**（第一个通配符之前的部分；无通配符 = 整个路径）。 */
+function 字面前缀(p: string): string {
+  const i = p.search(/[*?[\]{}]/)
+  return i < 0 ? p : p.slice(0, i)
+}
+
+/** glob 的基目录（字面前缀里最后一个 `/` 之前）。 */
+function 基目录(p: string): string {
+  const 前缀 = 字面前缀(p)
+  const i = 前缀.lastIndexOf('/')
+  return i < 0 ? '' : 前缀.slice(0, i)
+}
+
+function 覆盖字面(glob: string, 字面: string): boolean {
+  const 前缀 = 字面前缀(glob)
+  return 字面.startsWith(前缀) // 保守：前缀对上就算「可能相交」
+}
+
+function 一对写集相交(a: string, b: string): boolean {
+  const A = 归一写路径(a)
+  const B = 归一写路径(b)
+  const aGlob = /[*?[\]{}]/.test(A)
+  const bGlob = /[*?[\]{}]/.test(B)
+  if (!aGlob && !bGlob) return A === B
+  if (!aGlob) return 覆盖字面(B, A)
+  if (!bGlob) return 覆盖字面(A, B)
+  // 两个 glob：基目录相同 / 一方在另一方之内 ⇒ 可能相交（保守，宁可多一条边也不漏冲突）
+  const ab = 基目录(A)
+  const bb = 基目录(B)
+  return ab === bb || ab.startsWith(`${bb}/`) || bb.startsWith(`${ab}/`)
+}
+
+/** 两份写集是否有任一对路径可能相交（S7 的自动加边判据）。 */
+export function 写集相交(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => 一对写集相交(x, y)))
+}
+
+/** 在 `dependsOn` 上判 `from` 能否走到 `to`（含直接边）。 */
+function 可达(dependsOn: Record<string, string[]>, from: string, to: string): boolean {
+  const seen = new Set<string>()
+  const stack = [...(Object.hasOwn(dependsOn, from) ? dependsOn[from]! : [])]
+  while (stack.length > 0) {
+    const x = stack.pop()!
+    if (x === to) return true
+    if (seen.has(x)) continue
+    seen.add(x)
+    for (const d of Object.hasOwn(dependsOn, x) ? dependsOn[x]! : []) stack.push(d)
+  }
+  return false
+}
+
+/**
+ * 校验 + **写集冲突自动加边**（S7）：node id 唯一 + dependsOn 引用存在 + node 数上限 + 无环。
+ *
+ * 加边规则：两个 node 都声明了 `writes` 且写集可能相交、彼此**都不可达**（无既有依赖关系）⇒
+ * 按 **nodes 声明序** 给后者加一条指向前者的边（确定性：不以完成时序/哈希序为方向）。加完再跑环检测。
+ * 幂等：已经存在的边/已可达的一对不会重复加。
+ *
+ * 返回值带 **`spec`**（加边后的最终图）：调用方必须用 `validation.spec` 去跑/落盘，
+ * 否则 `workflow/start` 与真实调度错位（S12 的 waves 也按最终图算）。
+ */
+export function validateWorkflow(spec: WorkflowSpec): { ok: true; spec: WorkflowSpec } | { ok: false; error: string } {
   // 空 DAG 没有可调度的工作：工具层 parseSpec 与注册表 define 都拒，直调导出函数也要同一口径
   // （否则 runWorkflow 返回 `{}`、回显「(空 workflow)」，看起来像成功跑完）。
   if (spec.nodes.length === 0) return { ok: false, error: 'workflow: nodes 须为非空数组' }
@@ -95,17 +164,32 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
   if (spec.nodes.length > WORKFLOW_MAX_NODES) {
     return { ok: false, error: `workflow: node 数 ${spec.nodes.length} 超上限 ${WORKFLOW_MAX_NODES}` }
   }
+  // 先在**副本**上加边（不改调用方传进来的对象），最后把最终图作为 spec 返回
+  const dependsOn: Record<string, string[]> = Object.create(null) as Record<string, string[]>
   for (const [id, deps] of Object.entries(spec.dependsOn)) {
     if (!ids.has(id)) return { ok: false, error: `workflow: dependsOn 引用不存在的 node '${id}'` }
     for (const d of deps) {
       if (!ids.has(d)) return { ok: false, error: `workflow: node '${id}' 依赖不存在的 '${d}'` }
     }
+    dependsOn[id] = [...deps]
   }
-  // 无环（拓扑排序计数）
+  // S7：写集冲突自动加边（按声明序 i<j 给 j 加 j→i；已可达的一对跳过；幂等）
+  for (let i = 0; i < spec.nodes.length; i += 1) {
+    for (let j = i + 1; j < spec.nodes.length; j += 1) {
+      const 前 = spec.nodes[i]!
+      const 后 = spec.nodes[j]!
+      if ((前.writes?.length ?? 0) === 0 || (后.writes?.length ?? 0) === 0) continue
+      if (!写集相交(前.writes!, 后.writes!)) continue
+      if (可达(dependsOn, 前.id, 后.id) || 可达(dependsOn, 后.id, 前.id)) continue
+      ;(dependsOn[后.id] ??= []).push(前.id)
+    }
+  }
+  // 无环（拓扑排序计数；用**加边后**的图）
+  const 最终: WorkflowSpec = { nodes: spec.nodes, dependsOn }
   const indegree = new Map<string, number>()
   const dependents = new Map<string, string[]>()
-  for (const n of spec.nodes) indegree.set(n.id, 依赖列(spec, n.id).length)
-  for (const [id, deps] of Object.entries(spec.dependsOn)) {
+  for (const n of spec.nodes) indegree.set(n.id, 依赖列(最终, n.id).length)
+  for (const [id, deps] of Object.entries(dependsOn)) {
     for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
   }
   const queue = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
@@ -120,7 +204,7 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
     }
   }
   if (count !== spec.nodes.length) return { ok: false, error: 'workflow: 依赖图存在环' }
-  return { ok: true }
+  return { ok: true, spec: 最终 }
 }
 
 /** 空依赖列表的共享常量（`依赖列` 的零分配返回）。 */
@@ -157,6 +241,7 @@ export async function runWorkflow(
 ): Promise<WorkflowResults> {
   const validation = validateWorkflow(spec)
   if (!validation.ok) throw new Error(validation.error)
+  spec = validation.spec // S7：用加过写集边的最终图跑（与 workflow/start 同图）
 
   const maxConcurrency = opts.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY
   // NaN/小数是**静默全 skip**的入口（`running.size < NaN` 恒 false ⇒ 一条都不派 ⇒ 末尾全标

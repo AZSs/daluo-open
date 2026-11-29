@@ -350,6 +350,8 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
       if ('error' in parsed) return { kind: 'error', message: parsed.error }
       const validation = validateWorkflow(parsed)
       if (!validation.ok) return { kind: 'error', message: validation.error }
+      // S7：用加过写集冲突边的最终图（workflow/start、调度与 waves 必须同一张图）
+      parsed = validation.spec
       // ⑤：声明的工具面必须真能兑现（空数组 / 错名 / 本载体无工具面都在这里 fail loud，不落事件）
       const 工具声明错 = 校验节点工具声明(parsed.nodes, deps.subagentTools)
       if (工具声明错 !== undefined) return { kind: 'error', message: 工具声明错 }

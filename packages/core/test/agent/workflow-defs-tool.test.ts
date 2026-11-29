@@ -239,6 +239,20 @@ describe('注册表定义复用 tools / dependsOn 契约', () => {
     expect(收到).toEqual(['m1'])
   })
 
+  it('define 的写集相交 ⇒ 落盘 dependsOn 带自动边（S7：注册表存最终图）', async () => {
+    const { tool, file } = await 装配()
+    const out = await tool.run({
+      action: 'define',
+      name: 'writes-edge',
+      nodes: [
+        { id: 'a', task: 't', writes: ['src/x.ts'] },
+        { id: 'b', task: 't', writes: ['src/x.ts'] },
+      ],
+    })
+    expect(out.kind).toBe('success')
+    expect((await readWorkflowDefinitions(file)).get('writes-edge')?.dependsOn).toMatchObject({ b: ['a'] })
+  })
+
   it('define 的工具名会被 trim（内联能跑 ⇔ 注册后能跑）', async () => {
     const { tool, file } = await 装配()
     const out = await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })
