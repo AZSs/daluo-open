@@ -364,6 +364,67 @@ describe('subagent/report 结构化（S10/D2）', () => {
   })
 })
 
+describe('断点续跑（S13，工具层）', () => {
+  it('★ deps.resumeFrom 的 completed node 不派子代理，其产出进下游 prompt', async () => {
+    const 提示: Record<string, string> = {}
+    const 派过: string[] = []
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      resumeFrom: () => ({ a: { status: 'completed', result: 'A-已完成的结论' } }),
+      runSubagent: async ({ prompt, logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        派过.push(sessionId ?? '?')
+        提示[sessionId ?? '?'] = prompt
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 'ta' }, { id: 'b', task: 'tb' }], dependsOn: { b: ['a'] } })
+    expect(out.kind).toBe('success')
+    expect(派过.some((id) => id.endsWith('/a')), 'a 已完成，不重跑').toBe(false)
+    expect(提示[派过.find((id) => id.endsWith('/b'))!]).toContain('A-已完成的结论')
+  })
+})
+
+describe('波次进事件（S12）与 deps 契约（S14）', () => {
+  it('★ workflow/start 带 waves（按最终图 + 并发上限）', async () => {
+    const events: EventBody[] = []
+    const tool = createWorkflowTool({
+      annotate: async (e: EventBody) => { events.push(e) },
+      subagentTools: [],
+      maxConcurrency: 2,
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 't' }, { id: 'b', task: 't' }, { id: 'c', task: 't' }] })
+    const start = events.find((e) => e.type === 'workflow/start')
+    expect(start?.type === 'workflow/start' ? start.waves : undefined).toEqual([['a', 'b'], ['c']])
+  })
+
+  it('cwd / messageInbox 透传给子 run（S14）', async () => {
+    const 收到: { cwd?: string; inbox?: unknown }[] = []
+    const inbox = () => undefined
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      cwd: '/tmp/node-worktree',
+      messageInbox: inbox,
+      runSubagent: async ({ logFile, sessionId, cwd, messageInbox }: {
+        prompt: string; logFile: string; sessionId?: string; cwd?: string; messageInbox?: () => unknown
+      }) => {
+        收到.push({ cwd, inbox: messageInbox })
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+    })
+    await tool.run({ nodes: [{ id: 'a', task: 't' }] })
+    expect(收到[0]?.cwd).toBe('/tmp/node-worktree')
+    expect(收到[0]?.inbox).toBe(inbox)
+  })
+})
+
 describe('节点级重试 + 中断（S8）', () => {
   it('★ retries: 1 且首次抛错 ⇒ 共跑 2 次，最终 completed；report 带 attempt 1/2', async () => {
     const attempts: number[] = []

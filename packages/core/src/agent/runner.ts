@@ -866,6 +866,9 @@ export class AgentRunner {
         runSubagent,
         ...(workflowMaxConcurrency === undefined ? {} : { maxConcurrency: workflowMaxConcurrency }),
         ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
+        // S14：宿主契约补齐——node 能拿会话 cwd 跑自己的 worktree、能接收 messageInbox
+        ...(input.env?.cwd === undefined ? {} : { cwd: input.env.cwd }),
+        ...(input.messageInbox === undefined ? {} : { messageInbox: input.messageInbox }),
         // 项目级流程注册表（spec/workflow.md 演进节）：路径是 run 级事实（env.cwd 可被运行中改写，
         // 但 workflow 装配在 run 开头一次完成），按装配时刻的 cwd 定。
         definitionsFile: projectWorkflowsFile(input.env?.cwd ?? process.cwd()),

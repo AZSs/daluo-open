@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { validateWorkflow, runWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from '../../src/agent/workflow/orchestrator.ts'
+import { computeWaves, validateWorkflow, runWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from '../../src/agent/workflow/orchestrator.ts'
 /** workflow 确定性调度器（spec/workflow.md）：拓扑分波 + 并行 + 失败传播 + 硬闸。 */
 
 const node = (id: string): WorkflowSpec['nodes'][number] => ({ id, task: `task ${id}` })
@@ -319,5 +319,65 @@ describe('写集冲突自动加边（S7）', () => {
   it('没声明 writes 的 node 不参与自动加边（未知写集不猜）', () => {
     const deps = 加边({ nodes: [withWrites('a', ['x.ts']), node('b')], dependsOn: {} })
     expect(deps['b']).toBeUndefined()
+  })
+})
+
+
+describe('波次计划（S12：computeWaves 与调度/门同构）', () => {
+  it('3 个独立 node + 并发 2 ⇒ waves [[a,b],[c]]（按声明序切批）', () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b'), node('c')], dependsOn: {} }
+    expect(computeWaves(spec, 2)).toEqual([['a', 'b'], ['c']])
+  })
+
+  it('★ 写集自动边改变波次（最终图，不是模型原始 dependsOn）', () => {
+    const spec: WorkflowSpec = {
+      nodes: [{ id: 'a', task: 't', writes: ['x.ts'] }, { id: 'b', task: 't', writes: ['x.ts'] }],
+      dependsOn: {},
+    }
+    expect(computeWaves(spec, 8)).toEqual([['a'], ['b']])
+  })
+
+  it('★ waves 与波间门逐波一致（末波不评门）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b'), node('c')], dependsOn: {} }
+    const waves = computeWaves(spec, 2)
+    const 门的批次: string[][] = []
+    await runWorkflow(spec, async (n) => ({ status: 'completed', result: n.id }), {
+      maxConcurrency: 2,
+      gate: async ({ nodeIds }) => { 门的批次.push([...nodeIds]); return { ok: true } },
+    })
+    expect(门的批次).toEqual(waves.slice(0, -1))
+  })
+})
+
+
+describe('断点续跑（S13）', () => {
+  it('★ resumeFrom 里 completed 的 a 不重跑；b 拿到 a 的产出（upstream 非空）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a'), node('b')], dependsOn: { b: ['a'] } }
+    const executed: string[] = []
+    const upstreamSeen: Record<string, Readonly<Record<string, string>>> = {}
+    const results = await runWorkflow(
+      spec,
+      async (n, { upstream }) => {
+        executed.push(n.id)
+        upstreamSeen[n.id] = upstream
+        return { status: 'completed', result: 'B-result' }
+      },
+      { resumeFrom: { a: { status: 'completed', result: 'A-result' } } },
+    )
+    expect(executed, 'a 已完成，不重跑').toEqual(['b'])
+    expect(upstreamSeen['b']?.['a'], 'a 的产出仍喂下游').toBe('A-result')
+    expect(results['a']).toMatchObject({ status: 'completed', result: 'A-result' })
+    expect(results['b']).toMatchObject({ status: 'completed', result: 'B-result' })
+  })
+
+  it('resumeFrom 里非 completed 的条目被忽略（重跑）', async () => {
+    const spec: WorkflowSpec = { nodes: [node('a')], dependsOn: {} }
+    const executed: string[] = []
+    const results = await runWorkflow(spec, async (n) => {
+      executed.push(n.id)
+      return { status: 'completed', result: 'fresh' }
+    }, { resumeFrom: { a: { status: 'failed', result: '旧失败' } } })
+    expect(executed).toEqual(['a'])
+    expect(results['a']).toMatchObject({ status: 'completed', result: 'fresh' })
   })
 })

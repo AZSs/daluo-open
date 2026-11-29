@@ -2,7 +2,7 @@
   "redline": 1500,
   "files": {
     "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1335,
+    "packages/core/src/agent/runner.ts": 1338,
     "packages/core/src/session/event/schema.ts": 1046,
     "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
     "packages/terminal/src/session.ts": 868,
@@ -10,6 +10,13 @@
     "packages/team/src/service.ts": 1530
   },
   "notes": [
+    {
+      "date": "2026-11-29",
+      "file": "packages/core/src/agent/runner.ts",
+      "from": 1335,
+      "to": 1338,
+      "reason": "改造总清单 S14（WorkflowDeps 契约补齐）的装配接线：runner 把会话 cwd 与 messageInbox 传给 workflow 工具（2 行）+ 注释 1 行——共 +3。宿主照契约实现才拿得到 node 的 worktree cwd / 收件箱。**治本路径**同 1335 那条：把 workflow 工具装配段抽成 agent/workflow/assemble.ts；本字段属该段，抽走可回降。"
+    },
     {
       "date": "2026-11-29",
       "file": "packages/core/src/agent/runner.ts",

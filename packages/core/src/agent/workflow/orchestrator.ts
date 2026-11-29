@@ -139,6 +139,42 @@ function 可达(dependsOn: Record<string, string[]>, from: string, to: string): 
 }
 
 /**
+ * 按**最终图**算「调度波次」（S12）：与 `runWorkflow` 的逐批 barrier 完全同构——每轮从 `ready`
+ * 取前 `maxConcurrency` 个作为一波，结算后把解锁的下游按 `dependents` 顺序补进 ready。
+ * 所有 node 视为成功（这是**计划**的分母，不是结果）；失败/跳过会改变实际批次，但事件里的 waves
+ * 是给进度条「第 N / M 波」的稳定分母。
+ *
+ * 为什么必须用最终图：S7 的写集自动边会改变可并行度；按模型原始 dependsOn 算会与真实调度错位。
+ */
+export function computeWaves(spec: WorkflowSpec, maxConcurrency: number = WORKFLOW_MAX_CONCURRENCY): string[][] {
+  const 并发拒绝 = maxConcurrencyRefusal(maxConcurrency)
+  if (并发拒绝 !== undefined) throw new Error(并发拒绝)
+  const validation = validateWorkflow(spec)
+  if (!validation.ok) throw new Error(validation.error)
+  const 最终 = validation.spec
+  const indegree = new Map<string, number>()
+  const dependents = new Map<string, string[]>()
+  for (const n of 最终.nodes) indegree.set(n.id, 依赖列(最终, n.id).length)
+  for (const [id, deps] of Object.entries(最终.dependsOn)) {
+    for (const d of deps) dependents.set(d, [...(dependents.get(d) ?? []), id])
+  }
+  const ready = 最终.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
+  const waves: string[][] = []
+  while (ready.length > 0) {
+    const batch = ready.splice(0, maxConcurrency)
+    waves.push(batch)
+    for (const id of batch) {
+      for (const d of dependents.get(id) ?? []) {
+        const ni = (indegree.get(d) ?? 1) - 1
+        indegree.set(d, ni)
+        if (ni === 0) ready.push(d)
+      }
+    }
+  }
+  return waves
+}
+
+/**
  * 校验 + **写集冲突自动加边**（S7）：node id 唯一 + dependsOn 引用存在 + node 数上限 + 无环。
  *
  * 加边规则：两个 node 都声明了 `writes` 且写集可能相交、彼此**都不可达**（无既有依赖关系）⇒
@@ -253,7 +289,17 @@ export type WaveGateFn = (wave: { wave: number; nodeIds: readonly string[] }) =>
 export async function runWorkflow(
   spec: WorkflowSpec,
   execute: ExecuteNode,
-  opts: { maxConcurrency?: number; gate?: WaveGateFn; signal?: AbortSignal } = {},
+  opts: {
+    maxConcurrency?: number
+    gate?: WaveGateFn
+    signal?: AbortSignal
+    /**
+     * 断点续跑（S13）：已 `completed` 的 node 直接写进结果表、**不重跑**；它们的产出仍按依赖边
+     * 喂给下游的 `upstream` 管道（否则下游拿到空上下文，看起来像没跑过）。failed/skipped/unverified
+     * 的条目会被忽略（重跑）。宿主从上一份 `workflow/end` 读出结果后传入。
+     */
+    resumeFrom?: WorkflowResults
+  } = {},
 ): Promise<WorkflowResults> {
   const validation = validateWorkflow(spec)
   if (!validation.ok) throw new Error(validation.error)
@@ -285,7 +331,20 @@ export async function runWorkflow(
 
   const indegree = new Map<string, number>()
   for (const n of spec.nodes) indegree.set(n.id, 依赖列(spec, n.id).length)
-  const ready = spec.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id)
+  // S13：先播种「续跑已完成」的结果，再把它们的下游 indegree 减掉（下游可立即就绪）
+  for (const n of spec.nodes) {
+    const r = opts.resumeFrom?.[n.id]
+    if (r?.status !== 'completed') continue
+    results[n.id] = { status: 'completed', result: r.result }
+  }
+  for (const n of spec.nodes) {
+    if (!有结果(n.id)) continue
+    for (const d of dependents.get(n.id) ?? []) {
+      const ni = (indegree.get(d) ?? 1) - 1
+      indegree.set(d, ni)
+    }
+  }
+  const ready = spec.nodes.filter((n) => indegree.get(n.id) === 0 && !有结果(n.id)).map((n) => n.id)
   const running = new Set<string>()
   const gate = opts.gate
   let wave = 0
@@ -302,7 +361,7 @@ export async function runWorkflow(
     if (opts.signal?.aborted === true) return 中断收尾()
     while (running.size < maxConcurrency && ready.length > 0) {
       const id = ready.shift()!
-      if (skipped.has(id)) continue // 已被级联 skip
+      if (skipped.has(id) || 有结果(id)) continue // 已被级联 skip / 续跑已完成
       running.add(id)
     }
     if (running.size === 0) break
