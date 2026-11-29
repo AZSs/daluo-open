@@ -1903,6 +1903,7 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
 - `c2d42477`：S11 unverified 三态
 - `91bd082a`：S12 waves + S13 断点续跑 + S14 deps 契约
 - `3c3c6ee6`：S8/S11/S12/S13/S14 最终对抗收口（重试撞名 / 优雅中止 / 直跑退出码 / 续跑生产入口 / 契约修正）
+- `9c2721bb` + `f933f461`：四个已知边界收口及复审补漏（骨架/stopReason、平铺 DAG 末波门按命令归属、fatal 补 end、barrier 判据）
 - `d69b59ed`：S3/S5/S7 对抗补漏（宿主可达 / 前移校验 / 根 glob 与目录字面量）
 - S2/S4/S6/S9 已核实在前序 `4575459a` / `33493ed7` / `cf3e50b2`（原型污染、注册表坏行、barrier 定案、子日志撞名）。
 - 对抗台账：`spec/adversarial-log.json` 的 `W-03-S1/S1b/S3/S5/S7/S8S11/S10/S12S14`。
