@@ -7,7 +7,7 @@
  *    这里据此发一条「需在本机批准」——否则群里只看到模型说「请批准」，分不清是真的被拒了还是它在说教。
  * 3. **失败也要回投**：连不上/非 2xx 一律把原因发回群，不吞（用户会以为是模型没回）。
  */
-import { chatKeyOf, type BindingStore, type ChannelAdapter, type ChannelInbound } from '@daluo/channel'
+import { SerialQueues, chatKeyOf, type BindingStore, type ChannelAdapter, type ChannelInbound } from '@daluo/channel'
 
 import type { 飞书配置 } from './config.ts'
 import type { 客户端接口 } from './daluo-client.ts'
@@ -37,6 +37,12 @@ export const 失败文案 = (原因: string): string => `大罗出错了：${原
 export class 飞书桥 {
   private readonly 依赖: 桥依赖
   private readonly 现在: () => number
+  /**
+   * **按会话串行**：同一个群的两条消息若并发进桥，两次都读到「没有绑定」⇒ 各 `/chat` 一次
+   * ⇒ 建出两个会话并互相覆盖绑定。队列把同一 `chatKey` 的处理排成一条线，
+   * 第二条一定看到第一条写下的 `logFile`。（服务端一轮只能跑一个，并发也只会撞 409 busy。）
+   */
+  private readonly 队列 = new SerialQueues()
 
   constructor(依赖: 桥依赖) {
     this.依赖 = 依赖
@@ -44,7 +50,12 @@ export class 飞书桥 {
   }
 
   /** 处理一条入站。返回结果供调用方记日志（不回投的内容都在这里体现）。 */
-  async 处理(inbound: ChannelInbound): Promise<处理结果> {
+  处理(inbound: ChannelInbound): Promise<处理结果> {
+    const chatKey = chatKeyOf(inbound.conversationType, inbound.conversationId)
+    return this.队列.run(chatKey, () => this.处理一条(inbound, chatKey))
+  }
+
+  private async 处理一条(inbound: ChannelInbound, chatKey: string): Promise<处理结果> {
     const { 配置, 客户端, 适配器, 绑定 } = this.依赖
     const 会话id = inbound.conversationId
 
@@ -53,7 +64,6 @@ export class 飞书桥 {
       return { kind: '已拒绝', 原因: '不在白名单' }
     }
 
-    const chatKey = chatKeyOf(inbound.conversationType, inbound.conversationId)
     const 已有 = await 绑定.get(chatKey)
     let 结果
     try {
