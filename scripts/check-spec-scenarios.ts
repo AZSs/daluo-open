@@ -168,6 +168,10 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     spec: 'spec/remote-execution.md',
     测试: ['packages/core/test/scripts/remote-execution-decision.test.ts'],
   },
+  {
+    spec: 'spec/tool-groups.md',
+    测试: ['packages/core/test/agent/tool-groups.test.ts'],
+  },
 ]
 
 /** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */

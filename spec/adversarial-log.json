@@ -624,6 +624,26 @@
       "fixed": 6,
       "verdict": "fixed",
       "evidence": "Claude Code 敌对审查 adv-v03：无 P0/P1（回环判定对 127.0.0.1.evil.com / localhost@evil.com / IPv6 负例均 fail-closed）；P2×6（CLI 把「缺 key」说成「非法值」、daluo config 拒无 key 的 Ollama、listModels 空 key 无测、回环负例不全、spec 断行）。修复后 7 项真变异全红。留存：DashScope/Gemini 未真连（无 key）、x-api-key 可被用户 extraHeaders 显式设置（不算伪造）。"
+    },
+    {
+      "id": "V-07",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tool-groups.ts",
+        "packages/core/src/agent/tool-dispatch.ts",
+        "packages/core/src/agent/request-step.ts",
+        "packages/core/src/agent/runner.ts",
+        "packages/core/src/agent/tools/load-tools.ts",
+        "packages/core/src/session/event/schema.ts",
+        "packages/core/src/session/fold.ts",
+        "packages/cli/src/mcp.ts",
+        "packages/core/src/agent/workflow/command-runner.ts"
+      ],
+      "rounds": 1,
+      "findings": 13,
+      "fixed": 11,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v07：P0（组校验按每个收窄子会话的工具面重跑 ⇒ 验证者/子代理启动即抛）+ P1×4（REPL 内层绕过组门、lint 未用 import、spec 边界缺失、TODO）+ P2×8（MCP 无会话暴露、workflow runCommand 绕过、空事件契约、fold 事件内重复等）。修复后 7 项真变异全红。留存：daluo mcp 纯函数层验证未跑真 stdio E2E、并发 load_tools 窗口未测（fold 去重无害，spec 已记）。"
     }
   ]
 }
