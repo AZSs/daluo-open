@@ -691,6 +691,22 @@
       "fixed": 8,
       "verdict": "fixed",
       "evidence": "Claude Code 对抗审查 adv-x01-r1：P1×2（spec 的「不做」里仍写着「不做 web 侧的消费」，与新增 AC-6/7 和决策 6 自相矛盾；AC-6/7 只测了 buildThread 与转发函数，删掉 Thread.tsx 里画摘要的 JSX 测试仍全绿——正是「纯函数判据管不到接线」）+ P2×6（摘要重复 path/pattern、窄屏 flex 会把状态挤出、TODO 详细条目未同步、决策 6 落在边界节之下、转发函数测试有重复且没真传 data、摘要文案每帧算三次）。已修 8：spec 那条改成「演进：web 侧已接」并把决策 6 移回决策节；web 测试改为 renderToStaticMarkup 渲**真实工具行**（读 `toolDigest.test.ts`）并加「只有 data 不画」的反向判据；摘要拆 `数据摘要`（TUI 带 path/pattern）与 `数据摘要简短`（网页不带，共用 `判定形状` 单点）；`.tool-digest` 改 `flex:0 1 auto; min-width:0`；TODO 详细条目补本轮；`摘要文案` 每帧只算一次。红证：删掉画摘要的接线 ⇒ AC-6 变红、还原后 3 条绿。零回归核对（审查给出）：TUI 导入路径不变、`数据摘要` 与 HEAD 逐字一致、`data` 仍未进 to-llm、data 从落盘到网页各跳都不丢。"
+    },
+    {
+      "id": "L-01",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/im-channels.md",
+        "spec/channel.md",
+        "scripts/check-spec-scenarios.ts",
+        "TODO.md",
+        "packages/core/test/scripts/im-channels-decision.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 12,
+      "fixed": 12,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-l01-r1（立项文档，不是实现）：P0×2——①「身份」前置把落点写成 `allowFrom`，而仓库里根本没有这个字段（`spec/channel.md:93` 把访问控制列为非目标、`PopoConfig` 也没有），还按它写了验收；②「IM 不提供审批 / fail-closed / 现有路径直接覆盖」与事实相反——POPO 已经在 IM 里做文字审批转发（`bridge.ts:149-188`），而 fail-closed 的真实行为只给模型回 tool error、不调 `adapter.send`。P1×6：webhook 形态被静默丢掉（`ChannelAdapter` 无入站推送接口，走 webhook 就是被否决的「每平台一个 server」）；@ 提及既写进验收 #1 又写进边界「不做」，且被拒形态的触发条件在立项当天已自我满足；白名单「拒绝」与「多人共享上下文无法兜住」两句互斥；验收 #2/#3 测的是已绿的契约原语（`channel.test.ts` 已有）且 dedupe 是进程内；`BindingStore` 没有枚举、状态页做不到；验收 #1/#5 只能 smoke 却写成底线。P2×4：TODO 新增「对应历史裁定」列制造第二口径且 V-08 的 AC 数漂移（15 vs 16）；绑定落 `.daluo/`（项目级）与 POPO 的 userConfigDir 不一致且归类错（不可从日志重建）；飞书平台字段无取源；重开触发条件无判据。已修 12：重写立项——`allowFrom` 明确标为 L-01 **首次引入**并同批推翻 `channel.md` 的非目标；审批口径写死为「首片 fail-closed + 新写一条拒绝回投」，并承认与 POPO 不同及原因、承认是新代码；首片限定飞书长连接、webhook 列入不做并给出判据；@ 过滤移到适配器内部；白名单生效后删掉自相矛盾的多人共享段；验收拆成「确定性（vitest）」与「真实冒烟（smoke，结论记 TODO）」；绑定改用户级并归类为进程外运行态；平台字段标「未核实」并给出取源要求；触发条件给出可判的「判据：」。判据测试重写：加「引用路径必须真实存在」（变异：塞一条幻影路径 ⇒ AC-3 红）与「每条前置必须有结论+落点」。"
     }
   ]
 }

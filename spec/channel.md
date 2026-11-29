@@ -90,5 +90,6 @@ interface ChannelAdapter {
   的字段适配（`logFile ↔ sessionFile`、`lastUsed ↔ lastUsedAt`）留到迁移 bridge 时一起做。
 - **控制消息是调用方的信任边界**：`isControl` 由调用方判定，router 不校验。已知边界（如实记、不修）：
   控制消息与普通消息共用去重窗口——同一 `messageId` 先普通后 control 会被去重吞掉。
-- **不做 webhook / 图片 / 文件 / 访问控制**：POPO 的既有限制保持不变。
+- **不做 webhook / 图片 / 文件**：POPO 的既有限制保持不变。**访问控制由 `L-01` 接走**（2026-11-29：
+  `spec/im-channels.md` 首次引入 `allowFrom`，本包不实现、也不改动 POPO 的既有行为）。
 - **不改 POPO 的配置面与状态文件格式**：映射文件仍是 `popo-channel-state.json`，字段不变。
