@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkflowTool } from '../../src/agent/tools/workflow.ts'
 import { readWorkflowDefinitions } from '../../src/agent/workflow/registry.ts'
 import type { EventBody } from '../../src/agent/tools/subagent.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 import { 写子会话日志 } from './workflow-log-fixture.ts'
 
 /**
@@ -140,5 +141,126 @@ describe('workflow 工具的注册表动作', () => {
     }
     // 内联 DAG 与注册表无关：缺装配也照跑
     expect((await tool.run({ ...DAG })).kind).toBe('success')
+  })
+})
+
+/**
+ * ② 注册表读取失败是**结果**不是崩溃（`tool.ts:3`）。
+ *
+ * 此前四个动作（list / define / remove / run-by-name）全是裸 `await readWorkflowDefinitions`，
+ * 而 `loadEventLines` 对中间坏行、未知事件类型、高版本头一律 throw；`run()` 没有 try/catch，
+ * 上层 `tool-dispatch` → `Scheduler.run` 也没有兜底 ⇒ 一次坏注册表把整个会话 run 崩掉。
+ */
+describe('注册表读取失败（②：工具错误是结果不是崩溃）', () => {
+  async function 装配坏注册表(content: string) {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-bad-defs-'))
+    dirs.push(dir)
+    const file = join(dir, 'workflows.jsonl')
+    await writeFile(file, content, 'utf8')
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ logFile, sessionId }: { prompt: string; logFile: string; sessionId?: string }) => {
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+      definitionsFile: file,
+    })
+    return tool
+  }
+
+  it('中间坏行：四个注册表动作都返回 error（不 throw），点名 corrupt 与动作', async () => {
+    const tool = await 装配坏注册表('{"$daluoFormat":1}\n{"type":"not-a-workflow-def"}\n')
+    for (const input of [{ action: 'list' }, { action: 'define', name: 'ci', ...DAG }, { action: 'remove', name: 'ci' }, { name: 'ci' }]) {
+      const out = await tool.run(input)
+      expect(out.kind, `${JSON.stringify(input)} 必须返回 error`).toBe('error')
+      const message = out.kind === 'error' ? out.message : ''
+      expect(message).toContain('corrupt')
+      expect(message).toContain('工具错误（已结果化）')
+    }
+  })
+
+  it('高版本头：返回 error 并点名版本（不崩），内联 DAG 不受影响', async () => {
+    const tool = await 装配坏注册表('{"$daluoFormat":99}\n')
+    const listed = await tool.run({ action: 'list' })
+    expect(listed.kind).toBe('error')
+    expect(listed.kind === 'error' ? listed.message : '').toContain('format version 99')
+    // 内联路径不读注册表：坏注册表不该连累它
+    const inline = await tool.run({ ...DAG })
+    expect(inline.kind).toBe('success')
+  })
+})
+
+/**
+ * ⑤/① 的对抗补漏（2026-11-29 批次一审查）：
+ * `define` 是「声明」入口，不能把一条**永远跑不动**的流程存成成功，也不能让 zod 的 record 把
+ * `__proto__` 依赖键静默丢掉（内联路径会 fail loud、注册路径却「成功」）。
+ */
+describe('注册表定义复用 tools / dependsOn 契约', () => {
+  it('define `tools: []` ⇒ error（不是「注册成功、run 才炸」）', async () => {
+    const { tool, file } = await 装配()
+    const out = await tool.run({ action: 'define', name: 'empty-tools', nodes: [{ id: 'a', task: 't', tools: [] }] })
+    expect(out.kind).toBe('error')
+    expect((await readWorkflowDefinitions(file)).size).toBe(0)
+  })
+
+  it('define 的工具名会被 trim（内联能跑 ⇔ 注册后能跑）', async () => {
+    const { tool, file } = await 装配()
+    const out = await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })
+    expect(out.kind).toBe('success')
+    expect((await readWorkflowDefinitions(file)).get('trimmed')?.nodes[0]?.tools).toEqual(['read_file'])
+  })
+
+  it('register 后按名跑：trim 过的 tools 真的传进子代理', async () => {
+    const { tool, file } = await 装配()
+    await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })
+    const received: string[][] = []
+    const 子工具: Tool = {
+      name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+      run: async () => ({ kind: 'success', output: 'x' }),
+    }
+    const 新会话 = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [子工具],
+      runSubagent: async ({ logFile, sessionId, tools }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[] }) => {
+        received.push((tools ?? []).map((t) => t.name))
+        await 写子会话日志(logFile, sessionId ?? 'child')
+        return { reply: 'ok', logFile, sessionId: sessionId ?? 'x' }
+      },
+      definitionsFile: file,
+    })
+    const out = await 新会话.run({ name: 'trimmed' })
+    expect(out.kind).toBe('success')
+    expect(received).toEqual([['read_file']])
+  })
+
+  it('define 的 dependsOn 含 __proto__ 键 ⇒ error（zod record 会静默丢它）', async () => {
+    const { tool, file } = await 装配()
+    const dependsOn = JSON.parse('{"__proto__":["a"]}') as Record<string, string[]>
+    const out = await tool.run({ action: 'define', name: 'proto', nodes: [{ id: 'a', task: 't' }], dependsOn })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('__proto__')
+    expect((await readWorkflowDefinitions(file)).size).toBe(0)
+  })
+
+  it('手写注册表含 __proto__ 依赖键 ⇒ 读侧 fail loud（不静默丢边）', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-wf-proto-read-'))
+    dirs.push(dir)
+    const file = join(dir, 'workflows.jsonl')
+    await writeFile(
+      file,
+      '{"$daluoFormat":1}\n'
+        + '{"type":"workflow-def/defined","definition":{"name":"proto","nodes":[{"id":"a","task":"t"}],"dependsOn":{"__proto__":["a"]}}}\n',
+      'utf8',
+    )
+    const tool = createWorkflowTool({
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async () => ({ reply: 'x', logFile: 'x', sessionId: 'x' }),
+      definitionsFile: file,
+    })
+    const out = await tool.run({ action: 'list' })
+    expect(out.kind).toBe('error')
+    expect(out.kind === 'error' ? out.message : '').toContain('__proto__')
   })
 })

@@ -20,8 +20,8 @@ import { z } from 'zod'
 
 import { WorkflowNodeSchema, type WorkflowNode } from '../../session/event/schema.ts'
 import { projectWorkflowsFile } from '../../session/project-paths.ts'
-import { appendEventLine, loadEventLines } from '../../session/storage/log-io.ts'
-import { validateWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from './orchestrator.ts'
+import { appendEventLine, loadEventLinesRepairing } from '../../session/storage/log-io.ts'
+import { compareNodeIds, validateWorkflow, WORKFLOW_MAX_NODES, type WorkflowSpec } from './orchestrator.ts'
 
 /** 流程名长度上限（模型可见的标识；过长名字在回显与列表里不可读）。 */
 export const WORKFLOW_DEF_NAME_MAX = 64
@@ -40,6 +40,11 @@ export const WORKFLOW_DEF_MAX = 200
 const RegisteredNodeSchema = WorkflowNodeSchema.extend({
   id: z.string().trim().min(1),
   task: z.string().trim().min(1),
+  /**
+   * `tools` 与内联路径**同一契约**（⑤续，2026-11-29 对抗审查）：`[]` 不可执行、名字前后空白
+   * 会让「内联能跑、注册后跑不了」（内联 parseSpec 会 trim）。存储侧就归一，别把脏定义留给 run 期。
+   */
+  tools: z.array(z.string().trim().min(1, '工具名不能为空')).min(1, 'tools 须为非空数组（要继承全部就别声明该字段）').optional(),
 })
 
 /** 一条注册定义：名字 + DAG 纯数据（node 复用事件词汇表的同一份 schema 再收窄——类型单一来源）。 */
@@ -77,7 +82,19 @@ export function foldWorkflowDefinitions(events: readonly WorkflowDefEventType[])
 
 /** 读注册表（ENOENT → 空；坏行策略沿用 log-io：中间坏行 throw、末行 torn tail 容忍）。 */
 export async function readWorkflowDefinitions(file: string): Promise<Map<string, WorkflowDefinition>> {
-  const events = await loadEventLines(file, (raw) => WorkflowDefEvent.parse(raw), { label: 'workflow-defs' })
+  // 读侧容忍残行 + **立即物理截断**：不修的话，下一次 append 会把残行变成中间坏行（B1）
+  const events = await loadEventLinesRepairing(file, (raw) => {
+    /**
+     * **读侧也拦 `__proto__` 依赖键**：zod 4.6.7 的 `z.record` 对该键**静默跳过、不报 issue**
+     * （实测：`{"__proto__":["a"],"b":["a"]}` 解析后只剩 `b`）。若只在 define 侧拦，
+     * 手写/旧日志里的这条边会被静默抹掉——与 ① 同一条失败形态「依赖边消失」，故读到就 fail loud。
+     */
+    const 依赖 = (raw as { definition?: { dependsOn?: unknown } }).definition?.dependsOn
+    if (依赖 !== null && typeof 依赖 === 'object' && Object.hasOwn(依赖, '__proto__')) {
+      throw new Error("workflow-defs: 定义含 '__proto__' 依赖键——该键会命中对象原型、无法保真读取，拒绝静默丢边")
+    }
+    return WorkflowDefEvent.parse(raw)
+  }, { label: 'workflow-defs' })
   return foldWorkflowDefinitions(events)
 }
 
@@ -102,6 +119,17 @@ export async function defineWorkflow(
 ): Promise<{ ok: true; replaced: boolean } | { ok: false; error: string }> {
   const nameRefusal = workflowNameRefusal(input.name)
   if (nameRefusal !== undefined) return { ok: false, error: nameRefusal }
+  /**
+   * `dependsOn` 的 `__proto__` 键必须在 zod **之前**拦：`z.record` 会静默丢掉它（读侧同因），
+   * 于是「内联报错、define 却成功」——一条依赖边就这样无声消失。见 `readWorkflowDefinitions` 的读侧同一判据。
+   */
+  const rawDependsOn = input.dependsOn
+  if (
+    rawDependsOn !== null && typeof rawDependsOn === 'object' && !Array.isArray(rawDependsOn)
+    && Object.hasOwn(rawDependsOn, '__proto__')
+  ) {
+    return { ok: false, error: "workflow_defs: dependsOn 不可含 '__proto__' 键（会命中对象原型，依赖边会静默丢失）——改用普通 node id" }
+  }
   // 结构校验在写入前（脏定义落盘 = 之后每次读都 throw，等于把注册表整体废掉）。
   const parsed = WorkflowDefinitionSchema.safeParse({
     name: input.name,
@@ -183,7 +211,7 @@ export function createWorkflowRegistry(opts: { cwd?: string } = {}): WorkflowReg
     file,
     define: (input) => defineWorkflow(file, { name: input.name, nodes: input.nodes, dependsOn: input.dependsOn }),
     remove: (name) => removeWorkflow(file, name),
-    list: async () => [...(await readWorkflowDefinitions(file)).values()].sort((a, b) => a.name.localeCompare(b.name)),
+    list: async () => [...(await readWorkflowDefinitions(file)).values()].sort((a, b) => compareNodeIds(a.name, b.name)),
     get: async (name) => (await readWorkflowDefinitions(file)).get(name),
   }
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -211,5 +211,21 @@ describe('宿主侧入口 createWorkflowRegistry（SDK 公开面）', () => {
     if (!环.ok) expect(环.error).toContain('环')
     // 脏定义一条都不许进去（否则之后每次读都 throw，整张表废掉）
     expect(await registry.list()).toEqual([])
+  })
+})
+
+describe('读侧修复崩溃残行（② 对抗 B1）', () => {
+  it('★ 末行残行（崩溃）⇒ 读侧修复；之后 define 再读仍成功（旧行为永久写坏注册表）', async () => {
+    const file = await tempFile()
+    await defineWorkflow(file, { name: 'a', ...DAG })
+    // 模拟「下一次 append 写到一半被强杀」：appendEventLine 会先补一个分隔换行，
+    // 残行因此是**独立的一行**且没有结尾换行（这才是 torn tail；粘在上一条完整事件后面就不是了）
+    await appendFile(file, '\n{"type":"workflow-def/def', 'utf8')
+    // 读侧容忍 + 修复：能读到已有的 a
+    expect((await readWorkflowDefinitions(file)).size).toBe(1)
+    // 关键：修复后 append 不会把残行变成中间坏行
+    const 第二个 = await defineWorkflow(file, { name: 'b', nodes: [{ id: 'x', task: 't' }] })
+    expect(第二个.ok).toBe(true)
+    expect([...(await readWorkflowDefinitions(file)).keys()].sort()).toEqual(['a', 'b'])
   })
 })

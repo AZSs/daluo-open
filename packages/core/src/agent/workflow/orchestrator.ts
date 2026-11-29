@@ -24,12 +24,19 @@ export type WorkflowResults = Record<string, WorkflowNodeResult>
  * 硬闸（codex 三重硬闸启示，口径见 `spec/workflow.md` 的「硬闸」一条）。**三件的失败形态不同，别混成一句**：
  *
  * - `WORKFLOW_MAX_NODES`：`validateWorkflow` 里真判（注册表 `defineWorkflow` 复用同一份校验），超限 **fail loud**（编排错误 fatal）；
- * - `WORKFLOW_MAX_CONCURRENCY`：**软节流**（`runWorkflow` 的缺省值 + 滑动窗口排队，**不是**校验闸）——
+ * - `WORKFLOW_MAX_CONCURRENCY`：**软节流**（`runWorkflow` 的缺省值 + 逐批填满到上限的排队，**不是**校验闸）——
  *   调用方传更大的数就照它跑，本仓没有「超 8 报错」这条判据；
  * - `maxConcurrency < 1`：`runWorkflow` 里 fail loud。
  */
 export const WORKFLOW_MAX_NODES = 100
 export const WORKFLOW_MAX_CONCURRENCY = 8
+/**
+ * node id 长度上限（字符）。
+ *
+ * 为什么要有：子会话日志文件名 = `wf-<uuid>/<nodeId>` sanitize + 摘要，Linux `NAME_MAX` 是 256 字节；
+ * 超长 id 会让 `EventLog` 抛 ENAMETOOLONG（节点 failed 而不是崩，但归因绕）。128 给文件名留足余量。
+ */
+export const WORKFLOW_NODE_ID_MAX = 128
 
 /**
  * execute 注入：跑单个 node（workflow 工具注入 runSubagent）。返回 failed 而非抛错（fatal/non-fatal 分离）。
@@ -44,8 +51,22 @@ export type ExecuteNode = (
   ctx: { upstream: Readonly<Record<string, string>> },
 ) => Promise<{ status: 'completed' | 'failed'; result?: string }>
 
+/**
+ * node id 的**确定性排序**（码点序）。
+ *
+ * 为什么不用 `localeCompare`：它随运行环境 locale/ICU 变（大小写、中文混排的相对序会变），
+ * 而「同一条 DAG 两次跑/两台机器跑，日志正文逐字相同」是本仓确定性的判据之一。
+ * 排序口径只有这一份：结果回显、`workflow/end`、复现摘要、注册表列表都调它。
+ */
+export function compareNodeIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 /** 校验：node id 唯一 + dependsOn 引用存在 + 无环 + node 数上限。环 → fail loud（不静默）。 */
 export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false; error: string } {
+  // 空 DAG 没有可调度的工作：工具层 parseSpec 与注册表 define 都拒，直调导出函数也要同一口径
+  // （否则 runWorkflow 返回 `{}`、回显「(空 workflow)」，看起来像成功跑完）。
+  if (spec.nodes.length === 0) return { ok: false, error: 'workflow: nodes 须为非空数组' }
   const ids = new Set<string>()
   for (const n of spec.nodes) {
     /**
@@ -56,6 +77,9 @@ export function validateWorkflow(spec: WorkflowSpec): { ok: true } | { ok: false
      */
     if (n.id === '__proto__') {
       return { ok: false, error: "workflow: node id 不可为 '__proto__'（会命中对象原型，DAG 事件无法保真落盘）——换个名字" }
+    }
+    if (n.id.length > WORKFLOW_NODE_ID_MAX) {
+      return { ok: false, error: `workflow: node id 超长（${n.id.length} > ${WORKFLOW_NODE_ID_MAX}）——它要进子会话日志文件名` }
     }
     if (ids.has(n.id)) return { ok: false, error: `workflow: 重复 node id '${n.id}'` }
     ids.add(n.id)
@@ -107,9 +131,10 @@ function 依赖列(spec: WorkflowSpec, id: string): readonly string[] {
 }
 
 /**
- * 确定性调度执行：**就绪即补位**（滑动窗口——`ready` 里谁就绪谁补位，`maxConcurrency` 大时批次会混层，
- * 不是按层严格分波；见 `spec/workflow.md` 决策 2 的口径更正）→ 波内并行（受并发上限）→ barrier join →
- * 失败传播。node failed → 依赖它的 node 级联合成 skipped（不 execute，绝不静默丢弃）。
+ * 确定性调度执行：**逐批 barrier**（每轮把 `ready` 填到并发上限，`Promise.all` 跑完**整批**才结算并补位；
+ * 批内单条先完成不抽人——波间门需要确定性边界，见 `spec/workflow.md` 决策 2 的 2026-11-29 定案）→
+ * 波内并行（受并发上限）→ barrier join → 失败传播。node failed → 依赖它的 node 级联合成 skipped
+ * （不 execute，绝不静默丢弃）。
  *
  * 波边界门（spec/workflow.md 演进「波间门」）：**还有 node 待派**（即本批非末波）时调用；
  * 返回 `!ok` ⇒ 余下未运行的 node 全部 `skipped`，不再派下一波（**不静默放行**）。
@@ -126,7 +151,11 @@ export async function runWorkflow(
   if (!validation.ok) throw new Error(validation.error)
 
   const maxConcurrency = opts.maxConcurrency ?? WORKFLOW_MAX_CONCURRENCY
-  if (maxConcurrency < 1) throw new Error('workflow: maxConcurrency 须 ≥ 1')
+  // NaN/小数是**静默全 skip**的入口（`running.size < NaN` 恒 false ⇒ 一条都不派 ⇒ 末尾全标
+  // 「未调度」却返回成功）。与 `< 1` 同一条 fail loud，别让非法并发数伪装成「跑完了」。
+  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
+    throw new Error(`workflow: maxConcurrency 须为 ≥ 1 的整数（收到 ${String(maxConcurrency)}）`)
+  }
   const nodes = new Map(spec.nodes.map((n) => [n.id, n]))
   const dependents = new Map<string, string[]>()
   for (const [id, deps] of Object.entries(spec.dependsOn)) {
@@ -175,6 +204,7 @@ export async function runWorkflow(
         // 上游产出（`G5-18`）：只取**本 node 声明依赖**且已 completed 的那些，按声明顺序
         const upstream: Record<string, string> = {}
         for (const dep of 依赖列(spec, id)) {
+          // `results` 是空原型表 ⇒ 直读不会撞 `Object.prototype`（判据仍统一走 `有结果`/`依赖列`）
           const r = results[dep]
           if (r?.status === 'completed' && typeof r.result === 'string') upstream[dep] = r.result
         }

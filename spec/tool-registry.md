@@ -224,3 +224,26 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 ## 演进：`daluo tools` 走**真实装配面**（2026-11-16，issue #41）
 
 > 这一节已迁出（2026-11）：正文见 `tool-registry-history.md`（同名小节）。
+
+## 演进：工具 `run` 抛错 = 错误结果（2026-11-29）
+
+**缺口**：`tool.ts:3` 写明「工具错误是结果不是崩溃」，但**只在工具自觉返回 `{kind:'error'}` 时成立**：
+`runToolWithDeadline` 的两条路径（无 `timeoutMs` 直接 `return tool.run(...)`；有超时塞进
+`Promise.race`）都是裸调用，工具真抛时异常会穿过 `tool-dispatch` → `Scheduler.run`
+（同样没有兜底）⇒ **整个会话 run 崩掉**。可预期错误（注册表坏行、`annotate` 写失败、门执行器抛错）
+也走这条路。
+
+**落法**：`tool-deadline.ts` 的 `安全run(tool, input, signal)` 是**唯一** `tool.run` 调用点，
+`try/catch` 后返回 `{kind:'error', message: 'tool-dispatch: <name> 执行抛错（已转成错误结果，工具错误（已结果化））：<msg>'}`。
+两条路径都经它；REPL 内层调用也走同一 `executeCall` ⇒ 一并受益。
+
+**边界（如实记）**：
+- 只包 `tool.run`：policy / 权限 ask / 文件门 / 后置钩子的异常仍按各自语义传播（那些不是「工具执行」）。
+- `Scheduler.run` **不**加吞异常的兜底：step 内部 bug 不是工具错误，fail loud 才是对的；
+  「工具错误」这一层已经在到达调度器之前被结果化。
+- `runWorkflow` 的「fatal 不溶解」判据不变：编排层（`execute` 注入面）抛错仍上抛；上抛到
+  workflow 工具出口时被转成 `{kind:'error'}` 回给模型（工具契约），不是溶解进 node 结果。
+
+**判据**：`tool-deadline.test.ts` 4 条（无超时抛错 / 带超时抛错 / 异步 reject / 正常路径不受影响，
+旧实现前 3 条红）；`tool-dispatch-limits.test.ts` 1 条从**真实 `executeCall` 入口**验证出口是 error 结果
+（防「兜底只写在单测里、没接线」）。

@@ -244,3 +244,30 @@ describe('inspectNodeEvidence / nodeDeliveryVerdict（⑥：空日志不是「�
     expect(裁决.status === 'failed' ? 裁决.reason : '').toContain('does-not-exist.jsonl')
   })
 })
+
+describe('证据归属（2026-11-29 对抗补漏：读到别人的日志不许算证据）', () => {
+  it('首事件 sessionId 与期望 node 不符 ⇒ failed，理由点名两个会话', async () => {
+    const events = [{
+      sessionId: 'wf-1/other-node',
+      seq: 1,
+      ts: new Date().toISOString(),
+      type: 'message/user' as const,
+      content: '别人的会话',
+    }]
+    const 证据 = inspectNodeEvidence(events, '/tmp/x.jsonl', 'wf-1/a')
+    expect(证据.sessionMismatch).toEqual({ expected: 'wf-1/a', actual: 'wf-1/other-node' })
+    const 裁决 = nodeDeliveryVerdict(证据)
+    expect(裁决.status).toBe('failed')
+    expect(裁决.status === 'failed' ? 裁决.reason : '').toContain('别的会话')
+  })
+
+  it('全篇事件都查：首条对、后续是别的会话 ⇒ 仍判归属不符（截头/手改日志）', async () => {
+    const 事件 = [
+      { sessionId: 'wf-1/a', seq: 1, ts: new Date().toISOString(), type: 'session/created' as const },
+      { sessionId: 'wf-1/other', seq: 2, ts: new Date().toISOString(), type: 'message/user' as const, content: '混进来的' },
+    ]
+    const 证据 = inspectNodeEvidence(事件, '/tmp/x.jsonl', 'wf-1/a')
+    expect(证据.sessionMismatch).toEqual({ expected: 'wf-1/a', actual: 'wf-1/other' })
+    expect(nodeDeliveryVerdict(证据).status).toBe('failed')
+  })
+})
