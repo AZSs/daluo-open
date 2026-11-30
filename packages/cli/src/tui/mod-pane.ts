@@ -43,7 +43,7 @@ export function 渲染面板行s(
   tree: ModTreeNode | undefined,
   宽: number,
   最多: number,
-  值s: Readonly<Record<string, string>> = {},
+  值s: Readonly<Record<string, string>> = Object.create(null) as Record<string, string>,
 ): 面板行[] {
   if (tree === undefined || 最多 <= 0) return []
   const 出: 面板行[] = []

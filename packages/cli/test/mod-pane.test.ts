@@ -99,6 +99,12 @@ describe('TUI mod 面板', () => {
     expect(src).toContain('setModError')
     expect(src).toContain("触发('submit'")
     expect(src).toContain("触发('select'")
+    // 草稿必须随树更新 / Esc 清掉，且用无原型对象（constructor/__proto__ 作 key 安全）
+    expect(src).toContain('}, [modPanes])')
+    expect(src).toContain('setModDrafts(Object.create(null)')
+    expect(src).toContain('Object.assign(Object.create(null)')
+    // Select 提交前校验当前值仍在 options（旧草稿不发出去）
+    expect(src).toContain('options.some((o) => o.value === 候选)')
   })
 
   it('[AC-12] ★ tui.ts 在会话起来后派发 session.start（源码级）', async () => {

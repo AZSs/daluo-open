@@ -712,6 +712,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   保留内部空行（与 web `pre-wrap` 一致）；Svg.source 纯空白拒绝、alt 拆成「缺 / 不是字符串 / 含孤立代理」。
 - **TUI 表单编辑（AC-15，2026-11-30）**：`Ctrl+P` 后 Input 可键入（Backspace 退格）、Enter 提交；
   Select 用 ←/→ 循环选项、Enter 回传；本地草稿覆盖显示值但不写回树（下一次以 mod 的树为准）。
+- **TUI 表单复核 P1 已修**：草稿在 mod 树更新 / Esc / 焦点退出时清空，非焦点渲染用树值；
+  草稿表与 `值s` 默认用无原型对象（`constructor`/`__proto__` key 安全）；Select 提交前校验值仍在 options；
+  Delete 不再当 Backspace、Ctrl+Enter 不提交。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
