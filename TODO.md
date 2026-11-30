@@ -569,8 +569,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **48 条**，按面拆开——`packages/core/test/mods.test.ts` **32 条**（沙箱 3 / 树校验 3 /
-加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 7 / 微任务 2 / 宿主逃逸 4）、
+**判据**：共 **54 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **36 条**（沙箱 3 / 树校验 3 /
+加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/mods-routes.test.ts` **4 条**（401 / 空目录 / 有树+revision / 坏 mod 进 failed）、
@@ -631,6 +631,13 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1-4 「永不抛」漏洞**：manager 内所有日志调用包 try/catch；TUI 恢复外层 try（`userConfigDir()` 也包住）。
 - **P2 已修**：`export default register` 点名报坏（不再静默跳过）；`.ts/.js/.mjs` 写 JSX 会编译失败（spec 写明）；
   文档漂移（loader/sandbox/compile/index/server mods.ts/spec 决策 1）已校。
+- **复核新增 P1（21e299b0 后）**：宿主在 `runInContext` 之外读 context 的 `length` getter / 迭代器会被挂死
+  （Proxy length 死循环、污染 `Array.prototype[Symbol.iterator]`，实测 EXIT=124）。修：register 探测与调用、
+  日志搬运、树导出、序列化**整段进一次带 timeout 的 runInContext**，宿主只接 JSON 字符串再 parse；
+  `校验树` 只面对宿主对象。新增 2 条挂死探针（各 <3s 返回、宿主不挂）。
+- **复核新增 P2 已修**：`export default helper` 不再误伤纯工具模块（只在 default 名 `register` 时报坏）；
+  CJS `module.exports = function register` 支持；TUI catch 补 stderr（不再静默吞配置错误）；
+  build-desktop 缺 esbuild/平台包直接 throw（不再产出启动即坏的 app）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
   import 在下一笔才改），只影响 bisect 可追溯性。

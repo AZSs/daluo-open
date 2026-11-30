@@ -271,6 +271,18 @@ describe('审查回归（X-03）', () => {
     expect(行.join('\n')).toContain('另有 1 行')
   })
 
+  it('★ 纯工具模块 `export default function helper` 不误报坏（spec 决定 6）', () => {
+    const r = 跑mod(编译mod('export default function helper() { return 1 }', 'util.mjs'), 宿主())
+    expect(r.注册了).toBe(false)
+    expect(r.错误).toBeUndefined()
+  })
+
+  it('★ CJS `module.exports = function register` 也能装上', () => {
+    const r = 跑mod('module.exports = function register($) { $.ui.设状态带({ type: "Text", text: "cjs" }) }', 宿主())
+    expect(r.注册了).toBe(true)
+    expect(r.树).toEqual({ type: 'Text', text: 'cjs' })
+  })
+
   it('★ `export default function register` 不再静默跳过：点名报坏', () => {
     const r = 跑mod(
       编译mod('export default function register($) { $.ui.设状态带({ type: "Text", text: "x" }) }', 'a.mjs'),
@@ -290,6 +302,9 @@ describe('审查回归（X-03）', () => {
     const 行s = r.商店.快照()
     expect(行s.every((l) => !l.includes('\n'))).toBe(true)
     expect(行s.length).toBeLessThanOrEqual(MOD_BAND_MAX_LINES + 1)
+    const 原因 = r.坏掉[0]?.原因 ?? ''
+    expect(原因.length, '超长要截断（300 + 省略号）').toBeLessThanOrEqual(301)
+    expect(原因, '截断不能丢「哪个文件哪一行」').toContain('bad0.tsx:')
   })
 
   it('[AC-6] ★ loader 端到端吃 `.tsx`：真临时目录 + 真编译 + 真 vm', async () => {
@@ -363,6 +378,29 @@ describe('宿主函数逃逸（X-03 审查 P1-3）', () => {
     )
     expect(r.错误, '字符串构造必须抛，不能返回宿主版本号').toBeTruthy()
     if (r.树 !== undefined) expect(JSON.stringify(r.树)).not.toContain('v26')
+  })
+
+  it('★ Proxy 的 length getter 里死循环 ⇒ 被 timeout 掐断（宿主不挂）', () => {
+    const 起 = Date.now()
+    const r = 跑mod(
+      `var arr = new Proxy([], { get: function (t, k) { if (k === "length") { while (true) {} } return t[k] } })
+       module.exports.register = function ($) { $.ui.设状态带({ type: "Box", children: arr }) }`,
+      宿主(),
+    )
+    expect(r.错误).toBeTruthy()
+    expect(Date.now() - 起, 'timeout 必须包住 getter').toBeLessThan(3000)
+  })
+
+  it('★ 污染 Array.prototype[Symbol.iterator] 不影响日志搬运（不再在 timeout 外迭代 context 数组）', () => {
+    const 日志: string[] = []
+    const r = 跑mod(
+      `Array.prototype[Symbol.iterator] = function () { while (true) {} }
+       module.exports.register = function ($) { $.log("还在"); $.ui.设状态带({ type: "Text", text: "ok" }) }`,
+      { ...宿主(), 日志: (_level, 文本) => { 日志.push(文本) } },
+    )
+    expect(r.错误).toBeUndefined()
+    expect(r.树).toEqual({ type: 'Text', text: 'ok' })
+    expect(日志).toContain('还在')
   })
 
   it('★ 污染 `Array.prototype.map` 也拿不到宿主回调（校验树用下标循环）', () => {
