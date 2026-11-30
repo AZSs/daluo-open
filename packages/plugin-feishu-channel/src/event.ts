@@ -43,6 +43,38 @@ const 时间 = (v: unknown, 现在: () => number): string => {
   return new Date(Number.isFinite(n) && n >= 下限 && n < 上限 ? n : 现在()).toISOString()
 }
 
+/**
+ * 从 `post`（富文本）的 content 里抽纯文本：按行拼、`text`/`a` 取 text，`at` 取 `@名字`。
+ * 为什么必须支持：飞书在"列表 / 引用 / 带格式"输入时发的是 `post` 而不是 `text`，
+ * 只认 `text` 会让用户看到"发了没反应"（2026-11-30 真机复现）。
+ */
+export function 提取post文本(内容: unknown): string {
+  const 体 = 记录(内容)
+  const 行们 = Array.isArray(体.content) ? 体.content : []
+  let 有文字 = false
+  const 行文本 = 行们.map((行) => {
+    const 标签们 = Array.isArray(行) ? 行 : []
+    return 标签们
+      .map((标签) => {
+        const t = 记录(标签)
+        const tag = 文本(t.tag)
+        if (tag === 'at') {
+          有文字 = true
+          return `@${文本(t.user_name) || 文本(t.user_id) || '某人'}`
+        }
+        if (tag === 'img') return ''
+        const 字 = 文本(t.text)
+        if (字.trim() !== '') 有文字 = true
+        return 字
+      })
+      .join('')
+  })
+  // 只有图、没有字 ⇒ 当空（首片不处理图片；别拿"［图片］"去骗模型）
+  if (!有文字) return ''
+  const 题目 = 文本(体.title)
+  return [题目, ...行文本].filter((x) => x !== '').join('\n').trim()
+}
+
 /** 去掉飞书文本里的 `<at ...>名字</at>` 包裹（只剥标签，保留被 @ 的名字可读）。 */
 export const 去at标签 = (text: string): string => text.replace(/<\/?at[^>]*>/g, '').trim()
 
@@ -92,8 +124,9 @@ export function 转ChannelInbound(raw: unknown, 选项: 映射选项, 现在: ()
   if (chatId === '') return { 忽略原因: '缺 chat_id' }
   const chatType = 会话类型(文本(message.chat_type))
   if (chatType === undefined) return { 忽略原因: `不支持的 chat_type=${文本(message.chat_type) || '缺失'}` }
-  if (文本(message.message_type) !== 'text') {
-    return { 忽略原因: `首片只接文本消息（message_type=${文本(message.message_type) || '缺失'}）` }
+  const 消息类型 = 文本(message.message_type)
+  if (消息类型 !== 'text' && 消息类型 !== 'post') {
+    return { 忽略原因: `首片只接文本/富文本消息（message_type=${消息类型 || '缺失'}）` }
   }
   let 内容: Record<string, unknown>
   try {
@@ -101,8 +134,9 @@ export function 转ChannelInbound(raw: unknown, 选项: 映射选项, 现在: ()
   } catch {
     return { 忽略原因: 'content 不是合法 JSON' }
   }
-  const 原文 = 去at标签(文本(内容.text))
-  if (原文 === '') return { 忽略原因: '文本为空' }
+  // `text`: {"text": "…"}；`post`: {"title": "", "content": [[{tag,text},…],…]}
+  const 原文 = 消息类型 === 'post' ? 提取post文本(内容) : 去at标签(文本(内容.text))
+  if (原文 === '') return { 忽略原因: `文本为空（message_type=${消息类型}）` }
 
   // 白名单 id 口径显式：三种 id 都在时按配置取，取不到就拒（拿不到人就没法授权，不默认放行）
   const senderRecord = 记录(记录(data.sender).sender_id)
