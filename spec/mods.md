@@ -117,7 +117,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **参数交接不写 context 属性**：事件参数内联成脚本字面量（`JSON.stringify` 进 `runInContext`）。
   写 `context.__调用参数 = …` 是在 timeout 之外，mod 定义一个 setter 死循环就能挂死宿主（对抗复核实测）。
 - **`Button.key` 在整个 mod 内必须唯一**（band + pane 共用命名空间，跨树重复也报坏）；**稳定 key 可跨渲染复用**
-  （onPress 里重画面板是正常模式，回调覆盖）；**去掉 onPress 会清掉旧回调**（不能拿上一帧闭包）。
+  （onPress 里重画面板是正常模式，回调覆盖）；**去掉 onPress 会清掉旧回调**（不能拿上一帧闭包）；
+  **树里不再出现的 key 会被剪掉**（整个移除后也不能触发）。
+- **先校验 band+pane、再应用**：跨树同 key 报错时不会出现「band 已进 store、pane 失败」的半应用。
   **revision 只在树真的变化时 +1**，面板更新不换带快照引用。
 - **本刀只做 `Button`**：`Input`/`Select` 需要焦点、键盘与提交语义，下一刀再做。
 
