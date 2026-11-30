@@ -127,9 +127,35 @@ globalThis.Button = function (props) {
   else globalThis.__out.staged['press:' + k] = null
   return o
 }
+globalThis.Progress = function (props) {
+  props = props || {}
+  var o = { type: 'Progress', label: props.label === undefined ? '' : String(props.label) }
+  if (typeof props.value === 'number') o.value = props.value
+  if (typeof props.max === 'number') o.max = props.max
+  if (typeof props.valueText === 'string') o.valueText = props.valueText
+  return o
+}
+globalThis.Code = function (props) {
+  props = props || {}
+  var o = { type: 'Code', source: props.source === undefined ? undefined : String(props.source) }
+  if (typeof props.language === 'string') o.language = props.language
+  if (typeof props.path === 'string') o.path = props.path
+  if (props.format === 'diff') o.format = 'diff'
+  if (props.wrap === 'wrap' || props.wrap === 'truncate-end') o.wrap = props.wrap
+  return o
+}
+globalThis.Link = function (props) {
+  props = props || {}
+  var o = { type: 'Link', href: props.href === undefined ? undefined : String(props.href) }
+  if (typeof props.label === 'string') o.label = props.label
+  return o
+}
 globalThis.Text.elementType = 'Text'
 globalThis.Box.elementType = 'Box'
 globalThis.Button.elementType = 'Button'
+globalThis.Progress.elementType = 'Progress'
+globalThis.Code.elementType = 'Code'
+globalThis.Link.elementType = 'Link'
 function __flatten(out, v) {
   if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
   else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
@@ -142,6 +168,9 @@ globalThis.__daluo = {
     for (var i = 2; i < arguments.length; i++) __flatten(kids, arguments[i])
     if (name === 'Fragment') return { type: 'Box', children: kids }
     if (name === 'Button') return globalThis.Button(props || {})
+    if (name === 'Progress') return globalThis.Progress(props || {})
+    if (name === 'Code') return globalThis.Code(props || {})
+    if (name === 'Link') return globalThis.Link(props || {})
     var o = { type: name }
     if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
     if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }
