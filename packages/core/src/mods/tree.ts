@@ -121,6 +121,21 @@ export const MOD_MAX_SVG = 131_072
 
 export class ModTreeError extends Error {}
 
+/** 孤立 UTF-16 代理（`\uD800` 这类）：`encodeURIComponent` 会抛 URIError，必须在校验层拒。 */
+function 有孤立代理(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const 下 = s.charCodeAt(i + 1)
+      if (下 >= 0xdc00 && 下 <= 0xdfff) i += 1
+      else return true
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * 校验并**归一**成一棵本 realm 的树（插件那边传过来的对象只读一遍就丢——不留引用）。
  *
@@ -319,12 +334,16 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
       }
     }
     if (type === 'Svg') {
-      if (typeof o.source !== 'string' || o.source.length > MOD_MAX_SVG) {
-        throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.source 不是字符串或超过 ${String(MOD_MAX_SVG)} 字符`)
+      if (typeof o.source !== 'string' || o.source === '' || o.source.length > MOD_MAX_SVG) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.source 不是非空字符串或超过 ${String(MOD_MAX_SVG)} 字符`)
       }
-      if (typeof o.alt !== 'string' || o.alt === '') {
+      if (有孤立代理(o.source)) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.source 含孤立 UTF-16 代理（无法编码成 data URL）`)
+      }
+      if (typeof o.alt !== 'string' || o.alt.trim() === '') {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg 缺 alt（没有 alt 等于没有可读文本）`)
       }
+      if (o.alt.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.alt 超过 ${String(MOD_MAX_TEXT)} 字符`)
       for (const [键, 值] of [['width', o.width], ['height', o.height]] as const) {
         if (值 !== undefined && (typeof 值 !== 'number' || !Number.isFinite(值) || 值 <= 0 || 值 > 4096)) {
           throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.${键} 必须是 1..4096 的数字`)
@@ -341,6 +360,9 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
     if (type === 'Markdown') {
       if (typeof o.text !== 'string' || o.text.length > MOD_MAX_TEXT) {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Markdown.text 不是字符串或超过 ${String(MOD_MAX_TEXT)} 字符`)
+      }
+      if (有孤立代理(o.text)) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Markdown.text 含孤立 UTF-16 代理`)
       }
       return { type: 'Markdown', text: o.text }
     }

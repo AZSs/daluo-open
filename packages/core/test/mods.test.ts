@@ -497,6 +497,14 @@ describe('Svg / Markdown（AC-14）', () => {
     expect(() => 校验树({ type: 'Svg', source: '<svg/>' })).toThrow(/缺 alt/)
     expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: 'a', width: 5000 })).toThrow(/1..4096/)
     expect(() => 校验树({ type: 'Markdown' })).toThrow(/Markdown.text/)
+    // 孤立代理会让 web 的 encodeURIComponent 抛 URIError → 校验层拒
+    expect(() => 校验树({ type: 'Svg', source: '\uD800', alt: 'a' })).toThrow(/孤立 UTF-16 代理/)
+    expect(() => 校验树({ type: 'Svg', source: '', alt: 'a' })).toThrow(/非空/)
+    expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: '   ' })).toThrow(/缺 alt/)
+    expect(() => 校验树({ type: 'Svg', source: 123, alt: 'a' })).toThrow(/Svg.source/)
+    // JSX 构造器不再 String() 强转：写错类型交给校验点名
+    const 错 = 跑mod(编译mod('module.exports.register = function ($) { $.ui.设面板(<Svg source={123} alt="a" />) }', 'bad.tsx'), 宿主())
+    expect(错.错误).toContain('Svg.source')
   })
 
   it('[AC-14] ★ 终端回退：Svg 给可读文本，Markdown 原样按行', () => {

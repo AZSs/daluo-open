@@ -49,6 +49,11 @@ describe('TUI mod 面板', () => {
     expect(行s[0]?.文本).toContain('25%')
   })
 
+  it('[AC-11] ★ 空行不占面板高度（与状态带同一条口径）', () => {
+    const 行s = 渲染面板行s({ type: 'Markdown', text: '\n\na\n\nb' }, 40, 6)
+    expect(行s.map((l) => l.文本)).toEqual(['a', 'b'])
+  })
+
   it('[AC-11] ★ 选中在按钮间循环', () => {
     expect(移动选中(0, 3, -1)).toBe(2)
     expect(移动选中(2, 3, 1)).toBe(0)

@@ -41,6 +41,8 @@ export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最
   const 收 = (文本: string, 键?: string): void => {
     let 第一行 = true
     for (const 行 of 文本.split('\n')) {
+      // 与 store 的带一致：空行跳过，不占面板高度预算
+      if (行.trim() === '') continue
       总行 += 1
       if (出.length >= 最多) continue
       const 裁 = 行.length > 宽 ? `${行.slice(0, Math.max(0, 宽 - 1))}…` : 行
