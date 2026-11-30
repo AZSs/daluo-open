@@ -20,7 +20,8 @@ function 内联文本(node: ModTreeNode): string {
   if (node.type === 'Progress') {
     const 最大 = node.max ?? 1
     const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (node.value ?? 0) / 最大))
-    return `${node.label} ${node.valueText ?? `${String(Math.round(比例 * 100))}%`}`
+    const 格 = Math.round(比例 * 10)
+    return `${node.label} ${'█'.repeat(格)}${'░'.repeat(10 - 格)} ${node.valueText ?? `${String(Math.round(比例 * 100))}%`}`
   }
   return ''
 }
@@ -34,17 +35,22 @@ export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最
   const 出: 面板行[] = []
   let 总行 = 0
   const 收 = (文本: string, 键?: string): void => {
+    let 第一行 = true
     for (const 行 of 文本.split('\n')) {
       总行 += 1
       if (出.length >= 最多) continue
       const 裁 = 行.length > 宽 ? `${行.slice(0, Math.max(0, 宽 - 1))}…` : 行
-      出.push(键 === undefined ? { 文本: 裁 } : { 文本: 裁, 键 })
+      // **key 只挂第一行**：多行 label 不能变成多个可选中项（同一 key 出现两次会让 ↑↓ 计数虚高）
+      出.push(键 !== undefined && 第一行 ? { 文本: 裁, 键 } : { 文本: 裁 })
+      第一行 = false
     }
   }
   const 走 = (node: ModTreeNode): void => {
     if (node.type === 'Box') {
       if (node.flexDirection === 'row') {
-        收(node.children.map(内联文本).join(''))
+        // 行内按钮：拼成一行后仍要保留它的 key，否则画得出来却选不中
+        const 键 = node.children.find((c) => c.type === 'Button')?.key
+        收(node.children.map(内联文本).join(''), 键)
       } else {
         for (const child of node.children) 走(child)
       }

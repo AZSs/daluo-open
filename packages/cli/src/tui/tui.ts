@@ -750,7 +750,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       modPane: {
         subscribe: mods.订阅,
         getSnapshot: mods.面板树s,
-        press: (id, key) => { void mods.事件(id, 'press', key) },
+        press: (id, key) => mods.事件(id, 'press', key),
       },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
