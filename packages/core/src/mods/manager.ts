@@ -1,0 +1,66 @@
+/**
+ * **mod 管理器**（`X-03`，spec/mods.md）：把「从目录加载 + 状态带」收成一个**面无关**的对象。
+ *
+ * 为什么要这一层（`X-03` 演进）：加载原本长在 `packages/cli`，只有 TUI 能拿到；而桌面端
+ * （Electron 内的 server）要画同一份 mod 面时，只能把整套 vm 沙箱再抄一遍——那就是两份实现。
+ * 现在 CLI 与 server 各持一个 `ModManager`，**加载、校验、限额只有 core 这一份**；
+ * 渲染面只订阅 `快照` / `订阅`（TUI 的 Ink、桌面的 React 各自画自己的）。
+ *
+ * **进程内运行态**（原则 1 豁免）：这里没有一个字节是会话真相，进程死即灭。
+ */
+
+import { 加载mods, type 加载结果 } from './loader.ts'
+import { createModBandStore } from './store.ts'
+
+export interface ModManagerOptions {
+  /**
+   * mods 目录。**由载体算好传进来**：core 不知道 `configHome` 的规则（XDG / 测试注入），
+   * 与 settings / 凭证那条「core 不猜用户目录」同一条纪律。
+   */
+  dir: string
+  /** 诊断面（缺省写 `console.warn`；不进模型上下文）。 */
+  日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+}
+
+export interface ModManager {
+  readonly dir: string
+  /** 装上的 mod（文件名，按目录序）。 */
+  readonly 装上: readonly string[]
+  /** 坏掉的（文件名 → 原因）：**留在面上**，不静默跳过。 */
+  readonly 坏掉: readonly { 文件: string; 原因: string }[]
+  /** 状态带的当前行（引用在不变时稳定——Ink 的 `useSyncExternalStore` 要求）。 */
+  快照(): readonly string[]
+  /** 订阅「状态带变了」；返回退订。 */
+  订阅(f: () => void): () => void
+  /** 当前有树可画的 mod（测试/诊断用）。 */
+  mods(): string[]
+}
+
+const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
+  if (level !== 'log') console.warn(文本)
+}
+
+/**
+ * 加载一个目录下的 mod。**永不抛**：
+ * 目录不存在是常态；目录权限 / 平台差异这类加载器之外的失败也按「没有 mod」继续——
+ * 一个画界面的扩展不该让 TUI 起不来或 server 起不来（第一轮审查 P1-3 的同一条理由）。
+ */
+export function createModManager(input: ModManagerOptions): ModManager {
+  const 日志 = input.日志 ?? 缺省日志
+  let 结果: 加载结果
+  try {
+    结果 = 加载mods({ dir: input.dir, 日志 })
+  } catch (e) {
+    日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
+    // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
+    结果 = { 商店: createModBandStore(), 装上: [], 坏掉: [] }
+  }
+  return {
+    dir: input.dir,
+    装上: 结果.装上,
+    坏掉: 结果.坏掉,
+    快照: 结果.商店.快照,
+    订阅: 结果.商店.订阅,
+    mods: 结果.商店.mods,
+  }
+}

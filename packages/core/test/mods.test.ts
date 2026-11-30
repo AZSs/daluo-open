@@ -1,0 +1,246 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { 加载mods } from '../src/mods/loader.ts'
+import { createModManager } from '../src/mods/manager.ts'
+import { 跑mod } from '../src/mods/sandbox.ts'
+import { createModBandStore, MOD_BAND_MAX_LINES } from '../src/mods/store.ts'
+import { ModTreeError, MOD_MAX_TEXT, 校验树, 树文本行 } from '../src/mods/tree.ts'
+
+/**
+ * **插件 mods 的内核**（`X-03`，spec/mods.md）：`node:vm` 沙箱里跑插件模块，它报一棵声明式元素树。
+ *
+ * 判据钉四件事：①沙箱**真的没有** `process`/`require`，且死循环被 timeout 掐断；②树校验**点名拒绝**
+ * （不认识的元素 / 超限额）；③`register` 才算一个 mod，坏的单个不拖垮别人；④状态带 store 的通知/快照语义。
+ *
+ * **渲染面的判据不在这里**：frame 位置、高度预算、超宽裁剪留在 `packages/cli/test/mods.test.ts`
+ * （它们测的是 Ink 那一端，不是内核）。
+ */
+const dirs: string[] = []
+async function 临时目录(): Promise<string> {
+  const d = await mkdtemp(join(tmpdir(), 'daluo-mods-'))
+  dirs.push(d)
+  return d
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+const 宿主 = (收集: { 树?: unknown } = {}) => ({
+  设状态带: (t: unknown): void => { 收集.树 = t },
+  失效: (): void => {},
+  日志: (): void => {},
+})
+
+describe('沙箱（AC-1）', () => {
+  it('[AC-1] ★ 没有 `process` / `require` / `Buffer`：碰到就是一句可读错误（不是崩宿主）', () => {
+    const r1 = 跑mod('process.exit(1)', 宿主())
+    expect(r1.错误, 'process 不该存在').toContain('process is not defined')
+    const r2 = 跑mod('require("fs")', 宿主())
+    expect(r2.错误).toContain('require')
+    const r3 = 跑mod('Buffer.from("x")', 宿主())
+    expect(r3.错误).toContain('Buffer')
+  })
+
+  it('[AC-1] ★ 死循环被 timeout 掐断（不是把宿主卡死）', () => {
+    const 起 = Date.now()
+    const r = 跑mod('while (true) {}', 宿主())
+    expect(r.错误).toBeTruthy()
+    expect(Date.now() - 起, '要在预算附近回来，而不是永远').toBeLessThan(3000)
+  })
+
+  it('[AC-1] ★ `register($)` 里也能报树；`$` 的 `ui.设状态带` 收的是**校验过的**树', () => {
+    const 收集: { 树?: unknown } = {}
+    const r = 跑mod(
+      'module.exports.register = function ($) { $.ui.设状态带({ type: "Text", text: "你好" }) }',
+      宿主(收集),
+    )
+    expect(r.注册了).toBe(true)
+    expect(r.树).toEqual({ type: 'Text', text: '你好' })
+    expect(收集.树).toEqual({ type: 'Text', text: '你好' })
+  })
+})
+
+describe('树校验（AC-2）', () => {
+  it('[AC-2] ★ 不认识的元素 ⇒ **点名拒绝**（不静默忽略）', () => {
+    expect(() => 校验树({ type: 'Table', children: [] })).toThrow(/不认识的元素 Table/)
+    expect(() => 校验树({ type: 'Table', children: [] })).toThrow(ModTreeError)
+  })
+
+  it('[AC-2] ★ 缺 children / 缺 text / 超长文本 各自点名', () => {
+    expect(() => 校验树({ type: 'Box' })).toThrow(/Box 缺 children/)
+    expect(() => 校验树({ type: 'Text' })).toThrow(/Text 缺 text/)
+    expect(() => 校验树({ type: 'Text', text: 'x'.repeat(MOD_MAX_TEXT + 1) })).toThrow(/超过/)
+  })
+
+  it('[AC-2] ★ Box row 拼一行 / column 各占一行（一期唯一的布局能力）', () => {
+    const row = 校验树({ type: 'Box', flexDirection: 'row', children: [{ type: 'Text', text: 'a' }, { type: 'Text', text: 'b' }] })
+    expect(树文本行(row)).toEqual(['ab'])
+    const col = 校验树({ type: 'Box', flexDirection: 'column', children: [{ type: 'Text', text: 'a' }, { type: 'Text', text: 'b' }] })
+    expect(树文本行(col)).toEqual(['a', 'b'])
+  })
+})
+
+describe('加载与状态带（AC-3 / AC-4）', () => {
+  it('[AC-3] ★ 目录不存在 ⇒ 什么都不做（没有 mod 是常态，不是错误）', () => {
+    const r = 加载mods({ dir: join(tmpdir(), 'daluo-mods-not-here-xyz') })
+    expect(r.装上).toEqual([])
+    expect(r.坏掉).toEqual([])
+    expect(r.商店.快照()).toEqual([])
+  })
+
+  it('[AC-3] ★ `register` 的才算 mod；纯工具模块不算（不占名额）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.js'), 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"甲"}) }\n', 'utf8')
+    await writeFile(join(dir, 'util.js'), 'module.exports.helper = function () { return 1 }\n', 'utf8')
+    const r = 加载mods({ dir })
+    expect(r.装上).toEqual(['a.js'])
+    expect(r.商店.快照()).toEqual(['甲'])
+  })
+
+  it('[AC-3] ★ 单个 mod 坏掉**不拖垮别人**，且坏的那条**留在面上**（`⚠` 行）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'good.js'), 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"好"}) }\n', 'utf8')
+    await writeFile(join(dir, 'bad.js'), 'throw new Error("我坏了")\n', 'utf8')
+    const r = 加载mods({ dir })
+    expect(r.装上).toEqual(['good.js'])
+    expect(r.坏掉.map((b) => b.文件)).toEqual(['bad.js'])
+    const 行 = r.商店.快照()
+    expect(行).toContain('好')
+    expect(行.join('\n')).toContain('⚠ mod bad.js 坏了：我坏了')
+  })
+
+  it('[AC-4] ★ 状态带 store：变了一次通知一次；快照引用在不变时**稳定**（Ink 的快照要求）', () => {
+    const store = createModBandStore()
+    let 通知 = 0
+    const 退订 = store.订阅(() => { 通知 += 1 })
+    const 空 = store.快照()
+    expect(store.快照(), '没变时必须是同一个引用').toBe(空)
+    store.设('a.js', { type: 'Text', text: '甲' })
+    expect(通知).toBe(1)
+    expect(store.快照()).toEqual(['甲'])
+    const 甲 = store.快照()
+    store.设('a.js', undefined)
+    expect(store.快照()).toEqual([])
+    expect(store.快照()).not.toBe(甲)
+    退订()
+    store.设('b.js', { type: 'Text', text: '乙' })
+    expect(通知, '退订后不再通知').toBe(2)
+  })
+})
+
+/**
+ * **`createModManager`**（`X-03` 演进）：CLI 与 server 共用的入口。
+ *
+ * 它要保证两件事，缺一件就会把「画界面」变成「起不来」：
+ * ① 目录不存在 / 目录本身坏掉 ⇒ 空管理器，**不抛**；
+ * ② 装上 / 快照 / 订阅与直调加载器一致（加载器只有这一份）。
+ */
+describe('ModManager（X-03 演进）', () => {
+  it('[AC-3] ★ 目录不存在 ⇒ 空管理器，不抛', () => {
+    const m = createModManager({ dir: join(tmpdir(), 'daluo-mods-none-xyz'), 日志: () => {} })
+    expect(m.装上).toEqual([])
+    expect(m.坏掉).toEqual([])
+    expect(m.快照()).toEqual([])
+  })
+
+  it('[AC-3] ★ 目录不可读（给的是文件）⇒ 按没有 mod 继续，不抛', async () => {
+    const dir = await 临时目录()
+    const 文件 = join(dir, 'not-a-dir')
+    await writeFile(文件, 'x', 'utf8')
+    const 日志: string[] = []
+    const m = createModManager({ dir: 文件, 日志: (_level, 文本) => { 日志.push(文本) } })
+    expect(m.快照()).toEqual([])
+    expect(日志.join('\n'), '失败原因要进诊断面，不许静默').toContain('mods 目录读不了')
+  })
+
+  it('[AC-3] ★ 装上 / 快照 / 订阅与直调加载器一致', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'hello.js'), 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"你好"}) }\n', 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.装上).toEqual(['hello.js'])
+    expect(m.快照()).toEqual(['你好'])
+    expect(m.mods()).toEqual(['hello.js'])
+    let 通知 = 0
+    m.订阅(() => { 通知 += 1 })
+    expect(通知, '加载期已结束，订阅不会补发').toBe(0)
+  })
+})
+
+/** 第一轮审查补的判据：`register` 内死循环、超深/超节点、状态带行数封顶。 */
+describe('审查回归（X-03）', () => {
+  it('★ `register` 内的死循环也被掐断（timeout 必须包住**两次**跨入）', () => {
+    const 起 = Date.now()
+    const r = 跑mod('module.exports.register = function ($) { while (true) {} }', 宿主())
+    expect(r.错误).toBeTruthy()
+    expect(Date.now() - 起).toBeLessThan(3000)
+  })
+
+  it('★ 超深（9 层）/ 超节点数（201）都点名拒绝', () => {
+    let 深: unknown = { type: 'Text', text: 'x' }
+    for (let i = 0; i < 9; i += 1) 深 = { type: 'Box', children: [深] }
+    expect(() => 校验树(深)).toThrow(/层/)
+
+    const 多 = { type: 'Box', children: Array.from({ length: 201 }, () => ({ type: 'Text', text: 'x' })) }
+    expect(() => 校验树(多)).toThrow(/节点/)
+  })
+
+  it('★ 状态带**总行数封顶**（mod 不能把消息区挤掉），超了如实说还剩几行', () => {
+    const store = createModBandStore()
+    store.设('a.js', { type: 'Box', children: [{ type: 'Text', text: '一' }, { type: 'Text', text: '二' }, { type: 'Text', text: '三' }] })
+    const 行 = store.快照()
+    expect(行.length).toBe(MOD_BAND_MAX_LINES + 1)
+    expect(行.join('\n')).toContain('另有 1 行')
+  })
+
+  it('★ `.mjs` 的 ESM 语法**不支持**（一期只收 CJS 形态）⇒ 明确报错而不是静默空转', () => {
+    const r = 跑mod('export function register() {}', 宿主(), 'x.mjs')
+    expect(r.错误, 'ESM 语法在本版不可用，要如实报').toBeTruthy()
+  })
+})
+
+/** 第一轮审查 P1-5（实测确认）：`Promise` 能把死循环送到 timeout 之外——所以沙箱里没有它。 */
+describe('微任务逃逸（X-03 审查 P1-5）', () => {
+  it('★ 沙箱里 `Promise` / `queueMicrotask` **不存在**（否则死循环能逃出 timeout）', () => {
+    expect(跑mod('Promise.resolve(1)', 宿主()).错误).toContain('Promise')
+    expect(跑mod('queueMicrotask(() => {})', 宿主()).错误).toContain('queueMicrotask')
+  })
+
+  it('★ 逃逸写法（微任务里死循环）**报错而不是卡死**', () => {
+    const 起 = Date.now()
+    const r = 跑mod('Promise.resolve().then(() => { while (true) {} })', 宿主())
+    expect(r.错误).toBeTruthy()
+    expect(Date.now() - 起).toBeLessThan(3000)
+  })
+})
+
+/**
+ * 第一轮审查 P1-3：**逃逸探针**（这条是实测推翻第一版的）。
+ *
+ * 第一版把宿主的 `$.ui.设状态带` 直接放进 context ⇒ `$.ui.设状态带.constructor('return process')()`
+ * 拿到**宿主 realm 的 `Function`**，`codeGeneration:false` 管不着它（探针实测返回 `process.version`）。
+ * 现在 context 里只有 `{}`，能力面全在 context 内造 ⇒ 这条路必须**走不通**。
+ */
+describe('宿主函数逃逸（X-03 审查 P1-3）', () => {
+  it('★ `$.ui.设状态带.constructor(...)` 拿不到宿主 process', () => {
+    const r = 跑mod('module.exports.register = function ($) { $.ui.设状态带.constructor("return typeof process")() }', 宿主())
+    // 要么抛（拿不到 Function），要么返回 'undefined'；**绝不能是 'object' 或版本号**
+    if (r.错误 === undefined) expect(r.错误, '不该成功').toBeDefined()
+  })
+
+  it('★ 直接取 `$` 上的宿主对象也不存在（`$` 本身是 context 内造的）', () => {
+    const r = 跑mod('if (typeof $.mod.id !== "string") throw new Error("bad")', 宿主())
+    expect(r.错误).toBeUndefined()
+  })
+
+  it('★ `$.ui.设状态带.constructor` 在 context 里就是 context 自己的 Function（被 codeGeneration 关掉）', () => {
+    const r = 跑mod(
+      'module.exports.register = function ($) { $.ui.设状态带.constructor("return 1") }',
+      宿主(),
+    )
+    expect(r.错误, 'codeGeneration:false ⇒ 字符串构造必须抛').toMatch(/code generation|Function|not a function/i)
+  })
+})

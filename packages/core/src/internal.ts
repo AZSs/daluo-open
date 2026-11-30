@@ -257,3 +257,7 @@ export { 数据摘要, 数据摘要简短, 字节文本, type BashData, type Rea
 export { 无通道拒绝标记, 是无通道拒绝 } from './agent/denial.ts'
 
 export { 无审批通道错误 } from './agent/guardian.ts'
+
+// mods（`X-03` 演进）：策展面 `createModManager` 的超集来源——`sdk-surface` 要求「策展面 ⊆ 内部面」，
+// 否则一次「挪到策展面」会被判成「符号凭空消失」。这里只加不删，不影响公开面快照。
+export * from './mods/manager.ts'

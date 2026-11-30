@@ -15,6 +15,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } f
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createLazyModManager } from './mods.ts'
 
 import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -22,6 +23,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   AgentRunner, assembleDecisionContext, createBuiltinCommandRegistry, mergeTools,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET, compactBudgetForModel,
+  type ModManager,
   EventLog,
   clampFontSize,
   loadSettingsSync, 外部Hook配置,
@@ -236,6 +238,11 @@ export interface DaluoFetchHandle {
    */
   runs: RunRegistry
   /**
+   * **mod 管理器**（`X-03`）：桌面端画 mod 面的唯一来源，与 CLI 共用 core 的加载器 / 限额。
+   * 惰性：没访问不读 `<configHome>/mods`（接线见 `./mods.ts`）。
+   */
+  readonly mods: ModManager
+  /**
    * **这条 (方法, 路径) 的请求体上限**（R4；`spec/web-transport.md` §7）。
    *
    * 为什么要有它：body 是在**派发（含路由匹配）之前**读进来的，所以 node:http 适配器必须能自己问出
@@ -333,6 +340,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
+  /** mods 管理器（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
+  const modsOf = createLazyModManager(configDir)
   /**
    * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
    * 每次 `/chat` 开头按**这个请求的会话日志**刷新（fold 的 `profile`）——
@@ -641,6 +650,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     routes: endpointRoutes.list(),
     // R10：装配方直接查/验注册表（诊断、测试断言、产品自己做进度面板）
     runs,
+    // mods：惰性建，首次访问才读 `<configHome>/mods`（见 `modsOf`）
+    get mods() { return modsOf() },
     // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
     maxBodyBytesFor,
     close: async () => {
