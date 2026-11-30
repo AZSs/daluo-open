@@ -140,6 +140,18 @@ describe('飞书插件入口', () => {
     expect(状态.绑定读取错误).toContain('权限不足')
   })
 
+  it('★ 计数可见：被忽略的事件要计入「忽略」，不许静默（真机踩过的坑）', async () => {
+    const h = 搭()
+    apply(h.ctx, 好配置, h.依赖)
+    h.事件({ event_type: 'im.chat.updated_v1' }) // 不是消息事件 ⇒ 忽略
+    h.事件(拍平事件())                            // 正常
+    await new Promise((r) => setTimeout(r, 10))
+    const 状态 = h.页面.当前?.() as { 计数: { 收到: number; 忽略: number; 失败: number; 回复: number } }
+    expect(状态.计数.收到).toBe(2)
+    expect(状态.计数.忽略).toBe(1)
+    expect(状态.计数.回复).toBe(1)
+  })
+
   it('插件身份常量', () => {
     expect(PLUGIN_NAME).toBe('feishu-channel')
   })

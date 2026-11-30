@@ -100,6 +100,29 @@ describe('飞书事件 → ChannelInbound（SDK 拍平载荷）', () => {
     expect(r.inbound?.receivedAt).toBe(new Date(固定).toISOString())
   })
 
+  it('★ post（富文本）也能接：按行抽文本，@ 变 @名字（真机：飞书列表/引用输入发的是 post）', () => {
+    const 富文本 = 信封({
+      message_type: 'post',
+      content: JSON.stringify({
+        title: '',
+        content: [
+          [{ tag: 'text', text: '1. ' }, { tag: 'text', text: '记住，我的代号是 AB12' }],
+          [{ tag: 'at', user_id: 'ou_bot', user_name: '杰克' }, { tag: 'text', text: ' 再确认一下' }],
+          [{ tag: 'text', text: '第二行' }],
+        ],
+      }),
+    })
+    const r = 转ChannelInbound(富文本, { ...选项, groupTrigger: 'all' })
+    expect(r.忽略原因).toBeUndefined()
+    expect(r.inbound?.text).toBe('1. 记住，我的代号是 AB12\n@杰克 再确认一下\n第二行')
+  })
+
+  it('post 里只有图片 ⇒ 忽略（首片不做图片）', () => {
+    const 图 = 信封({ message_type: 'post', content: JSON.stringify({ content: [[{ tag: 'img', image_key: 'x' }]] }) })
+    const r = 转ChannelInbound(图, { ...选项, groupTrigger: 'all' })
+    expect(r.inbound).toBeUndefined()
+  })
+
   it('@ 标签被剥掉但保留名字', () => {
     expect(去at标签('<at user_id="ou_bot">大罗</at> 跑一下')).toBe('大罗 跑一下')
   })

@@ -46,6 +46,8 @@ export type 飞书连接态 = '未启动' | '连接中' | '就绪' | '错误'
 
 export interface 飞书插件状态 {
   readonly 通道: 'feishu'
+  /** 展示名（页面标题用；URL 段名在注册处另给）。 */
+  readonly 名称?: string
   readonly 已启用: boolean
   readonly 连接态: 飞书连接态
   readonly 最后错误?: string
@@ -56,6 +58,8 @@ export interface 飞书插件状态 {
   readonly 绑定读取态: '未读取' | '读取中' | '就绪' | '失败'
   readonly 绑定读取错误?: string
   readonly 绑定: Readonly<Record<string, ChannelBinding>>
+  /** 事件计数：静默丢弃是事故，不是"没发生"（2026-11-30 真机：post 消息被忽略后用户只觉得"发了没回复"）。 */
+  readonly 计数: { readonly 收到: number; readonly 忽略: number; readonly 失败: number; readonly 回复: number }
   /** 配置错误（坏配置不再炸整机装配，而是**在这里可见**）。 */
   readonly 配置错误?: string
 }
@@ -80,7 +84,8 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     ctx.logger?.warn?.(`[feishu] 配置不合法，通道未启动：${错误}`)
     const 注销 = ctx.pluginPage?.json({
       id: PLUGIN_NAME,
-      name: '飞书渠道',
+      // `name` 是 URL 段名（`GET /plugin-data/<id>/<name>`），不是展示名
+      name: 'status.json',
       get: (): 飞书插件状态 => ({
         通道: 'feishu',
         已启用: false,
@@ -91,6 +96,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         群触发: 'prefix',
         绑定读取态: '未读取',
         绑定: {},
+        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 },
       }),
     })
     return () => {
@@ -102,7 +108,8 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     // 关掉的通道也要在状态页出现（否则"没这个插件"与"关掉了"分不清）
     const 注销 = ctx.pluginPage?.json({
       id: PLUGIN_NAME,
-      name: '飞书渠道',
+      // `name` 是 URL 段名（`GET /plugin-data/<id>/<name>`），不是展示名
+      name: 'status.json',
       get: (): 飞书插件状态 => ({
         通道: 'feishu',
         已启用: false,
@@ -112,6 +119,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         群触发: 配置.groupTrigger,
         绑定读取态: '未读取',
         绑定: {},
+        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 },
       }),
     })
     日志('通道已关闭（enabled:false），不建连接')
@@ -140,6 +148,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
   // 并把**读取态**一起报出去（首屏为空与"读取失败"不能让用户分不清）
   let 绑定快照: Readonly<Record<string, ChannelBinding>> = {}
   let 绑定读取态: '未读取' | '读取中' | '就绪' | '失败' = '读取中'
+  const 计数 = { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 }
   let 绑定读取错误: string | undefined
   const 刷新快照 = (): void => {
     const 带全部 = 绑定 as BindingStore & { 全部?(): Promise<Record<string, ChannelBinding>> }
@@ -163,6 +172,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
   }
 
   const 处理 = (data: unknown): void => {
+    计数.收到++
     const 转换 = 转ChannelInbound(data, {
       allowFromIdType: 配置.allowFromIdType,
       groupTrigger: 配置.groupTrigger,
@@ -171,15 +181,18 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     })
     if (转换.inbound === undefined) {
       // 忽略原因必须落日志：静默丢事件等于"消息石沉大海"
-      日志(`忽略事件：${转换.忽略原因 ?? '未说明'}`)
+      计数.忽略++
+      ctx.logger?.warn?.(`[feishu] 忽略事件：${转换.忽略原因 ?? '未说明'}`)
       return
     }
     void 桥
       .处理(转换.inbound, 转换.eventId ?? 转换.inbound.messageId)
       .then(() => {
+        计数.回复++
         刷新快照()
       })
       .catch((error: unknown) => {
+        计数.失败++
         ctx.logger?.warn?.(`[feishu] 处理失败：${error instanceof Error ? error.message : String(error)}`)
       })
   }
@@ -215,9 +228,10 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
 
   const 注销页面 = ctx.pluginPage?.json({
     id: PLUGIN_NAME,
-    name: '飞书渠道',
+    name: 'status.json',
     get: (): 飞书插件状态 => ({
       通道: 'feishu',
+      名称: '飞书渠道',
       已启用: true,
       连接态,
       ...(最后错误 === undefined ? {} : { 最后错误 }),
@@ -227,6 +241,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
       绑定读取态,
       ...(绑定读取错误 === undefined ? {} : { 绑定读取错误 }),
       绑定: 绑定快照,
+      计数: { ...计数 },
     }),
   })
 
