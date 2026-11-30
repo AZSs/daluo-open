@@ -104,6 +104,28 @@ describe('非交互元素（AC-8）', () => {
     expect(() => 校验树({ type: 'Progress' })).toThrow(/Progress 缺 label/)
     expect(() => 校验树({ type: 'Code', source: 'x', format: 'html' })).toThrow(/只认 diff/)
   })
+
+  it('[AC-8] ★ Link 回环按 host 精确判：前缀/ userinfo / 子域绕过都拒，回环带端口放行', () => {
+    for (const href of [
+      'http://127.0.0.1.evil.com',
+      'http://localhost@evil.com',
+      'http://localhost.evil.com',
+      'http://evil.com/127.0.0.1',
+    ]) {
+      expect(() => 校验树({ type: 'Link', href }), href).toThrow(/https 或本地回环/)
+    }
+    expect(校验树({ type: 'Link', href: 'http://localhost:8080/x' })).toMatchObject({ type: 'Link' })
+    expect(校验树({ type: 'Link', href: 'http://127.0.0.1:3000' })).toMatchObject({ type: 'Link' })
+    expect(校验树({ type: 'Link', href: 'http://[::1]:3000' })).toMatchObject({ type: 'Link' })
+    expect(校验树({ type: 'Link', href: 'HTTPS://example.com' })).toMatchObject({ type: 'Link' })
+  })
+
+  it('[AC-8] ★ 长字段点名拒绝（Progress.label / Code.path / Link.label / Text.color）', () => {
+    expect(() => 校验树({ type: 'Progress', label: 'x'.repeat(MOD_MAX_TEXT + 1) })).toThrow(/Progress.label/)
+    expect(() => 校验树({ type: 'Code', source: 'x', path: 'p'.repeat(1025) })).toThrow(/Code.path/)
+    expect(() => 校验树({ type: 'Link', href: 'https://x.test', label: 'x'.repeat(MOD_MAX_TEXT + 1) })).toThrow(/Link.label/)
+    expect(() => 校验树({ type: 'Text', text: 'x', color: 'x'.repeat(257) })).toThrow(/Text.color/)
+  })
 })
 
 describe('加载与状态带（AC-3 / AC-4）', () => {
@@ -282,6 +304,25 @@ describe('审查回归（X-03）', () => {
 
     const 多 = { type: 'Box', children: Array.from({ length: MOD_MAX_NODES + 1 }, () => ({ type: 'Text', text: 'x' })) }
     expect(() => 校验树(多)).toThrow(/节点/)
+  })
+
+  it('★ 20 万行也不炸（不 spread 整棵树的行），仍只留封顶行数', () => {
+    const store = createModBandStore()
+    const 大文本 = 'x\n'.repeat(100_000) + 'x' // 20 万字符、10 万行；store 不校验，直接喂
+    expect(() => {
+      store.设('a.js', { type: 'Text', text: 大文本 })
+      store.设('b.js', { type: 'Text', text: 大文本 })
+    }).not.toThrow()
+    const 行s = store.快照()
+    expect(行s.length).toBe(MOD_BAND_MAX_LINES + 1)
+    expect(行s.join('\n')).toContain('另有')
+  })
+
+  it('★ 2 行封顶下 `⚠` 优先于树（坏 mod 不被树挤掉）', () => {
+    const store = createModBandStore()
+    store.记坏('bad.js', '炸了')
+    store.设('a.js', { type: 'Box', children: [{ type: 'Text', text: '一' }, { type: 'Text', text: '二' }] })
+    expect(store.快照()[0]).toContain('⚠ mod bad.js 坏了：炸了')
   })
 
   it('★ 状态带**总行数封顶**（mod 不能把消息区挤掉），超了如实说还剩几行', () => {

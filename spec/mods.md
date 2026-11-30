@@ -52,7 +52,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 `Box` 只认 `flexDirection: 'row' | 'column'`（状态带需要的全部布局：一行字，或左边标签右边数值）。
 2026-11-30 起收三件**非交互**元素：`Progress`（label + value/max）、`Code`（source，`format` 只认 `diff`）、
-`Link`（只许 https 与本地回环 http）。`Button`/`Input`/`Select` 仍**不做**：它们都要点击回传、焦点、热键，
+`Link`（只许 https 与本地回环 http；按 URL 解析后**精确判 host**，前缀 / userinfo / 子域绕过都拒）。`Button`/`Input`/`Select` 仍**不做**：它们都要点击回传、焦点、热键，
 是另一笔账；`Svg` 要按端分表，也未做。
 
 ### 决策 3：**逐文件编译** TSX / TS / ESM（esbuild `transform`，不打包）
@@ -135,7 +135,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-7：假设桌面窗口打开，当拉 `GET /mods`，则拿到 `revision` + 树并画在输入框上方；假设没有 cookie，则 401；
   假设某个 mod 坏了，则它的 `⚠` 行**可见**；假设没有 mod，则这一带不占位。
 - AC-8：假设树里有 `Progress` / `Code` / `Link`，当校验，则它们的必填字段与取值被检查（Link 只许 https/回环、
-  Code.format 只认 diff），并在终端有文本回退；假设字段不合规，则**点名拒绝**。
+  **回环按 host 精确判**、Code.format 只认 diff），并在终端有文本回退；假设字段不合规，则**点名拒绝**。
 
 ## 不做（明确否决）
 
@@ -162,6 +162,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   但**本期都不做 `revision`**（桌面端还没有渲染请求，等 `web-rpc` 再定版本语义）。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
 - **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
+- **单字段上限**：`Text.text` / `Progress.label` / `Code.source` / `Link.label` ≤ 100k 字符，
+  `Code.path` / `language` ≤ 1024，`Text.color` ≤ 256，`Link.href` ≤ 2048；状态带只留前 2 行、其余**计数**，
+  不再 spread 整棵树的行（20 万行实测会把 store 打爆）。
 - **同步加载**：启动时一次读盘 + 每个文件一次 esbuild `transform`（单文件 ms 级）+ 跑所有 mod（每个 100ms 预算）。坏 mod 多时会拖慢启动（最坏 N×100ms），
   没有并行/上限（如实记）。
 - **没有桌面窗口 e2e**：判据在 core 的 loader/store/sandbox、CLI 的 frame、server 的装配三层
