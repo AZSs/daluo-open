@@ -69,7 +69,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, logs: [], callbacks: {} }
+globalThis.__out = { band: null, pane: null, logs: [], callbacks: {}, staged: {} }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
@@ -92,13 +92,15 @@ globalThis.__on = function (名) {
   globalThis.__out.logs.push({ level: 'warn', text: __modId + ': 一期不支持事件钩子（注册了 ' + String(名) + '）——只做状态带' })
 }
 /**
- * 按当前树里还存在的 key 剪掉回调表：按钮从树里整个移除后，旧闭包不该还能被触发。
+ * **合并一帧**：staged 里函数 ⇒ 设置；null ⇒ 删除；没出现的 key 保留原回调。
+ * 为什么不做「按当前树剪枝」：一次点击可能只更新 band、没重画面板，按帧 key 剪会把仍存在的
+ * 面板按钮回调也清掉（实测回调直接消失）。失败帧不 commit ⇒ 旧回调不受污染。
  */
-globalThis.__pruneCallbacks = function (keys) {
-  var keep = {}
-  for (var i = 0; i < keys.length; i++) keep['press:' + keys[i]] = 1
-  for (var k in globalThis.__out.callbacks) {
-    if (!keep[k]) delete globalThis.__out.callbacks[k]
+globalThis.__mergeCallbacks = function () {
+  var s = globalThis.__out.staged
+  for (var k in s) {
+    if (typeof s[k] === 'function') globalThis.__out.callbacks[k] = s[k]
+    else delete globalThis.__out.callbacks[k]
   }
 }
 globalThis.Text = function (text, props) {
@@ -121,8 +123,8 @@ globalThis.Button = function (props) {
   // **允许覆盖**：稳定 key 在 onPress 里重画面板是正常模式；同一棵树内重复由 校验树 判。
   // 没有 onPress 就必须**清掉**同 key 的旧回调：否则重渲染成一个「看起来不可点」的按钮，
   // 客户端仍能触发上一帧的闭包（对抗复核 P2）。
-  if (typeof props.onPress === 'function') globalThis.__out.callbacks['press:' + k] = props.onPress
-  else delete globalThis.__out.callbacks['press:' + k]
+  if (typeof props.onPress === 'function') globalThis.__out.staged['press:' + k] = props.onPress
+  else globalThis.__out.staged['press:' + k] = null
   return o
 }
 globalThis.Text.elementType = 'Text'
@@ -162,16 +164,15 @@ function 一句话(e: unknown): string {
   return String(e)
 }
 
-/** 把「当前树里还有哪些 key」交给 context 剪枝；失败不影响本次结果。 */
-function 剪枝回调(
+/** 把本帧 staged 合并进回调表；失败不影响本次结果。 */
+function 提交回调(
   context: ReturnType<typeof createContext>,
   选项: { timeout: number; filename: string },
-  键s: ReadonlySet<string>,
 ): void {
   try {
-    runInContext(`__pruneCallbacks(${JSON.stringify([...键s])})`, context, 选项)
+    runInContext('__mergeCallbacks()', context, 选项)
   } catch {
-    // 剪枝是清理动作，失败不该把一次成功的交互判坏
+    // 提交是清理动作，失败不该把一次成功的交互判坏
   }
 }
 
@@ -197,6 +198,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
    */
   const 收尾 = `
     (function () {
+      __out.staged = {}
       var m = module.exports
       // CJS 函数导出只在函数名就是 register 时才当 mod（否则纯工具函数会被 $ 调用并计入装上）
       var r = typeof m === "function"
@@ -260,6 +262,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
   let 面板: ModTreeNode | undefined
+  let 校验失败 = false
   try {
     // **先两棵都校验，再应用**：跨树同 key 报错时不能出现「band 已进 store、pane 失败」的半应用
     if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
@@ -268,10 +271,12 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
     错误 ??= 一句话(e)
     树 = undefined
     面板 = undefined
+    校验失败 = true
   }
   if (树 !== undefined) host.设状态带(树)
   if (面板 !== undefined) host.设面板?.(面板)
-  if (树 !== undefined || 面板 !== undefined || 数据.band === null || 数据.pane === null) 剪枝回调(context, 选项, 键s)
+  // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
+  if (!校验失败) 提交回调(context, 选项)
   const 实例: ModInstance | undefined = 注册了
     ? { 文件名, 调用: (kind, key, value) => 调用mod(context, 选项, host, kind, key, value), 销毁: () => {} }
     : undefined
@@ -298,6 +303,7 @@ function 调用mod(
   const 参数 = JSON.stringify({ kind, key, value: value === undefined ? null : value })
   const 脚本 = `
     (function (参数文本) {
+      __out.staged = {}
       var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.kind + ":" + a.key]
       var err = ""
@@ -336,6 +342,7 @@ function 调用mod(
   const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
   let 面板: ModTreeNode | undefined
+  let 校验失败 = false
   try {
     // **先两棵都校验，再应用**：跨树同 key 报错时不能出现「band 已进 store、pane 失败」的半应用
     if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
@@ -344,10 +351,12 @@ function 调用mod(
     错误 ??= 一句话(e)
     树 = undefined
     面板 = undefined
+    校验失败 = true
   }
   if (树 !== undefined) host.设状态带(树)
   if (面板 !== undefined) host.设面板?.(面板)
-  if (树 !== undefined || 面板 !== undefined || 数据.band === null || 数据.pane === null) 剪枝回调(context, 选项, 键s)
+  // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
+  if (!校验失败) 提交回调(context, 选项)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
