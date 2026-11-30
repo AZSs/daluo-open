@@ -136,7 +136,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **先校验 band+pane、再应用**：跨树同 key 报错时不会出现「band 已进 store、pane 失败」的半应用。
   **revision 只在树真的变化时 +1**，面板更新不换带快照引用。
 - **`Button` / `Input` / `Select` 都已接**：`Input` 在桌面端 Enter 提交（值随事件回传）、`Select` 选择即回传；
-  TUI 暂只展示这两件（不参与 Enter，避免用 press 语义误触）。
+  TUI 也支持：`Ctrl+P` 进面板后，Input 直接键入、Enter 提交；Select 用 ←/→ 换项、Enter 回传（本地草稿不写回树）。
 - **kind 必须与元素类型匹配**（`press`↔Button / `submit`↔Input / `select`↔Select），错配返回 `类型不匹配`；
   `Select.value` 必须是字符串且 ∈ options；回调/暂存表用无原型对象（`__proto__` 作 key 不撞原型链）。
   桌面端 `Select` 的受控值只在 `node.value` 变化时同步（options 新引用不重置用户选择）。
@@ -190,6 +190,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-14：假设树里有 `Svg` / `Markdown`，当校验，则 Svg 的 **source 非空/无孤立代理**/alt 非空白/尺寸与
   Markdown 的 text 被检查；桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本、编码失败退 alt 文本）、
   Markdown 先纯文本；终端分别回退成可读文本/按行文本（Code/Markdown 保留内部空行，只裁首尾）。
+- AC-15：假设 TUI 面板里有 `Input` / `Select`，当 `Ctrl+P` 后键入并 Enter，则 `submit` 带本地草稿；
+  `←/→` 在 Select 选项间循环、Enter 触发 `select`；本地草稿覆盖显示值但不写回树。
 
 ## 不做（明确否决）
 

@@ -42,7 +42,7 @@ import {
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
 import { 界面交付流, type ModTreeNode } from '@daluo/core/internal'
-import { 渲染面板行s, 移动选中 } from './mod-pane.ts'
+import { 渲染面板行s, 移动选中, 追加输入, 退格输入, 换选项 } from './mod-pane.ts'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -224,6 +224,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [modPaneFocus, setModPaneFocus] = useState(false)
   const [modPaneSelected, setModPaneSelected] = useState(0)
   const [modError, setModError] = useState<string | null>(null)
+  /** 面板里正在编辑的本地值（Input 草稿 / Select 当前项）；key 是控件 key。 */
+  const [modDrafts, setModDrafts] = useState<Record<string, string>>({})
   const modPanes = useSyncExternalStore(
     props.modPane?.subscribe ?? 常量订阅,
     props.modPane?.getSnapshot ?? 空面板快照,
@@ -235,17 +237,18 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * **TUI 面板**（`X-03`）：先只读显示第一块面板（按 id 排序由 core 的 `面板树s` 保证）。
    * 高度封顶 6 行——面板与状态带合计仍要守「不把消息区挤出去」。
    */
-  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS)
-  const 面板键s = 面板行s.filter((l): l is { readonly 文本: string; readonly 键: string } => l.键 !== undefined)
-  const 选中索引 = 面板键s.length === 0 ? 0 : Math.min(modPaneSelected, 面板键s.length - 1)
-  const 选中键 = 面板键s[选中索引]?.键
+  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, modDrafts)
+  const 面板交互行s = 面板行s.filter((l) => l.键 !== undefined && l.控件 !== undefined)
+  const 选中索引 = 面板交互行s.length === 0 ? 0 : Math.min(modPaneSelected, 面板交互行s.length - 1)
+  const 选中行 = 面板交互行s[选中索引]
+  const 选中键 = 选中行?.键
   useEffect(() => {
     // 面板变成无按钮/空时焦点必须退出，否则可打印键会被吞掉、用户按 Esc 才能出来
-    if (面板键s.length === 0) setModPaneFocus(false)
-  }, [面板键s.length])
+    if (面板交互行s.length === 0) setModPaneFocus(false)
+  }, [面板交互行s.length])
   /** 焦点在面板时用 `❯` 标出选中按钮；不在焦点时**不加前缀**（与改动前逐字一致）。 */
   const 面板显示行s = 面板行s.map((l) =>
-    modPaneFocus ? `${l.键 !== undefined && l.键 === 选中键 ? '❯' : ' '} ${l.文本}` : l.文本,
+    modPaneFocus ? `${l.键 !== undefined && l.键 === 选中键 && l.控件 !== undefined ? '❯' : ' '} ${l.文本}` : l.文本,
   )
   /**
    * **待用户回答的那一层**（刀58）：权限确认（policy ask / Guardian `review`）与模型提问
@@ -808,7 +811,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     // ⑥′ mod 面板（`X-03`，AC-11）：`Ctrl+P` 进/出面板；焦点在面板时 ↑↓ 选按钮、Enter 触发、
     // Esc 退出，其余可打印键吞掉（不漏进输入区）。**排在浮层之后**：对话框是模态，先归它。
     if (key.ctrl && input === 'p') {
-      if (面板键s.length > 0) {
+      if (面板交互行s.length > 0) {
         setModPaneFocus((v) => !v)
         setModPaneSelected(0)
       }
@@ -816,17 +819,32 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     }
     if (modPaneFocus) {
       if (key.escape) { setModPaneFocus(false); setModError(null); return }
-      if (面板键s.length > 0) {
-        if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, -1)); return }
-        if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, 1)); return }
-        if (key.return) {
-          const 键 = 面板键s[选中索引]?.键
-          const pane = modPanes[0]
-          if (键 !== undefined && pane !== undefined) {
-            const 结果 = props.modPane?.press?.(pane.id, 键)
+      if (面板交互行s.length > 0 && 选中行 !== undefined) {
+        if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, -1)); return }
+        if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, 1)); return }
+        const 键 = 选中行.键
+        const pane = modPanes[0]
+        if (键 !== undefined && pane !== undefined) {
+          const 触发 = (kind: 'press' | 'submit' | 'select', value?: string): void => {
+            const 结果 = props.modPane?.press?.(pane.id, kind, 键, value)
             setModError(结果 !== undefined && '错误' in 结果 && 结果.错误 !== undefined ? 结果.错误 : null)
           }
-          return
+          if (选中行.控件 === 'submit' && 选中行.节点?.type === 'Input') {
+            const 当前 = modDrafts[键] ?? 选中行.节点.value ?? ''
+            if (key.backspace || key.delete) { setModDrafts((d) => ({ ...d, [键]: 退格输入(当前) })); return }
+            if (key.return) { 触发('submit', 当前); return }
+            if (!key.ctrl && !key.meta && input >= ' ') { setModDrafts((d) => ({ ...d, [键]: 追加输入(当前, input) })); return }
+          } else if (选中行.控件 === 'select' && 选中行.节点?.type === 'Select') {
+            const 当前 = modDrafts[键] ?? 选中行.节点.value ?? 选中行.节点.options[0]?.value ?? ''
+            if (key.leftArrow || key.rightArrow) {
+              setModDrafts((d) => ({ ...d, [键]: 换选项(选中行.节点!, 当前, key.leftArrow ? -1 : 1) }))
+              return
+            }
+            if (key.return) { 触发('select', 当前); return }
+          } else if (key.return) {
+            触发('press')
+            return
+          }
         }
         // 只吞**可打印键**：Ctrl+C/D/F/O/U 等控制键必须继续走到后面的壳级处理
         if (!key.ctrl && !key.meta && input >= ' ') return

@@ -134,7 +134,7 @@ export interface TuiAppProps {
     subscribe: (f: () => void) => () => void
     getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
     /** 触发按钮（`Ctrl+P` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
-    press?: (id: string, key: string) => { readonly 错误?: string } | void
+    press?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => { readonly 错误?: string } | void
   }
 
   meta: TuiMeta
