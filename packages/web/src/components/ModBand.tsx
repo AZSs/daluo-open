@@ -73,7 +73,20 @@ export interface ModSelectNode {
   value?: string
 }
 
-export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode
+export interface ModSvgNode {
+  type: 'Svg'
+  source: string
+  alt: string
+  width?: number
+  height?: number
+}
+
+export interface ModMarkdownNode {
+  type: 'Markdown'
+  text: string
+}
+
+export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode
 
 export interface ModsFrame {
   revision: number
@@ -138,6 +151,23 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
         </pre>
       </div>
     )
+  }
+  if (tree.type === 'Svg') {
+    // **走 data URL 的 img**：SVG 里即使带 <script>，img 上下文也不执行；比 dangerouslySetInnerHTML 安全
+    return (
+      <img
+        key={key}
+        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(tree.source)}`}
+        alt={tree.alt}
+        {...(tree.width === undefined ? {} : { width: tree.width })}
+        {...(tree.height === undefined ? {} : { height: tree.height })}
+        style={{ maxWidth: '100%' }}
+      />
+    )
+  }
+  if (tree.type === 'Markdown') {
+    // 一期纯文本（不解析 HTML/Markdown 语法）：先保证「不注入」，渲染格式下一刀
+    return <div key={key} style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{tree.text}</div>
   }
   if (tree.type === 'Input') {
     return <ModInput key={key} node={tree} {...(onEvent === undefined ? {} : { onEvent })} />

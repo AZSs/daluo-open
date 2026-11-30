@@ -52,8 +52,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 `Box` 只认 `flexDirection: 'row' | 'column'`（状态带需要的全部布局：一行字，或左边标签右边数值）。
 2026-11-30 起收三件**非交互**元素：`Progress`（label + value/max）、`Code`（source，`format` 只认 `diff`）、
-`Link`（只许 https 与本地回环 http；按 URL 解析后**精确判 host**，前缀 / userinfo / 子域绕过都拒）。`Button`/`Input`/`Select` 仍**不做**：它们都要点击回传、焦点、热键，
-是另一笔账；`Svg` 要按端分表，也未做。
+`Link`（只许 https 与本地回环 http；按 URL 解析后**精确判 host**，前缀 / userinfo / 子域绕过都拒）。`Button`/`Input`/`Select` 已做（2026-11-30）；`Svg` 与 `Markdown` 也已收：
+`Svg` 走 data URL 的 `<img>`（img 上下文不执行脚本），终端回退成 `[图：alt]`；`Markdown` 一期**纯文本**
+（不解析 HTML/Markdown 语法，先保证不注入）。
 
 ### 决策 3：**逐文件编译** TSX / TS / ESM（esbuild `transform`，不打包）
 
@@ -186,6 +187,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-13：假设面板里有 `Input` / `Select`，当桌面端提交输入或选择，则 handler 收到字符串值；
   `Input`/`Select`/`Button` 的 key 共用同一命名空间（重复报坏），`Select.options` 1..64 且 value 唯一；
   事件 kind 与元素类型不匹配时返回错误（不误触发别的控件）。
+- AC-14：假设树里有 `Svg` / `Markdown`，当校验，则 Svg 的 alt/尺寸与 Markdown 的 text 被检查；
+  桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本）、Markdown 先纯文本；终端分别回退成可读文本/按行文本。
 
 ## 不做（明确否决）
 
