@@ -1,11 +1,11 @@
 # 插件 mods：声明式状态带（`X-03`）
 
-> 状态：**accepted（第一版 2026-11-26；2026-11-30 加载器下沉 core + 支持 TSX/ESM）**。
+> 状态：**accepted（2026-11-30 完成核心契约：core 加载器 + TSX/ESM + 10 元素 + TUI/桌面渲染与交互 + 生命周期钩子）**。
 > 目录：`<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`，TSX/TS/ESM 逐文件编译成 CJS）。
 > 参考实现：`~/Documents/myproject/wave-agent/docs/specs/ecosystem/plugin-mods.md`（**只取最小子集**）。
 >
 > **范围（2026-11-30 用户定稿）**：渲染面只有 **TUI** 与 **桌面端**（Electron + 仓库内 webview），
-> **不做 IDE**。本期先把「加载」沉到 core、两端共用；桌面端的**渲染**是下一步（`web-rpc` / `web-renderer`）。
+> **不做 IDE**。加载/编译/元素树/两端渲染/交互/钩子均已落地（2026-11-30）；剩余边界见「不做」与「边界」。
 
 ## 用户故事
 
@@ -17,9 +17,9 @@
 wave 的 mods 补的正是这件事：插件带一个模块，运行在 agent 进程内，向宿主返回一棵**声明式元素树**，
 宿主按自己的渲染能力画。CC 的 mods 是同一形态。
 
-一期只取**最小子集**：**只读状态带**。不做点击、不做输入、不做侧栏——
-理由在决策里逐条写。**少而真**好过全而假。源码形态支持 **TSX / TS / ESM**（2026-11-30 起，
-逐文件编译成 CJS 再进同一个沙箱；多文件相对 import 仍未支持，见边界）。
+当前交付的是**声明式界面 + 受控交互 + 生命周期钩子**：状态带、右侧面板、10 种元素、
+`Button`/`Input`/`Select` 回传、`session.start`/`turn.start`/`tool.call` 钩子。
+源码形态支持 **TSX / TS / ESM**（逐文件编译成 CJS 再进同一个沙箱；多文件相对 import 仍未支持，见边界）。
 
 ## 决策
 
@@ -41,10 +41,10 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 **微任务与定时器都必须拿掉**（第一轮审查 P1-5，实测确认）：`vm` 的 `timeout` 只掐**同步**段，而
 `Promise.resolve().then(() => { while (true) {} })` 会把死循环送到 timeout 之外——探针实测
-`runInContext` 0ms 返回、进程 500ms 后仍未退出（**卡死宿主**）。一期本来就没有异步能力，
+`runInContext` 0ms 返回、进程 500ms 后仍未退出（**卡死宿主**）。本版没有异步能力，
 所以整体 `delete globalThis.Promise / queueMicrotask`：mod 只能**同步**报树。
 
-### 决策 2：元素是**纯数据**，一期只有 `Box` 与 `Text`
+### 决策 2：元素是**纯数据**，按端分表（共 10 种）
 
 跨 realm 的对象不能直接进本 realm 的渲染树（`instanceof` 全假——`repl-session` 那次教训）。
 而「声明一棵树、宿主自己画」让**校验**成为可能：元素名、限额、字段类型都能在宿主侧判，写错**点名到元素**，
@@ -53,7 +53,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 `Box` 只认 `flexDirection: 'row' | 'column'`（状态带需要的全部布局：一行字，或左边标签右边数值）。
 2026-11-30 起收三件**非交互**元素：`Progress`（label + value/max）、`Code`（source，`format` 只认 `diff`）、
 `Link`（只许 https 与本地回环 http；按 URL 解析后**精确判 host**，前缀 / userinfo / 子域绕过都拒）。`Button`/`Input`/`Select` 已做（2026-11-30）；`Svg` 与 `Markdown` 也已收：
-`Svg` 走 data URL 的 `<img>`（img 上下文不执行脚本），终端回退成 `[图：alt]`；`Markdown` 一期**纯文本**
+`Svg` 走 data URL 的 `<img>`（img 上下文不执行脚本），终端回退成 `[图：alt]`；`Markdown` 当前是**纯文本**
 （不解析 HTML/Markdown 语法，先保证不注入）。
 
 ### 决策 3：**逐文件编译** TSX / TS / ESM（esbuild `transform`，不打包）
@@ -78,18 +78,18 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 ①`extraRows` 里加状态带行数；②store 侧 `MOD_BAND_MAX_LINES = 2`，超了**如实折叠**（末行说还剩几条）。
 折叠时**每个 mod 最多占 1 行、跳过空行、`⚠` 优先**：2 行封顶下，一个吵闹的 mod 不许把别的 mod 全挤掉。
 
-### 决策 4′：一期是**加载时一次快照**，不是持续刷新（如实记）
+### 决策 4′：没有异步，但**事件/钩子可以更新树**（如实记）
 
-**这是与 wave 的实质差异，别读成一样**：wave 的 mod 能起定时器、能 push invalidate 让 surface 重拉；
-本版**没有异步**（决策 1 把 `Promise`/定时器都拿掉了，因为它们能把死循环送到 timeout 之外）。于是：
+**与 wave 的实质差异**：wave 的 mod 能起定时器、在后台持续刷新；本版**没有异步**
+（决策 1 把 `Promise`/定时器都拿掉了，因为它们能把死循环送到 timeout 之外）。
 
-- mod 在 `register()` 里（或模块体里）**报一次**树，宿主画着它，直到进程结束；
-- `$.ui.失效()` 是 **no-op**（`store` 仍是拉取式的：`快照()` 返回当前树渲染出的行、引用稳定），
-  但**没有任何东西会让树变**；
+- mod 在 `register()` 里报初始树；之后可以在 **Button/Input/Select 回传**或
+  **`session.start` / `turn.start` / `tool.call` handler** 里重新 `设状态带` / `设面板`；
+- surface 是**拉取式**：桌面 `GET /mods` 带 `revision`，TUI 的 `快照()` 在变化时重算并保持引用稳定
+  （Ink 的 `useSyncExternalStore` 要求「没变就给同一个引用」）；
 - 想要「后台有 3 个任务在跑」这种**活读数**，本版做不到——那是异步能力，得先有子进程隔离。
 
-`store` 里存的是**树**（不是渲染行）；`快照()` 在变化时重算并保持引用稳定（Ink 的
-`useSyncExternalStore` 要求「没变就给同一个引用」）。没装 mod ⇒ 空数组 ⇒ 一行都不画（**与改动前逐字一致**）。
+没装 mod ⇒ 空数组 ⇒ 一行都不画（**与改动前逐字一致**）。
 
 ### 决策 5：独立目录，**不是**插件目录
 
@@ -128,7 +128,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - 集成：TUI 在**首帧之后**派发一次 `session.start`；桌面端（server）在 `/chat` 真正开跑前派发
   ——`session.start` 每会话一次（去重键含 root）、`turn.start` 每轮一次；两段各自兜错，
   `session.start` 抛错不跳过这一轮的 `turn.start`，也不影响这次 /chat。
-- **本刀不做**：`tool.call` 拦截/改写、`prompt.*` 改写、`next()` 的链式语义——先有「观察 + 自己的树」这一层。
+- **边界**：`tool.call` 只做观察 + `deny`（决策 10）；`prompt.*` 改写与 `next()` 的链式改值未做。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
 
@@ -212,25 +212,22 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 - **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
   单文件够状态带用，import 图是下一刀。
-- **`Button` 已做（决策 8）；`Input` / `Select` 仍不做**：它们要焦点、键盘与提交语义，是下一刀。
-- **不做「mod 能操纵会话」的动作**（发消息/跑工具）：交互只到「改自己的树」这一层。
-- **不做 `Svg` / `Markdown`**（本期）：`Svg` 要按端分表（终端没有矢量画布），`Markdown` 要引入渲染与消毒；
-  先把非交互的三件做扎实。
-- **不做事件钩子**（wave 的 `on(...)`）：一期的 `on` 会**明确 warn「不支持」**，不静默吞掉注册。
-- **不做持续刷新**（决策 4′）：一期没有异步，mod 只在加载时报一次。
-  钩子要真生效得决定「改不改事件」，那是内核面的事（本仓红线：内核不能照搬）。
+- **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.*` 改写未做。
+- **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
+- **Markdown 不做语法解析**：当前纯文本（先保证不注入），格式渲染留后续。
+- **不做持久化刷新**（决策 4′）：没有异步/定时器；树只能由交互或钩子更新，不能后台自刷新。
 - **不做 IDE**：没有 VS Code / JetBrains 端（2026-11-30 用户定稿）。渲染面只有 TUI 与桌面端。
-- **桌面端状态带 + 右侧面板**（决策 7）：`GET /mods` / `ModBand` / `ModPaneView` 已落地；状态行、Input/Select 是后续刀。
-- **不做 `$.process.spawn` / `$.clock` / `$.store`**：进程与定时器都是「mod 能持久影响世界」的能力，
-  一期只给一个「报一棵树」。
+- **状态行未做**：桌面端状态带 + 右侧面板 + `Input`/`Select` 已落地；输入框下方的常驻状态行还没做。
+- **不做 `$.process.spawn` / `$.clock` / `$.store`**：进程、定时器与持久 store 都是「mod 能持久影响世界」的能力；
+  当前只有声明式树 + 交互/钩子，没有这些。
 
 ## 边界（如实记）
 
 - **不是安全边界**：进程内 `vm`，同信任层级（用户装的插件）。它挡手滑，不挡恶意。
 - **状态带只吃「一两行」**：文本按字符数折行（不做 CJK 显示宽计算——那属于渲染层），
   超长直接拒（`MOD_MAX_TEXT`）。
-- **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager，
-  但**本期都不做 `revision`**（桌面端还没有渲染请求，等 `web-rpc` 再定版本语义）。
+- **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager；
+  `GET /mods` 已带 `revision`（每次树变化 +1），surface 可据此丢弃旧帧。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
 - **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
 - **Svg 外链不保证被拦**：`<image href=…>` 会被编码进 data URL，靠 `img` 的 secure static 行为；
@@ -240,6 +237,6 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   不再 spread 整棵树的行（20 万行实测会把 store 打爆）。
 - **同步加载**：启动时一次读盘 + 每个文件一次 esbuild `transform`（单文件 ms 级）+ 跑所有 mod（每个 100ms 预算）。坏 mod 多时会拖慢启动（最坏 N×100ms），
   没有并行/上限（如实记）。
-- **没有桌面窗口 e2e**：判据在 core 的 loader/store/sandbox、CLI 的 frame、server 的装配三层
-  （含真临时目录里的真 mod 文件、真 `node:vm` 执行）；但**没有**「真 CLI 进程 + 真终端」与
-  「真 Electron 窗口」两条，`tui.ts` / 桌面端的接线目前只由类型与装配处保证。
+- **验收面**：core 的 loader/store/sandbox/编译/钩子、CLI 的 frame/面板渲染、server 的装配/路由三层都有真数据判据；
+  TUI 有**真 PTY e2e**（`tui-interactive-e2e`）。**没有**自动化「真 Electron 窗口」e2e——桌面端用
+  `desktop:build` + CDP 截图为人工验收（2026-11-30 已做一次：右栏面板 + 点击回传）。
