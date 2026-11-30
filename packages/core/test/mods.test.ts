@@ -86,6 +86,28 @@ describe('树校验（AC-2）', () => {
 })
 
 describe('非交互元素（AC-8）', () => {
+  it('[AC-8] ★ JSX 的 Progress / Code / Link 构造器在沙箱里存在（不是只有裸对象可用）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box flexDirection="column">
+          <Progress label="进度" value={1} max={2} />
+          <Code source={"a\\nb"} path="x.ts" />
+          <Link href="https://example.com" label="站点" />
+        </Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'elements.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.面板).toMatchObject({
+      type: 'Box',
+      children: [
+        { type: 'Progress', label: '进度', value: 1, max: 2 },
+        { type: 'Code', source: 'a\nb', path: 'x.ts' },
+        { type: 'Link', href: 'https://example.com', label: '站点' },
+      ],
+    })
+  })
+
   it('[AC-8] ★ Progress / Code / Link 校验通过，并各自有终端文本回退', () => {
     const 树 = 校验树({
       type: 'Box',
