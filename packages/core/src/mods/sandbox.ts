@@ -77,7 +77,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, logs: [], callbacks: {}, staged: {}, hooks: {} }
+globalThis.__out = { band: null, pane: null, logs: [], callbacks: {}, staged: {}, hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
@@ -100,7 +100,8 @@ globalThis.__on = function (名, 处理) {
   if (typeof 处理 !== 'function') return
   var k = String(名)
   if (!globalThis.__out.hooks[k]) globalThis.__out.hooks[k] = []
-  if (globalThis.__out.hooks[k].length >= 32) throw new Error('一个 mod 最多注册 32 条钩子')
+  if (globalThis.__out.hookCount >= 32) throw new Error('一个 mod 最多注册 32 条钩子')
+  globalThis.__out.hookCount += 1
   globalThis.__out.hooks[k].push(处理)
 }
 /**
@@ -259,7 +260,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, logs: __out.logs.slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -416,9 +417,9 @@ function 调用mod(
 
 
 /**
- * **派发一次生命周期事件**（spec 决策 9）：所有 handler 在 context 内串行执行，
- * 每条独立 try/catch；`next()` 对观察型事件返回 `{}`（与 wave 同语义）。
- * 宿主只接 JSON，不碰 context 函数。
+ * **派发一次生命周期事件**（spec 决策 9）：**每条 handler 独立一次 runInContext / 独立 5 秒预算**。
+ * 这样一条死循环只失败它自己：前面的结果/日志/树都保留，后面的 handler 照常跑。
+ * 超时那一条的树残留会被清掉（否则下一次派发会把半截树重新应用）。
  */
 function 触发钩子(
   context: ReturnType<typeof createContext>,
@@ -427,73 +428,96 @@ function 触发钩子(
   名: string,
   payload: unknown,
 ): 钩子结果 {
-  const 参数 = JSON.stringify(payload ?? null)
-  const 脚本 = `
-    (function (事件名, 载荷文本) {
-      __out.staged = {}
-      var hs = __out.hooks[事件名] || []
-      var 载荷 = JSON.parse(载荷文本)
-      var out = []
-      for (var i = 0; i < hs.length; i++) {
+  let 参数: string
+  try {
+    参数 = JSON.stringify(payload ?? null)
+  } catch (e) {
+    return { 结果s: [], 错误: `事件 payload 不能 JSON 化：${一句话(e)}` }
+  }
+  let 数量 = 0
+  try {
+    数量 = Number(runInContext(`(__out.hooks[${JSON.stringify(名)}] || []).length`, context, 选项))
+  } catch (e) {
+    return { 结果s: [], 错误: 一句话(e) }
+  }
+  if (!Number.isFinite(数量) || 数量 <= 0) return { 结果s: [] }
+
+  const 结果s: unknown[] = []
+  const 错s: string[] = []
+  for (let i = 0; i < 数量; i += 1) {
+    const 脚本 = `
+      (function (事件名, 载荷文本, 序号) {
+        __out.staged = {}
+        var hs = __out.hooks[事件名] || []
+        var h = hs[序号]
+        if (typeof h !== "function") return JSON.stringify({ missing: true })
+        var 载荷 = JSON.parse(载荷文本)
+        var out
         try {
-          var r = hs[i](载荷, function next() { return {} })
+          var r = h(载荷, function next() { return {} })
           var v = null
           try { v = r === undefined ? null : JSON.parse(JSON.stringify(r)) } catch (e) { v = null }
-          out.push({ ok: true, value: v })
+          out = { ok: true, value: v }
         } catch (e) {
-          out.push({ ok: false, error: String(e && e.message ? e.message : e) })
+          out = { ok: false, error: String(e && e.message ? e.message : e) }
         }
-      }
-      return JSON.stringify(
-        {
-          out: out,
-          band: __out.band === undefined ? null : __out.band,
-          pane: __out.pane === undefined ? null : __out.pane,
-          logs: __out.logs.splice(0, __out.logs.length)
-        },
-        function (k, v) { return typeof v === "function" ? undefined : v }
-      )
-    })(${JSON.stringify(名)}, ${JSON.stringify(参数)})
-  `
-  let 字符串: unknown
-  try {
-    字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
-  } catch (e) {
-    return { 结果s: [], 错误: 一句话(e) }
-  }
-  if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
-    return { 结果s: [], 错误: '钩子产出过大或不是字符串' }
-  }
-  let 数据: { out?: unknown; band?: unknown; pane?: unknown; logs?: unknown }
-  try {
-    数据 = JSON.parse(字符串) as typeof 数据
-  } catch (e) {
-    return { 结果s: [], 错误: 一句话(e) }
-  }
-  const 原始 = Array.isArray(数据.out) ? (数据.out as { ok?: unknown; value?: unknown; error?: unknown }[]) : []
-  const 结果s = 原始.filter((r) => r.ok === true).map((r) => r.value)
-  const 错s = 原始.filter((r) => r.ok !== true).map((r) => (typeof r.error === 'string' ? r.error : 'handler 失败'))
-  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
-  for (const l of 日志s) {
-    const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
-    host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
-  }
-  // 钩子也可以更新自己的树（例如 session.start 里报一次 band）；失败不半应用
-  const 键s = new Set<string>()
-  let 树: ModTreeNode | undefined
-  let 面板: ModTreeNode | undefined
-  let 校验失败 = false
-  try {
-    if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
-    if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
-  } catch (e) {
-    错s.push(一句话(e))
-    校验失败 = true
-  }
-  if (!校验失败) {
-    if (树 !== undefined) host.设状态带(树)
-    if (面板 !== undefined) host.设面板?.(面板)
-    提交回调(context, 选项)
+        return JSON.stringify(
+          {
+            out: out,
+            band: __out.band === undefined ? null : __out.band,
+            pane: __out.pane === undefined ? null : __out.pane,
+            logs: __out.logs.splice(0, __out.logs.length)
+          },
+          function (k, v) { return typeof v === "function" ? undefined : v }
+        )
+      })(${JSON.stringify(名)}, ${JSON.stringify(参数)}, ${String(i)})
+    `
+    let 字符串: unknown
+    try {
+      字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    } catch (e) {
+      错s.push(一句话(e))
+      // 超时帧的半截树不能留到下一次派发
+      try { runInContext('__out.band = null; __out.pane = null; __out.staged = {}', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+      continue
+    }
+    if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
+      错s.push('钩子产出过大或不是字符串')
+      continue
+    }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; logs?: unknown }
+    try {
+      数据 = JSON.parse(字符串) as typeof 数据
+    } catch (e) {
+      错s.push(一句话(e))
+      continue
+    }
+    const 单条 = (typeof 数据.out === 'object' && 数据.out !== null ? 数据.out : {}) as { ok?: unknown; value?: unknown; error?: unknown }
+    if (单条.ok === true) 结果s.push(单条.value)
+    else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
+
+    const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+    for (const l of 日志s) {
+      const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
+      host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
+    }
+    const 键s = new Set<string>()
+    let 树: ModTreeNode | undefined
+    let 面板: ModTreeNode | undefined
+    let 校验失败 = false
+    try {
+      if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
+      if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
+    } catch (e) {
+      错s.push(一句话(e))
+      校验失败 = true
+    }
+    if (!校验失败) {
+      if (树 !== undefined) host.设状态带(树)
+      if (面板 !== undefined) host.设面板?.(面板)
+      // 只有这一帧真的报了树才提交回调；否则会把「没进树的 Button」也提交进去
+      if (树 !== undefined || 面板 !== undefined) 提交回调(context, 选项)
+    }
   }
   return { 结果s, ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }
 }

@@ -513,6 +513,58 @@ describe('生命周期钩子（AC-12）', () => {
     expect(m.快照()).toEqual(['第二个仍在'])
   })
 
+  it('[AC-12] ★ 一个 handler 死循环只失败它自己：前后 handler 的结果/树都保留', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'hang.tsx'), `
+      module.exports.register = function ($, on) {
+        on('x', function () { $.ui.设状态带(<Text>before</Text>) })
+        on('x', function () { while (true) {} })
+        on('x', function () { $.ui.设状态带(<Text>after</Text>) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const 起 = Date.now()
+    const 结果 = m.钩子('x', {})
+    expect(Date.now() - 起).toBeLessThan(12000)
+    expect(结果[0]?.错误, '超时那条要报错').toBeTruthy()
+    expect(结果[0]?.结果s.length, '前后两条 handler 的结果都保留').toBe(2)
+    expect(m.快照(), '后面的 handler 的树要生效（不是 before 残留）').toEqual(['after'])
+  }, 20_000)
+
+  it('[AC-12] ★ 每 mod 32 条钩子上限（跨事件名合计）；`__proto__` 事件名可用', async () => {
+    const dir = await 临时目录()
+    const 注册 = Array.from({ length: 32 }, (_, i) => `on('e${String(i % 2)}', function () {})`).join('\n')
+    await writeFile(join(dir, 'many.tsx'), `module.exports.register = function ($, on) { ${注册} }`, 'utf8')
+    expect(createModManager({ dir, 日志: () => {} }).坏掉).toEqual([])
+
+    const 多 = await 临时目录()
+    await writeFile(join(多, 'over.tsx'), `module.exports.register = function ($, on) { ${注册}\non('e0', function () {}) }`, 'utf8')
+    const m = createModManager({ dir: 多, 日志: () => {} })
+    expect(m.坏掉[0]?.原因).toContain('32 条钩子')
+
+    const 特殊 = await 临时目录()
+    await writeFile(join(特殊, 'proto.tsx'), `module.exports.register = function ($, on) { on('__proto__', function () { $.ui.设状态带(<Text>proto-ok</Text>) }) }`, 'utf8')
+    const p = createModManager({ dir: 特殊, 日志: () => {} })
+    expect(p.坏掉).toEqual([])
+    p.钩子('__proto__', {})
+    expect(p.快照()).toEqual(['proto-ok'])
+  })
+
+  it('[AC-12] ★ 循环 payload 返回错误而不是抛；无 handler 不重复发注册期日志', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'log.tsx'), 'module.exports.register = function ($) { $.log("register-log") }', 'utf8')
+    const 日志: string[] = []
+    const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    expect(日志.filter((t) => t === 'register-log').length).toBe(1)
+    m.钩子('nobody', {})
+    expect(日志.filter((t) => t === 'register-log').length, '钩子派发不该重发注册日志').toBe(1)
+
+    const 环: Record<string, unknown> = {}
+    环.self = 环
+    const r = m.钩子('x', 环)
+    expect(r[0]?.错误, '循环 payload 要返回错误而不是抛').toContain('payload 不能 JSON 化')
+  })
+
   it('[AC-12] ★ 没有注册该事件的 mod 不报错（空结果）', () => {
     const m = createModManager({ dir: join(tmpdir(), 'daluo-mods-none-hook-xyz'), 日志: () => {} })
     expect(m.钩子('session.start', {})).toEqual([])

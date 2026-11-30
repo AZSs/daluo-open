@@ -107,11 +107,12 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 ### 决策 9：生命周期钩子（`on(name, handler)`，2026-11-30）
 
-- `register($, on)` 的 `on(name, handler)` 把 handler 存进 context 的 `__out.hooks[name]`（每 mod 最多 32 条）；
+- `register($, on)` 的 `on(name, handler)` 把 handler 存进 context 的 `__out.hooks[name]`（**每 mod 合计最多 32 条**，表用无原型对象）；
   handler 签名 `(e, next)`，`next()` 对观察型事件返回 `{}`（与 wave 同语义）。
 - 宿主经 `ModManager.钩子(name, payload)` 派发；**每条 handler 独立 try/catch**，一个抛错不影响别人。
-- 单次派发预算 5 秒；错误进诊断面（`warn`），不拖垮会话。
-- 首刀集成：TUI 在会话起来后派发一次 `session.start`（payload：`session` / `cwd`）；server 侧下一刀接。
+- **每条 handler 独立一次 `runInContext` / 独立 5 秒预算**：一条死循环只失败它自己，前后的结果与树保留；
+  超时帧的树会被清掉（不残留到下一次派发）。错误进诊断面（`warn`），不拖垮会话。
+- 首刀集成：TUI 在**首帧之后**派发一次 `session.start`（payload：`session` / `cwd`，不阻塞启动）；server 侧下一刀接。
 - **本刀不做**：`tool.call` 拦截/改写、`prompt.*` 改写、`next()` 的链式语义——先有「观察 + 自己的树」这一层。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
