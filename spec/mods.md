@@ -112,7 +112,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - 宿主经 `ModManager.钩子(name, payload)` 派发；**每条 handler 独立 try/catch**，一个抛错不影响别人。
 - **每条 handler 独立一次 `runInContext` / 独立 5 秒预算**：一条死循环只失败它自己，前后的结果与树保留；
   超时帧的树会被清掉（不残留到下一次派发）。错误进诊断面（`warn`），不拖垮会话。
-- 首刀集成：TUI 在**首帧之后**派发一次 `session.start`（payload：`session` / `cwd`，不阻塞启动）；server 侧下一刀接。
+- 集成：TUI 在**首帧之后**派发一次 `session.start`；桌面端（server）在 `/chat` 真正开跑前派发
+  ——`session.start` 每会话一次、`turn.start` 每轮一次；钩子面抛错不影响这次 /chat。
 - **本刀不做**：`tool.call` 拦截/改写、`prompt.*` 改写、`next()` 的链式语义——先有「观察 + 自己的树」这一层。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
@@ -175,6 +176,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   **Ctrl+C/D/F/O/U 等控制键不被吞**；press 失败时面板上可见错误原话。
 - AC-12：假设 mod 用 `on('session.start', handler)` 注册，当 manager 派发该事件，则 handler 收到 payload、
   `next()` 返回 `{}`，且能更新自己的树；假设一个 handler 抛错，则同 mod 的另一个 handler 仍执行、错误如实返回。
+  假设桌面端跑 `/chat`，则 `session.start` 每会话一次、`turn.start` 每轮一次，钩子抛错不拖死这次请求。
 
 ## 不做（明确否决）
 

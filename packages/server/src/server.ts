@@ -513,6 +513,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       activeProviderCfg,
       compact,
       newLogFile,
+      mods: modsOf,
       compactForModelResolver,
     }),
     // 页面外壳与插件 UI 面板三条（拆 `server.ts` 第 20 刀）：`GET /` 与 `GET|POST /plugin-ui`。

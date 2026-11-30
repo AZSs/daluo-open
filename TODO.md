@@ -569,11 +569,12 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **98 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **65 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 钩子 6 /
+**判据**：共 **100 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **65 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 钩子 6 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **7 条**（行/key / 折叠 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
+`packages/server/test/chat-mods.test.ts` **2 条**（session.start 每会话一次 / 钩子抛错不拖死）
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
 `packages/web/test/modBand.test.ts` **7 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / 缺 panes 兼容 / ⚠ 与空帧）、
 `packages/web/test/dockTabLayout.test.ts` **1 条**（页签横排不换行）。
@@ -689,6 +690,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   前后 handler 的结果/树保留；超时帧的树被清掉）；TUI 的 `session.start` 挪到首帧之后（setTimeout 0），
   不再阻塞启动；32 条上限按**每 mod** 计；hooks 用 `Object.create(null)`；循环 payload 返回错误；
   注册期日志用 splice 交付一次；只有真报了树才提交回调（不提交「没进树的 Button」）。
+- **server 侧生命周期（AC-12，2026-11-30）**：`/chat` 开跑前派发 `session.start`（每会话一次，
+  进程内 Set 去重）/ `turn.start`（每轮一次）；钩子面抛错被兜住，不影响这一轮。判据 2 条。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
