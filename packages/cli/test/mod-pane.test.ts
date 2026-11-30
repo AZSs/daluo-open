@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 渲染面板行s, 移动选中 } from '../src/tui/mod-pane.ts'
+import { 渲染面板行s, 移动选中, 追加输入, 退格输入, 换选项 } from '../src/tui/mod-pane.ts'
 
 /**
  * **TUI 面板渲染**（`X-03`，AC-10/AC-11）：树拍成「行 + 按钮 key」，焦点/Enter 靠它定位。
@@ -17,11 +17,8 @@ describe('TUI mod 面板', () => {
         { type: 'Button', key: 'go', label: '点我' },
       ],
     }, 40, 6)
-    expect(行s).toEqual([
-      { 文本: '标题' },
-      { 文本: '副标题' },
-      { 文本: '[点我]', 键: 'go' },
-    ])
+    expect(行s.slice(0, 2)).toEqual([{ 文本: '标题' }, { 文本: '副标题' }])
+    expect(行s[2]).toMatchObject({ 文本: '[点我]', 键: 'go', 控件: 'press' })
   })
 
   it('[AC-11] ★ 超行折叠：最多 N 行，最后一行说还剩几行', () => {
@@ -32,7 +29,7 @@ describe('TUI mod 面板', () => {
 
   it('[AC-11] ★ 多行 Button 只在第一行带 key；Box row 里的按钮仍可选中', () => {
     const 多行 = 渲染面板行s({ type: 'Button', key: 'go', label: '第一行\n第二行' }, 40, 6)
-    expect(多行[0]).toEqual({ 文本: '[第一行', 键: 'go' })
+    expect(多行[0]).toMatchObject({ 文本: '[第一行', 键: 'go', 控件: 'press' })
     expect(多行[1]).toEqual({ 文本: '第二行]' })
 
     const 行内 = 渲染面板行s({
@@ -40,7 +37,7 @@ describe('TUI mod 面板', () => {
       flexDirection: 'row',
       children: [{ type: 'Text', text: '前' }, { type: 'Button', key: 'go', label: '点' }],
     }, 40, 6)
-    expect(行内).toEqual([{ 文本: '前[点]', 键: 'go' }])
+    expect(行内[0]).toMatchObject({ 文本: '前[点]', 键: 'go', 控件: 'press' })
   })
 
   it('[AC-11] ★ Progress 保留字符条（不是只有百分比）', () => {
@@ -61,6 +58,30 @@ describe('TUI mod 面板', () => {
     expect(行s.map((l) => l.文本)).toEqual(['a', 'b'])
   })
 
+  it('[AC-15] ★ Input 可挂 submit、Select 可挂 select；本地草稿覆盖显示值', () => {
+    const 行s = 渲染面板行s({
+      type: 'Box',
+      flexDirection: 'column',
+      children: [
+        { type: 'Input', key: 'name', label: '名字', value: '初始' },
+        { type: 'Select', key: 'pick', options: [{ value: 'a' }, { value: 'b' }] },
+      ],
+    }, 40, 6, { name: '草稿', pick: 'b' })
+    expect(行s[0]).toMatchObject({ 键: 'name', 控件: 'submit' })
+    expect(行s[0]?.文本).toContain('草稿')
+    expect(行s[1]).toMatchObject({ 键: 'pick', 控件: 'select' })
+    expect(行s[1]?.文本).toContain('b')
+  })
+
+  it('[AC-15] ★ 输入追加/退格；Select ←/→ 循环（当前值不在 options 从第一项起）', () => {
+    const 选 = { type: 'Select' as const, key: 's', options: [{ value: 'a' }, { value: 'b' }, { value: 'c' }] }
+    expect(追加输入('ab', 'c')).toBe('abc')
+    expect(退格输入('abc')).toBe('ab')
+    expect(换选项(选, 'a', 1)).toBe('b')
+    expect(换选项(选, 'a', -1)).toBe('c')
+    expect(换选项(选, 'zzz', 1)).toBe('a')
+  })
+
   it('[AC-11] ★ 选中在按钮间循环', () => {
     expect(移动选中(0, 3, -1)).toBe(2)
     expect(移动选中(2, 3, 1)).toBe(0)
@@ -76,6 +97,8 @@ describe('TUI mod 面板', () => {
     expect(src).toContain("!key.ctrl && !key.meta && input >= ' '")
     // press 的错误要落在屏上，不能 void 丢弃
     expect(src).toContain('setModError')
+    expect(src).toContain("触发('submit'")
+    expect(src).toContain("触发('select'")
   })
 
   it('[AC-12] ★ tui.ts 在会话起来后派发 session.start（源码级）', async () => {

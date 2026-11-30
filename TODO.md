@@ -569,10 +569,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **113 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **72 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 媒体 2 / 钩子 7 /
+**判据**：共 **115 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **72 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 媒体 2 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
-`packages/cli/test/mod-pane.test.ts` **9 条**（行/key / 折叠 / 内部空行 / Text 空行 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
+`packages/cli/test/mod-pane.test.ts` **11 条**（行/key / 折叠 / 内部空行 / Text 空行 / Input+Select 草稿 / 编辑辅助 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/chat-mods.test.ts` **4 条**（每会话一次 / 跨 root / 抛错不跳 turn / 不影响 chat）
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
@@ -710,6 +710,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   web 状态带与 TUI 一样 2 行封顶（⚠ 优先），面板限高滚动；TUI 面板跳过空行。
 - **媒体复核第二批**：web 状态带每条裁成 1 行（多行 Markdown 不再把带撑高）；TUI 对 Code/Markdown 只裁首尾空行、
   保留内部空行（与 web `pre-wrap` 一致）；Svg.source 纯空白拒绝、alt 拆成「缺 / 不是字符串 / 含孤立代理」。
+- **TUI 表单编辑（AC-15，2026-11-30）**：`Ctrl+P` 后 Input 可键入（Backspace 退格）、Enter 提交；
+  Select 用 ←/→ 循环选项、Enter 回传；本地草稿覆盖显示值但不写回树（下一次以 mod 的树为准）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
