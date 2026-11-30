@@ -491,6 +491,31 @@ describe('Input / Select（AC-13）', () => {
     expect(r.实例!.调用('select', 'pick', 'b').树).toEqual({ type: 'Text', text: 'sel:b' })
   })
 
+  it('[AC-13] ★ kind 与元素类型必须匹配（press 不能触发 onSubmit）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Input key="name" onSubmit={function (v) { $.ui.设状态带(<Text>{"sub:" + v}</Text>) }} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'kind.tsx'), 宿主())
+    expect(r.实例!.调用('press', 'name', 'x').错误).toContain('事件类型不匹配')
+    expect(r.实例!.调用('submit', 'name', 'x').树).toEqual({ type: 'Text', text: 'sub:x' })
+  })
+
+  it('[AC-13] ★ `__proto__` / `constructor` 作 key 不撞原型链', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="__proto__" label="P" onPress={function () { $.ui.设状态带(<Text>proto-ok</Text>) }} />
+          <Button key="constructor" label="C" />
+        </Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'proto.tsx'), 宿主())
+    expect(r.实例!.调用('press', '__proto__').树).toEqual({ type: 'Text', text: 'proto-ok' })
+    expect(r.实例!.调用('press', 'constructor').错误).toContain('没有这个回调')
+  })
+
   it('[AC-13] ★ Input/Select 的 key 与 Button 共用命名空间；Select 选项 1..64 且 value 唯一', () => {
     expect(() => 校验树({ type: 'Input', key: '' })).toThrow(/Input 缺 key/)
     expect(() => 校验树({ type: 'Box', children: [
@@ -499,6 +524,8 @@ describe('Input / Select（AC-13）', () => {
     ] })).toThrow(/交互 key 重复/)
     expect(() => 校验树({ type: 'Select', key: 's', options: [] })).toThrow(/1\.\.64/)
     expect(() => 校验树({ type: 'Select', key: 's', options: [{ value: 'a' }, { value: 'a' }] })).toThrow(/value 重复/)
+    expect(() => 校验树({ type: 'Select', key: 's', options: [{ value: 'a' }], value: 1 })).toThrow(/Select.value 不是字符串/)
+    expect(() => 校验树({ type: 'Select', key: 's', options: [{ value: 'a' }], value: 'zzz' })).toThrow(/不在 options/)
   })
 })
 

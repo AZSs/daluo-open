@@ -569,7 +569,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **105 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **68 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 2 / 钩子 7 /
+**判据**：共 **107 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **70 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **7 条**（行/key / 折叠 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
@@ -698,6 +698,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **Input / Select（AC-13，2026-11-30）**：回调表改为按 key 唯一（三种控件共用命名空间）；
   桌面端 Input Enter 提交、Select 选择回传；事件端点接受 submit/select（值必须是字符串）；
   TUI 暂只展示这两个控件。判据：core 表单 2 条 + web 1 条 + server 端点校验。
+- **表单复核已修**：Select 的 useEffect 只依赖 `node.value`（options 新引用不再把用户选择拉回）；
+  `Select.value` 必须字符串且 ∈ options；回调/暂存表用无原型对象（`__proto__`/`constructor` key 安全）；
+  事件 kind 必须与元素类型匹配（press 不会触发 onSubmit）；server 端点补错配/非法 kind/缺值判据。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

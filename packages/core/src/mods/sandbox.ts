@@ -77,7 +77,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, logs: [], callbacks: {}, staged: {}, hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
@@ -110,14 +110,16 @@ globalThis.__on = function (名, 处理) {
  * 面板按钮回调也清掉（实测回调直接消失）。失败帧不 commit ⇒ 旧回调不受污染。
  */
 globalThis.__mergeCallbacks = function (allowed) {
-  var keep = {}
+  var keep = Object.create(null)
   for (var i = 0; i < allowed.length; i++) keep[allowed[i]] = 1
   var s = globalThis.__out.staged
   for (var k in s) {
-    // 只提交**当前树里真的有**的按钮（否则 handler 里造个 Button 就能塞进回调表）
+    // 只提交**当前树里真的有**的控件（否则 handler 里造个 Button 就能塞进回调表）
     if (!keep[k]) continue
     if (typeof s[k] === 'function') globalThis.__out.callbacks[k] = s[k]
     else delete globalThis.__out.callbacks[k]
+    if (globalThis.__out.stagedKinds[k]) globalThis.__out.kinds[k] = globalThis.__out.stagedKinds[k]
+    else delete globalThis.__out.kinds[k]
   }
 }
 globalThis.Text = function (text, props) {
@@ -140,6 +142,7 @@ globalThis.Button = function (props) {
   // **允许覆盖**：稳定 key 在 onPress 里重画面板是正常模式；同一棵树内重复由 校验树 判。
   // 没有 onPress 就必须**清掉**同 key 的旧回调：否则重渲染成一个「看起来不可点」的按钮，
   // 客户端仍能触发上一帧的闭包（对抗复核 P2）。
+  globalThis.__out.stagedKinds[k] = 'press'
   if (typeof props.onPress === 'function') globalThis.__out.staged[k] = props.onPress
   else globalThis.__out.staged[k] = null
   return o
@@ -174,6 +177,7 @@ globalThis.Input = function (props) {
   if (typeof props.label === 'string') o.label = props.label
   if (typeof props.placeholder === 'string') o.placeholder = props.placeholder
   if (typeof props.value === 'string') o.value = props.value
+  globalThis.__out.stagedKinds[k] = 'submit'
   if (typeof props.onSubmit === 'function') globalThis.__out.staged[k] = props.onSubmit
   else globalThis.__out.staged[k] = null
   return o
@@ -184,6 +188,7 @@ globalThis.Select = function (props) {
   var o = { type: 'Select', key: k, options: props.options || [] }
   if (typeof props.label === 'string') o.label = props.label
   if (typeof props.value === 'string') o.value = props.value
+  globalThis.__out.stagedKinds[k] = 'select'
   if (typeof props.onSelect === 'function') globalThis.__out.staged[k] = props.onSelect
   else globalThis.__out.staged[k] = null
   return o
@@ -273,7 +278,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
    */
   const 收尾 = `
     (function () {
-      __out.staged = {}
+      __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       var m = module.exports
       // CJS 函数导出只在函数名就是 register 时才当 mod（否则纯工具函数会被 $ 调用并计入装上）
       var r = typeof m === "function"
@@ -383,12 +388,14 @@ function 调用mod(
   const 参数 = JSON.stringify({ kind, key, value: value === undefined ? null : value })
   const 脚本 = `
     (function (参数文本) {
-      __out.staged = {}
+      __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.key]
       var err = ""
       if (typeof cb !== "function") {
         err = "没有这个回调：" + a.key
+      } else if (__out.kinds[a.key] !== a.kind) {
+        err = "事件类型不匹配：" + a.key + " 是 " + String(__out.kinds[a.key]) + "，不是 " + a.kind
       } else {
         try { cb(a.value === null ? undefined : a.value) } catch (e) { err = String(e && e.message ? e.message : e) }
       }
@@ -477,7 +484,7 @@ function 触发钩子(
   for (let i = 0; i < 数量; i += 1) {
     const 脚本 = `
       (function (事件名, 载荷文本, 序号) {
-        __out.staged = {}
+        __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
         var hs = __out.hooks[事件名] || []
         var h = hs[序号]
         if (typeof h !== "function") return JSON.stringify({ missing: true })
@@ -508,7 +515,7 @@ function 触发钩子(
     } catch (e) {
       错s.push(一句话(e))
       // 超时帧的半截树不能留到下一次派发
-      try { runInContext('__out.band = null; __out.pane = null; __out.staged = {}; __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+      try { runInContext('__out.band = null; __out.pane = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
       continue
     }
     if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {

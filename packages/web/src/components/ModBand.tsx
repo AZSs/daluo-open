@@ -214,7 +214,7 @@ function ModInput({ node, onEvent }: { readonly node: ModInputNode; readonly onE
 
 function ModSelect({ node, onEvent }: { readonly node: ModSelectNode; readonly onEvent?: ModEvent }): ReactNode {
   const [值, set值] = useState(node.value ?? node.options[0]?.value ?? '')
-  useEffect(() => { set值(node.value ?? node.options[0]?.value ?? '') }, [node.value, node.options])
+  useEffect(() => { set值(node.value ?? node.options[0]?.value ?? '') }, [node.value])
   return (
     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
       {node.label === undefined ? null : <span>{node.label}</span>}

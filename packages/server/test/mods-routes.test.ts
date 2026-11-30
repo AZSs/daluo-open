@@ -113,17 +113,25 @@ describe('GET /mods', () => {
         'panel.tsx',
         `module.exports.register = function ($) {
            var n = 0
-           $.ui.设面板(<Box><Button key="go" label="点我" onPress={function () {
-             n = n + 1
-             $.ui.设状态带(<Text>{"点了" + n}</Text>)
-           }} /></Box>)
+           $.ui.设面板(<Box>
+             <Button key="go" label="点我" onPress={function () {
+               n = n + 1
+               $.ui.设状态带(<Text>{"点了" + n}</Text>)
+             }} />
+             <Input key="name" onSubmit={function (v) { $.ui.设状态带(<Text>{"sub:" + v}</Text>) }} />
+             <Select key="pick" options={[{ value: "a" }, { value: "b" }]} onSelect={function (v) { $.ui.设状态带(<Text>{"sel:" + v}</Text>) }} />
+           </Box>)
          }\n`,
       )
       const 前 = await 读mods(h)
-      expect(前.body.panes).toEqual([{
-        id: 'panel.tsx',
-        tree: { type: 'Box', children: [{ type: 'Button', key: 'go', label: '点我' }] },
-      }])
+      expect(前.body.panes[0]?.tree).toMatchObject({
+        type: 'Box',
+        children: [
+          { type: 'Button', key: 'go', label: '点我' },
+          { type: 'Input', key: 'name' },
+          { type: 'Select', key: 'pick', options: [{ value: 'a' }, { value: 'b' }] },
+        ],
+      })
       expect(前.body.items).toEqual([])
 
       const 点 = await fetch(`${h.base}/mods/event`, {
@@ -155,9 +163,32 @@ describe('GET /mods', () => {
       const 提交 = await fetch(`${h.base}/mods/event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', cookie: h.cookie },
-        body: JSON.stringify({ id: 'panel.tsx', kind: 'submit', key: 'go', value: 'abc' }),
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'submit', key: 'name', value: 'abc' }),
       })
       expect(提交.status).toBe(200)
+      expect(((await 提交.json()) as { ok: boolean }).ok).toBe(true)
+
+      // kind 与元素类型不匹配：submit 不能触发 Button
+      const 错配 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'submit', key: 'go', value: 'abc' }),
+      })
+      expect(((await 错配.json()) as { ok: boolean }).ok).toBe(false)
+
+      const 选 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'select', key: 'pick', value: 'b' }),
+      })
+      expect(((await 选.json()) as { ok: boolean }).ok).toBe(true)
+
+      const 非法种类 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'drag', key: 'go' }),
+      })
+      expect(非法种类.status).toBe(400)
 
       const 缺值 = await fetch(`${h.base}/mods/event`, {
         method: 'POST',

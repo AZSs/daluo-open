@@ -136,6 +136,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   **revision 只在树真的变化时 +1**，面板更新不换带快照引用。
 - **`Button` / `Input` / `Select` 都已接**：`Input` 在桌面端 Enter 提交（值随事件回传）、`Select` 选择即回传；
   TUI 暂只展示这两件（不参与 Enter，避免用 press 语义误触）。
+- **kind 必须与元素类型匹配**（`press`↔Button / `submit`↔Input / `select`↔Select），错配返回 `类型不匹配`；
+  `Select.value` 必须是字符串且 ∈ options；回调/暂存表用无原型对象（`__proto__` 作 key 不撞原型链）。
+  桌面端 `Select` 的受控值只在 `node.value` 变化时同步（options 新引用不重置用户选择）。
 
 ### 决策 7：桌面端**拉取式**渲染（`GET /mods`），树不进事件流（2026-11-30）
 
@@ -181,7 +184,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   `next()` 返回 `{}`，且能更新自己的树；假设一个 handler 抛错，则同 mod 的另一个 handler 仍执行、错误如实返回。
   假设桌面端跑 `/chat`，则 `session.start` 每会话一次、`turn.start` 每轮一次，钩子抛错不拖死这次请求。
 - AC-13：假设面板里有 `Input` / `Select`，当桌面端提交输入或选择，则 handler 收到字符串值；
-  `Input`/`Select`/`Button` 的 key 共用同一命名空间（重复报坏），`Select.options` 1..64 且 value 唯一。
+  `Input`/`Select`/`Button` 的 key 共用同一命名空间（重复报坏），`Select.options` 1..64 且 value 唯一；
+  事件 kind 与元素类型不匹配时返回错误（不误触发别的控件）。
 
 ## 不做（明确否决）
 
