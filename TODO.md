@@ -569,7 +569,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **94 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **62 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 钩子 3 /
+**判据**：共 **97 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **65 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 钩子 6 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **7 条**（行/key / 折叠 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
@@ -684,6 +684,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **生命周期钩子第一刀（AC-12，2026-11-30）**：`on(name, handler)` 真正注册（每 mod 32 条上限），
   manager.钩子 逐 handler 隔离派发、5 秒预算；TUI 会话起来时派发 `session.start`（payload session/cwd）。
   `tool.call` 拦截/改写与 `prompt.*` 留到下一刀。
+- **钩子复核 P1 已修**：每条 handler 独立一次 `runInContext` / 独立 5 秒预算（死循环只失败它自己，
+  前后 handler 的结果/树保留；超时帧的树被清掉）；TUI 的 `session.start` 挪到首帧之后（setTimeout 0），
+  不再阻塞启动；32 条上限按**每 mod** 计；hooks 用 `Object.create(null)`；循环 payload 返回错误；
+  注册期日志用 splice 交付一次；只有真报了树才提交回调（不提交「没进树的 Button」）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
