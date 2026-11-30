@@ -11,8 +11,11 @@
 
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore } from './store.ts'
+import { MODS_SERVICE } from './service.ts'
 import type { ModTreeNode } from './tree.ts'
 import type { 调用结果 } from './sandbox.ts'
+
+export { MODS_SERVICE }
 
 export interface ModManagerOptions {
   /**

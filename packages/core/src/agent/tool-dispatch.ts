@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { resolvePermissionAsk, 会话已授予 } from './permission-ask-flow.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import { MODS_SERVICE } from '../mods/service.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
 import { replContextFor } from './repl-session.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
@@ -168,6 +169,21 @@ export async function mapWithConcurrency<T, R>(
  * 执行一次工具调用（**单一执行路径**）：agent 循环与 MCP tool server 共用它，
  * 所以 policy / 文件门 / 去重 / 结果预算对两条入口一致——MCP 侧绕不过策略。
  */
+
+/**
+ * **mods 的 `tool.call` 观察钩子**（spec 决策 10）：只读 + **可选 deny**，不改 input。
+ * 返回拒绝原话（第一条带 `deny` 的结果）；没有就 `undefined`。
+ */
+export function mod工具拒绝(结果s: readonly { 结果s?: readonly unknown[]; 错误?: string }[]): string | undefined {
+  for (const r of 结果s) {
+    for (const v of r.结果s ?? []) {
+      if (typeof v === 'object' && v !== null && typeof (v as { deny?: unknown }).deny === 'string' && (v as { deny: string }).deny !== '') {
+        return (v as { deny: string }).deny
+      }
+    }
+  }
+  return undefined
+}
 
 export async function executeCall(
   decision: import('@daluo/cordis').Context,
@@ -386,6 +402,29 @@ export async function executeCall(
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}${pre.reason}`, pre.reason)) // 结构 + 人读文案（G10-25）
+  }
+  /**
+   * **mods `tool.call` 钩子**（spec 决策 10）：在策略放行/询问之后、真正执行之前观察。
+   * 只允许 `deny`（更严格），不允许改 input/替策略放行——mods 不该成为绕过策略的通道。
+   */
+  {
+    const mods = decision.get(MODS_SERVICE) as
+      | { 钩子?: (名: string, payload?: unknown) => readonly { 结果s?: readonly unknown[]; 错误?: string }[] }
+      | undefined
+    if (typeof mods?.钩子 === 'function') {
+      try {
+        const 结果s = mods.钩子('tool.call', {
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          input: 带脚本面,
+          ...(hookContext?.sessionId === undefined ? {} : { sessionId: hookContext.sessionId }),
+        })
+        const deny = mod工具拒绝(结果s)
+        if (deny !== undefined) return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}mod:${deny}`, deny))
+      } catch {
+        // 钩子面坏了不该让工具执行失败
+      }
+    }
   }
   if (pre.kind === 'ask' && 会话已授予(pre, sessionGrants, call.toolName)) {
     // 本会话此前批过「总是允许」这个工具 ⇒ 不再打断（兑现的正是那个按钮的字面承诺）

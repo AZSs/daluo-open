@@ -15,7 +15,7 @@ import {
 } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import {
-  BASH, createModManager, ensureSession, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
+  BASH, createModManager, ensureSession, MODS_SERVICE, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -756,6 +756,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
       process.stderr.write(`mods session.start 失败：${e instanceof Error ? e.message : String(e)}\n`)
     }
   }, 0)
+  // 决策点 ctx 上挂 mods 服务：tool-dispatch 用它在工具执行前派发 `tool.call`（观察 + 可选 deny）
+  s.decision.provide(MODS_SERVICE, mods)
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',

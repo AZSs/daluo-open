@@ -32,6 +32,7 @@ import {
   type Tool,
   type ToolAssembly,
 } from '@daluo/core'
+import { MODS_SERVICE, type ModManager } from '@daluo/core/internal'
 import {
   activeProvider,
   globalSettingsFile,
@@ -79,6 +80,8 @@ export interface ToolBridgeDeps {
    * 用它的是 Guardian 的 review 确认这类装配级回调；/chat 的 ask 路径按会话 logFile 从 `channels` 取。
    */
   readonly singleActiveChannel: () => AskChannel | undefined
+  /** 插件 mods（`X-03`）：装配进 decision ctx，tool-dispatch 才能派发 `tool.call`。 */
+  readonly mods?: () => ModManager
 }
 
 export interface ToolBridge {
@@ -296,6 +299,14 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
         : {}),
       ...((deps.opts.afterEditDiag ?? probe) ? { afterEditDiag: deps.opts.afterEditDiag ?? probe } : {}),
     })
+    const 取mods = deps.mods
+    if (取mods !== undefined) {
+      // 装配完成后把 manager 挂到 ctx：tool-dispatch 才能在每次工具执行前派发 `tool.call`
+      decisionAssembly = decisionAssembly.then((a) => {
+        a.ctx.provide(MODS_SERVICE, 取mods())
+        return a
+      })
+    }
     return decisionAssembly
   }
 

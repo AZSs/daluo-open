@@ -422,6 +422,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // **唯一活动会话的通道**（issue #70）：工具装配按根缓存、不认会话；并发时给 undefined 让
     // Guardian 的 review 确认 fail-safe 偏拒，而不是落到「最后开跑的那个」通道上串台。
     singleActiveChannel: () => (channels.size === 1 ? [...channels.values()][0] : undefined),
+    mods: modsOf,
   })
   const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, serveStatic } = 工具
 

@@ -106,6 +106,14 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
+### 决策 10：`tool.call` 观察 + 可选 `deny`（2026-11-30）
+
+- 载体把 `ModManager` provide 到 decision ctx 的 `MODS_SERVICE`（CLI：`s.decision`；server：决策点装配完成后）。
+- tool-dispatch 在 **策略放行/询问之后、真正执行之前**派发 `tool.call`（payload：`toolCallId` / `toolName` / `input` / `sessionId`），
+  每条 handler 仍独立 5 秒预算。
+- **只允许 `deny`**（任一结果 `{ deny: string }` 即拒，前缀 `policy-denied`）——mods 不能改 input、不能替策略放行。
+- 钩子面抛错不影响工具执行（观察面坏了照常跑）。
+
 ### 决策 9：生命周期钩子（`on(name, handler)`，2026-11-30）
 
 - `register($, on)` 的 `on(name, handler)` 把 handler 存进 context 的 `__out.hooks[name]`（**每 mod 合计最多 32 条**，表用无原型对象）；
@@ -193,6 +201,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-15：假设 TUI 面板里有 `Input` / `Select`，当 `Ctrl+P` 后键入并 Enter，则 `submit` 带本地草稿；
   `←/→` 在 Select 选项间循环、Enter 触发 `select`；本地草稿覆盖显示值但不写回树，
   **树一更新或 Esc 退出即丢弃**（下一次以 mod 的树为准）；Select 提交前校验值仍在 options。
+- AC-16：假设 mod 注册了 `tool.call` handler，当工具要执行，则 handler 收到 `toolName/input`；
+  返回 `{ deny: string }` 时工具**不执行**、结果带拒绝原话；没有 deny 时行为与未接该钩子一致。
 
 ## 不做（明确否决）
 
