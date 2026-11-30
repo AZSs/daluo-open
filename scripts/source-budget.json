@@ -1,14 +1,6 @@
 {
-  "redline": 1500,
-  "files": {
-    "packages/server/src/server.ts": 748,
-    "packages/core/src/agent/runner.ts": 1347,
-    "packages/core/src/session/event/schema.ts": 1046,
-    "packages/plugin-boot-animation/src/client/boot-screen.js": 1072,
-    "packages/terminal/src/session.ts": 868,
-    "scripts/check-docs-site.ts": 829,
-    "packages/team/src/service.ts": 1530
-  },
+  "redline": 2000,
+  "files": {},
   "notes": [
     {
       "date": "2026-11-29",
@@ -812,6 +804,20 @@
       "from": 1344,
       "to": 1347,
       "reason": "V-07 工具组按需激活的装配接线。**已先治本**：原 16 行「解析 DALUO_TOOL_GROUPS + 条件注册 load_tools」整块抽到 `agent/tool-groups.ts` 的 `装配工具组`（声明挂 `ToolRegistry.toolGroups`，request/dispatch 都从 `ctx.tools` 读）。对抗审查又改了两处、均先抽后接：① 装配调用前移到 `--workflow` 直跑分支之前（坏配置仍 fail loud）；② workflow 波间门命令包装抽成 `agent/workflow/command-runner.ts`，runner 只留 1 行调用。净 +3 = import(1) + 前移后的 1 行调用(1) + 波间门调用(1)，已无可再拆的接线（两条调用都必须留在 run 的装配序列里）。"
+    },
+    {
+      "date": "2026-11-30",
+      "file": "packages/server/src/server.ts",
+      "from": 748,
+      "to": 759,
+      "reason": "X-03 演进（mods 加载器下沉 core）：载体只留新能力接线——import 1 行、惰性 getter 创建 1 行（含一句注释）、DaluoFetchHandle.mods 字段与文档 5 行、返回对象 getter 2 行。实现全在新文件 packages/server/src/mods.ts（createLazyModManager，惰性 + 目录约定都在那里）。治本路径：web-rpc 落地时把 /mods 渲染路由与 handle.mods 的 getter 一并搬去 mods-routes.ts；触发条件 = 下一次再往 server.ts 加 mods 相关接线。"
+    },
+    {
+      "date": "2026-11-30",
+      "file": "(redline)",
+      "from": 1500,
+      "to": 2000,
+      "reason": "**用户口径（2026-11-30 原话：「那就调成2000」）**：代码行限制统一 2000。同时**撤销账本里低于 2000 的单文件 ceiling**（历史包袱不再各自收紧，一律只守 2000 这一条红线；此前 server.ts 748 / runner 1347 / team 1530 等分文件上限全部作废）。这是产品方对棘轮策略的决定，不是为某次改动开口子。"
     }
   ]
 }
