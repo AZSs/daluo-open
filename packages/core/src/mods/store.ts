@@ -30,6 +30,8 @@ export function createModBandStore() {
   let 状态: ModBandState = { 树s: new Map(), 坏的: new Map() }
   const 订阅者 = new Set<() => void>()
   let 快照行: readonly string[] = []
+  /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */
+  let 版本 = 0
   const 重算 = (): void => {
     const 出: string[] = []
     for (const id of [...状态.树s.keys()].sort()) {
@@ -44,6 +46,7 @@ export function createModBandStore() {
       ]
   }
   const 通知 = (): void => {
+    版本 += 1
     重算()
     for (const f of 订阅者) f()
   }
@@ -71,6 +74,10 @@ export function createModBandStore() {
       订阅者.add(f)
       return () => { 订阅者.delete(f) }
     },
+    /** 当前版本（每次 `设` / `记坏` 都 +1；surface 用它丢弃旧帧）。 */
+    版本: (): number => 版本,
+    /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */
+    树s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.树s),
     /** 测试/诊断用：当前的 mod 清单。 */
     mods: (): string[] => [...状态.树s.keys()].sort(),
   }

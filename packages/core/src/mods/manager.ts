@@ -11,6 +11,7 @@
 
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore } from './store.ts'
+import type { ModTreeNode } from './tree.ts'
 
 export interface ModManagerOptions {
   /**
@@ -34,6 +35,10 @@ export interface ModManager {
   订阅(f: () => void): () => void
   /** 当前有树可画的 mod（测试/诊断用）。 */
   mods(): string[]
+  /** 树的版本号（每次变化 +1；surface 用它丢弃旧帧）。 */
+  版本(): number
+  /** 当前各 mod 的树（拉取式渲染用；拷贝，不暴露内部 Map）。 */
+  树s(): ReadonlyMap<string, ModTreeNode>
 }
 
 const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
@@ -62,5 +67,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
     快照: 结果.商店.快照,
     订阅: 结果.商店.订阅,
     mods: 结果.商店.mods,
+    版本: 结果.商店.版本,
+    树s: 结果.商店.树s,
   }
 }

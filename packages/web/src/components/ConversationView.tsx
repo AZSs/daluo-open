@@ -13,6 +13,7 @@ import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
 import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
+import { ModBand } from './ModBand.tsx'
 import { GoalBar } from './GoalBar.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
@@ -421,6 +422,9 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             </span>
           </div>
         ) : null}
+
+        {/* 插件 mod 带（`X-03`）：与 TUI 的输入框上方状态带同位置 */}
+        <ModBand />
 
         <PluginSlot name={页面槽位.输入卡Dock} />
 

@@ -569,10 +569,12 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **35 条**，按面拆开——`packages/core/test/mods.test.ts` **26 条**（沙箱 3 / 树校验 3 /
+**判据**：共 **42 条**，按面拆开——`packages/core/test/mods.test.ts` **26 条**（沙箱 3 / 树校验 3 /
 加载与状态带 4 / `ModManager` 3 / 编译 4 / 审查回归 4 / 微任务 2 / 宿主逃逸 3）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
-`packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）。
+`packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
+`packages/server/test/mods-routes.test.ts` **4 条**（401 / 空目录 / 有树+revision / 坏 mod 进 failed）、
+`packages/web/test/modBand.test.ts` **3 条**（row 布局 / token+hex+bold / ⚠ 行与空帧不占位）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -600,6 +602,17 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - 判据：core 26 条里的编译 4 条（TSX 树 / ESM / TS 类型剥离 / 编译失败隔离）+ loader `.tsx` 端到端；
   `check:spec-scenarios` 的 AC-6 钉住。
 - 如实边界：**只做单文件**，相对 `import './lib.js'` 不递归编译、沙箱没有 require 解析器（下一刀）。
+
+**演进（2026-11-30）：桌面端渲染第一刀（`GET /mods` + `ModBand`，AC-7）**
+- 协议：拉取式 `GET /mods` → `{ revision, items:[{id,tree}], failed:[{id,reason}] }`，`auth: 'cookie'`；
+  `revision` 由 store 每次变化 +1；树**不进事件流**（进程内运行态）。
+- server：`packages/server/src/mods-routes.ts`（路由）+ `mods.ts` 的惰性 manager；没有 cookie ⇒ 401。
+- web：`packages/web/src/components/ModBand.tsx` 挂在 `ConversationView` 的输入卡上方（`PluginSlot` 之前），
+  纯渲染 `Box`/`Text`，坏 mod 画 `⚠` 行；空帧不占位。
+- 判据：server 路由 4 条 + web 渲染 3 条；`check:spec-scenarios` AC-7。
+- **红证（规则必红过）**：先只加 AC-7、不扩绑定 ⇒ `✗ AC-7 没有任何测试引用` + `EXIT=1`；
+  给两端测试标题加 `[AC-7]`、绑定扩到 5 个文件后 ⇒ `EXIT=0`。
+- 如实边界：只做**输入框上方的带**；右侧面板、交互回传、状态行未做。
 
 ### `U-31` 遗留清空 + `fsync` 开关 ✅（2026-11-27）
 

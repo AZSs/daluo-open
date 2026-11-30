@@ -1,0 +1,54 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+
+import { ModBandView, 渲染mod树, type ModsFrame } from '../src/components/ModBand.tsx'
+
+/**
+ * **桌面端 mod 带**（`X-03` 演进，spec/mods.md）：把 `GET /mods` 的声明式树画成 DOM。
+ *
+ * 判据：①Box 的 row/column 真的影响布局方向；②Text 的颜色/加粗/暗淡落到样式；
+ * ③坏 mod 的 `⚠` 行可见；④空帧不占位（与「没装 mod」逐字一致）。
+ */
+describe('mod 树渲染', () => {
+  it('[AC-7] ★ Box row 用横向 flex，Text 文本都画出来', () => {
+    const html = renderToStaticMarkup(
+      渲染mod树({
+        type: 'Box',
+        flexDirection: 'row',
+        children: [{ type: 'Text', text: '甲' }, { type: 'Text', text: '乙' }],
+      }) as never,
+    )
+    expect(html).toContain('甲')
+    expect(html).toContain('乙')
+    expect(html).toContain('flex-direction:row')
+  })
+
+  it('★ 主题 token 映射到 CSS 变量；hex 原样用；bold 落字重', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        'div',
+        null,
+        渲染mod树({ type: 'Text', text: '成功', color: '成功' }),
+        渲染mod树({ type: 'Text', text: '红', color: '#ff0000' }),
+        渲染mod树({ type: 'Text', text: '粗', bold: true }),
+      ),
+    )
+    expect(html).toContain('var(--cc-color-success')
+    expect(html).toContain('#ff0000')
+    expect(html).toContain('font-weight:600')
+  })
+
+  it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
+    const frame: ModsFrame = {
+      revision: 2,
+      items: [{ id: 'a.js', tree: { type: 'Text', text: '好' } }],
+      failed: [{ id: 'bad.js', reason: '炸了' }],
+    }
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(html).toContain('好')
+    expect(html).toContain('⚠ mod bad.js 坏了：炸了')
+    expect(renderToStaticMarkup(createElement(ModBandView, { frame: { revision: 0, items: [], failed: [] } }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ModBandView, { frame: null }))).toBe('')
+  })
+})
