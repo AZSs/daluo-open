@@ -36,5 +36,10 @@ export {
 
 /** 插件对象（与 `plugin-popo-channel` 同形：宿主按 `apply` 装配）。 */
 import { apply as 装配 } from './plugin.ts'
-export const plugin = { name: 'feishu-channel', apply: 装配 }
+export const plugin = {
+  name: 'feishu-channel',
+  // cordis 的服务访问必须先 inject（与 plugin-popo-channel 同形）
+  inject: ['pluginPage'],
+  apply: 装配,
+}
 export default plugin
