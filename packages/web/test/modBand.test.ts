@@ -148,6 +148,24 @@ describe('mod 树渲染', () => {
     expect(html, 'Markdown 先纯文本、React 转义 HTML').toContain('&lt;img')
   })
 
+  it('[AC-7] ★ 状态带最多 2 行、⚠ 优先，其余折叠（与 TUI 对齐）', () => {
+    const frame: ModsFrame = {
+      revision: 1,
+      items: [
+        { id: 'a.js', tree: { type: 'Text', text: 'A' } },
+        { id: 'b.js', tree: { type: 'Text', text: 'B' } },
+        { id: 'c.js', tree: { type: 'Text', text: 'C' } },
+      ],
+      panes: [],
+      failed: [{ id: 'bad.js', reason: '炸了' }],
+    }
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(html).toContain('⚠ mod bad.js 坏了')
+    expect(html).toContain('A')
+    expect(html).not.toContain('C')
+    expect(html).toContain('另有 2 条')
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,

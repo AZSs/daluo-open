@@ -153,11 +153,18 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
     )
   }
   if (tree.type === 'Svg') {
-    // **走 data URL 的 img**：SVG 里即使带 <script>，img 上下文也不执行；比 dangerouslySetInnerHTML 安全
+    // **走 data URL 的 img**：SVG 里即使带 <script>，img 上下文也不执行；比 dangerouslySetInnerHTML 安全。
+    // 编码失败（理论上校验层已拒孤立代理）就退回 alt 文本，绝不让一块 mod 把整页渲染打崩。
+    let src: string
+    try {
+      src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(tree.source)}`
+    } catch {
+      return <span key={key} style={{ fontSize: 12 }}>[图：{tree.alt}]</span>
+    }
     return (
       <img
         key={key}
-        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(tree.source)}`}
+        src={src}
         alt={tree.alt}
         {...(tree.width === undefined ? {} : { width: tree.width })}
         {...(tree.height === undefined ? {} : { height: tree.height })}
@@ -280,18 +287,18 @@ export function ModBandView({
   const items = frame.items ?? []
   const failed = frame.failed ?? []
   if (items.length === 0 && failed.length === 0) return null
+  /** 与 TUI 的 2 行封顶对齐：`⚠` 优先，最多 2 行，其余如实折叠。 */
+  const 条目 = [
+    ...failed.map((bad) => ({ id: `bad:${bad.id}`, 是坏: true, 坏: bad, 项: undefined as undefined | { id: string; tree: ModTreeNode } })),
+    ...items.map((item) => ({ id: item.id, 是坏: false, 坏: undefined as undefined | { id: string; reason: string }, 项: item })),
+  ]
+  const 显示 = 条目.slice(0, 2)
   return (
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
-      {items.map((item) => (
-        <div key={item.id} style={{ fontSize: 12 }}>
-          {渲染mod树(item.tree, item.id, (kind, key) => onEvent?.(item.id, kind, key))}
-        </div>
-      ))}
-      {failed.map((bad) => (
-        <div key={bad.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>
-          ⚠ mod {bad.id} 坏了：{bad.reason}
-        </div>
-      ))}
+      {显示.map((e) => e.是坏
+        ? <div key={e.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>⚠ mod {e.坏?.id} 坏了：{e.坏?.reason}</div>
+        : <div key={e.id} style={{ fontSize: 12 }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key) => onEvent?.(e.项!.id, kind, key))}</div>)}
+      {条目.length > 2 ? <div style={{ fontSize: 12, opacity: 0.7 }}>…另有 {条目.length - 2} 条状态带未显示</div> : null}
     </div>
   )
 }
@@ -310,7 +317,7 @@ export function ModPaneView({
   const panes = frame?.panes ?? []
   if (panes.length === 0) return null
   return (
-    <div className="mod-panes" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8 }}>
+    <div className="mod-panes" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, maxHeight: '60vh', overflowY: 'auto' }}>
       {panes.map((pane) => (
         <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 8 }}>
           {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}

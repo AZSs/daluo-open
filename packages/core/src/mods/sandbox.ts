@@ -195,14 +195,14 @@ globalThis.Select = function (props) {
 }
 globalThis.Svg = function (props) {
   props = props || {}
-  var o = { type: 'Svg', source: props.source === undefined ? undefined : String(props.source), alt: props.alt === undefined ? undefined : String(props.alt) }
+  var o = { type: 'Svg', source: props.source, alt: props.alt }
   if (typeof props.width === 'number') o.width = props.width
   if (typeof props.height === 'number') o.height = props.height
   return o
 }
 globalThis.Markdown = function (props) {
   props = props || {}
-  return { type: 'Markdown', text: props.text === undefined ? undefined : String(props.text) }
+  return { type: 'Markdown', text: props.text }
 }
 globalThis.Text.elementType = 'Text'
 globalThis.Box.elementType = 'Box'

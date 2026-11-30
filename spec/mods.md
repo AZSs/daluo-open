@@ -187,8 +187,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-13：假设面板里有 `Input` / `Select`，当桌面端提交输入或选择，则 handler 收到字符串值；
   `Input`/`Select`/`Button` 的 key 共用同一命名空间（重复报坏），`Select.options` 1..64 且 value 唯一；
   事件 kind 与元素类型不匹配时返回错误（不误触发别的控件）。
-- AC-14：假设树里有 `Svg` / `Markdown`，当校验，则 Svg 的 alt/尺寸与 Markdown 的 text 被检查；
-  桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本）、Markdown 先纯文本；终端分别回退成可读文本/按行文本。
+- AC-14：假设树里有 `Svg` / `Markdown`，当校验，则 Svg 的 **source 非空/无孤立代理**/alt 非空白/尺寸与
+  Markdown 的 text 被检查；桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本、编码失败退 alt 文本）、
+  Markdown 先纯文本；终端分别回退成可读文本/按行文本（空行不占高度）。
 
 ## 不做（明确否决）
 
@@ -215,6 +216,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   但**本期都不做 `revision`**（桌面端还没有渲染请求，等 `web-rpc` 再定版本语义）。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
 - **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
+- **Svg 外链不保证被拦**：`<image href=…>` 会被编码进 data URL，靠 `img` 的 secure static 行为；
+  编码后 data URL 最大可到 ~1.18MB（131072 字符 × 3），这是性能边界。
 - **单字段上限**：`Text.text` / `Progress.label` / `Code.source` / `Link.label` ≤ 100k 字符，
   `Code.path` / `language` ≤ 1024，`Text.color` ≤ 256，`Link.href` ≤ 2048；状态带只留前 2 行、其余**计数**，
   不再 spread 整棵树的行（20 万行实测会把 store 打爆）。
