@@ -109,9 +109,13 @@ globalThis.__on = function (名, 处理) {
  * 为什么不做「按当前树剪枝」：一次点击可能只更新 band、没重画面板，按帧 key 剪会把仍存在的
  * 面板按钮回调也清掉（实测回调直接消失）。失败帧不 commit ⇒ 旧回调不受污染。
  */
-globalThis.__mergeCallbacks = function () {
+globalThis.__mergeCallbacks = function (allowed) {
+  var keep = {}
+  for (var i = 0; i < allowed.length; i++) keep['press:' + allowed[i]] = 1
   var s = globalThis.__out.staged
   for (var k in s) {
+    // 只提交**当前树里真的有**的按钮（否则 handler 里造个 Button 就能塞进回调表）
+    if (!keep[k]) continue
     if (typeof s[k] === 'function') globalThis.__out.callbacks[k] = s[k]
     else delete globalThis.__out.callbacks[k]
   }
@@ -210,9 +214,10 @@ function 一句话(e: unknown): string {
 function 提交回调(
   context: ReturnType<typeof createContext>,
   选项: { timeout: number; filename: string },
+  键s: ReadonlySet<string>,
 ): void {
   try {
-    runInContext('__mergeCallbacks()', context, 选项)
+    runInContext(`__mergeCallbacks(${JSON.stringify([...键s])})`, context, 选项)
   } catch {
     // 提交是清理动作，失败不该把一次成功的交互判坏
   }
@@ -321,7 +326,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   if (树 !== undefined) host.设状态带(树)
   if (面板 !== undefined) host.设面板?.(面板)
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
-  if (!校验失败) 提交回调(context, 选项)
+  if (!校验失败) 提交回调(context, 选项, 键s)
   const 实例: ModInstance | undefined = 注册了
     ? {
         文件名,
@@ -406,7 +411,7 @@ function 调用mod(
   if (树 !== undefined) host.设状态带(树)
   if (面板 !== undefined) host.设面板?.(面板)
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
-  if (!校验失败) 提交回调(context, 选项)
+  if (!校验失败) 提交回调(context, 选项, 键s)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
@@ -478,7 +483,7 @@ function 触发钩子(
     } catch (e) {
       错s.push(一句话(e))
       // 超时帧的半截树不能留到下一次派发
-      try { runInContext('__out.band = null; __out.pane = null; __out.staged = {}', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+      try { runInContext('__out.band = null; __out.pane = null; __out.staged = {}; __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
       continue
     }
     if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
@@ -516,7 +521,7 @@ function 触发钩子(
       if (树 !== undefined) host.设状态带(树)
       if (面板 !== undefined) host.设面板?.(面板)
       // 只有这一帧真的报了树才提交回调；否则会把「没进树的 Button」也提交进去
-      if (树 !== undefined || 面板 !== undefined) 提交回调(context, 选项)
+      if (树 !== undefined || 面板 !== undefined) 提交回调(context, 选项, 键s)
     }
   }
   return { 结果s, ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }

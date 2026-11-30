@@ -20,6 +20,22 @@ describe('server mods 生命周期', () => {
     expect(调用.map((c) => c.名)).toEqual(['session.start', 'turn.start', 'turn.start', 'session.start', 'turn.start'])
   })
 
+  it('[AC-12] ★ 去重键含 root：不同工作区同名会话文件各自派发 session.start', () => {
+    const 调用: string[] = []
+    const mods = { 钩子: (名: string) => { 调用.push(名); return [] } }
+    const 已派发 = new Set<string>()
+    派发mod钩子(mods, 's1.jsonl', '/w1', 已派发)
+    派发mod钩子(mods, 's1.jsonl', '/w2', 已派发)
+    expect(调用.filter((n) => n === 'session.start').length).toBe(2)
+  })
+
+  it('[AC-12] ★ session.start 抛错不跳过这一轮的 turn.start', () => {
+    const 调用: string[] = []
+    const mods = { 钩子: (名: string) => { 调用.push(名); if (名 === 'session.start') throw new Error('start 坏了'); return [] } }
+    expect(() => 派发mod钩子(mods, 's1.jsonl', '/w', new Set())).not.toThrow()
+    expect(调用).toEqual(['session.start', 'turn.start'])
+  })
+
   it('[AC-12] ★ 钩子面抛错不影响 /chat（不向外抛）', () => {
     const mods = { 钩子: () => { throw new Error('钩子坏了') } }
     expect(() => 派发mod钩子(mods, 's1.jsonl', '/w', new Set())).not.toThrow()

@@ -111,9 +111,11 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   handler 签名 `(e, next)`，`next()` 对观察型事件返回 `{}`（与 wave 同语义）。
 - 宿主经 `ModManager.钩子(name, payload)` 派发；**每条 handler 独立 try/catch**，一个抛错不影响别人。
 - **每条 handler 独立一次 `runInContext` / 独立 5 秒预算**：一条死循环只失败它自己，前后的结果与树保留；
-  超时帧的树会被清掉（不残留到下一次派发）。错误进诊断面（`warn`），不拖垮会话。
+  超时帧的树与日志会被清掉（不残留到下一次派发）。错误进诊断面（`warn`），不拖垮会话。
+  **回调只提交当前树里真实存在的按钮**（handler 里凭空造 `Button` 不会进回调表）。
 - 集成：TUI 在**首帧之后**派发一次 `session.start`；桌面端（server）在 `/chat` 真正开跑前派发
-  ——`session.start` 每会话一次、`turn.start` 每轮一次；钩子面抛错不影响这次 /chat。
+  ——`session.start` 每会话一次（去重键含 root）、`turn.start` 每轮一次；两段各自兜错，
+  `session.start` 抛错不跳过这一轮的 `turn.start`，也不影响这次 /chat。
 - **本刀不做**：`tool.call` 拦截/改写、`prompt.*` 改写、`next()` 的链式语义——先有「观察 + 自己的树」这一层。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
