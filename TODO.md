@@ -120,6 +120,22 @@
 | `L-02` | 云端执行后端：容器 / 云沙箱 | P2 | 大 | ⏳ 排在 V 批之后 |
 | `L-03` | 多租户服务（重开 `G9-43`） | P3 | 大 | ⏳ 排在 V 批之后 |
 | `L-04` | MCP / Skill Hub | P3 | 中-大 | ⏳ 排在 V 批之后 |
+| `C-01` | 代码整理：`grep-glob.ts` 的 `nodeGrep` 兜底抽 `grep-fallback.ts`（可选，按职责分层，非按行数） | P3 | 小 | ⬜ 待定（见下方详情） |
+
+### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
+
+**性质**：**可选整理，不是必须的拆分**。`packages/core/src/agent/tools/grep-glob.ts`（1132 行）职责单一、结构健康，
+**不违反「按职责拆、不按行数拆」（见 `CLAUDE.md` 代码组织节）**。唯一可做的是把内置纯 Node 兜底实现
+`nodeGrep`（约 L278~512，235 行）从「rg 主路径 + 工具契约」中**物理分离**，让「rg 子进程主路径」与
+「rg 缺席时的 Node 遍历兜底」两个实现各归其位，与文件头「rg 缺席时走内置纯 Node 遍历兜底」对应。
+
+**为什么只是「可选」**：`nodeGrep` 是 rg 缺席时的完整线性兜底（walk → 读 → 正则匹配 → 上下文裁剪 → 组装），
+无重复、无第二套职责、无上帝函数。抽出去收益是「实现分层更清晰」，代价是「一个跨文件内部调用」。
+按职责判据它现在**不该为拆而拆**，故标 P3、待定，不做不违反任何约束。
+
+**若做，动作**：抽 `nodeGrep`（及其依赖的 `walkFiles`/`escapeRe` 等纯兜底 helper）到
+`packages/core/src/agent/tools/grep-fallback.ts`，`grep-glob.ts` 只保留 rg 主路径 + 两个工具契约；
+注意体积棘轮（`spec/source-budget.md`，红线 2000）：新文件不超线即可，原文件涨不涨都如实入账。
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -537,7 +553,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 | `tree.ts` | 元素树是**纯数据**；`Box`/`Text` 闭集 + 点名校验（不认识 / 缺字段 / 超长 / 超深 / 超节点数） |
 | `sandbox.ts` | `node:vm` 跑 mod；**能力面全在 context 内造**；删掉 `Promise`/定时器；三次跨入都过 timeout |
 | `store.ts` | 状态带（**总行数封顶 2 行**，超了如实折叠）；快照引用稳定（Ink 要求） |
-| `loader.ts` | `<configHome>/mods/*.{js,mjs,cjs}`；只 `register` 的算 mod；单个坏掉不拖垮别人且**留在面上** |
+| `loader.ts` | `<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`）；只 `register` 的算 mod；单个坏掉不拖垮别人且**留在面上** |
 
 **两轮 Claude Code 独立审查（1 个 P0 + 4 个 P1，全部已修——其中两条是实测推翻了我自己的写法）**：
 - **P0 高度预算**：`frameView` 无条件摞状态带，而消息区 `height`（滚动/翻页/命中）全按 `bodyHeight`
@@ -553,8 +569,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **31 条**，按面拆开——`packages/core/test/mods.test.ts` **22 条**（沙箱 3 / 树校验 3 /
-加载与状态带 4 / `ModManager` 3 / 审查回归 4 / 微任务 2 / 宿主逃逸 3）、
+**判据**：共 **35 条**，按面拆开——`packages/core/test/mods.test.ts` **26 条**（沙箱 3 / 树校验 3 /
+加载与状态带 4 / `ModManager` 3 / 编译 4 / 审查回归 4 / 微任务 2 / 宿主逃逸 3）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
@@ -574,6 +590,16 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - 判据：上述 31 条 + `check:spec-scenarios` 的 AC-5（两端看同一目录得到同样的 `装上` / 状态带行）；
   惰性用「把 `mods` 做成文件，访问后才出现『目录读不了』」探针钉住。
 - 如实边界：桌面端**渲染**未做（下一步 `web-rpc` / `web-renderer`）；不做 IDE；无热重载；无桌面窗口 e2e。
+
+**演进（2026-11-30）：TSX / TS / ESM 编译（AC-6）**
+- `packages/core/src/mods/compile.ts`：esbuild `transformSync` **逐文件**（不打包）、classic JSX pragma
+  `__daluo.h` / `__daluo.Fragment`、`format: 'cjs'`（`.mjs` 的 `export` 可用）；`packages/core` 增加运行时
+  依赖 `esbuild`（装 core 即装好，不走「首次使用偷偷下载」）。
+- 沙箱引导脚本在 context 内造 `__daluo.h/Fragment`（宿主仍然只递字符串，逃逸面不变）；
+  编译失败按「这个 mod 坏了」处理（`⚠` 行 + 不拖垮别人）。
+- 判据：core 26 条里的编译 4 条（TSX 树 / ESM / TS 类型剥离 / 编译失败隔离）+ loader `.tsx` 端到端；
+  `check:spec-scenarios` 的 AC-6 钉住。
+- 如实边界：**只做单文件**，相对 `import './lib.js'` 不递归编译、沙箱没有 require 解析器（下一刀）。
 
 ### `U-31` 遗留清空 + `fsync` 开关 ✅（2026-11-27）
 

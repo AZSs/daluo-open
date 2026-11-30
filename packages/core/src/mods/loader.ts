@@ -14,11 +14,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
 import { createModBandStore, type ModBandStore } from './store.ts'
 import { 跑mod } from './sandbox.ts'
 
-/** 认的扩展名（一期**只收已编译的 JS**：TS/TSX 要运行时转译器，见 spec 决策 3）。 */
-export const MOD_EXTENSIONS = ['.js', '.mjs', '.cjs'] as const
+/** 认的**源码**扩展名（TSX/TS/ESM 由 `compile.ts` 逐文件转成 CJS，见 spec 决策 3）。 */
+export { MOD_SOURCE_EXTENSIONS }
 
 export interface 加载结果 {
   商店: ModBandStore
@@ -53,7 +54,7 @@ export function 加载mods(input: {
     return { 商店, 装上, 坏掉 }
   }
   for (const 名 of 文件s.sort()) {
-    if (!MOD_EXTENSIONS.some((ext) => 名.endsWith(ext))) continue
+    if (!MOD_SOURCE_EXTENSIONS.some((ext) => 名.endsWith(ext))) continue
     /**
      * **读盘与 `stat` 都要包住**（第一轮审查 P1-3）：悬空软链 / 名字在 `readdir` 与 `stat` 之间被删
      * 都会让 `statSync` 抛——那会**整个 TUI 起不来**，而一个坏 mod 不该有这种权。
@@ -66,7 +67,21 @@ export function 加载mods(input: {
       坏掉.push({ 文件: 名, 原因: `读不到：${e instanceof Error ? e.message : String(e)}` })
       continue
     }
-    const r = 跑mod(源码, {
+    /**
+     * **编译失败只坏它自己**（与运行时错误同一档）：记一条原因 + `⚠` 行，继续下一个。
+     * 不把整目录判死——写错一个 `.tsx` 不该让别的 mod 也消失。
+     */
+    let 编译后: string
+    try {
+      编译后 = 编译mod(源码, 名)
+    } catch (e) {
+      const 原因 = `编译失败：${e instanceof Error ? e.message : String(e)}`
+      坏掉.push({ 文件: 名, 原因 })
+      商店.记坏(名, 原因)
+      日志('warn', `mod ${名} 加载失败：${原因}`)
+      continue
+    }
+    const r = 跑mod(编译后, {
       设状态带: (tree) => 商店.设(名, tree),
       失效: () => { /* 一期：拉取式宿主每次重算，无需额外动作 */ },
       日志,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { 编译mod } from '../src/mods/compile.ts'
 import { 加载mods } from '../src/mods/loader.ts'
 import { createModManager } from '../src/mods/manager.ts'
 import { 跑mod } from '../src/mods/sandbox.ts'
@@ -170,6 +171,73 @@ describe('ModManager（X-03 演进）', () => {
   })
 })
 
+/**
+ * **编译**（`X-03` 演进，AC-6）：TSX / TS / ESM 都逐文件转成 CJS，再进同一个沙箱。
+ *
+ * 判据只钉「真的能跑」：JSX 元素树、ESM 的 `export`、TS 的类型标注、语法错误的隔离。
+ * 不做 sourcemap/多文件 import 的判据——那是下一刀（spec 边界如实写）。
+ */
+describe('编译（AC-6）', () => {
+  it('[AC-6] ★ TSX：JSX 经 classic pragma 变成声明式树', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设状态带(
+          <Box flexDirection="column">
+            <Text color="red">你好</Text>
+            <Text bold>世界</Text>
+          </Box>
+        )
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'card.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.树).toEqual({
+      type: 'Box',
+      flexDirection: 'column',
+      children: [
+        { type: 'Text', text: '你好', color: 'red' },
+        { type: 'Text', text: '世界', bold: true },
+      ],
+    })
+  })
+
+  it('[AC-6] ★ ESM：`export function register` 编译成 CJS 后可用', () => {
+    const r = 跑mod(
+      编译mod('export function register($) { $.ui.设状态带({ type: "Text", text: "ESM" }) }', 'card.mjs'),
+      宿主(),
+    )
+    expect(r.错误).toBeUndefined()
+    expect(r.注册了).toBe(true)
+    expect(r.树).toEqual({ type: 'Text', text: 'ESM' })
+  })
+
+  it('[AC-6] ★ TS：类型标注被剥掉，运行时不受影响', () => {
+    const 源码 = `
+      type Props = { text: string }
+      export function register($: { ui: { 设状态带: (t: unknown) => void } }): void {
+        const p: Props = { text: "带类型" }
+        $.ui.设状态带(<Text>{p.text}</Text>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'card.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.树).toEqual({ type: 'Text', text: '带类型' })
+  })
+
+  it('[AC-6] ★ 语法错误 ⇒ 编译失败点名文件，不拖垮别的 mod', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'good.js'), 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"好"}) }\n', 'utf8')
+    await writeFile(join(dir, 'broken.tsx'), 'module.exports.register = function ($) { <Box>\n', 'utf8')
+    const r = 加载mods({ dir, 日志: () => {} })
+    expect(r.装上).toEqual(['good.js'])
+    expect(r.坏掉.map((b) => b.文件)).toEqual(['broken.tsx'])
+    expect(r.坏掉[0]?.原因).toContain('编译失败')
+    // 坏 mod 留在面上（`⚠` 行），好 mod 照常画——这正是「不拖垮别人」的可见形态
+    expect(r.商店.快照().join('\n')).toContain('好')
+    expect(r.商店.快照().join('\n')).toContain('⚠ mod broken.tsx 坏了')
+  })
+})
+
 /** 第一轮审查补的判据：`register` 内死循环、超深/超节点、状态带行数封顶。 */
 describe('审查回归（X-03）', () => {
   it('★ `register` 内的死循环也被掐断（timeout 必须包住**两次**跨入）', () => {
@@ -196,9 +264,16 @@ describe('审查回归（X-03）', () => {
     expect(行.join('\n')).toContain('另有 1 行')
   })
 
-  it('★ `.mjs` 的 ESM 语法**不支持**（一期只收 CJS 形态）⇒ 明确报错而不是静默空转', () => {
-    const r = 跑mod('export function register() {}', 宿主(), 'x.mjs')
-    expect(r.错误, 'ESM 语法在本版不可用，要如实报').toBeTruthy()
+  it('[AC-6] ★ loader 端到端吃 `.tsx`：真临时目录 + 真编译 + 真 vm', async () => {
+    const dir = await 临时目录()
+    await writeFile(
+      join(dir, 'card.tsx'),
+      'module.exports.register = function ($) { $.ui.设状态带(<Text>TSX 进来了</Text>) }\n',
+      'utf8',
+    )
+    const r = 加载mods({ dir })
+    expect(r.装上).toEqual(['card.tsx'])
+    expect(r.商店.快照()).toEqual(['TSX 进来了'])
   })
 })
 

@@ -23,7 +23,6 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   AgentRunner, assembleDecisionContext, createBuiltinCommandRegistry, mergeTools,
   assembleTools, toolResultsDirOf, DEFAULT_SESSION_BUDGET, SESSION_COMPACT_BUDGET, compactBudgetForModel,
-  type ModManager,
   EventLog,
   clampFontSize,
   loadSettingsSync, 外部Hook配置,
@@ -107,7 +106,7 @@ import { 搜索响应 } from './search-route.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import type { DiagnosticsProbeFn } from '@daluo/core/internal'
+import type { DiagnosticsProbeFn, ModManager } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'

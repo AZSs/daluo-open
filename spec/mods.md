@@ -1,7 +1,7 @@
 # 插件 mods：声明式状态带（`X-03`）
 
-> 状态：**accepted（第一版 2026-11-26；2026-11-30 加载器下沉 core，TUI 与桌面端共用）**。
-> 目录：`<configHome>/mods/*.{js,mjs,cjs}`。
+> 状态：**accepted（第一版 2026-11-26；2026-11-30 加载器下沉 core + 支持 TSX/ESM）**。
+> 目录：`<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`，TSX/TS/ESM 逐文件编译成 CJS）。
 > 参考实现：`~/Documents/myproject/wave-agent/docs/specs/ecosystem/plugin-mods.md`（**只取最小子集**）。
 >
 > **范围（2026-11-30 用户定稿）**：渲染面只有 **TUI** 与 **桌面端**（Electron + 仓库内 webview），
@@ -17,8 +17,9 @@
 wave 的 mods 补的正是这件事：插件带一个模块，运行在 agent 进程内，向宿主返回一棵**声明式元素树**，
 宿主按自己的渲染能力画。CC 的 mods 是同一形态。
 
-一期只取**最小子集**：**只读状态带**。不做点击、不做输入、不做侧栏、不做 TSX 编译——
-理由在决策里逐条写。**少而真**好过全而假。
+一期只取**最小子集**：**只读状态带**。不做点击、不做输入、不做侧栏——
+理由在决策里逐条写。**少而真**好过全而假。源码形态支持 **TSX / TS / ESM**（2026-11-30 起，
+逐文件编译成 CJS 再进同一个沙箱；多文件相对 import 仍未支持，见边界）。
 
 ## 决策
 
@@ -47,11 +48,20 @@ mod 拿到它仍能做出污染宿主原型这类事。`codeGeneration: { string
 一期 `Box` 只认 `flexDirection: 'row' | 'column'`（状态带需要的全部布局：一行字，或左边标签右边数值）。
 `Button`/`Input`/`Select`/`Svg`/`Markdown`/`Progress` 等**不做**：它们都要交互回传，那是另一笔账。
 
-### 决策 3：**只收已编译的 JS**（`.js`/`.mjs`/`.cjs`），不做 TSX 运行时转译
+### 决策 3：**逐文件编译** TSX / TS / ESM（esbuild `transform`，不打包）
 
-wave 用 esbuild 在运行时转译 TSX。本仓不跟：那既要加一个**运行时依赖**（esbuild 的平台包 ~4.5 MB），
-又要一条「首次使用下载」的供应链（wave 为此专门做了 `runtimeDeps` 范式）。一期把这件事**如实砍掉**：
-插件作者写 `.js` 就行；要 TSX 是独立一刀（触发条件：真有人写 TSX 再说）。
+2026-11-30 改口径（对齐 CC/wave 的 mods）：插件作者应该能写 TSX，而不是先自己找一个编译步骤。
+
+- **esbuild 的 `transformSync`，逐文件**：不打包、不解析 `node_modules`，报错天然带 `sourcefile`；
+  一个坏文件只坏它自己。
+- **classic JSX pragma**：`jsxFactory: '__daluo.h'` / `jsxFragment: '__daluo.Fragment'`。
+  `__daluo` 由沙箱在 context 内造——宿主仍然不往 context 里塞任何函数（决策 1 的逃逸面不扩大）。
+- **ESM 支持**：`format: 'cjs'` 把 `.mjs` / `export` 转成 CJS；`.mjs` 不带 JSX（JSX 走 `.tsx`/`.jsx`）。
+- **依赖是运行时依赖**（`packages/core` 的 `esbuild`），不是「首次使用偷偷下载」：
+  装 core 就装好，行为可预期。代价是包体变大，如实记。
+
+**本期仍不支持多文件**：入口 `import './lib.js'` 不会被递归编译，沙箱也没有 `require` 解析器。
+这是下一刀（与 wave 的「相对 import 图」对齐），边界里写明，不假装支持。
 
 ### 决策 4：状态带**必须进高度预算**，并**总行数封顶 2 行**
 
@@ -102,10 +112,13 @@ wave 用 esbuild 在运行时转译 TSX。本仓不跟：那既要加一个**运
   没有时与改动前**逐字一致**。
 - AC-5：假设桌面端的 server 与 CLI 指向同一个 `<configHome>/mods`，当两边加载，则 `装上` 与状态带行**一致**；
   假设目录不存在，则拿到空管理器且**不抛**；假设目录存在但读不了，则失败原因进诊断面（不静默当成「没装 mod」）。
+- AC-6：假设 mod 是 `.tsx` / `.ts` / `.mjs`，当加载，则先**编译成 CJS** 再进沙箱并照常报树；
+  假设源码有语法错误，则记一条「编译失败」并把该 mod 留在 `⚠` 行，**不拖垮别的 mod**。
 
 ## 不做（明确否决）
 
-- **不做 TSX/TS 运行时转译**（决策 3）：加运行时依赖 + 供应链，一期不值得。
+- **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
+  单文件够状态带用，import 图是下一刀。
 - **不做交互元素**（`Button`/`Input`/`Select`）：要点击回传、焦点、热键——那是「mod 能操纵会话」的入口，
   得先有「哪些操作允许」的判断。
 - **不做事件钩子**（wave 的 `on(...)`）：一期的 `on` 会**明确 warn「不支持」**，不静默吞掉注册。
@@ -124,8 +137,8 @@ wave 用 esbuild 在运行时转译 TSX。本仓不跟：那既要加一个**运
 - **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager，
   但**本期都不做 `revision`**（桌面端还没有渲染请求，等 `web-rpc` 再定版本语义）。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
-- **只收 CJS 形态**：`.mjs` 里的 `export` 语法一期**明确报错**（不是静默空转）——要 ESM 得加一层转译。
-- **同步加载**：启动时一次读盘 + 跑所有 mod（每个 100ms 预算）。坏 mod 多时会拖慢启动（最坏 N×100ms），
+- **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
+- **同步加载**：启动时一次读盘 + 每个文件一次 esbuild `transform`（单文件 ms 级）+ 跑所有 mod（每个 100ms 预算）。坏 mod 多时会拖慢启动（最坏 N×100ms），
   没有并行/上限（如实记）。
 - **没有桌面窗口 e2e**：判据在 core 的 loader/store/sandbox、CLI 的 frame、server 的装配三层
   （含真临时目录里的真 mod 文件、真 `node:vm` 执行）；但**没有**「真 CLI 进程 + 真终端」与

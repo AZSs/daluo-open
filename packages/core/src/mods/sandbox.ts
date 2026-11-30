@@ -73,6 +73,25 @@ globalThis.Box = function (props, children) {
   o.children = Array.isArray(children) ? children : (children === undefined ? [] : [children])
   return o
 }
+globalThis.Text.elementType = 'Text'
+globalThis.Box.elementType = 'Box'
+function __flatten(out, v) {
+  if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
+  else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
+}
+globalThis.__daluo = {
+  Fragment: { elementType: 'Fragment' },
+  h: function (type, props) {
+    var name = type && type.elementType ? type.elementType : type
+    var kids = []
+    for (var i = 2; i < arguments.length; i++) __flatten(kids, arguments[i])
+    if (name === 'Fragment') return { type: 'Box', children: kids }
+    var o = { type: name }
+    if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
+    if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }
+    return o
+  }
+}
 globalThis.console = { log: $.log, warn: $.warn, error: $.warn }
 delete globalThis.Promise
 delete globalThis.queueMicrotask
