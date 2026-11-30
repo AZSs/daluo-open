@@ -41,7 +41,8 @@ import {
   type EditorState, type 编辑区图片,
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
-import { 界面交付流, 树文本行, type ModTreeNode } from '@daluo/core/internal'
+import { 界面交付流, type ModTreeNode } from '@daluo/core/internal'
+import { 渲染面板行s, 移动选中 } from './mod-pane.ts'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -220,6 +221,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }, [stdout])
   const termRows = 终端.rows
   const termCols = 终端.cols
+  const [modPaneFocus, setModPaneFocus] = useState(false)
+  const [modPaneSelected, setModPaneSelected] = useState(0)
   const modPanes = useSyncExternalStore(
     props.modPane?.subscribe ?? 常量订阅,
     props.modPane?.getSnapshot ?? 空面板快照,
@@ -231,9 +234,14 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * **TUI 面板**（`X-03`）：先只读显示第一块面板（按 id 排序由 core 的 `面板树s` 保证）。
    * 高度封顶 6 行——面板与状态带合计仍要守「不把消息区挤出去」。
    */
-  const 面板行s = modPanes.length === 0
-    ? []
-    : 树文本行(modPanes[0]!.tree, 内容宽).slice(0, MOD_PANE_MAX_ROWS)
+  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS)
+  const 面板键s = 面板行s.filter((l): l is { readonly 文本: string; readonly 键: string } => l.键 !== undefined)
+  const 选中索引 = 面板键s.length === 0 ? 0 : Math.min(modPaneSelected, 面板键s.length - 1)
+  const 选中键 = 面板键s[选中索引]?.键
+  /** 焦点在面板时用 `❯` 标出选中按钮；不在焦点时**不加前缀**（与改动前逐字一致）。 */
+  const 面板显示行s = 面板行s.map((l) =>
+    modPaneFocus ? `${l.键 !== undefined && l.键 === 选中键 ? '❯' : ' '} ${l.文本}` : l.文本,
+  )
   /**
    * **待用户回答的那一层**（刀58）：权限确认（policy ask / Guardian `review`）与模型提问
    * （`ask_user_question`）共用一条通道。
@@ -791,6 +799,30 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       采纳: acceptItem,
     })) return
 
+    // ⑥′ mod 面板（`X-03`，AC-11）：`Ctrl+G` 进/出面板；焦点在面板时 ↑↓ 选按钮、Enter 触发、
+    // Esc 退出，其余可打印键吞掉（不漏进输入区）。**排在浮层之后**：对话框是模态，先归它。
+    if (key.ctrl && input === 'p') {
+      if (面板键s.length > 0) {
+        setModPaneFocus((v) => !v)
+        setModPaneSelected(0)
+      }
+      return
+    }
+    if (modPaneFocus) {
+      if (key.escape) { setModPaneFocus(false); return }
+      if (面板键s.length > 0) {
+        if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, -1)); return }
+        if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, 1)); return }
+        if (key.return) {
+          const 键 = 面板键s[选中索引]?.键
+          const pane = modPanes[0]
+          if (键 !== undefined && pane !== undefined) props.modPane?.press?.(pane.id, 键)
+          return
+        }
+        if (input !== '') return
+      }
+    }
+
     // ⑥′ vim 两态（刀24）：**排在浮层之后**——浮层是模态（它占着屏，那一屏的按键就不该进输入区），
     // vim 是输入区自己的模式；浮层关掉才轮到 vim 收这一键。`consumed:false` 的照常往下走
     // （编辑键、输入历史、补全、`/` `@` 入口…都在下面那几段里，vim 不抢）。
@@ -984,7 +1016,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         { flexDirection: 'column', paddingX: PAGE_MARGIN },
         ...主体,
         h(Box, { flexDirection: 'column' }, ...menu),
-        ...(面板行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        ...(面板显示行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
@@ -995,7 +1027,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ),
     )
   }
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand, modPane: 面板行s })
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand, modPane: 面板显示行s })
 }
 
 /** 面板高度封顶：面板 + 状态带合计仍要守住消息区（TUI pane 第一刀只读显示）。 */

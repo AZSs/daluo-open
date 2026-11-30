@@ -569,9 +569,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **83 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **59 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 /
+**判据**：共 **87 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **59 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
+`packages/cli/test/mod-pane.test.ts` **4 条**（行/key / 折叠 / 选中循环 / 接线）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
 `packages/web/test/modBand.test.ts` **6 条**（row / token+hex+bold / Progress+Code+Link / Button 面板 / 缺 panes 兼容 / ⚠ 与空帧）。
@@ -671,6 +672,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   要做对得给回调表加 surface 归属，下一刀再处理）。
 - **TUI 面板第一刀（AC-10，2026-11-30）**：`ModManager` 增 `面板树s`（同版本同引用）；CLI 订阅它在
   状态带之前画第一块面板（封顶 6 行），并计入消息区高度。只读显示；焦点/Enter 交互是下一刀。
+- **TUI 面板交互（AC-11，2026-11-30）**：`Ctrl+P` 进/出焦点，↑↓ 在按钮间循环选择，`Enter` 进程内调
+  `manager.事件('press')`（不走 HTTP），`Esc` 退出；焦点时其余可打印键吞掉。行渲染抽成 `mod-pane.ts`
+  纯函数（Button 行带 key）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
