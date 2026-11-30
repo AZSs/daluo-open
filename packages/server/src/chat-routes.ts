@@ -152,11 +152,18 @@ export function 派发mod钩子(
   cwd: string,
   已派发: Set<string> = 已派发会话,
 ): void {
-  try {
-    if (!已派发.has(logFile)) {
-      已派发.add(logFile)
+  // 去重键要带 root：不同工作区可能有同名会话文件
+  const 键 = `${cwd}\u0000${logFile}`
+  if (!已派发.has(键)) {
+    try {
       mods.钩子('session.start', { session: logFile, cwd })
+      // **成功后再记**：一次瞬时失败不该让这个会话永远收不到 session.start
+      已派发.add(键)
+    } catch {
+      // session.start 失败不跳过这一轮的 turn.start
     }
+  }
+  try {
     mods.钩子('turn.start', { session: logFile, cwd })
   } catch {
     // 钩子面坏了不该影响这一轮会话

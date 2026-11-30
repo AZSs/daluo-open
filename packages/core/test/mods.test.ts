@@ -531,6 +531,22 @@ describe('生命周期钩子（AC-12）', () => {
     expect(m.快照(), '后面的 handler 的树要生效（不是 before 残留）').toEqual(['after'])
   }, 20_000)
 
+  it('[AC-12] ★ handler 里造了没进树的 Button 也不提交回调（with-tree ghost）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'ghost.tsx'), `
+      module.exports.register = function ($, on) {
+        on('x', function () {
+          Button({ key: 'ghost', label: '幽灵', onPress: function () { $.ui.设状态带(<Text>ghost-ran</Text>) } })
+          $.ui.设状态带(<Text>tree-ok</Text>)
+        })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('x', {})
+    expect(m.快照()).toEqual(['tree-ok'])
+    expect(m.事件('ghost.tsx', 'press', 'ghost').错误).toContain('没有这个回调')
+  })
+
   it('[AC-12] ★ 每 mod 32 条钩子上限（跨事件名合计）；`__proto__` 事件名可用', async () => {
     const dir = await 临时目录()
     const 注册 = Array.from({ length: 32 }, (_, i) => `on('e${String(i % 2)}', function () {})`).join('\n')

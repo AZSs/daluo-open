@@ -112,7 +112,16 @@ export function createModManager(input: ModManagerOptions): ModManager {
       for (const id of [...结果.实例s.keys()].sort()) {
         const 实例 = 结果.实例s.get(id)
         if (实例 === undefined) continue
-        const r = 实例.事件(名, payload)
+        // 宿主面（设状态带/日志）自己抛也不能冒出去：TUI 的首帧后派发没有上层 catch
+        let r
+        try {
+          r = 实例.事件(名, payload)
+        } catch (e) {
+          const 原因 = e instanceof Error ? e.message : String(e)
+          日志('warn', `mod ${id} 处理 ${名} 失败：${原因}`)
+          出.push({ id, 结果s: [], 错误: 原因 })
+          continue
+        }
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
