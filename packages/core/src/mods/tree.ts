@@ -288,6 +288,12 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
         值s.add(r.value)
         options.push({ value: r.value, ...(typeof r.label === 'string' ? { label: r.label } : {}) })
       }
+      if (o.value !== undefined && typeof o.value !== 'string') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.value 不是字符串`)
+      }
+      if (typeof o.value === 'string' && !值s.has(o.value)) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.value 不在 options 里：${o.value}`)
+      }
       return {
         type: 'Select',
         key: o.key,
