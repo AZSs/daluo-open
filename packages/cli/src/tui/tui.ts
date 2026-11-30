@@ -743,6 +743,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
       return createModManager({ dir: '', 日志: () => {} })
     }
   })()
+  /**
+   * **生命周期钩子**（spec 决策 9）：TUI 进程里在会话起来后派发一次 `session.start`。
+   * mod 的 handler 在沙箱内跑；失败只进诊断面，不影响 TUI 启动。
+   */
+  mods.钩子('session.start', { session: 当前.sessionId, cwd })
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',

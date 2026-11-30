@@ -65,4 +65,10 @@ describe('TUI mod 面板', () => {
     // press 的错误要落在屏上，不能 void 丢弃
     expect(src).toContain('setModError')
   })
+
+  it('[AC-12] ★ tui.ts 在会话起来后派发 session.start（源码级）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/tui/tui.ts', import.meta.url), 'utf8')
+    expect(src).toContain("mods.钩子('session.start'")
+  })
 })
