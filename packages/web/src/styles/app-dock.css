@@ -114,6 +114,8 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .dock-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 8px; flex: 0 0 auto; }
 .dock-tab {
   padding: 5px 10px; border-radius: 7px; font-size: 12px; color: var(--text-3); border-bottom: 0;
+  /* 页签 = 标签 + 关闭按钮，必须横排且不许收缩换行：挤窄时 `×` 会掉到标签下面 */
+  display: inline-flex; align-items: center; white-space: nowrap; flex: 0 0 auto;
 }
 .dock-tab:hover { color: var(--text); }
 .dock-tab.active {
