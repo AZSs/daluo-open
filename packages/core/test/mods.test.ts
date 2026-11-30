@@ -475,6 +475,36 @@ describe('交互回传（AC-9）', () => {
   })
 })
 
+describe('Svg / Markdown（AC-14）', () => {
+  it('[AC-14] ★ JSX 构造器 + 校验：Svg 要 alt/尺寸上限，Markdown 要 text', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box flexDirection="column">
+          <Svg source={"<svg></svg>"} alt="示意图" width={120} />
+          <Markdown text={"# 标题"} />
+        </Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'media.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.面板).toMatchObject({
+      type: 'Box',
+      children: [
+        { type: 'Svg', source: '<svg></svg>', alt: '示意图', width: 120 },
+        { type: 'Markdown', text: '# 标题' },
+      ],
+    })
+    expect(() => 校验树({ type: 'Svg', source: '<svg/>' })).toThrow(/缺 alt/)
+    expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: 'a', width: 5000 })).toThrow(/1..4096/)
+    expect(() => 校验树({ type: 'Markdown' })).toThrow(/Markdown.text/)
+  })
+
+  it('[AC-14] ★ 终端回退：Svg 给可读文本，Markdown 原样按行', () => {
+    expect(树文本行(校验树({ type: 'Svg', source: '<svg/>', alt: '架构图' }))).toEqual(['[图：架构图]'])
+    expect(树文本行(校验树({ type: 'Markdown', text: 'a\nb' }))).toEqual(['a', 'b'])
+  })
+})
+
 describe('Input / Select（AC-13）', () => {
   it('[AC-13] ★ Input 提交 / Select 选择都把值带回 handler', () => {
     const 源码 = `

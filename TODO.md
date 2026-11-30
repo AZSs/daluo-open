@@ -569,14 +569,14 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **107 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **70 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 钩子 7 /
+**判据**：共 **110 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **72 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 媒体 2 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **7 条**（行/key / 折叠 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/chat-mods.test.ts` **4 条**（每会话一次 / 跨 root / 抛错不跳 turn / 不影响 chat）
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
-`packages/web/test/modBand.test.ts` **8 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / Input+Select / 缺 panes 兼容 / ⚠ 与空帧）、
+`packages/web/test/modBand.test.ts` **9 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / Input+Select / Svg+Markdown / 缺 panes 兼容 / ⚠ 与空帧）、
 `packages/web/test/dockTabLayout.test.ts` **1 条**（页签横排不换行）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
@@ -703,6 +703,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   事件 kind 必须与元素类型匹配（press 不会触发 onSubmit）；server 端点补错配/非法 kind/缺值判据。
 - **表单复核第二批**：Select 的同步改成 reconcile（只有当前值不在 options 或 mod 显式改 value 才同步），
   避免「options 变了就重置」；server 端点补 submit 非字符串值 400、press 带 value 放行判据。
+- **Svg / Markdown（AC-14，2026-11-30）**：元素表收完整；Svg 限 source 131072/尺寸 4096/alt 必填，
+  桌面走 data URL img（img 上下文不执行脚本），终端回退 `[图：alt]`；Markdown 一期纯文本（不解析语法）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

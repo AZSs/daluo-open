@@ -193,6 +193,17 @@ globalThis.Select = function (props) {
   else globalThis.__out.staged[k] = null
   return o
 }
+globalThis.Svg = function (props) {
+  props = props || {}
+  var o = { type: 'Svg', source: props.source === undefined ? undefined : String(props.source), alt: props.alt === undefined ? undefined : String(props.alt) }
+  if (typeof props.width === 'number') o.width = props.width
+  if (typeof props.height === 'number') o.height = props.height
+  return o
+}
+globalThis.Markdown = function (props) {
+  props = props || {}
+  return { type: 'Markdown', text: props.text === undefined ? undefined : String(props.text) }
+}
 globalThis.Text.elementType = 'Text'
 globalThis.Box.elementType = 'Box'
 globalThis.Button.elementType = 'Button'
@@ -201,6 +212,8 @@ globalThis.Code.elementType = 'Code'
 globalThis.Link.elementType = 'Link'
 globalThis.Input.elementType = 'Input'
 globalThis.Select.elementType = 'Select'
+globalThis.Svg.elementType = 'Svg'
+globalThis.Markdown.elementType = 'Markdown'
 function __flatten(out, v) {
   if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
   else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
@@ -218,6 +231,8 @@ globalThis.__daluo = {
     if (name === 'Link') return globalThis.Link(props || {})
     if (name === 'Input') return globalThis.Input(props || {})
     if (name === 'Select') return globalThis.Select(props || {})
+    if (name === 'Svg') return globalThis.Svg(props || {})
+    if (name === 'Markdown') return globalThis.Markdown(props || {})
     var o = { type: name }
     if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
     if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }

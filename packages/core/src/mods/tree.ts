@@ -12,7 +12,7 @@
  */
 
 /** 一期支持的元素名（**闭集**：不认识的元素名一律拒，不静默忽略）。 */
-export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button', 'Input', 'Select'] as const
+export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button', 'Input', 'Select', 'Svg', 'Markdown'] as const
 export type 元素名 = (typeof MOD_ELEMENTS)[number]
 
 export interface ModTextNode {
@@ -91,7 +91,22 @@ export interface ModSelectNode {
   value?: string
 }
 
-export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode
+export interface ModSvgNode {
+  type: 'Svg'
+  /** SVG 标记（≤131072 字符，与 CC 同数）。 */
+  source: string
+  /** 必填：没有 alt 等于没有可读文本。 */
+  alt: string
+  width?: number
+  height?: number
+}
+
+export interface ModMarkdownNode {
+  type: 'Markdown'
+  text: string
+}
+
+export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode
 
 /**
  * 限额（对齐 wave 的量级：树给面板用，不再只是两行状态带）。
@@ -102,6 +117,7 @@ export const MOD_MAX_NODES = 2000
 export const MOD_MAX_DEPTH = 24
 export const MOD_MAX_TEXT = 100_000
 export const MOD_MAX_LINK = 2048
+export const MOD_MAX_SVG = 131_072
 
 export class ModTreeError extends Error {}
 
@@ -302,6 +318,32 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
         ...(typeof o.value === 'string' ? { value: o.value } : {}),
       }
     }
+    if (type === 'Svg') {
+      if (typeof o.source !== 'string' || o.source.length > MOD_MAX_SVG) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.source 不是字符串或超过 ${String(MOD_MAX_SVG)} 字符`)
+      }
+      if (typeof o.alt !== 'string' || o.alt === '') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg 缺 alt（没有 alt 等于没有可读文本）`)
+      }
+      for (const [键, 值] of [['width', o.width], ['height', o.height]] as const) {
+        if (值 !== undefined && (typeof 值 !== 'number' || !Number.isFinite(值) || 值 <= 0 || 值 > 4096)) {
+          throw new ModTreeError(`mod 元素树在 ${路径} 的 Svg.${键} 必须是 1..4096 的数字`)
+        }
+      }
+      return {
+        type: 'Svg',
+        source: o.source,
+        alt: o.alt,
+        ...(typeof o.width === 'number' ? { width: o.width } : {}),
+        ...(typeof o.height === 'number' ? { height: o.height } : {}),
+      }
+    }
+    if (type === 'Markdown') {
+      if (typeof o.text !== 'string' || o.text.length > MOD_MAX_TEXT) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Markdown.text 不是字符串或超过 ${String(MOD_MAX_TEXT)} 字符`)
+      }
+      return { type: 'Markdown', text: o.text }
+    }
     throw new ModTreeError(
       `mod 元素树在 ${路径} 用了不认识的元素 ${String(type)}（当前只有 ${MOD_ELEMENTS.join(' / ')}）`,
     )
@@ -353,6 +395,14 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
     if (node.type === 'Select') {
       const 文本 = `${node.label ?? '选择'}：${node.value ?? node.options[0]?.value ?? ''}`
       return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Svg') {
+      // 终端没有矢量画布：给一行可读文本，不假装画出来
+      const 文本 = `[图：${node.alt}]`
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Markdown') {
+      return [{ text: node.text, 样式: { type: 'Text', text: node.text } }]
     }
     // Box：row ⇒ 拼成一行；column ⇒ 各占一行
     if (node.flexDirection === 'row') {

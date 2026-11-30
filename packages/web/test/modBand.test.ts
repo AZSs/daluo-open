@@ -121,6 +121,33 @@ describe('mod 树渲染', () => {
     expect(html).toContain('>A</option>')
   })
 
+  it('[AC-14] ★ Svg 走 data URL img（不内联脚本），Markdown 纯文本且转义', () => {
+    const html = renderToStaticMarkup(
+      createElement(ModPaneView, {
+        frame: {
+          revision: 1,
+          items: [],
+          panes: [{
+            id: 'media.tsx',
+            tree: {
+              type: 'Box',
+              flexDirection: 'column',
+              children: [
+                { type: 'Svg', source: '<svg><script>alert(1)</script></svg>', alt: '示意图' },
+                { type: 'Markdown', text: '<img src=x onerror=alert(1)>' },
+              ],
+            },
+          }],
+          failed: [],
+        },
+      }),
+    )
+    expect(html).toContain('data:image/svg+xml')
+    expect(html).toContain('alt="示意图"')
+    expect(html, 'SVG 在 img 上下文里，不内联 script').not.toContain('<script>')
+    expect(html, 'Markdown 先纯文本、React 转义 HTML').toContain('&lt;img')
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,
