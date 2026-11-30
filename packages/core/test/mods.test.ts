@@ -371,17 +371,27 @@ describe('交互回传（AC-9）', () => {
     expect(收集.树, '跨树校验失败时 band 不该已进 store').toBeUndefined()
   })
 
-  it('[AC-9] ★ 按钮整个从树里移除后，旧 key 不能再触发', () => {
+  it('[AC-9] ★ 失败帧不污染旧按钮：跨树报错后旧 key 仍调上一帧闭包', () => {
+    const 日志: string[] = []
     const 源码 = `
       module.exports.register = function ($) {
-        $.ui.设面板(<Box><Button key="a" label="A" onPress={function () {
-          $.ui.设面板(<Box><Button key="b" label="B" /></Box>)
+        var 老N = 0
+        $.ui.设面板(<Box><Button key="go" label="old" onPress={function () {
+          老N = 老N + 1
+          $.log("old:" + 老N)
+          $.ui.设状态带(<Box><Button key="go" label="band" onPress={function () { $.log("new") }} /></Box>)
+          $.ui.设面板(<Box><Button key="go" label="pane" onPress={function () { $.log("new") }} /></Box>)
         }} /></Box>)
       }
     `
-    const r = 跑mod(编译mod(源码, 'gone.tsx'), 宿主())
-    expect(r.实例!.调用('press', 'a').错误).toBeUndefined()
-    expect(r.实例!.调用('press', 'a').错误).toContain('没有这个回调')
+    const r = 跑mod(编译mod(源码, 'rollback.tsx'), { ...宿主(), 日志: (_l, t) => { 日志.push(t) } })
+    const 一 = r.实例!.调用('press', 'go')
+    expect(一.错误).toContain('Button key 重复')
+    const 二 = r.实例!.调用('press', 'go')
+    expect(二.错误).toContain('Button key 重复')
+    expect(日志).toContain('old:1')
+    expect(日志, '第二次仍应是旧闭包（失败帧未 commit）').toContain('old:2')
+    expect(日志, '失败帧的新闭包不该被调用').not.toContain('new')
   })
 
   it('[AC-9] ★ 重渲染去掉 onPress 后旧回调被清掉（不能拿上一帧的闭包）', () => {
