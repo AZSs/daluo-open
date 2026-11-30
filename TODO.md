@@ -569,13 +569,13 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **87 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **59 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 /
+**判据**：共 **88 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **59 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **4 条**（行/key / 折叠 / 选中循环 / 接线）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
-`packages/web/test/modBand.test.ts` **6 条**（row / token+hex+bold / Progress+Code+Link / Button 面板 / 缺 panes 兼容 / ⚠ 与空帧）。
+`packages/web/test/modBand.test.ts` **7 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / 缺 panes 兼容 / ⚠ 与空帧）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -675,6 +675,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **TUI 面板交互（AC-11，2026-11-30）**：`Ctrl+P` 进/出焦点，↑↓ 在按钮间循环选择，`Enter` 进程内调
   `manager.事件('press')`（不走 HTTP），`Esc` 退出；焦点时其余可打印键吞掉。行渲染抽成 `mod-pane.ts`
   纯函数（Button 行带 key）。
+- **桌面面板改落右栏（2026-11-30，用户指出）**：wave/CC 的桌面形态是「面板进右侧栏、输入框上方只放状态带」。
+  已把 `panes` 从 `ModBand` 拆到 `ModPaneView`，Dock 新增「面板」页签并在有面板时自动打开；状态带仍在上方。
+  两处共用 `useModsFrame`，交互后广播 `daluo:mods-changed` 让两边重拉。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
