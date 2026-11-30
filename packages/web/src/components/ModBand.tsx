@@ -7,7 +7,7 @@
  * 一期只画 `Box` / `Text`（与 TUI 状态带同一套元素）；不认识的元素**不画也不崩**——
  * 校验已经发生在 agent 进程（core 的 `校验树`），这里是最后一道渲染兜底。
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { 请求, JSON_POST } from '../apiHttp.ts'
 
@@ -164,6 +164,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: (kind: '
 }
 
 /** 纯视图：给测试与「没有网络也能画」用。 */
+/** 输入框上方的**状态带**：只画 `items`（面板在右侧 Dock）。 */
 export function ModBandView({
   frame,
   onEvent,
@@ -173,16 +174,10 @@ export function ModBandView({
 }): ReactNode {
   if (frame === null) return null
   const items = frame.items ?? []
-  const panes = frame.panes ?? []
   const failed = frame.failed ?? []
-  if (items.length === 0 && panes.length === 0 && failed.length === 0) return null
+  if (items.length === 0 && failed.length === 0) return null
   return (
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
-      {panes.map((pane) => (
-        <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 6 }}>
-          {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}
-        </div>
-      ))}
       {items.map((item) => (
         <div key={item.id} style={{ fontSize: 12 }}>
           {渲染mod树(item.tree, item.id, (kind, key) => onEvent?.(item.id, kind, key))}
@@ -197,26 +192,55 @@ export function ModBandView({
   )
 }
 
-/** 容器：挂载时拉一次 `/mods`；失败不拖垮页面（mod 带不是会话主面）。 */
-export function ModBand(): ReactNode {
+/**
+ * **右侧 Dock 的 mod 面板**：画 `panes`。与状态带分开，位置由 Dock 决定（桌面=右栏，对齐 wave）。
+ * 没有面板时返回 null（Dock 页签据此可空）。
+ */
+export function ModPaneView({
+  frame,
+  onEvent,
+}: {
+  readonly frame: ModsFrame | null
+  readonly onEvent?: (id: string, kind: 'press', key: string) => void
+}): ReactNode {
+  const panes = frame?.panes ?? []
+  if (panes.length === 0) return null
+  return (
+    <div className="mod-panes" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8 }}>
+      {panes.map((pane) => (
+        <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 8 }}>
+          {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * `/mods` 的拉取器（状态带与 Dock 共用一份协议）。**不做全局单例**：两处各拉各的，
+ * 但交互后广播 `daluo:mods-changed`，两边都会重拉，避免状态带停在旧帧。
+ */
+export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, kind: 'press', key: string) => void } {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
-  const 拉 = (): Promise<ModsFrame> => 请求<ModsFrame>('/mods')
+  const 拉 = useCallback((): Promise<ModsFrame> => 请求<ModsFrame>('/mods'), [])
   useEffect(() => {
     let 活的 = true
-    void 拉()
-      .then((f) => { if (活的) setFrame(f) })
-      .catch(() => { /* 没有 server / 未登录：当作没有 mod */ })
-    return () => { 活的 = false }
-  }, [])
-  const 事件 = (id: string, kind: 'press', key: string): void => {
+    const 刷新 = (): void => { void 拉().then((f) => { if (活的) setFrame(f) }).catch(() => {}) }
+    刷新()
+    window.addEventListener('daluo:mods-changed', 刷新)
+    return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
+  }, [拉])
+  const 事件 = useCallback((id: string, kind: 'press', key: string): void => {
     void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key }))
       .then((r) => { if (!r.ok) console.warn(`mod 交互失败：${r.error ?? '未知原因'}`) })
-      .then(() => 拉())
-      .then((f) => setFrame(f))
-      .catch((e: unknown) => {
-        // 交互失败不拖垮页面；给一条诊断，下一次拉取会回到服务端的真实状态
-        console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`)
-      })
-  }
+      .catch((e: unknown) => { console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`) })
+      .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
+  }, [])
+  return { frame, 事件 }
+}
+
+/** 输入框上方的状态带容器。 */
+export function ModBand(): ReactNode {
+  const { frame, 事件 } = useModsFrame()
   return <ModBandView frame={frame} onEvent={事件} />
 }

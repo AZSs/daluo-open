@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ModBandView, 渲染mod树, type ModsFrame } from '../src/components/ModBand.tsx'
+import { ModBandView, ModPaneView, 渲染mod树, type ModsFrame } from '../src/components/ModBand.tsx'
 
 /**
  * **桌面端 mod 带**（`X-03` 演进，spec/mods.md）：把 `GET /mods` 的声明式树画成 DOM。
@@ -56,17 +56,36 @@ describe('mod 树渲染', () => {
     expect(html).toContain('站点')
   })
 
-  it('[AC-9] ★ 面板里的 Button 画成真按钮（带 label），面板先于状态带', () => {
+  it('[AC-7] ★ 桌面形态：状态带只画 items，面板归右侧 Dock（不在输入框上方）', () => {
     const frame: ModsFrame = {
       revision: 1,
       items: [{ id: 'band.js', tree: { type: 'Text', text: '带' } }],
       panes: [{ id: 'panel.tsx', tree: { type: 'Box', children: [{ type: 'Button', key: 'go', label: '点我' }] } }],
       failed: [],
     }
-    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
-    expect(html).toContain('<button')
-    expect(html).toContain('点我')
-    expect(html.indexOf('点我')).toBeLessThan(html.indexOf('带'))
+    const 带 = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(带).toContain('带')
+    expect(带, '面板不该出现在输入框上方').not.toContain('点我')
+
+    const 面板 = renderToStaticMarkup(createElement(ModPaneView, { frame }))
+    expect(面板).toContain('<button')
+    expect(面板).toContain('点我')
+  })
+
+  it('[AC-7] ★ 没有面板时 ModPaneView 返回空；有面板时按顺序画', () => {
+    expect(renderToStaticMarkup(createElement(ModPaneView, { frame: { revision: 0, items: [], panes: [], failed: [] } }))).toBe('')
+    const frame: ModsFrame = {
+      revision: 1,
+      items: [],
+      panes: [
+        { id: 'a.tsx', tree: { type: 'Text', text: '甲面板' } },
+        { id: 'b.tsx', tree: { type: 'Text', text: '乙面板' } },
+      ],
+      failed: [],
+    }
+    const html = renderToStaticMarkup(createElement(ModPaneView, { frame }))
+    expect(html).toContain('甲面板')
+    expect(html).toContain('乙面板')
   })
 
   it('★ 老响应缺 panes 也不崩（向后兼容）', () => {
