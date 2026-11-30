@@ -502,6 +502,9 @@ describe('Svg / Markdown（AC-14）', () => {
     expect(() => 校验树({ type: 'Svg', source: '', alt: 'a' })).toThrow(/非空/)
     expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: '   ' })).toThrow(/缺 alt/)
     expect(() => 校验树({ type: 'Svg', source: 123, alt: 'a' })).toThrow(/Svg.source/)
+    expect(() => 校验树({ type: 'Svg', source: '   ', alt: 'a' })).toThrow(/非空白/)
+    expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: '\uD800' })).toThrow(/alt 含孤立/)
+    expect(() => 校验树({ type: 'Svg', source: '<svg/>', alt: 123 })).toThrow(/alt 不是字符串/)
     // JSX 构造器不再 String() 强转：写错类型交给校验点名
     const 错 = 跑mod(编译mod('module.exports.register = function ($) { $.ui.设面板(<Svg source={123} alt="a" />) }', 'bad.tsx'), 宿主())
     expect(错.错误).toContain('Svg.source')

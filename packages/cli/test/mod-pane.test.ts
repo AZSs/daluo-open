@@ -49,8 +49,15 @@ describe('TUI mod 面板', () => {
     expect(行s[0]?.文本).toContain('25%')
   })
 
-  it('[AC-11] ★ 空行不占面板高度（与状态带同一条口径）', () => {
-    const 行s = 渲染面板行s({ type: 'Markdown', text: '\n\na\n\nb' }, 40, 6)
+  it('[AC-11] ★ Markdown/Code 只裁首尾空行，内部空行保留', () => {
+    const 文 = 渲染面板行s({ type: 'Markdown', text: '\n\na\n\nb\n\n' }, 40, 6)
+    expect(文.map((l) => l.文本)).toEqual(['a', '', 'b'])
+    const 码 = 渲染面板行s({ type: 'Code', source: 'x\n\ny' }, 40, 6)
+    expect(码.map((l) => l.文本)).toEqual(['x', '', 'y'])
+  })
+
+  it('[AC-11] ★ 普通 Text 的空行仍跳过（不占高度）', () => {
+    const 行s = 渲染面板行s({ type: 'Text', text: '\n\na\n\nb' }, 40, 6)
     expect(行s.map((l) => l.文本)).toEqual(['a', 'b'])
   })
 

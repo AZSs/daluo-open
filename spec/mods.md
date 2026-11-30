@@ -189,7 +189,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   事件 kind 与元素类型不匹配时返回错误（不误触发别的控件）。
 - AC-14：假设树里有 `Svg` / `Markdown`，当校验，则 Svg 的 **source 非空/无孤立代理**/alt 非空白/尺寸与
   Markdown 的 text 被检查；桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本、编码失败退 alt 文本）、
-  Markdown 先纯文本；终端分别回退成可读文本/按行文本（空行不占高度）。
+  Markdown 先纯文本；终端分别回退成可读文本/按行文本（Code/Markdown 保留内部空行，只裁首尾）。
 
 ## 不做（明确否决）
 
