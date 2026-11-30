@@ -334,10 +334,42 @@ describe('交互回传（AC-9）', () => {
     expect(r.实例!.调用('press', 'boom').错误).toContain('按炸了')
   })
 
-  it('[AC-9] ★ Button 缺 key / label 或 variant 非法都点名拒绝', () => {
+  it('[AC-9] ★ Button 缺 key / label / 空 label / variant 非法都点名拒绝', () => {
     expect(() => 校验树({ type: 'Button', label: 'x' })).toThrow(/Button 缺 key/)
     expect(() => 校验树({ type: 'Button', key: 'k' })).toThrow(/Button 缺 label/)
+    expect(() => 校验树({ type: 'Button', key: 'k', label: '' })).toThrow(/Button 缺 label/)
     expect(() => 校验树({ type: 'Button', key: 'k', label: 'x', variant: 'danger' })).toThrow(/variant/)
+  })
+
+  it('★ 重复 Button key 点名报坏（不静默覆盖）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="dup" label="A" onPress={function () {}} />
+          <Button key="dup" label="B" onPress={function () {}} />
+        </Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'dup.tsx'), 宿主())
+    expect(r.错误).toContain('Button key 重复')
+  })
+
+  it('★ 事件参数不再写 context 属性：mod 定义 setter 死循环也挂不住宿主', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        Object.defineProperty(globalThis, '__调用参数', {
+          set: function () { while (true) {} },
+          get: function () { return '{}' }
+        })
+        $.ui.设面板(<Box><Button key="go" label="点" onPress={function () { $.ui.设状态带(<Text>ok</Text>) }} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'param.tsx'), 宿主())
+    const 起 = Date.now()
+    const 结果 = r.实例!.调用('press', 'go')
+    expect(结果.错误).toBeUndefined()
+    expect(结果.树).toEqual({ type: 'Text', text: 'ok' })
+    expect(Date.now() - 起).toBeLessThan(3000)
   })
 })
 
@@ -387,6 +419,18 @@ describe('审查回归（X-03）', () => {
     expect(行.length).toBe(2) // 每 mod 1 行 + 摘要
     expect(行[0]).toBe('1')
     expect(行.join('\n')).toContain('另有 4 行')
+  })
+
+  it('★ revision 只在真实变化时 +1；面板更新不改状态带快照引用', () => {
+    const store = createModBandStore()
+    store.设('a.js', { type: 'Text', text: '带' })
+    const 版本 = store.版本()
+    const 带 = store.快照()
+    store.设('a.js', { type: 'Text', text: '带' })
+    expect(store.版本(), '同一棵树重复设不该 +1').toBe(版本)
+    store.设面板('a.js', { type: 'Text', text: '面板' })
+    expect(store.版本()).toBe(版本 + 1)
+    expect(store.快照(), '面板变化不该换掉带快照引用').toBe(带)
   })
 
   it('★ 2 行封顶下 `⚠` 优先于树（坏 mod 不被树挤掉）', () => {

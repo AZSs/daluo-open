@@ -52,6 +52,11 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
       path: '/mods/event',
       auth: 'cookie',
       run: async (request) => {
+        // 先看声明长度，再读 body（读完再判等于先吃了 1MB 内存）
+        const 声明长度 = Number(request.headers.get('content-length') ?? '')
+        if (Number.isFinite(声明长度) && 声明长度 > 最大事件体) {
+          return json(413, { error: `请求体超过 ${String(最大事件体)} 字节` })
+        }
         const raw = await request.text()
         if (Buffer.byteLength(raw, 'utf8') > 最大事件体) {
           return json(413, { error: `请求体超过 ${String(最大事件体)} 字节` })
@@ -66,6 +71,7 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         if (typeof 记录.id !== 'string' || 记录.id === '') return json(400, { error: '缺 id' })
         if (记录.kind !== 'press') return json(400, { error: 'kind 只认 press' })
         if (typeof 记录.key !== 'string' || 记录.key === '') return json(400, { error: '缺 key' })
+        if (记录.key.length > 128) return json(400, { error: 'key 超过 128 字符' })
         const m = deps.mods()
         const 结果 = m.事件(记录.id, 'press', 记录.key, 记录.value)
         return json(200, {

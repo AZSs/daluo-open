@@ -172,20 +172,23 @@ export function ModBandView({
   readonly onEvent?: (id: string, kind: 'press', key: string) => void
 }): ReactNode {
   if (frame === null) return null
-  if (frame.items.length === 0 && frame.panes.length === 0 && frame.failed.length === 0) return null
+  const items = frame.items ?? []
+  const panes = frame.panes ?? []
+  const failed = frame.failed ?? []
+  if (items.length === 0 && panes.length === 0 && failed.length === 0) return null
   return (
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
-      {frame.panes.map((pane) => (
+      {panes.map((pane) => (
         <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 6 }}>
           {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}
         </div>
       ))}
-      {frame.items.map((item) => (
+      {items.map((item) => (
         <div key={item.id} style={{ fontSize: 12 }}>
-          {渲染mod树(item.tree, item.id)}
+          {渲染mod树(item.tree, item.id, (kind, key) => onEvent?.(item.id, kind, key))}
         </div>
       ))}
-      {frame.failed.map((bad) => (
+      {failed.map((bad) => (
         <div key={bad.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>
           ⚠ mod {bad.id} 坏了：{bad.reason}
         </div>
@@ -207,6 +210,7 @@ export function ModBand(): ReactNode {
   }, [])
   const 事件 = (id: string, kind: 'press', key: string): void => {
     void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key }))
+      .then((r) => { if (!r.ok) console.warn(`mod 交互失败：${r.error ?? '未知原因'}`) })
       .then(() => 拉())
       .then((f) => setFrame(f))
       .catch(() => { /* 交互失败不拖垮页面；下一次拉取会回到服务端的真实状态 */ })

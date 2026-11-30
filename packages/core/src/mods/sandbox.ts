@@ -107,8 +107,12 @@ globalThis.Button = function (props) {
   var k = props.key === undefined ? '' : String(props.key)
   var o = { type: 'Button', key: k, label: props.label === undefined ? '' : String(props.label) }
   if (props.variant === 'primary' || props.variant === 'secondary') o.variant = props.variant
-  // 回调**只留在 context 内**：树里不带函数，宿主只拿 key
-  if (typeof props.onPress === 'function') globalThis.__out.callbacks['press:' + k] = props.onPress
+  // 回调**只留在 context 内**：树里不带函数，宿主只拿 key；重复 key 必须点名（否则后一个静默覆盖前一个）
+  if (typeof props.onPress === 'function') {
+    var 槽 = 'press:' + k
+    if (globalThis.__out.callbacks[槽]) throw new Error('Button key 重复：' + k)
+    globalThis.__out.callbacks[槽] = props.onPress
+  }
   return o
 }
 globalThis.Text.elementType = 'Text'
@@ -266,11 +270,15 @@ function 调用mod(
   key: string,
   value: unknown,
 ): 调用结果 {
+  /**
+   * **参数内联成字符串字面量，不写 context 属性**（对抗复核实测 P1）：
+   * 写 `context.__调用参数 = ...` 发生在 `runInContext` 之外——mod 定义一个 setter 死循环就能
+   * 把宿主挂死，getter-only / writable:false 则让事件端点 500。内联后这一切都在 timeout 内。
+   */
   const 参数 = JSON.stringify({ kind, key, value: value === undefined ? null : value })
-  ;(context as { __调用参数?: unknown }).__调用参数 = 参数
   const 脚本 = `
-    (function () {
-      var a = JSON.parse(__调用参数)
+    (function (参数文本) {
+      var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.kind + ":" + a.key]
       var err = ""
       if (typeof cb !== "function") {
@@ -287,7 +295,7 @@ function 调用mod(
         },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
-    })()
+    })(${JSON.stringify(参数)})
   `
   let 字符串: unknown
   try {
