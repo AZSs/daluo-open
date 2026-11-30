@@ -1,0 +1,119 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { createDaluoServer } from '../src/server.ts'
+
+/**
+ * `GET /mods`（`X-03` 演进，spec/mods.md）：桌面端渲染面的拉取式入口。
+ *
+ * 判据：①没 cookie ⇒ 401（与其它会话端点同一道门）；②响应带 `revision` + 每棵树的纯数据；
+ * ③坏 mod 进 `failed`（留在面上，不静默消失）；④树是**拉取式**的——请求一次拿当前帧，不推流。
+ */
+const dirs: string[] = []
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+interface Handle {
+  readonly base: string
+  readonly cookie: string
+  /** configHome = 这个临时目录；mods 落在 `<dir>/mods`。 */
+  readonly dir: string
+  readonly close: () => Promise<void>
+}
+
+async function startServer(): Promise<Handle> {
+  const dir = await mkdtemp(join(tmpdir(), 'daluo-mods-routes-'))
+  dirs.push(dir)
+  const llm = new LlmClient({ baseUrl: 'https://mods.test/v1', apiKey: 'k', model: 'm' })
+  const server = createDaluoServer({ llm, cwd: dir, configHome: dir, guardian: false })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const auth = await fetch(`${base}/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: server.launchToken }),
+  })
+  const cookie = (auth.headers.get('set-cookie') ?? '').split(';')[0]!
+  return {
+    base,
+    cookie,
+    dir,
+    close: async () => {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    },
+  }
+}
+
+async function 装mod(h: Handle, 文件: string, 源码: string): Promise<void> {
+  await mkdir(join(h.dir, 'mods'), { recursive: true })
+  await writeFile(join(h.dir, 'mods', 文件), 源码, 'utf8')
+}
+
+interface ModsBody {
+  revision: number
+  items: { id: string; tree: unknown }[]
+  failed: { id: string; reason: string }[]
+}
+
+async function 读mods(h: Handle): Promise<{ status: number; body: ModsBody }> {
+  const res = await fetch(`${h.base}/mods`, { headers: { cookie: h.cookie } })
+  return { status: res.status, body: (await res.json()) as ModsBody }
+}
+
+describe('GET /mods', () => {
+  it('★ 没 cookie ⇒ 401（与会话端点同一道门）', async () => {
+    const h = await startServer()
+    try {
+      const res = await fetch(`${h.base}/mods`)
+      expect(res.status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 没有目录 ⇒ 空清单（不是错误）', async () => {
+    const h = await startServer()
+    try {
+      const 空 = await 读mods(h)
+      expect(空.status).toBe(200)
+      expect(空.body).toEqual({ revision: 0, items: [], failed: [] })
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('[AC-7] ★ 有 mod ⇒ 返回 revision + 树', async () => {
+    const h = await startServer()
+    try {
+      // manager 是「加载时一次快照」（spec 决策 4′）：必须在**首次访问前**把文件放好
+      await 装mod(h, 'hello.tsx', 'module.exports.register = function ($) { $.ui.设状态带(<Text>桌面你好</Text>) }\n')
+      const 有 = await 读mods(h)
+      expect(有.status).toBe(200)
+      expect(有.body.items).toEqual([{ id: 'hello.tsx', tree: { type: 'Text', text: '桌面你好' } }])
+      expect(有.body.failed).toEqual([])
+      expect(有.body.revision, '装上树后版本要 > 0').toBeGreaterThan(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 坏 mod 进 failed（留在面上），好 mod 照常返回', async () => {
+    const h = await startServer()
+    try {
+      await 装mod(h, 'good.js', 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"好"}) }\n')
+      await 装mod(h, 'bad.js', 'throw new Error("炸了")\n')
+      const r = await 读mods(h)
+      expect(r.body.items.map((i) => i.id)).toEqual(['good.js'])
+      expect(r.body.failed).toEqual([{ id: 'bad.js', reason: '炸了' }])
+    } finally {
+      await h.close()
+    }
+  })
+})

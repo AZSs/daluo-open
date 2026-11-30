@@ -101,6 +101,7 @@ import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
 import { goalRoutes } from './goal-routes.ts'
+import { modsRoutes } from './mods-routes.ts'
 import { writerBusyReason } from './writer-guard.ts'
 import { 搜索响应 } from './search-route.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
@@ -619,6 +620,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       ensureActiveRootRegistered: () => ensureActiveRootRegistered(activeRoot, configDir()),
       maxExportBytes: opts.maxExportBytes ?? DEFAULT_MAX_EXPORT_BYTES,
     }),
+    // mods 面（桌面端渲染用；拉取式，树不进事件流）
+    ...modsRoutes({ mods: modsOf }),
   ]
 
   /**

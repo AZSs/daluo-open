@@ -1,0 +1,107 @@
+/**
+ * **桌面端的 mod 带**（`X-03` 演进，spec/mods.md）：把 `GET /mods` 拉到的声明式树画在输入框上方。
+ *
+ * 拉取式：组件挂载时向 server 要一次当前帧（不订阅推送）；树的元素是**纯数据**，
+ * 这里只负责「怎么画」，不执行任何 mod 代码（mod 跑在 agent 进程的 vm 里）。
+ *
+ * 一期只画 `Box` / `Text`（与 TUI 状态带同一套元素）；不认识的元素**不画也不崩**——
+ * 校验已经发生在 agent 进程（core 的 `校验树`），这里是最后一道渲染兜底。
+ */
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+
+import { 请求 } from '../apiHttp.ts'
+
+export interface ModTextNode {
+  type: 'Text'
+  text: string
+  color?: string
+  bold?: boolean
+  dimColor?: boolean
+}
+
+export interface ModBoxNode {
+  type: 'Box'
+  flexDirection?: 'row' | 'column'
+  children: ModTreeNode[]
+}
+
+export type ModTreeNode = ModTextNode | ModBoxNode
+
+export interface ModsFrame {
+  revision: number
+  items: { id: string; tree: ModTreeNode }[]
+  failed: { id: string; reason: string }[]
+}
+
+/** 主题 token（TUI 的槽名）→ CSS 变量；认不出的按原样交给 CSS（`#rrggbb` / 颜色名）。 */
+const 颜色: Record<string, string> = {
+  强调: 'var(--cc-action-primary, #4f7cff)',
+  次要: 'var(--cc-text-secondary, #8a8f98)',
+  成功: 'var(--cc-color-success, #2f9e44)',
+  失败: 'var(--cc-color-danger, #e03131)',
+  警告: 'var(--cc-state-waiting, #f08c00)',
+}
+
+export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
+  if (tree.type === 'Text') {
+    const style: CSSProperties = {
+      ...(tree.color === undefined ? {} : { color: 颜色[tree.color] ?? tree.color }),
+      ...(tree.bold === true ? { fontWeight: 600 } : {}),
+      ...(tree.dimColor === true ? { opacity: 0.65 } : {}),
+      whiteSpace: 'pre-wrap',
+    }
+    return (
+      <span key={key} style={style}>
+        {tree.text}
+      </span>
+    )
+  }
+  if (tree.type === 'Box') {
+    const style: CSSProperties = {
+      display: 'flex',
+      flexDirection: tree.flexDirection === 'row' ? 'row' : 'column',
+      gap: 4,
+      alignItems: 'baseline',
+      flexWrap: 'wrap',
+    }
+    return (
+      <div key={key} style={style}>
+        {tree.children.map((child, i) => 渲染mod树(child, `${key ?? 'n'}-${String(i)}`))}
+      </div>
+    )
+  }
+  return null
+}
+
+/** 纯视图：给测试与「没有网络也能画」用。 */
+export function ModBandView({ frame }: { readonly frame: ModsFrame | null }): ReactNode {
+  if (frame === null) return null
+  if (frame.items.length === 0 && frame.failed.length === 0) return null
+  return (
+    <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
+      {frame.items.map((item) => (
+        <div key={item.id} style={{ fontSize: 12 }}>
+          {渲染mod树(item.tree, item.id)}
+        </div>
+      ))}
+      {frame.failed.map((bad) => (
+        <div key={bad.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>
+          ⚠ mod {bad.id} 坏了：{bad.reason}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** 容器：挂载时拉一次 `/mods`；失败不拖垮页面（mod 带不是会话主面）。 */
+export function ModBand(): ReactNode {
+  const [frame, setFrame] = useState<ModsFrame | null>(null)
+  useEffect(() => {
+    let 活的 = true
+    void 请求<ModsFrame>('/mods')
+      .then((f) => { if (活的) setFrame(f) })
+      .catch(() => { /* 没有 server / 未登录：当作没有 mod */ })
+    return () => { 活的 = false }
+  }, [])
+  return <ModBandView frame={frame} />
+}
