@@ -56,7 +56,9 @@ export async function buildDesktop(): Promise<void> {
   const 平台包 = `@esbuild/${process.platform}-${process.arch}`
   for (const 包 of ['esbuild', 平台包]) {
     const 源 = join(仓根, 'node_modules', ...包.split('/'))
-    if (!existsSync(源)) continue
+    if (!existsSync(源)) {
+      throw new Error(`缺 ${包}：${源} —— esbuild 是桌面宿主的运行时依赖，缺了会产出「启动即坏」的 app`)
+    }
     const 目标 = join(产物, 'node_modules', ...包.split('/'))
     await cp(源, 目标, { recursive: true, verbatimSymlinks: true })
   }

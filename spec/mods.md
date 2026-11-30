@@ -34,6 +34,11 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 （挡住最常见的那一路），它真正挡的是「没有恶意、也没用技巧」的误用：`process.exit()`、`while(true){}`、
 `require('fs')`。要做真隔离得**子进程 + 序列化**，本版不做。
 
+**产出搬运也在 context 内完成**（对抗复核，实测）：宿主在 `runInContext` 之外读 context 的
+`length` getter / 迭代器会被挂死（Proxy 的 `length` 死循环、污染 `Array.prototype[Symbol.iterator]`）。
+所以 register 探测与调用、日志/树导出、`JSON.stringify` **整段在一次带 timeout 的跨入里**，
+宿主只接一个字符串再 `JSON.parse`；`校验树` 只面对宿主对象。
+
 **微任务与定时器都必须拿掉**（第一轮审查 P1-5，实测确认）：`vm` 的 `timeout` 只掐**同步**段，而
 `Promise.resolve().then(() => { while (true) {} })` 会把死循环送到 timeout 之外——探针实测
 `runInContext` 0ms 返回、进程 500ms 后仍未退出（**卡死宿主**）。一期本来就没有异步能力，

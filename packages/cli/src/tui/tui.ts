@@ -736,8 +736,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
         dir: join(userConfigDir(), 'mods'),
         日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
       })
-    } catch {
-      // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动
+    } catch (e) {
+      // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动；
+      // 但**不许静默**（对抗复核 P2）：真实配置错误要留一行，不能让人以为「本来就没装」。
+      process.stderr.write(`mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}\n`)
       return createModManager({ dir: '', 日志: () => {} })
     }
   })()

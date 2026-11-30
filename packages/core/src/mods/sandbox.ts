@@ -122,45 +122,72 @@ function 一句话(e: unknown): string {
  */
 export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑mod的结果 {
   let 错误: string | undefined
-  let 注册了 = false
   // **context 里只有一个空对象**：没有任何宿主函数/对象能从这里爬到宿主 realm
   const context = createContext({}, { codeGeneration: { strings: false, wasm: false } })
   const 选项 = { timeout: MOD_CALL_TIMEOUT_MS, filename: 文件名 }
+  /**
+   * **收尾必须整段在 context 内跑**（对抗复核 P1）：宿主在 `runInContext` 之外读 context 值时，
+   * 一个 Proxy 的 `length` getter 或污染过的 `Array.prototype[Symbol.iterator]` 就能把宿主挂死
+   * （实测 `EXIT=124`）。所以：
+   * - register 的探测与调用、日志搬运、树导出、序列化，全在一次带 timeout 的跨入里；
+   * - 宿主只接一个 **JSON 字符串**，再 `JSON.parse` 成自己 realm 的纯数据。
+   * 这样 `校验树` 面对的是宿主对象，不碰任何 context getter。
+   */
+  const 收尾 = `
+    (function () {
+      var m = module.exports
+      var r = typeof m === "function" ? m : (m && m.register)
+      var d = (m && typeof m === "object" && typeof m.default === "function") ? String(m.default.name) : ""
+      var called = false
+      if (typeof r === "function") { r($, __on); called = true }
+      var band = __out.band === undefined ? null : __out.band
+      return JSON.stringify(
+        { called: called, defaultName: d, band: band, logs: __out.logs.slice(-50) },
+        function (k, v) { return typeof v === "function" ? undefined : v }
+      )
+    })()
+  `
+  let 结果字符串: unknown
   try {
     // ① 引导（把所有能力面造在 context 内）
     ;(context as { __modId?: unknown }).__modId = 文件名
     runInContext(引导, context, 选项)
     // ② 模块体（**必须**走 runInContext：超时只在这一层生效）
     runInContext(源码, context, 选项)
-    const 导出 = (context as { module?: { exports?: Record<string, unknown> } }).module?.exports ?? {}
-    const register = 导出.register
-    /**
-     * `export default function register` 看起来像 mod，但加载层只认**具名** `register`。
-     * 以前它被当成「纯工具模块」静默跳过（用户以为装上了，实际什么都没画）——现在点名报坏。
-     */
-    if (typeof register !== 'function' && typeof (导出 as { default?: unknown }).default === 'function') {
-      错误 = '只支持具名 register（export function register）；default 导出不会被装载'
-    }
-    if (typeof register === 'function') {
-      注册了 = true
-      // ③ `register($, on)`：一期没有事件，`on` 明确说「不支持」（不静默吞掉注册）。
-      // `__on` 由引导脚本在 context 内造（见上），宿主**不再**注入任何函数。
-      ;(context as { __register?: unknown }).__register = register
-      runInContext('__register($, __on)', context, 选项)
-    }
+    // ③ register($, on) + 产出导出，一次跨入
+    结果字符串 = runInContext(收尾, context, 选项)
   } catch (e) {
     错误 = 一句话(e)
   }
-  // ④ 把 context 里的产出搬到宿主侧（**读的是数据，不是函数**）
-  const 出 = (context as { __out?: { band?: unknown; logs?: { level: string; text: string }[] } }).__out
-  for (const l of 出?.logs ?? []) host.日志(l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log', l.text)
-  let 树: ModTreeNode | undefined
-  if (出?.band !== undefined && 出.band !== null) {
+  // ④ 宿主侧只解析**自己的**字符串/对象，不再碰 context
+  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; logs?: unknown } = {}
+  if (typeof 结果字符串 === 'string') {
     try {
-      树 = 校验树(出.band)
+      数据 = JSON.parse(结果字符串) as typeof 数据
+    } catch (e) {
+      错误 ??= 一句话(e)
+    }
+  }
+  const 注册了 = 数据.called === true
+  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+  for (const l of 日志s) {
+    const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
+    host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
+  }
+  /**
+   * `export default function register` 看起来像 mod，但加载层只认**具名** `register`。
+   * 只在 default 的函数名就是 `register` 时报坏——否则会误伤「纯工具模块」（spec 决定 6）。
+   */
+  if (!注册了 && 数据.defaultName === 'register') {
+    错误 ??= '只支持具名 register（export function register）；default 导出不会被装载'
+  }
+  let 树: ModTreeNode | undefined
+  if (数据.band !== null && 数据.band !== undefined) {
+    try {
+      树 = 校验树(数据.band)
       host.设状态带(树)
     } catch (e) {
-      错误 = 一句话(e)
+      错误 ??= 一句话(e)
     }
   }
   return { ...(树 === undefined ? {} : { 树 }), ...(错误 === undefined ? {} : { 错误 }), 注册了 }
