@@ -105,6 +105,17 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
+### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
+
+- **回调只留在沙箱内**：`Button({ key, label, onPress })` 的 `onPress` 存进 context 的
+  `__out.callbacks['press:<key>']`；树里只有 `key`/`label`，不跨 realm 传函数。
+- **mod 实例在加载后存活**：`跑mod` 返回 `实例`，`调用('press', key)` 在 context 内执行回调
+  （同样过 timeout 与 JSON 收尾），返回值仍是 `{ band, pane, logs, error }` 的数据。
+- **协议**：`POST /mods/event { id, kind: 'press', key, value? }`，`auth: 'cookie'`；
+  回调缺失 / 抛错 ⇒ `{ ok: false, error }`，不 500。
+- **面板**：`$.ui.设面板(tree)` 与状态带分开存；`GET /mods` 同时返回 `items`（带）与 `panes`（面板）。
+- **本刀只做 `Button`**：`Input`/`Select` 需要焦点、键盘与提交语义，下一刀再做。
+
 ### 决策 7：桌面端**拉取式**渲染（`GET /mods`），树不进事件流（2026-11-30）
 
 桌面窗口与 TUI 画同一棵树，但传输面不同：
@@ -137,13 +148,15 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   假设某个 mod 坏了，则它的 `⚠` 行**可见**；假设没有 mod，则这一带不占位。
 - AC-8：假设树里有 `Progress` / `Code` / `Link`，当校验，则它们的必填字段与取值被检查（Link 只许 https/回环、
   **回环按 host 精确判**、Code.format 只认 diff），并在终端有文本回退；假设字段不合规，则**点名拒绝**。
+- AC-9：假设 mod 报了带 `Button` 的面板，当宿主触发 `press`，则回调在沙箱内执行、状态带/面板随结果更新；
+  假设 key 不存在或回调抛错，则返回 `ok:false` + 错误原话（不崩宿主）；假设没有 cookie，则事件端点 401。
 
 ## 不做（明确否决）
 
 - **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
   单文件够状态带用，import 图是下一刀。
-- **不做交互元素**（`Button`/`Input`/`Select`）：要点击回传、焦点、热键——那是「mod 能操纵会话」的入口，
-  得先有「哪些操作允许」的判断。
+- **`Button` 已做（决策 8）；`Input` / `Select` 仍不做**：它们要焦点、键盘与提交语义，是下一刀。
+- **不做「mod 能操纵会话」的动作**（发消息/跑工具）：交互只到「改自己的树」这一层。
 - **不做 `Svg` / `Markdown`**（本期）：`Svg` 要按端分表（终端没有矢量画布），`Markdown` 要引入渲染与消毒；
   先把非交互的三件做扎实。
 - **不做事件钩子**（wave 的 `on(...)`）：一期的 `on` 会**明确 warn「不支持」**，不静默吞掉注册。

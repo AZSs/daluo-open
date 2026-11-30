@@ -569,12 +569,12 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **65 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **46 条**（沙箱 3 / 树校验 3 / 非交互元素 5 /
+**判据**：共 **70 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **49 条**（沙箱 3 / 树校验 3 / 非交互元素 5 / 交互 3 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
-`packages/server/test/mods-routes.test.ts` **4 条**（401 / 空目录 / 有树+revision / 坏 mod 进 failed）、
-`packages/web/test/modBand.test.ts` **4 条**（row 布局 / token+hex+bold / Progress+Code+Link / ⚠ 行与空帧不占位）。
+`packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
+`packages/web/test/modBand.test.ts` **5 条**（row 布局 / token+hex+bold / Progress+Code+Link / Button 面板 / ⚠ 行与空帧不占位）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -652,6 +652,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **复核第四批 P2 已修**：状态带每个 mod 最多 1 行 + 跳过空行（吵闹 mod 不再挤掉别人）；
   折叠计数按「实际显示行数」算；Web 的 `Progress.valueText` / `Code.path` 补 `pre-wrap`；
   Code 多行 → store 封顶、valueText/language 字段上限补判据。
+- **交互回传（AC-9，2026-11-30）**：`Button` 的 `onPress` 留在沙箱内，`跑mod` 返回可调用的 `实例`；
+  `POST /mods/event` 触发 `press`，`GET /mods` 同时返回 `panes`；Web 把面板画在状态带之前，点击后
+  重新拉取。判据：core 交互 3 条 + server 路由 1 条 + web 1 条；`check:spec-scenarios` AC-9。
+  如实边界：只做 `Button`，`Input`/`Select`/焦点/键盘未做；TUI 仍只画状态带（面板下一刀）。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

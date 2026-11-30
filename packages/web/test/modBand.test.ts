@@ -56,16 +56,30 @@ describe('mod 树渲染', () => {
     expect(html).toContain('站点')
   })
 
+  it('[AC-9] ★ 面板里的 Button 画成真按钮（带 label），面板先于状态带', () => {
+    const frame: ModsFrame = {
+      revision: 1,
+      items: [{ id: 'band.js', tree: { type: 'Text', text: '带' } }],
+      panes: [{ id: 'panel.tsx', tree: { type: 'Box', children: [{ type: 'Button', key: 'go', label: '点我' }] } }],
+      failed: [],
+    }
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(html).toContain('<button')
+    expect(html).toContain('点我')
+    expect(html.indexOf('点我')).toBeLessThan(html.indexOf('带'))
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,
       items: [{ id: 'a.js', tree: { type: 'Text', text: '好' } }],
+      panes: [],
       failed: [{ id: 'bad.js', reason: '炸了' }],
     }
     const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
     expect(html).toContain('好')
     expect(html).toContain('⚠ mod bad.js 坏了：炸了')
-    expect(renderToStaticMarkup(createElement(ModBandView, { frame: { revision: 0, items: [], failed: [] } }))).toBe('')
+    expect(renderToStaticMarkup(createElement(ModBandView, { frame: { revision: 0, items: [], panes: [], failed: [] } }))).toBe('')
     expect(renderToStaticMarkup(createElement(ModBandView, { frame: null }))).toBe('')
   })
 })

@@ -12,6 +12,7 @@
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore } from './store.ts'
 import type { ModTreeNode } from './tree.ts'
+import type { 调用结果 } from './sandbox.ts'
 
 export interface ModManagerOptions {
   /**
@@ -39,6 +40,10 @@ export interface ModManager {
   版本(): number
   /** 当前各 mod 的树（拉取式渲染用；拷贝，不暴露内部 Map）。 */
   树s(): ReadonlyMap<string, ModTreeNode>
+  /** 当前各 mod 的面板（桌面端用；与状态带分开）。 */
+  面板s(): ReadonlyMap<string, ModTreeNode>
+  /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
+  事件(id: string, kind: 'press', key: string, value?: unknown): 调用结果
 }
 
 const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
@@ -69,7 +74,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
-    结果 = { 商店: createModBandStore(), 装上: [], 坏掉: [] }
+    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [] }
   }
   return {
     dir: input.dir,
@@ -80,5 +85,11 @@ export function createModManager(input: ModManagerOptions): ModManager {
     mods: 结果.商店.mods,
     版本: 结果.商店.版本,
     树s: 结果.商店.树s,
+    面板s: 结果.商店.面板s,
+    事件: (id, kind, key, value) => {
+      const 实例 = 结果.实例s.get(id)
+      if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
+      return 实例.调用(kind, key, value)
+    },
   }
 }
