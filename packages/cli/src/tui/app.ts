@@ -225,7 +225,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [modPaneSelected, setModPaneSelected] = useState(0)
   const [modError, setModError] = useState<string | null>(null)
   /** 面板里正在编辑的本地值（Input 草稿 / Select 当前项）；key 是控件 key。 */
-  const [modDrafts, setModDrafts] = useState<Record<string, string>>({})
+  const [modDrafts, setModDrafts] = useState<Record<string, string>>(() => Object.create(null) as Record<string, string>)
   const modPanes = useSyncExternalStore(
     props.modPane?.subscribe ?? 常量订阅,
     props.modPane?.getSnapshot ?? 空面板快照,
@@ -237,14 +237,20 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * **TUI 面板**（`X-03`）：先只读显示第一块面板（按 id 排序由 core 的 `面板树s` 保证）。
    * 高度封顶 6 行——面板与状态带合计仍要守「不把消息区挤出去」。
    */
-  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, modDrafts)
+  /**
+   * **草稿只活在「当前这一帧 + 焦点在面板」里**：树一更新（mod 跑了 handler / 其它事件）就丢，
+   * 否则旧的半截输入会一直压过 mod 新报的 value（复核 P1）。非焦点时也用树值渲染。
+   */
+  useEffect(() => { setModDrafts(Object.create(null) as Record<string, string>) }, [modPanes])
+  const 草稿值s = modPaneFocus ? modDrafts : (Object.create(null) as Record<string, string>)
+  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, 草稿值s)
   const 面板交互行s = 面板行s.filter((l) => l.键 !== undefined && l.控件 !== undefined)
   const 选中索引 = 面板交互行s.length === 0 ? 0 : Math.min(modPaneSelected, 面板交互行s.length - 1)
   const 选中行 = 面板交互行s[选中索引]
   const 选中键 = 选中行?.键
   useEffect(() => {
     // 面板变成无按钮/空时焦点必须退出，否则可打印键会被吞掉、用户按 Esc 才能出来
-    if (面板交互行s.length === 0) setModPaneFocus(false)
+    if (面板交互行s.length === 0) { setModPaneFocus(false); setModError(null) }
   }, [面板交互行s.length])
   /** 焦点在面板时用 `❯` 标出选中按钮；不在焦点时**不加前缀**（与改动前逐字一致）。 */
   const 面板显示行s = 面板行s.map((l) =>
@@ -818,7 +824,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     if (modPaneFocus) {
-      if (key.escape) { setModPaneFocus(false); setModError(null); return }
+      if (key.escape) { setModPaneFocus(false); setModError(null); setModDrafts(Object.create(null) as Record<string, string>); return }
       if (面板交互行s.length > 0 && 选中行 !== undefined) {
         if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, -1)); return }
         if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, 1)); return }
@@ -831,16 +837,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
           }
           if (选中行.控件 === 'submit' && 选中行.节点?.type === 'Input') {
             const 当前 = modDrafts[键] ?? 选中行.节点.value ?? ''
-            if (key.backspace || key.delete) { setModDrafts((d) => ({ ...d, [键]: 退格输入(当前) })); return }
-            if (key.return) { 触发('submit', 当前); return }
-            if (!key.ctrl && !key.meta && input >= ' ') { setModDrafts((d) => ({ ...d, [键]: 追加输入(当前, input) })); return }
-          } else if (选中行.控件 === 'select' && 选中行.节点?.type === 'Select') {
-            const 当前 = modDrafts[键] ?? 选中行.节点.value ?? 选中行.节点.options[0]?.value ?? ''
-            if (key.leftArrow || key.rightArrow) {
-              setModDrafts((d) => ({ ...d, [键]: 换选项(选中行.节点!, 当前, key.leftArrow ? -1 : 1) }))
+            if (key.backspace) {
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 退格输入(当前) }) as Record<string, string>)
               return
             }
-            if (key.return) { 触发('select', 当前); return }
+            if (key.return && !key.ctrl && !key.meta) { 触发('submit', 当前); return }
+            if (!key.ctrl && !key.meta && input >= ' ') {
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 追加输入(当前, input) }) as Record<string, string>)
+              return
+            }
+          } else if (选中行.控件 === 'select' && 选中行.节点?.type === 'Select') {
+            const 候选 = modDrafts[键] ?? 选中行.节点.value ?? 选中行.节点.options[0]?.value ?? ''
+            const 当前 = 选中行.节点.options.some((o) => o.value === 候选) ? 候选 : (选中行.节点.options[0]?.value ?? '')
+            if (key.leftArrow || key.rightArrow) {
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 换选项(选中行.节点!, 当前, key.leftArrow ? -1 : 1) }) as Record<string, string>)
+              return
+            }
+            if (key.return && !key.ctrl && !key.meta) { 触发('select', 当前); return }
           } else if (key.return) {
             触发('press')
             return

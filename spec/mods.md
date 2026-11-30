@@ -191,7 +191,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   Markdown 的 text 被检查；桌面端 Svg 以 data URL `<img>` 渲染（不内联脚本、编码失败退 alt 文本）、
   Markdown 先纯文本；终端分别回退成可读文本/按行文本（Code/Markdown 保留内部空行，只裁首尾）。
 - AC-15：假设 TUI 面板里有 `Input` / `Select`，当 `Ctrl+P` 后键入并 Enter，则 `submit` 带本地草稿；
-  `←/→` 在 Select 选项间循环、Enter 触发 `select`；本地草稿覆盖显示值但不写回树。
+  `←/→` 在 Select 选项间循环、Enter 触发 `select`；本地草稿覆盖显示值但不写回树，
+  **树一更新或 Esc 退出即丢弃**（下一次以 mod 的树为准）；Select 提交前校验值仍在 options。
 
 ## 不做（明确否决）
 
