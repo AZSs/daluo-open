@@ -125,6 +125,8 @@ describe('非交互元素（AC-8）', () => {
     expect(() => 校验树({ type: 'Code', source: 'x', path: 'p'.repeat(1025) })).toThrow(/Code.path/)
     expect(() => 校验树({ type: 'Link', href: 'https://x.test', label: 'x'.repeat(MOD_MAX_TEXT + 1) })).toThrow(/Link.label/)
     expect(() => 校验树({ type: 'Text', text: 'x', color: 'x'.repeat(257) })).toThrow(/Text.color/)
+    expect(() => 校验树({ type: 'Progress', label: 'x', valueText: 'x'.repeat(MOD_MAX_TEXT + 1) })).toThrow(/Progress.valueText/)
+    expect(() => 校验树({ type: 'Code', source: 'x', language: 'l'.repeat(1025) })).toThrow(/Code.language/)
   })
 })
 
@@ -318,6 +320,24 @@ describe('审查回归（X-03）', () => {
     expect(行s.join('\n')).toContain('另有')
   })
 
+  it('★ 吵闹 mod 不挤掉别人（每 mod 最多 1 行）且跳过空行', () => {
+    const store = createModBandStore()
+    store.设('a.js', { type: 'Text', text: '\n\n' + 'x\n'.repeat(100_000) })
+    store.设('b.js', { type: 'Text', text: 'ok' })
+    const 行 = store.快照()
+    expect(行[0], '空行要跳过，a 的第一条有意义的行占第 1 行').toBe('x')
+    expect(行[1], 'b 仍有位置').toBe('ok')
+  })
+
+  it('★ Code 多行 → store 仍守 2 行封顶（不绕过）', () => {
+    const store = createModBandStore()
+    store.设('a.js', { type: 'Code', source: '1\n2\n3\n4\n5' })
+    const 行 = store.快照()
+    expect(行.length).toBe(2) // 每 mod 1 行 + 摘要
+    expect(行[0]).toBe('1')
+    expect(行.join('\n')).toContain('另有 4 行')
+  })
+
   it('★ 2 行封顶下 `⚠` 优先于树（坏 mod 不被树挤掉）', () => {
     const store = createModBandStore()
     store.记坏('bad.js', '炸了')
@@ -329,8 +349,8 @@ describe('审查回归（X-03）', () => {
     const store = createModBandStore()
     store.设('a.js', { type: 'Box', children: [{ type: 'Text', text: '一' }, { type: 'Text', text: '二' }, { type: 'Text', text: '三' }] })
     const 行 = store.快照()
-    expect(行.length).toBe(MOD_BAND_MAX_LINES + 1)
-    expect(行.join('\n')).toContain('另有 1 行')
+    expect(行.length).toBe(2) // 每个 mod 最多 1 行 ⇒ 3 行里只显示 1 行 + 摘要
+    expect(行.join('\n')).toContain('另有 2 行')
   })
 
   it('★ 纯工具模块 `export default function helper` 不误报坏（spec 决定 6）', () => {

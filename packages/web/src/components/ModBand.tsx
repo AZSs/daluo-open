@@ -88,14 +88,14 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
         <div style={{ flex: '0 0 120px', height: 6, borderRadius: 3, background: 'var(--cc-bg-hover, #e9ecef)', overflow: 'hidden' }}>
           <div style={{ width: `${String(Math.round(比例 * 100))}%`, height: '100%', background: 'var(--cc-action-primary, #4f7cff)' }} />
         </div>
-        <span style={{ opacity: 0.7 }}>{tree.valueText ?? `${String(Math.round(比例 * 100))}%`}</span>
+        <span style={{ opacity: 0.7, whiteSpace: 'pre-wrap' }}>{tree.valueText ?? `${String(Math.round(比例 * 100))}%`}</span>
       </div>
     )
   }
   if (tree.type === 'Code') {
     return (
       <div key={key} style={{ fontSize: 12 }}>
-        {tree.path === undefined ? null : <div style={{ opacity: 0.6, marginBottom: 2 }}>{tree.path}</div>}
+        {tree.path === undefined ? null : <div style={{ opacity: 0.6, marginBottom: 2, whiteSpace: 'pre-wrap' }}>{tree.path}</div>}
         <pre
           style={{
             margin: 0,
