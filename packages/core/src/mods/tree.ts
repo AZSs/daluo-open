@@ -93,6 +93,8 @@ export class ModTreeError extends Error {}
 export function 校验树(input: unknown): ModTreeNode | undefined {
   if (input === null || input === undefined) return undefined
   const 计数 = { n: 0 }
+  /** 一棵树内的 Button key 集合：稳定 key 可跨渲染复用，但同一棵树里重复就是错。 */
+  const 键s = new Set<string>()
   const 走 = (node: unknown, 深: number, 路径: string): ModTreeNode => {
     if (深 > MOD_MAX_DEPTH) throw new ModTreeError(`mod 元素树超过 ${String(MOD_MAX_DEPTH)} 层（在 ${路径}）`)
     计数.n += 1
@@ -213,6 +215,8 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 label（或为空）`)
       }
       if (o.label.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.label 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      if (键s.has(o.key)) throw new ModTreeError(`mod 元素树里 Button key 重复：${o.key}（在 ${路径}）`)
+      键s.add(o.key)
       if (o.variant !== undefined && o.variant !== 'primary' && o.variant !== 'secondary') {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.variant 只认 primary / secondary`)
       }

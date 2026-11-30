@@ -107,12 +107,9 @@ globalThis.Button = function (props) {
   var k = props.key === undefined ? '' : String(props.key)
   var o = { type: 'Button', key: k, label: props.label === undefined ? '' : String(props.label) }
   if (props.variant === 'primary' || props.variant === 'secondary') o.variant = props.variant
-  // 回调**只留在 context 内**：树里不带函数，宿主只拿 key；重复 key 必须点名（否则后一个静默覆盖前一个）
-  if (typeof props.onPress === 'function') {
-    var 槽 = 'press:' + k
-    if (globalThis.__out.callbacks[槽]) throw new Error('Button key 重复：' + k)
-    globalThis.__out.callbacks[槽] = props.onPress
-  }
+  // 回调**只留在 context 内**：树里不带函数，宿主只拿 key。
+  // **允许覆盖**：稳定 key 在 onPress 里重画面板是正常模式；同一棵树内重复由 校验树 判。
+  if (typeof props.onPress === 'function') globalThis.__out.callbacks['press:' + k] = props.onPress
   return o
 }
 globalThis.Text.elementType = 'Text'
