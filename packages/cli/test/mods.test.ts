@@ -75,6 +75,37 @@ describe('高度预算（X-03 审查 P0）', () => {
   })
 })
 
+/** AC-10：TUI 面板先只读显示第一块，且在状态带之前、输入区之前。 */
+describe('TUI 面板（AC-10）', () => {
+  it('[AC-10] ★ 面板行在状态带之前、输入区之前', async () => {
+    const { frameView } = await import('../src/tui/frame.ts')
+    const { DARK } = await import('../src/tui/theme.ts')
+    const { createElement: h } = await import('react')
+    const { Text } = await import('ink')
+    const view = frameView({
+      表头: 'H', body: [], menu: [], prompt: [], inputRows: [h(Text, { key: 'i' }, 'INPUT区')],
+      status: 'S', 队列行: null, busy: false, 内容宽: 40, 主题: DARK,
+      modPane: ['PANEL行'], modBand: ['BAND行'],
+    } as never)
+    const s = JSON.stringify(view)
+    const 面板 = s.indexOf('PANEL行')
+    const 带 = s.indexOf('BAND行')
+    const 输入 = s.indexOf('INPUT区')
+    expect(面板).toBeGreaterThanOrEqual(0)
+    expect(面板, '面板在状态带之前').toBeLessThan(带)
+    expect(带, '状态带在输入区之前').toBeLessThan(输入)
+  })
+
+  it('★ app.ts 的高度预算里含 面板行s（源码级，防装配处漏传）', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/tui/app.ts', import.meta.url), 'utf8')
+    const 算式行 = src.split('\n').find((l) => l.includes('bodyHeight(termRows'))
+    expect(算式行).toBeDefined()
+    const 代码部分 = (算式行 ?? '').split('//')[0] ?? ''
+    expect(代码部分).toContain('面板行s.length')
+  })
+})
+
 /** 第一轮审查 P1-a：超宽状态带必须在 frame 侧裁掉（否则 Ink 折行 ⇒ 实际行数超预算）。 */
 describe('超宽裁剪（X-03 审查 P1-a）', () => {
   it('★ 超宽行被裁到内容宽并给省略号（不是折成两行）', async () => {

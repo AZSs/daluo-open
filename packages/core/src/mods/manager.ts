@@ -42,6 +42,8 @@ export interface ModManager {
   树s(): ReadonlyMap<string, ModTreeNode>
   /** 当前各 mod 的面板（桌面端用；与状态带分开）。 */
   面板s(): ReadonlyMap<string, ModTreeNode>
+  /** 面板的快照数组（按 id 排序；**同一版本返回同一个引用**，给 useSyncExternalStore）。 */
+  面板树s(): readonly { id: string; tree: ModTreeNode }[]
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press', key: string, value?: unknown): 调用结果
 }
@@ -86,6 +88,18 @@ export function createModManager(input: ModManagerOptions): ModManager {
     版本: 结果.商店.版本,
     树s: 结果.商店.树s,
     面板s: 结果.商店.面板s,
+    面板树s: (() => {
+      let 缓存: { 版本: number; 值: readonly { id: string; tree: ModTreeNode }[] } | undefined
+      return () => {
+        const 版本 = 结果.商店.版本()
+        if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
+        const 值 = [...结果.商店.面板s().entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([id, tree]) => ({ id, tree }))
+        缓存 = { 版本, 值 }
+        return 值
+      }
+    })(),
     事件: (id, kind, key, value) => {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
