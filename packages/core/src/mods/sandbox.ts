@@ -109,7 +109,10 @@ globalThis.Button = function (props) {
   if (props.variant === 'primary' || props.variant === 'secondary') o.variant = props.variant
   // 回调**只留在 context 内**：树里不带函数，宿主只拿 key。
   // **允许覆盖**：稳定 key 在 onPress 里重画面板是正常模式；同一棵树内重复由 校验树 判。
+  // 没有 onPress 就必须**清掉**同 key 的旧回调：否则重渲染成一个「看起来不可点」的按钮，
+  // 客户端仍能触发上一帧的闭包（对抗复核 P2）。
   if (typeof props.onPress === 'function') globalThis.__out.callbacks['press:' + k] = props.onPress
+  else delete globalThis.__out.callbacks['press:' + k]
   return o
 }
 globalThis.Text.elementType = 'Text'
@@ -231,10 +234,11 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   if (!注册了 && 数据.defaultName === 'register') {
     错误 ??= '只支持具名 register（export function register）；default 导出不会被装载'
   }
+  const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
   if (数据.band !== null && 数据.band !== undefined) {
     try {
-      树 = 校验树(数据.band)
+      树 = 校验树(数据.band, 键s)
       host.设状态带(树)
     } catch (e) {
       错误 ??= 一句话(e)
@@ -243,7 +247,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   let 面板: ModTreeNode | undefined
   if (数据.pane !== null && 数据.pane !== undefined) {
     try {
-      面板 = 校验树(数据.pane)
+      面板 = 校验树(数据.pane, 键s)
       host.设面板?.(面板)
     } catch (e) {
       错误 ??= 一句话(e)
@@ -310,10 +314,11 @@ function 调用mod(
     return { 错误: 一句话(e) }
   }
   let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
+  const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
   if (数据.band !== null && 数据.band !== undefined) {
     try {
-      树 = 校验树(数据.band)
+      树 = 校验树(数据.band, 键s)
       host.设状态带(树)
     } catch (e) {
       错误 ??= 一句话(e)
@@ -322,7 +327,7 @@ function 调用mod(
   let 面板: ModTreeNode | undefined
   if (数据.pane !== null && 数据.pane !== undefined) {
     try {
-      面板 = 校验树(数据.pane)
+      面板 = 校验树(数据.pane, 键s)
       host.设面板?.(面板)
     } catch (e) {
       错误 ??= 一句话(e)

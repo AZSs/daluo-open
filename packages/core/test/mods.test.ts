@@ -358,6 +358,38 @@ describe('交互回传（AC-9）', () => {
     expect(结果.面板).toEqual({ type: 'Box', children: [{ type: 'Button', key: 'go', label: '点了1' }] })
   })
 
+  it('[AC-9] ★ band 与 pane 共用 key 命名空间：跨树同 key 也报坏', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设状态带(<Box><Button key="go" label="带" onPress={function () {}} /></Box>)
+        $.ui.设面板(<Box><Button key="go" label="面板" onPress={function () {}} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'cross.tsx'), 宿主())
+    expect(r.错误).toContain('Button key 重复')
+  })
+
+  it('[AC-9] ★ 重渲染去掉 onPress 后旧回调被清掉（不能拿上一帧的闭包）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        var n = 0
+        function 画(带回调) {
+          $.ui.设面板(<Box><Button key="go" label="B" onPress={带回调 ? function () {
+            n = n + 1
+            画(false)
+            $.ui.设状态带(<Text>{"n=" + n}</Text>)
+          } : undefined} /></Box>)
+        }
+        画(true)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'clear.tsx'), 宿主())
+    const 一 = r.实例!.调用('press', 'go')
+    expect(一.树).toEqual({ type: 'Text', text: 'n=1' })
+    const 二 = r.实例!.调用('press', 'go')
+    expect(二.错误, '去掉 onPress 后不该再触发旧闭包').toContain('没有这个回调')
+  })
+
   it('★ 重复 Button key 点名报坏（同一棵树内）', () => {
     const 源码 = `
       module.exports.register = function ($) {
