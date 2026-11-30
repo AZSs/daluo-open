@@ -569,7 +569,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **115 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **72 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 媒体 2 / 钩子 7 /
+**判据**：共 **118 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/agent/mods-tool-call.test.ts` **3 条**（tool.call 观察 / deny / 非 deny）
+`packages/core/test/mods.test.ts` **72 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 4 / 媒体 2 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **11 条**（行/key / 折叠 / 内部空行 / Text 空行 / Input+Select 草稿 / 编辑辅助 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
@@ -715,6 +716,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **TUI 表单复核 P1 已修**：草稿在 mod 树更新 / Esc / 焦点退出时清空，非焦点渲染用树值；
   草稿表与 `值s` 默认用无原型对象（`constructor`/`__proto__` key 安全）；Select 提交前校验值仍在 options；
   Delete 不再当 Backspace、Ctrl+Enter 不提交。
+- **`tool.call` 观察 + deny（AC-16，2026-11-30）**：`MODS_SERVICE` 挂到 decision ctx（CLI/server 各自 provide）；
+  tool-dispatch 在策略之后、执行之前派发 `tool.call`；只允许 `deny`，不改 input、不替策略放行；钩子抛错不影响工具。
+  判据：core 3 条。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
