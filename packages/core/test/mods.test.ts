@@ -399,6 +399,36 @@ describe('交互回传（AC-9）', () => {
     expect(收集.树, '跨树校验失败时 band 不该已进 store').toBeUndefined()
   })
 
+  it('[AC-9] ★ 控件整个从树里移除后，旧 key 不能再触发（按 band+pane 并集剪枝）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'gone.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="a" label="A" onPress={function () {
+          $.ui.设面板(<Box><Text>没有按钮了</Text></Box>)
+        }} /></Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.事件('gone.tsx', 'press', 'a').错误).toBeUndefined()
+    expect(m.事件('gone.tsx', 'press', 'a').错误).toContain('没有这个回调')
+  })
+
+  it('[AC-9] ★ 只更新 band 时，面板按钮的回调不被误删', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        var n = 0
+        $.ui.设面板(<Box><Button key="p" label="P" onPress={function () {
+          n = n + 1
+          $.ui.设状态带(<Text>{"n=" + n}</Text>)
+        }} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'band.tsx'), 宿主())
+    expect(r.实例!.调用('press', 'p').树).toEqual({ type: 'Text', text: 'n=1' })
+    expect(r.实例!.调用('press', 'p').错误).toBeUndefined()
+    expect(r.实例!.调用('press', 'p').树).toEqual({ type: 'Text', text: 'n=3' })
+  })
+
   it('[AC-9] ★ 失败帧不污染旧按钮：跨树报错后旧 key 仍调上一帧闭包', () => {
     const 日志: string[] = []
     const 源码 = `

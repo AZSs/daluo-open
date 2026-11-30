@@ -55,6 +55,8 @@ export interface ModInstance {
   调用(kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件（`session.start` / `turn.*` / `tool.call`…）。 */
   事件(名: string, payload?: unknown): 钩子结果
+  /** 按当前树里还存在的 key 剪掉回调/类型表（控件整个移除后不能再触发）。 */
+  剪枝(键s: readonly string[]): void
   /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
   销毁(): void
 }
@@ -109,6 +111,12 @@ globalThis.__on = function (名, 处理) {
  * 为什么不做「按当前树剪枝」：一次点击可能只更新 band、没重画面板，按帧 key 剪会把仍存在的
  * 面板按钮回调也清掉（实测回调直接消失）。失败帧不 commit ⇒ 旧回调不受污染。
  */
+globalThis.__pruneCallbacks = function (keys) {
+  var keep = Object.create(null)
+  for (var i = 0; i < keys.length; i++) keep[keys[i]] = 1
+  for (var k in globalThis.__out.callbacks) { if (!keep[k]) delete globalThis.__out.callbacks[k] }
+  for (var k2 in globalThis.__out.kinds) { if (!keep[k2]) delete globalThis.__out.kinds[k2] }
+}
 globalThis.__mergeCallbacks = function (allowed) {
   var keep = Object.create(null)
   for (var i = 0; i < allowed.length; i++) keep[allowed[i]] = 1
@@ -255,6 +263,19 @@ function 一句话(e: unknown): string {
   return String(e)
 }
 
+/** 按「当前仍显示的控件 key」剪枝；失败不影响本次结果。 */
+function 剪枝回调(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  键s: readonly string[],
+): void {
+  try {
+    runInContext(`__pruneCallbacks(${JSON.stringify([...键s])})`, context, 选项)
+  } catch {
+    // 剪枝是清理动作，失败不该把一次成功的交互判坏
+  }
+}
+
 /** 把本帧 staged 合并进回调表；失败不影响本次结果。 */
 function 提交回调(
   context: ReturnType<typeof createContext>,
@@ -377,6 +398,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
         文件名,
         调用: (kind, key, value) => 调用mod(context, 选项, host, kind, key, value),
         事件: (名, payload) => 触发钩子(context, 选项, host, 名, payload),
+        剪枝: (键s) => 剪枝回调(context, 选项, 键s),
         销毁: () => {},
       }
     : undefined
