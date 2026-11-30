@@ -569,7 +569,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **57 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **38 条**（沙箱 3 / 树校验 3 / 非交互元素 2 /
+**判据**：共 **59 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **40 条**（沙箱 3 / 树校验 3 / 非交互元素 2 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
@@ -642,6 +642,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   （节点 2000 / 深度 24 / 文本 100k / Link 2048）。`Link` 只许 https 与本地回环；`Code.format` 只认 diff。
   Web 渲染器画出进度条 / 代码块 / 外链；终端有文本回退。`树文本行` 按 `\n` 展开，`Code` 的多行不再绕过
   store 的 2 行封顶。判据：core 非交互 2 条 + web 1 条；`check:spec-scenarios` AC-8。
+- **复核第二批 P2 已修**：CJS 函数导出只在函数名 `register` 时当 mod（`helper`/class 不再被以 `$` 调用）；
+  register 抛错时 logs / 半成品树仍带回（收尾脚本内 try/catch 把 error 也放进 JSON）；
+  收尾 JSON 加 2M 字符上限再 parse。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
   import 在下一笔才改），只影响 bisect 可追溯性。
