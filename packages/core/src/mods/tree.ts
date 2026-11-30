@@ -90,11 +90,10 @@ export class ModTreeError extends Error {}
  * - 缺 `children` / `text` 或类型不对 ⇒ 报路径；
  * - 超节点数 / 深度 / 单段文本长度 ⇒ 报是哪一条（限额要能一句话说清）。
  */
-export function 校验树(input: unknown): ModTreeNode | undefined {
+export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTreeNode | undefined {
   if (input === null || input === undefined) return undefined
   const 计数 = { n: 0 }
-  /** 一棵树内的 Button key 集合：稳定 key 可跨渲染复用，但同一棵树里重复就是错。 */
-  const 键s = new Set<string>()
+  // 键集合由调用方传入：band 与 pane 共用一份（回调表是整个 mod 级的命名空间）
   const 走 = (node: unknown, 深: number, 路径: string): ModTreeNode => {
     if (深 > MOD_MAX_DEPTH) throw new ModTreeError(`mod 元素树超过 ${String(MOD_MAX_DEPTH)} 层（在 ${路径}）`)
     计数.n += 1
