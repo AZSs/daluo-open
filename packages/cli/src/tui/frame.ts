@@ -43,6 +43,8 @@ export interface FrameInput {
   主题: Theme
   /** **mod 状态带**（`X-03`）：输入框上方那几行；空数组/缺省 = 一行都不画（零回归）。 */
   modBand?: readonly string[]
+  /** **mod 面板**（`X-03`）：状态带之前的只读面板行；空数组/缺省 = 一行都不画。 */
+  modPane?: readonly string[]
   /** 右侧预览栏（TUI 文件预览，issue #89）；`null`/缺省 = 没有。body 已按 `左宽` 折行。 */
   预览?: { readonly 行s: readonly { readonly text: string; readonly 目标: boolean }[]; readonly 预览宽: number; readonly 左宽: number } | null
 }
@@ -71,6 +73,7 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
      * **mod 状态带**（`X-03`，spec/mods.md）：落在**输入框上方**、候选表下方（与 wave 的
      * `AbovePrompt` 同位置）。空数组 ⇒ 一行都不画（没有 mod 的宿主要与改动前逐字一致）。
      */
+    ...(o.modPane ?? []).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
     ...(o.modBand ?? []).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
     h(Box, { flexDirection: 'column' }, ...o.prompt),
     ...agentLines(o.代理活动 ?? [], Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),

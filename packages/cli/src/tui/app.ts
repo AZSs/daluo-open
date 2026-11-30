@@ -41,7 +41,7 @@ import {
   type EditorState, type 编辑区图片,
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
-import { 界面交付流 } from '@daluo/core/internal'
+import { 界面交付流, 树文本行, type ModTreeNode } from '@daluo/core/internal'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -220,8 +220,20 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }, [stdout])
   const termRows = 终端.rows
   const termCols = 终端.cols
+  const modPanes = useSyncExternalStore(
+    props.modPane?.subscribe ?? 常量订阅,
+    props.modPane?.getSnapshot ?? 空面板快照,
+    props.modPane?.getSnapshot ?? 空面板快照,
+  )
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
+  /**
+   * **TUI 面板**（`X-03`）：先只读显示第一块面板（按 id 排序由 core 的 `面板树s` 保证）。
+   * 高度封顶 6 行——面板与状态带合计仍要守「不把消息区挤出去」。
+   */
+  const 面板行s = modPanes.length === 0
+    ? []
+    : 树文本行(modPanes[0]!.tree, 内容宽).slice(0, MOD_PANE_MAX_ROWS)
   /**
    * **待用户回答的那一层**（刀58）：权限确认（policy ask / Guardian `review`）与模型提问
    * （`ask_user_question`）共用一条通道。
@@ -363,7 +375,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * store 侧还有总行数封顶（`MOD_BAND_MAX_LINES`），两处一起才闭合。
    */
   const 状态带行数 = modBand.length
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数 + 面板行s.length) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
   const 会话文件Ref = useRef(会话.logFile)
@@ -972,6 +984,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         { flexDirection: 'column', paddingX: PAGE_MARGIN },
         ...主体,
         h(Box, { flexDirection: 'column' }, ...menu),
+        ...(面板行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
@@ -982,9 +995,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ),
     )
   }
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand })
+  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand, modPane: 面板行s })
 }
+
+/** 面板高度封顶：面板 + 状态带合计仍要守住消息区（TUI pane 第一刀只读显示）。 */
+const MOD_PANE_MAX_ROWS = 6
 
 /** 没装 mod 时的订阅器（什么都不发生）与空快照（**同一个引用**：否则每帧都被当成「变了」）。 */
 const 常量订阅 = (): (() => void) => () => {}
 const 空快照 = (): readonly string[] => []
+const 空面板快照 = (): readonly { id: string; tree: ModTreeNode }[] => []

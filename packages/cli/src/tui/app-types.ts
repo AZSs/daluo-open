@@ -18,6 +18,7 @@ import type { 导出结果 } from './export.ts'
 import type { 复制请求 } from './copy.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
+import type { ModTreeNode } from '@daluo/core/internal'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { SessionCompactBudget } from '@daluo/core'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
@@ -125,6 +126,14 @@ export interface TuiAppProps {
    * 宿主没装 mod 时整块不给 ⇒ 与改动前逐字一致。
    */
   modBand?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+  /**
+   * **mod 面板**（`X-03`，spec/mods.md）：桌面端已经能画面板；TUI 先只读显示第一块，
+   * 焦点/Enter 交互下一刀。快照按 id 排序，**同版本同引用**（`useSyncExternalStore` 要求）。
+   */
+  modPane?: {
+    subscribe: (f: () => void) => () => void
+    getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
+  }
 
   meta: TuiMeta
   info: TuiSessionInfo

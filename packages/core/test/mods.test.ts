@@ -210,6 +210,12 @@ describe('ModManager（X-03 演进）', () => {
     expect(日志.join('\n'), '失败原因要进诊断面，不许静默').toContain('mods 目录读不了')
   })
 
+  it('★ 面板树s 同版本返回同一引用（useSyncExternalStore 要求）', () => {
+    const m = createModManager({ dir: join(tmpdir(), 'daluo-mods-none-pane-xyz'), 日志: () => {} })
+    const 一 = m.面板树s()
+    expect(m.面板树s()).toBe(一)
+  })
+
   it('[AC-3] ★ 装上 / 快照 / 订阅与直调加载器一致', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'hello.js'), 'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"你好"}) }\n', 'utf8')

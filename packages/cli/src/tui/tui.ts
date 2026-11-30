@@ -747,6 +747,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',
       modBand: { subscribe: mods.订阅, getSnapshot: mods.快照 },
+      modPane: { subscribe: mods.订阅, getSnapshot: mods.面板树s },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
       // ① 设置**写错层级**（`spec/settings.md` 演进「顶层错位」）：写在顶层的 permission.rules
