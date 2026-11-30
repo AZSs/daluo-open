@@ -45,7 +45,7 @@ export interface ModManager {
   /** 面板的快照数组（按 id 排序；**同一版本返回同一个引用**，给 useSyncExternalStore）。 */
   面板树s(): readonly { id: string; tree: ModTreeNode }[]
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
-  事件(id: string, kind: 'press', key: string, value?: unknown): 调用结果
+  事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
   钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
 }

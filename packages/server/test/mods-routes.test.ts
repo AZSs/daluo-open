@@ -152,6 +152,20 @@ describe('GET /mods', () => {
         body: JSON.stringify({ id: 'panel.tsx', kind: 'press', key: 'x'.repeat(129) }),
       })
       expect(超长.status).toBe(400)
+      const 提交 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'submit', key: 'go', value: 'abc' }),
+      })
+      expect(提交.status).toBe(200)
+
+      const 缺值 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'select', key: 'go' }),
+      })
+      expect(缺值.status).toBe(400)
+
       const 长id = await fetch(`${h.base}/mods/event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', cookie: h.cookie },

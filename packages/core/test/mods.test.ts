@@ -475,6 +475,33 @@ describe('交互回传（AC-9）', () => {
   })
 })
 
+describe('Input / Select（AC-13）', () => {
+  it('[AC-13] ★ Input 提交 / Select 选择都把值带回 handler', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box flexDirection="column">
+          <Input key="name" label="名字" onSubmit={function (v) { $.ui.设状态带(<Text>{"sub:" + v}</Text>) }} />
+          <Select key="pick" label="选" options={[{ value: "a" }, { value: "b", label: "B" }]} onSelect={function (v) { $.ui.设状态带(<Text>{"sel:" + v}</Text>) }} />
+        </Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'form.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.实例!.调用('submit', 'name', 'abc').树).toEqual({ type: 'Text', text: 'sub:abc' })
+    expect(r.实例!.调用('select', 'pick', 'b').树).toEqual({ type: 'Text', text: 'sel:b' })
+  })
+
+  it('[AC-13] ★ Input/Select 的 key 与 Button 共用命名空间；Select 选项 1..64 且 value 唯一', () => {
+    expect(() => 校验树({ type: 'Input', key: '' })).toThrow(/Input 缺 key/)
+    expect(() => 校验树({ type: 'Box', children: [
+      { type: 'Button', key: 'x', label: 'b' },
+      { type: 'Input', key: 'x' },
+    ] })).toThrow(/交互 key 重复/)
+    expect(() => 校验树({ type: 'Select', key: 's', options: [] })).toThrow(/1\.\.64/)
+    expect(() => 校验树({ type: 'Select', key: 's', options: [{ value: 'a' }, { value: 'a' }] })).toThrow(/value 重复/)
+  })
+})
+
 /**
  * **生命周期钩子**（`X-03` 演进，AC-12）：`on(name, handler)` 注册，manager 派发；
  * handler 在沙箱内跑，`next()` 对观察型事件返回 `{}`，单个 handler 抛错不影响别人。

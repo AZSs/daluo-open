@@ -70,11 +70,17 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         const 记录 = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
         if (typeof 记录.id !== 'string' || 记录.id === '') return json(400, { error: '缺 id' })
         if (记录.id.length > 256) return json(400, { error: 'id 超过 256 字符' })
-        if (记录.kind !== 'press') return json(400, { error: 'kind 只认 press' })
+        const 种类 = 记录.kind
+        if (种类 !== 'press' && 种类 !== 'submit' && 种类 !== 'select') {
+          return json(400, { error: 'kind 只认 press / submit / select' })
+        }
         if (typeof 记录.key !== 'string' || 记录.key === '') return json(400, { error: '缺 key' })
         if (记录.key.length > 128) return json(400, { error: 'key 超过 128 字符' })
+        if (种类 !== 'press' && typeof 记录.value !== 'string') {
+          return json(400, { error: `${String(种类)} 需要字符串 value` })
+        }
         const m = deps.mods()
-        const 结果 = m.事件(记录.id, 'press', 记录.key, 记录.value)
+        const 结果 = m.事件(记录.id, 种类, 记录.key, 记录.value)
         return json(200, {
           ok: 结果.错误 === undefined,
           ...(结果.错误 === undefined ? {} : { error: 结果.错误 }),

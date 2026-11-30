@@ -52,7 +52,7 @@ export interface 钩子结果 {
 export interface ModInstance {
   readonly 文件名: string
   /** 触发一次交互（`press` 等）。返回值是这次调用后的树；**不是函数透传**。 */
-  调用(kind: 'press', key: string, value?: unknown): 调用结果
+  调用(kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件（`session.start` / `turn.*` / `tool.call`…）。 */
   事件(名: string, payload?: unknown): 钩子结果
   /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
@@ -111,7 +111,7 @@ globalThis.__on = function (名, 处理) {
  */
 globalThis.__mergeCallbacks = function (allowed) {
   var keep = {}
-  for (var i = 0; i < allowed.length; i++) keep['press:' + allowed[i]] = 1
+  for (var i = 0; i < allowed.length; i++) keep[allowed[i]] = 1
   var s = globalThis.__out.staged
   for (var k in s) {
     // 只提交**当前树里真的有**的按钮（否则 handler 里造个 Button 就能塞进回调表）
@@ -140,8 +140,8 @@ globalThis.Button = function (props) {
   // **允许覆盖**：稳定 key 在 onPress 里重画面板是正常模式；同一棵树内重复由 校验树 判。
   // 没有 onPress 就必须**清掉**同 key 的旧回调：否则重渲染成一个「看起来不可点」的按钮，
   // 客户端仍能触发上一帧的闭包（对抗复核 P2）。
-  if (typeof props.onPress === 'function') globalThis.__out.staged['press:' + k] = props.onPress
-  else globalThis.__out.staged['press:' + k] = null
+  if (typeof props.onPress === 'function') globalThis.__out.staged[k] = props.onPress
+  else globalThis.__out.staged[k] = null
   return o
 }
 globalThis.Progress = function (props) {
@@ -167,12 +167,35 @@ globalThis.Link = function (props) {
   if (typeof props.label === 'string') o.label = props.label
   return o
 }
+globalThis.Input = function (props) {
+  props = props || {}
+  var k = props.key === undefined ? '' : String(props.key)
+  var o = { type: 'Input', key: k }
+  if (typeof props.label === 'string') o.label = props.label
+  if (typeof props.placeholder === 'string') o.placeholder = props.placeholder
+  if (typeof props.value === 'string') o.value = props.value
+  if (typeof props.onSubmit === 'function') globalThis.__out.staged[k] = props.onSubmit
+  else globalThis.__out.staged[k] = null
+  return o
+}
+globalThis.Select = function (props) {
+  props = props || {}
+  var k = props.key === undefined ? '' : String(props.key)
+  var o = { type: 'Select', key: k, options: props.options || [] }
+  if (typeof props.label === 'string') o.label = props.label
+  if (typeof props.value === 'string') o.value = props.value
+  if (typeof props.onSelect === 'function') globalThis.__out.staged[k] = props.onSelect
+  else globalThis.__out.staged[k] = null
+  return o
+}
 globalThis.Text.elementType = 'Text'
 globalThis.Box.elementType = 'Box'
 globalThis.Button.elementType = 'Button'
 globalThis.Progress.elementType = 'Progress'
 globalThis.Code.elementType = 'Code'
 globalThis.Link.elementType = 'Link'
+globalThis.Input.elementType = 'Input'
+globalThis.Select.elementType = 'Select'
 function __flatten(out, v) {
   if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
   else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
@@ -188,6 +211,8 @@ globalThis.__daluo = {
     if (name === 'Progress') return globalThis.Progress(props || {})
     if (name === 'Code') return globalThis.Code(props || {})
     if (name === 'Link') return globalThis.Link(props || {})
+    if (name === 'Input') return globalThis.Input(props || {})
+    if (name === 'Select') return globalThis.Select(props || {})
     var o = { type: name }
     if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
     if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }
@@ -346,7 +371,7 @@ function 调用mod(
   context: ReturnType<typeof createContext>,
   选项: { timeout: number; filename: string },
   host: ModHost,
-  kind: 'press',
+  kind: 'press' | 'submit' | 'select',
   key: string,
   value: unknown,
 ): 调用结果 {
@@ -360,10 +385,10 @@ function 调用mod(
     (function (参数文本) {
       __out.staged = {}
       var a = JSON.parse(参数文本)
-      var cb = __out.callbacks[a.kind + ":" + a.key]
+      var cb = __out.callbacks[a.key]
       var err = ""
       if (typeof cb !== "function") {
-        err = "没有这个回调：" + a.kind + ":" + a.key
+        err = "没有这个回调：" + a.key
       } else {
         try { cb(a.value === null ? undefined : a.value) } catch (e) { err = String(e && e.message ? e.message : e) }
       }

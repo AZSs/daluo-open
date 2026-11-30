@@ -55,7 +55,25 @@ export interface ModButtonNode {
   variant?: 'primary' | 'secondary'
 }
 
-export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode
+export interface ModInputNode {
+  type: 'Input'
+  key: string
+  label?: string
+  placeholder?: string
+  value?: string
+}
+
+export interface ModSelectOption { value: string; label?: string }
+
+export interface ModSelectNode {
+  type: 'Select'
+  key: string
+  options: ModSelectOption[]
+  label?: string
+  value?: string
+}
+
+export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode
 
 export interface ModsFrame {
   revision: number
@@ -73,7 +91,9 @@ const 颜色: Record<string, string> = {
   警告: 'var(--cc-state-waiting, #f08c00)',
 }
 
-export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: (kind: 'press', key: string) => void): ReactNode {
+export type ModEvent = (kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
+
+export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent): ReactNode {
   if (tree.type === 'Text') {
     const style: CSSProperties = {
       ...(tree.color === undefined ? {} : { color: 颜色[tree.color] ?? tree.color }),
@@ -118,6 +138,12 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: (kind: '
         </pre>
       </div>
     )
+  }
+  if (tree.type === 'Input') {
+    return <ModInput key={key} node={tree} {...(onEvent === undefined ? {} : { onEvent })} />
+  }
+  if (tree.type === 'Select') {
+    return <ModSelect key={key} node={tree} {...(onEvent === undefined ? {} : { onEvent })} />
   }
   if (tree.type === 'Button') {
     return (
@@ -164,13 +190,52 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: (kind: '
 }
 
 /** 纯视图：给测试与「没有网络也能画」用。 */
+/** 受控输入：Enter 提交，值随事件回传（不在宿主缓存，mod 下一次树为准）。 */
+function ModInput({ node, onEvent }: { readonly node: ModInputNode; readonly onEvent?: ModEvent }): ReactNode {
+  const [值, set值] = useState(node.value ?? '')
+  useEffect(() => { set值(node.value ?? '') }, [node.value])
+  return (
+    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+      {node.label === undefined ? null : <span>{node.label}</span>}
+      <input
+        value={值}
+        placeholder={node.placeholder ?? ''}
+        onChange={(e) => { set值(e.target.value) }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return
+          e.preventDefault()
+          onEvent?.('submit', node.key, 值)
+        }}
+        style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--cc-border, #d0d5dd)', fontSize: 12 }}
+      />
+    </label>
+  )
+}
+
+function ModSelect({ node, onEvent }: { readonly node: ModSelectNode; readonly onEvent?: ModEvent }): ReactNode {
+  const [值, set值] = useState(node.value ?? node.options[0]?.value ?? '')
+  useEffect(() => { set值(node.value ?? node.options[0]?.value ?? '') }, [node.value, node.options])
+  return (
+    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+      {node.label === undefined ? null : <span>{node.label}</span>}
+      <select
+        value={值}
+        onChange={(e) => { set值(e.target.value); onEvent?.('select', node.key, e.target.value) }}
+        style={{ padding: '2px 6px', borderRadius: 4, border: '1px solid var(--cc-border, #d0d5dd)', fontSize: 12 }}
+      >
+        {node.options.map((o) => <option key={o.value} value={o.value}>{o.label ?? o.value}</option>)}
+      </select>
+    </label>
+  )
+}
+
 /** 输入框上方的**状态带**：只画 `items`（面板在右侧 Dock）。 */
 export function ModBandView({
   frame,
   onEvent,
 }: {
   readonly frame: ModsFrame | null
-  readonly onEvent?: (id: string, kind: 'press', key: string) => void
+  readonly onEvent?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
 }): ReactNode {
   if (frame === null) return null
   const items = frame.items ?? []
@@ -201,7 +266,7 @@ export function ModPaneView({
   onEvent,
 }: {
   readonly frame: ModsFrame | null
-  readonly onEvent?: (id: string, kind: 'press', key: string) => void
+  readonly onEvent?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
 }): ReactNode {
   const panes = frame?.panes ?? []
   if (panes.length === 0) return null
@@ -220,7 +285,7 @@ export function ModPaneView({
  * `/mods` 的拉取器（状态带与 Dock 共用一份协议）。**不做全局单例**：两处各拉各的，
  * 但交互后广播 `daluo:mods-changed`，两边都会重拉，避免状态带停在旧帧。
  */
-export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, kind: 'press', key: string) => void } {
+export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void } {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
   const 拉 = useCallback((): Promise<ModsFrame> => 请求<ModsFrame>('/mods'), [])
   useEffect(() => {
@@ -230,8 +295,8 @@ export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, 
     window.addEventListener('daluo:mods-changed', 刷新)
     return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
   }, [拉])
-  const 事件 = useCallback((id: string, kind: 'press', key: string): void => {
-    void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key }))
+  const 事件 = useCallback((id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string): void => {
+    void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key, ...(value === undefined ? {} : { value }) }))
       .then((r) => { if (!r.ok) console.warn(`mod 交互失败：${r.error ?? '未知原因'}`) })
       .catch((e: unknown) => { console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`) })
       .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
