@@ -6,12 +6,13 @@
  * 宿主自己画」也让**校验**成为可能——元素名、限额、字段类型都能在宿主这一侧判，插件写错的报错
  * 点名到元素，不会变成一屏空白。
  *
- * 一期只收 `Box` 与 `Text` 两件（`spec/mods.md` 决策 2）：状态带是一两行文字，flex 布局与交互控件
- * 是另一笔账（要点击回传、焦点、热键）。**少而真**好过全而假。
+ * 当前收 `Box` / `Text` 与三件**非交互**元素：`Progress` / `Code` / `Link`。
+ * `Button` / `Input` / `Select` / `Svg` 还没做（前三个要点击回传、焦点、热键；`Svg` 要按端分表）。
+ * **少而真**好过全而假。
  */
 
 /** 一期支持的元素名（**闭集**：不认识的元素名一律拒，不静默忽略）。 */
-export const MOD_ELEMENTS = ['Box', 'Text'] as const
+export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link'] as const
 export type 元素名 = (typeof MOD_ELEMENTS)[number]
 
 export interface ModTextNode {
@@ -31,12 +32,45 @@ export interface ModBoxNode {
   children: ModTreeNode[]
 }
 
-export type ModTreeNode = ModBoxNode | ModTextNode
+export interface ModProgressNode {
+  type: 'Progress'
+  /** 在做什么（必填——没有标签的进度条等于没说）。 */
+  label: string
+  value?: number
+  max?: number
+  /** 缺省按百分比画。 */
+  valueText?: string
+}
 
-/** 限额（防一棵树把屏幕吃光：状态带最多两行，树也不该无限深）。 */
-export const MOD_MAX_NODES = 200
-export const MOD_MAX_DEPTH = 8
-export const MOD_MAX_TEXT = 400
+export interface ModCodeNode {
+  type: 'Code'
+  source: string
+  language?: string
+  /** 可选的一行文件路径。 */
+  path?: string
+  /** 一期只认 `diff`（原样展示，不做语法高亮）。 */
+  format?: 'diff'
+  wrap?: 'wrap' | 'truncate-end'
+}
+
+export interface ModLinkNode {
+  type: 'Link'
+  /** 只允许 `https:` 与本地回环 `http:`（与 wave 同口径）。 */
+  href: string
+  label?: string
+}
+
+export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode
+
+/**
+ * 限额（对齐 wave 的量级：树给面板用，不再只是两行状态带）。
+ *
+ * 显示面的 2 行封顶仍由 store / frame 管；这里是**单棵树**的规模上限，防一棵树把内存/屏吃光。
+ */
+export const MOD_MAX_NODES = 2000
+export const MOD_MAX_DEPTH = 24
+export const MOD_MAX_TEXT = 100_000
+export const MOD_MAX_LINK = 2048
 
 export class ModTreeError extends Error {}
 
@@ -89,8 +123,55 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
         children: 子检查,
       }
     }
+    if (type === 'Progress') {
+      if (typeof o.label !== 'string' || o.label === '') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Progress 缺 label（或不是非空字符串）`)
+      }
+      for (const [键, 值] of [['value', o.value], ['max', o.max]] as const) {
+        if (值 !== undefined && (typeof 值 !== 'number' || !Number.isFinite(值))) {
+          throw new ModTreeError(`mod 元素树在 ${路径} 的 Progress.${键} 不是有限数字`)
+        }
+      }
+      return {
+        type: 'Progress',
+        label: o.label,
+        ...(typeof o.value === 'number' ? { value: o.value } : {}),
+        ...(typeof o.max === 'number' ? { max: o.max } : {}),
+        ...(typeof o.valueText === 'string' ? { valueText: o.valueText } : {}),
+      }
+    }
+    if (type === 'Code') {
+      if (typeof o.source !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Code 缺 source（或不是字符串）`)
+      if (o.source.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Code 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      if (o.format !== undefined && o.format !== 'diff') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Code.format 只认 diff`)
+      }
+      if (o.wrap !== undefined && o.wrap !== 'wrap' && o.wrap !== 'truncate-end') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Code.wrap 只认 wrap / truncate-end`)
+      }
+      return {
+        type: 'Code',
+        source: o.source,
+        ...(typeof o.language === 'string' ? { language: o.language } : {}),
+        ...(typeof o.path === 'string' ? { path: o.path } : {}),
+        ...(o.format === 'diff' ? { format: 'diff' as const } : {}),
+        ...(o.wrap === 'wrap' || o.wrap === 'truncate-end' ? { wrap: o.wrap } : {}),
+      }
+    }
+    if (type === 'Link') {
+      if (typeof o.href !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Link 缺 href（或不是字符串）`)
+      if (o.href.length > MOD_MAX_LINK) throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 超过 ${String(MOD_MAX_LINK)} 字符`)
+      // 只允许 https 与本地回环 http（不在 webview 里导航外站）
+      const 允许 = o.href.startsWith('https://') || o.href.startsWith('http://127.0.0.1') || o.href.startsWith('http://localhost')
+      if (!允许) throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 只允许 https 或本地回环 http`)
+      return {
+        type: 'Link',
+        href: o.href,
+        ...(typeof o.label === 'string' ? { label: o.label } : {}),
+      }
+    }
     throw new ModTreeError(
-      `mod 元素树在 ${路径} 用了不认识的元素 ${String(type)}（一期只有 ${MOD_ELEMENTS.join(' / ')}）`,
+      `mod 元素树在 ${路径} 用了不认识的元素 ${String(type)}（当前只有 ${MOD_ELEMENTS.join(' / ')}）`,
     )
   }
   return 走(input, 0, 'root')
@@ -114,10 +195,25 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
       for (let i = 0; i < 原文.length; i += 宽) 段s.push({ text: 原文.slice(i, i + 宽), 样式: node })
       return 段s.length === 0 ? [{ text: '', 样式: node }] : 段s
     }
+    if (node.type === 'Progress') {
+      const 最大 = node.max ?? 1
+      const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (node.value ?? 0) / 最大))
+      const 格 = Math.round(比例 * 10)
+      const 文本 = `${node.label} ${'█'.repeat(格)}${'░'.repeat(10 - 格)} ${node.valueText ?? `${String(Math.round(比例 * 100))}%`}`
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Code') {
+      const 文本 = node.path === undefined ? node.source : `${node.path}\n${node.source}`
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Link') {
+      const 文本 = node.label ?? node.href
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
     // Box：row ⇒ 拼成一行；column ⇒ 各占一行
     if (node.flexDirection === 'row') {
       return [{
-        text: node.children.map((c) => (c.type === 'Text' ? c.text : '')).join(''),
+        text: node.children.map((c) => (c.type === 'Text' ? c.text : (c.type === 'Link' ? (c.label ?? c.href) : ''))).join(''),
         样式: { type: 'Text', text: '' },
       }]
     }
@@ -129,5 +225,6 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
 
 /** 树 → 纯文本行（测试与「没有主题的宿主」用它）。 */
 export function 树文本行(tree: ModTreeNode | undefined, 宽?: number): string[] {
-  return 渲染树(tree, 宽).map((s) => s.text)
+  // **按 `\n` 展开成多行**：`Code` 的 source 自带换行，若不拆，store 的 2 行封顶会被一条字符串绕过
+  return 渲染树(tree, 宽).flatMap((s) => s.text.split('\n'))
 }

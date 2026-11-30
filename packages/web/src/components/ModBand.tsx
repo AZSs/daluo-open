@@ -25,7 +25,30 @@ export interface ModBoxNode {
   children: ModTreeNode[]
 }
 
-export type ModTreeNode = ModTextNode | ModBoxNode
+export interface ModProgressNode {
+  type: 'Progress'
+  label: string
+  value?: number
+  max?: number
+  valueText?: string
+}
+
+export interface ModCodeNode {
+  type: 'Code'
+  source: string
+  language?: string
+  path?: string
+  format?: 'diff'
+  wrap?: 'wrap' | 'truncate-end'
+}
+
+export interface ModLinkNode {
+  type: 'Link'
+  href: string
+  label?: string
+}
+
+export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode
 
 export interface ModsFrame {
   revision: number
@@ -54,6 +77,45 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
       <span key={key} style={style}>
         {tree.text}
       </span>
+    )
+  }
+  if (tree.type === 'Progress') {
+    const 最大 = tree.max ?? 1
+    const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (tree.value ?? 0) / 最大))
+    return (
+      <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+        <span>{tree.label}</span>
+        <div style={{ flex: '0 0 120px', height: 6, borderRadius: 3, background: 'var(--cc-bg-hover, #e9ecef)', overflow: 'hidden' }}>
+          <div style={{ width: `${String(Math.round(比例 * 100))}%`, height: '100%', background: 'var(--cc-action-primary, #4f7cff)' }} />
+        </div>
+        <span style={{ opacity: 0.7 }}>{tree.valueText ?? `${String(Math.round(比例 * 100))}%`}</span>
+      </div>
+    )
+  }
+  if (tree.type === 'Code') {
+    return (
+      <div key={key} style={{ fontSize: 12 }}>
+        {tree.path === undefined ? null : <div style={{ opacity: 0.6, marginBottom: 2 }}>{tree.path}</div>}
+        <pre
+          style={{
+            margin: 0,
+            padding: 6,
+            borderRadius: 4,
+            background: 'var(--cc-bg-hover, #f5f6f7)',
+            overflowX: 'auto',
+            whiteSpace: tree.wrap === 'truncate-end' ? 'pre' : 'pre-wrap',
+          }}
+        >
+          <code>{tree.source}</code>
+        </pre>
+      </div>
+    )
+  }
+  if (tree.type === 'Link') {
+    return (
+      <a key={key} href={tree.href} target="_blank" rel="noreferrer" style={{ color: 'var(--cc-text-link, #4f7cff)' }}>
+        {tree.label ?? tree.href}
+      </a>
     )
   }
   if (tree.type === 'Box') {

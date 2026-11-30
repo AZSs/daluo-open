@@ -8,7 +8,7 @@ import { 加载mods } from '../src/mods/loader.ts'
 import { createModManager } from '../src/mods/manager.ts'
 import { 跑mod } from '../src/mods/sandbox.ts'
 import { createModBandStore, MOD_BAND_MAX_LINES } from '../src/mods/store.ts'
-import { ModTreeError, MOD_MAX_TEXT, 校验树, 树文本行 } from '../src/mods/tree.ts'
+import { ModTreeError, MOD_MAX_DEPTH, MOD_MAX_NODES, MOD_MAX_TEXT, 校验树, 树文本行 } from '../src/mods/tree.ts'
 
 /**
  * **插件 mods 的内核**（`X-03`，spec/mods.md）：`node:vm` 沙箱里跑插件模块，它报一棵声明式元素树。
@@ -82,6 +82,27 @@ describe('树校验（AC-2）', () => {
     expect(树文本行(row)).toEqual(['ab'])
     const col = 校验树({ type: 'Box', flexDirection: 'column', children: [{ type: 'Text', text: 'a' }, { type: 'Text', text: 'b' }] })
     expect(树文本行(col)).toEqual(['a', 'b'])
+  })
+})
+
+describe('非交互元素（AC-8）', () => {
+  it('[AC-8] ★ Progress / Code / Link 校验通过，并各自有终端文本回退', () => {
+    const 树 = 校验树({
+      type: 'Box',
+      children: [
+        { type: 'Progress', label: '下载', value: 1, max: 4 },
+        { type: 'Code', source: 'a\nb', path: 'x.ts' },
+        { type: 'Link', href: 'https://example.com', label: '站点' },
+      ],
+    })
+    expect(树文本行(树)).toEqual(['下载 ███░░░░░░░ 25%', 'x.ts', 'a', 'b', '站点'])
+  })
+
+  it('[AC-8] ★ Link 只许 https / 本地回环；Progress 缺 label、Code.format 非 diff 都点名', () => {
+    expect(() => 校验树({ type: 'Link', href: 'ftp://example.com' })).toThrow(/https 或本地回环/)
+    expect(() => 校验树({ type: 'Link', href: 'http://evil.example.com' })).toThrow(/https 或本地回环/)
+    expect(() => 校验树({ type: 'Progress' })).toThrow(/Progress 缺 label/)
+    expect(() => 校验树({ type: 'Code', source: 'x', format: 'html' })).toThrow(/只认 diff/)
   })
 })
 
@@ -254,12 +275,12 @@ describe('审查回归（X-03）', () => {
     expect(Date.now() - 起).toBeLessThan(3000)
   })
 
-  it('★ 超深（9 层）/ 超节点数（201）都点名拒绝', () => {
+  it('★ 超深 / 超节点数都点名拒绝（按常量构造，调限额自动跟上）', () => {
     let 深: unknown = { type: 'Text', text: 'x' }
-    for (let i = 0; i < 9; i += 1) 深 = { type: 'Box', children: [深] }
+    for (let i = 0; i <= MOD_MAX_DEPTH; i += 1) 深 = { type: 'Box', children: [深] }
     expect(() => 校验树(深)).toThrow(/层/)
 
-    const 多 = { type: 'Box', children: Array.from({ length: 201 }, () => ({ type: 'Text', text: 'x' })) }
+    const 多 = { type: 'Box', children: Array.from({ length: MOD_MAX_NODES + 1 }, () => ({ type: 'Text', text: 'x' })) }
     expect(() => 校验树(多)).toThrow(/节点/)
   })
 
