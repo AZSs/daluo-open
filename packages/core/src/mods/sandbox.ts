@@ -62,6 +62,14 @@ var $ = {
   warn: function () { globalThis.__out.logs.push({ level: 'warn', text: Array.prototype.join.call(arguments, ' ') }) }
 }
 globalThis.$ = $
+/**
+ * __on **必须在 context 内造**：它是 register($, on) 的第二个实参。
+ * 第一版把它做成宿主函数塞进来，mod 用 on.constructor("return process")() 就拿到了宿主 process
+ * （对抗审查实测 v26.4.0）——与 $ 那条 P1-3 是同一个逃逸面。
+ */
+globalThis.__on = function (名) {
+  globalThis.__out.logs.push({ level: 'warn', text: __modId + ': 一期不支持事件钩子（注册了 ' + String(名) + '）——只做状态带' })
+}
 globalThis.Text = function (text, props) {
   var o = { type: 'Text', text: String(text) }
   if (props) { if (typeof props.color === 'string') o.color = props.color; if (props.bold === true) o.bold = true; if (props.dimColor === true) o.dimColor = true }
@@ -109,8 +117,8 @@ function 一句话(e: unknown): string {
 }
 
 /**
- * 跑一个 mod 的源码。`源码` 必须是**已编译好的 CommonJS 形态**（一期只收 `.js`/`.cjs`/`.mjs` 的 CJS 写法，
- * TS/TSX 编译是另一笔账，见 spec 决策 3）。
+ * 跑一个 mod 的源码。`源码` 必须是**已编译好的 CommonJS 形态**（`compile.ts` 把 TSX/TS/ESM 逐文件转成 CJS，
+ * 见 spec 决策 3）；这里不认源码形态。
  */
 export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑mod的结果 {
   let 错误: string | undefined
@@ -126,13 +134,18 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
     runInContext(源码, context, 选项)
     const 导出 = (context as { module?: { exports?: Record<string, unknown> } }).module?.exports ?? {}
     const register = 导出.register
+    /**
+     * `export default function register` 看起来像 mod，但加载层只认**具名** `register`。
+     * 以前它被当成「纯工具模块」静默跳过（用户以为装上了，实际什么都没画）——现在点名报坏。
+     */
+    if (typeof register !== 'function' && typeof (导出 as { default?: unknown }).default === 'function') {
+      错误 = '只支持具名 register（export function register）；default 导出不会被装载'
+    }
     if (typeof register === 'function') {
       注册了 = true
-      // ③ `register($, on)`：一期没有事件，`on` 明确说「不支持」（不静默吞掉注册）
+      // ③ `register($, on)`：一期没有事件，`on` 明确说「不支持」（不静默吞掉注册）。
+      // `__on` 由引导脚本在 context 内造（见上），宿主**不再**注入任何函数。
       ;(context as { __register?: unknown }).__register = register
-      ;(context as { __on?: unknown }).__on = (名: unknown): void => {
-        host.日志('warn', `${文件名}: 一期不支持事件钩子（注册了 ${String(名)}）——只做状态带`)
-      }
       runInContext('__register($, __on)', context, 选项)
     }
   } catch (e) {

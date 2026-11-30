@@ -15,8 +15,8 @@ import { createModManager, type ModManager } from '@daluo/core/internal'
 /**
  * 返回一个惰性 getter：首次调用才建 manager，之后复用同一个实例。
  *
- * `configDir` 传函数而不是字符串：载体切根 / 配置目录变化时，getter 拿到的永远是最新值
- * （`server.ts` 的 `configDir()` 是闭包，不是启动期快照）。
+ * `configDir` 传函数：首次创建时读一次（`manager ??=`），之后复用同一个实例。
+ * 当前 `opts.configHome` 进程内固定，所以「切根后换目录」不是本版语义——如实记，别读成热切换。
  */
 export function createLazyModManager(configDir: () => string): () => ModManager {
   let manager: ModManager | undefined

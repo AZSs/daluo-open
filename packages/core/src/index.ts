@@ -268,7 +268,8 @@ export { mergeTools, PLUGIN_TOOLS_SERVICE, PluginToolError, PluginToolRegistry, 
 
 // ── 插件 mods（声明式界面，spec/mods.md） ──
 // **不进策展面**：编译层依赖 esbuild，而策展面的闭包只许 `@daluo/cordis/cosmokit/zod`
-// （`check:sdk-surface` 的白名单；进公开面 = 每个嵌入宿主都得多装一份 esbuild）。
+// （`check:sdk-surface` 的白名单）。注意：esbuild 仍是 core 的**安装依赖**（编译层要用），
+// 这里挡的是「策展面闭包」把编译层拉进每个宿主的构建图，不是安装清单。
 // 跨包在用的部分（CLI / server）从 `@daluo/core/internal` 拿，与其余内部 API 同一条纪律。
 
 // ── 网络安全工具（SSRF 安全网） ──

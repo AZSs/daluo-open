@@ -74,10 +74,19 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
     if (type === 'Box') {
       const 子 = o.children
       if (!Array.isArray(子)) throw new ModTreeError(`mod 元素树在 ${路径} 的 Box 缺 children（或不是数组）`)
+      /**
+       * **不许对 context 数组调用 `.map(宿主回调)`**（对抗审查实测的逃逸）：
+       * mod 覆盖 `Array.prototype.map` 后，回调是宿主函数，`cb.constructor("return process")()` 就绕开了
+       * `codeGeneration:false`。这里用下标循环——只做属性读取，不把任何宿主函数交给 mod 的数组方法。
+       */
+      const 子检查: ModTreeNode[] = []
+      for (let i = 0; i < 子.length; i += 1) {
+        子检查.push(走(子[i], 深 + 1, `${路径}.children[${String(i)}]`))
+      }
       return {
         type: 'Box',
         ...(o.flexDirection === 'row' || o.flexDirection === 'column' ? { flexDirection: o.flexDirection } : {}),
-        children: 子.map((c, i) => 走(c, 深 + 1, `${路径}.children[${String(i)}]`)),
+        children: 子检查,
       }
     }
     throw new ModTreeError(

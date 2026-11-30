@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
+import { createModManager } from '@daluo/core/internal'
 import { createDaluoFetch, type DaluoFetchHandle } from '../src/server.ts'
 
 /**
@@ -39,7 +40,7 @@ async function 装mod(configHome: string, 文件: string, 源码: string): Promi
 }
 
 describe('桌面端 mods 装配（AC-3）', () => {
-  it('[AC-5] ★ 与 CLI 共用 core 加载器：`<configHome>/mods` 装上后 `handle.mods` 可见', async () => {
+  it('[AC-5] ★ 与 CLI 共用 core 加载器：同一目录下 `handle.mods` 与 `createModManager` 逐项一致', async () => {
     const dir = await 临时目录()
     const configHome = join(dir, 'cfg')
     await 装mod(
@@ -52,6 +53,10 @@ describe('桌面端 mods 装配（AC-3）', () => {
       expect(handle.mods.装上).toEqual(['hello.js'])
       expect(handle.mods.快照()).toEqual(['桌面你好'])
       expect(handle.mods.mods()).toEqual(['hello.js'])
+      // AC-5 的「两端一致」：CLI 用的是同一个 core 入口，这里拿它和 server 的惰性 manager 逐项比
+      const 直 = createModManager({ dir: join(configHome, 'mods'), 日志: () => {} })
+      expect(handle.mods.装上).toEqual(直.装上)
+      expect(handle.mods.快照()).toEqual(直.快照())
     } finally {
       await handle.close()
     }

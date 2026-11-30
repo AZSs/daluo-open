@@ -569,8 +569,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **42 条**，按面拆开——`packages/core/test/mods.test.ts` **26 条**（沙箱 3 / 树校验 3 /
-加载与状态带 4 / `ModManager` 3 / 编译 4 / 审查回归 4 / 微任务 2 / 宿主逃逸 3）、
+**判据**：共 **48 条**，按面拆开——`packages/core/test/mods.test.ts` **32 条**（沙箱 3 / 树校验 3 /
+加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 7 / 微任务 2 / 宿主逃逸 4）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/mods-routes.test.ts` **4 条**（401 / 空目录 / 有树+revision / 坏 mod 进 failed）、
@@ -613,6 +613,27 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **红证（规则必红过）**：先只加 AC-7、不扩绑定 ⇒ `✗ AC-7 没有任何测试引用` + `EXIT=1`；
   给两端测试标题加 `[AC-7]`、绑定扩到 5 个文件后 ⇒ `EXIT=0`。
 - 如实边界：只做**输入框上方的带**；右侧面板、交互回传、状态行未做。
+
+**对抗审查收口（2026-11-30，subagent adv-mods-batch-1：2 P0 + 4 P1 + 6 P2）**
+- **P0-1 桌面宿主启动即崩**：esbuild 的 CJS API 被 inline 进 ESM `host.mjs` ⇒
+  `Dynamic require of "fs" is not supported`。修：`scripts/build-desktop.ts` 把 `esbuild` / `@esbuild/*`
+  设 external，并把 `node_modules/esbuild` + 平台包复制到 `dist/node_modules/`（打包态随 `cp(产物, app)` 带上）。
+  验证：`npm run desktop:build` 后 `node --input-type=module -e "import('./packages/desktop/dist/host.mjs')"`
+  返回 `createDesktopHost,桌面请求`（不再是 Dynamic require）。防回归：`packages/desktop/test/esbuild-external.test.ts`。
+- **P0-2 沙箱两条一行逃逸（实测）**：①`__on` 是宿主函数 ⇒ `on.constructor("return process")()`；
+  ②校验树对 context 数组调 `.map(宿主回调)` ⇒ 污染 `Array.prototype.map` 拿宿主 `process`。
+  修：`__on` 移到引导脚本（context 内造）；`校验树` 改下标循环。新增两条负向探针（宿主值绝不被读到）。
+- **P1-1 AC-5 只测一端**：server 测试里加同目录 `createModManager` 逐项比对；AC 措辞改成可验证的
+  「都经 core 的 createModManager」。
+- **P1-2 AC-6 的 `.ts` 没测到**：TS 测试改用真 `.ts`（无 JSX）；补 `.ts` / `.mjs` 的 loader 端到端。
+- **P1-3 编译错误带换行撑破 2 行封顶**：loader 把原因归一成单行（300 字截断）；补 3 个坏 `.tsx` 的
+  快照判据（无换行、≤ 2+1 行）。
+- **P1-4 「永不抛」漏洞**：manager 内所有日志调用包 try/catch；TUI 恢复外层 try（`userConfigDir()` 也包住）。
+- **P2 已修**：`export default register` 点名报坏（不再静默跳过）；`.ts/.js/.mjs` 写 JSX 会编译失败（spec 写明）；
+  文档漂移（loader/sandbox/compile/index/server mods.ts/spec 决策 1）已校。
+- **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
+  esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
+  import 在下一笔才改），只影响 bisect 可追溯性。
 
 ### `U-31` 遗留清空 + `fsync` 开关 ✅（2026-11-27）
 
