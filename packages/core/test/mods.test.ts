@@ -358,15 +358,30 @@ describe('交互回传（AC-9）', () => {
     expect(结果.面板).toEqual({ type: 'Box', children: [{ type: 'Button', key: 'go', label: '点了1' }] })
   })
 
-  it('[AC-9] ★ band 与 pane 共用 key 命名空间：跨树同 key 也报坏', () => {
+  it('[AC-9] ★ band 与 pane 共用 key 命名空间：跨树同 key 也报坏，且不半应用', () => {
     const 源码 = `
       module.exports.register = function ($) {
         $.ui.设状态带(<Box><Button key="go" label="带" onPress={function () {}} /></Box>)
         $.ui.设面板(<Box><Button key="go" label="面板" onPress={function () {}} /></Box>)
       }
     `
-    const r = 跑mod(编译mod(源码, 'cross.tsx'), 宿主())
+    const 收集: { 树?: unknown } = {}
+    const r = 跑mod(编译mod(源码, 'cross.tsx'), 宿主(收集))
     expect(r.错误).toContain('Button key 重复')
+    expect(收集.树, '跨树校验失败时 band 不该已进 store').toBeUndefined()
+  })
+
+  it('[AC-9] ★ 按钮整个从树里移除后，旧 key 不能再触发', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="a" label="A" onPress={function () {
+          $.ui.设面板(<Box><Button key="b" label="B" /></Box>)
+        }} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'gone.tsx'), 宿主())
+    expect(r.实例!.调用('press', 'a').错误).toBeUndefined()
+    expect(r.实例!.调用('press', 'a').错误).toContain('没有这个回调')
   })
 
   it('[AC-9] ★ 重渲染去掉 onPress 后旧回调被清掉（不能拿上一帧的闭包）', () => {

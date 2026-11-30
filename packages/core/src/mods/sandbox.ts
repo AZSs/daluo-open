@@ -91,6 +91,16 @@ globalThis.$ = $
 globalThis.__on = function (名) {
   globalThis.__out.logs.push({ level: 'warn', text: __modId + ': 一期不支持事件钩子（注册了 ' + String(名) + '）——只做状态带' })
 }
+/**
+ * 按当前树里还存在的 key 剪掉回调表：按钮从树里整个移除后，旧闭包不该还能被触发。
+ */
+globalThis.__pruneCallbacks = function (keys) {
+  var keep = {}
+  for (var i = 0; i < keys.length; i++) keep['press:' + keys[i]] = 1
+  for (var k in globalThis.__out.callbacks) {
+    if (!keep[k]) delete globalThis.__out.callbacks[k]
+  }
+}
 globalThis.Text = function (text, props) {
   var o = { type: 'Text', text: String(text) }
   if (props) { if (typeof props.color === 'string') o.color = props.color; if (props.bold === true) o.bold = true; if (props.dimColor === true) o.dimColor = true }
@@ -150,6 +160,19 @@ function 一句话(e: unknown): string {
     if (typeof m === 'string' && m !== '') return m
   }
   return String(e)
+}
+
+/** 把「当前树里还有哪些 key」交给 context 剪枝；失败不影响本次结果。 */
+function 剪枝回调(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  键s: ReadonlySet<string>,
+): void {
+  try {
+    runInContext(`__pruneCallbacks(${JSON.stringify([...键s])})`, context, 选项)
+  } catch {
+    // 剪枝是清理动作，失败不该把一次成功的交互判坏
+  }
 }
 
 /**
@@ -236,23 +259,19 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   }
   const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
-  if (数据.band !== null && 数据.band !== undefined) {
-    try {
-      树 = 校验树(数据.band, 键s)
-      host.设状态带(树)
-    } catch (e) {
-      错误 ??= 一句话(e)
-    }
-  }
   let 面板: ModTreeNode | undefined
-  if (数据.pane !== null && 数据.pane !== undefined) {
-    try {
-      面板 = 校验树(数据.pane, 键s)
-      host.设面板?.(面板)
-    } catch (e) {
-      错误 ??= 一句话(e)
-    }
+  try {
+    // **先两棵都校验，再应用**：跨树同 key 报错时不能出现「band 已进 store、pane 失败」的半应用
+    if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
+    if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
+  } catch (e) {
+    错误 ??= 一句话(e)
+    树 = undefined
+    面板 = undefined
   }
+  if (树 !== undefined) host.设状态带(树)
+  if (面板 !== undefined) host.设面板?.(面板)
+  if (树 !== undefined || 面板 !== undefined || 数据.band === null || 数据.pane === null) 剪枝回调(context, 选项, 键s)
   const 实例: ModInstance | undefined = 注册了
     ? { 文件名, 调用: (kind, key, value) => 调用mod(context, 选项, host, kind, key, value), 销毁: () => {} }
     : undefined
@@ -316,23 +335,19 @@ function 调用mod(
   let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
   const 键s = new Set<string>()
   let 树: ModTreeNode | undefined
-  if (数据.band !== null && 数据.band !== undefined) {
-    try {
-      树 = 校验树(数据.band, 键s)
-      host.设状态带(树)
-    } catch (e) {
-      错误 ??= 一句话(e)
-    }
-  }
   let 面板: ModTreeNode | undefined
-  if (数据.pane !== null && 数据.pane !== undefined) {
-    try {
-      面板 = 校验树(数据.pane, 键s)
-      host.设面板?.(面板)
-    } catch (e) {
-      错误 ??= 一句话(e)
-    }
+  try {
+    // **先两棵都校验，再应用**：跨树同 key 报错时不能出现「band 已进 store、pane 失败」的半应用
+    if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
+    if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
+  } catch (e) {
+    错误 ??= 一句话(e)
+    树 = undefined
+    面板 = undefined
   }
+  if (树 !== undefined) host.设状态带(树)
+  if (面板 !== undefined) host.设面板?.(面板)
+  if (树 !== undefined || 面板 !== undefined || 数据.band === null || 数据.pane === null) 剪枝回调(context, 选项, 键s)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
