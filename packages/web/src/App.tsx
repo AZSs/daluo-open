@@ -451,7 +451,6 @@ export function App() {
       <div className="app" data-dsh-surface="root">
         <SettingsPage
           onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
-          session={activeName}
           onTheme={setTheme}
         />
       </div>
