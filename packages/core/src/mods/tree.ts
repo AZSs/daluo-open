@@ -12,7 +12,7 @@
  */
 
 /** 一期支持的元素名（**闭集**：不认识的元素名一律拒，不静默忽略）。 */
-export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button'] as const
+export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button', 'Input', 'Select'] as const
 export type 元素名 = (typeof MOD_ELEMENTS)[number]
 
 export interface ModTextNode {
@@ -68,7 +68,30 @@ export interface ModButtonNode {
   variant?: 'primary' | 'secondary'
 }
 
-export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode
+export interface ModInputNode {
+  type: 'Input'
+  key: string
+  label?: string
+  placeholder?: string
+  /** 初始值（受控由 mod 自己报；宿主只回传提交值）。 */
+  value?: string
+}
+
+export interface ModSelectOption {
+  value: string
+  label?: string
+}
+
+export interface ModSelectNode {
+  type: 'Select'
+  key: string
+  /** 1..64 项，`value` 唯一。 */
+  options: ModSelectOption[]
+  label?: string
+  value?: string
+}
+
+export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode
 
 /**
  * 限额（对齐 wave 的量级：树给面板用，不再只是两行状态带）。
@@ -226,6 +249,53 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
         ...(o.variant === 'primary' || o.variant === 'secondary' ? { variant: o.variant } : {}),
       }
     }
+    if (type === 'Input') {
+      if (typeof o.key !== 'string' || o.key === '' || o.key.length > 128) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Input 缺 key（或不是 1..128 字符的字符串）`)
+      }
+      if (键s.has(o.key)) throw new ModTreeError(`mod 元素树里交互 key 重复：${o.key}（在 ${路径}）`)
+      键s.add(o.key)
+      for (const [键, 值] of [['label', o.label], ['placeholder', o.placeholder], ['value', o.value]] as const) {
+        if (值 !== undefined && (typeof 值 !== 'string' || 值.length > MOD_MAX_TEXT)) {
+          throw new ModTreeError(`mod 元素树在 ${路径} 的 Input.${键} 不是字符串或超过 ${String(MOD_MAX_TEXT)} 字符`)
+        }
+      }
+      return {
+        type: 'Input',
+        key: o.key,
+        ...(typeof o.label === 'string' ? { label: o.label } : {}),
+        ...(typeof o.placeholder === 'string' ? { placeholder: o.placeholder } : {}),
+        ...(typeof o.value === 'string' ? { value: o.value } : {}),
+      }
+    }
+    if (type === 'Select') {
+      if (typeof o.key !== 'string' || o.key === '' || o.key.length > 128) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Select 缺 key（或不是 1..128 字符的字符串）`)
+      }
+      if (键s.has(o.key)) throw new ModTreeError(`mod 元素树里交互 key 重复：${o.key}（在 ${路径}）`)
+      键s.add(o.key)
+      if (!Array.isArray(o.options) || o.options.length < 1 || o.options.length > 64) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.options 必须是 1..64 项`)
+      }
+      const 值s = new Set<string>()
+      const options: ModSelectOption[] = []
+      for (let i = 0; i < o.options.length; i += 1) {
+        const 项 = o.options[i]
+        if (typeof 项 !== 'object' || 项 === null) throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.options[${String(i)}] 不是对象`)
+        const r = 项 as Record<string, unknown>
+        if (typeof r.value !== 'string' || r.value === '') throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.options[${String(i)}] 缺 value`)
+        if (值s.has(r.value)) throw new ModTreeError(`mod 元素树在 ${路径} 的 Select.options value 重复：${r.value}`)
+        值s.add(r.value)
+        options.push({ value: r.value, ...(typeof r.label === 'string' ? { label: r.label } : {}) })
+      }
+      return {
+        type: 'Select',
+        key: o.key,
+        options,
+        ...(typeof o.label === 'string' ? { label: o.label } : {}),
+        ...(typeof o.value === 'string' ? { value: o.value } : {}),
+      }
+    }
     throw new ModTreeError(
       `mod 元素树在 ${路径} 用了不认识的元素 ${String(type)}（当前只有 ${MOD_ELEMENTS.join(' / ')}）`,
     )
@@ -268,6 +338,14 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
     }
     if (node.type === 'Button') {
       const 文本 = `[${node.label}]`
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Input') {
+      const 文本 = `${node.label ?? '输入'}：${node.value ?? node.placeholder ?? ''}`
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Select') {
+      const 文本 = `${node.label ?? '选择'}：${node.value ?? node.options[0]?.value ?? ''}`
       return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
     }
     // Box：row ⇒ 拼成一行；column ⇒ 各占一行

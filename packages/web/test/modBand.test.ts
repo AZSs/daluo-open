@@ -94,6 +94,33 @@ describe('mod 树渲染', () => {
     expect(html).toContain('带')
   })
 
+  it('[AC-13] ★ Input / Select 画成真控件', () => {
+    const html = renderToStaticMarkup(
+      createElement(ModPaneView, {
+        frame: {
+          revision: 1,
+          items: [],
+          panes: [{
+            id: 'form.tsx',
+            tree: {
+              type: 'Box',
+              flexDirection: 'column',
+              children: [
+                { type: 'Input', key: 'name', label: '名字', placeholder: '输入' },
+                { type: 'Select', key: 'pick', label: '选', options: [{ value: 'a', label: 'A' }, { value: 'b' }] },
+              ],
+            },
+          }],
+          failed: [],
+        },
+      }),
+    )
+    expect(html).toContain('<input')
+    expect(html).toContain('<select')
+    expect(html).toContain('value="a"')
+    expect(html).toContain('>A</option>')
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,

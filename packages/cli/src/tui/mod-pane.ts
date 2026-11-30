@@ -17,6 +17,8 @@ function 内联文本(node: ModTreeNode): string {
   if (node.type === 'Text') return node.text
   if (node.type === 'Button') return `[${node.label}]`
   if (node.type === 'Link') return node.label ?? node.href
+  if (node.type === 'Input') return `${node.label ?? '输入'}：${node.value ?? node.placeholder ?? ''}`
+  if (node.type === 'Select') return `${node.label ?? '选择'}：${node.value ?? node.options[0]?.value ?? ''}`
   if (node.type === 'Progress') {
     const 最大 = node.max ?? 1
     const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (node.value ?? 0) / 最大))
@@ -60,9 +62,14 @@ export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最
     if (node.type === 'Text') return 收(node.text)
     if (node.type === 'Link') return 收(node.label ?? node.href)
     if (node.type === 'Progress') return 收(内联文本(node))
-    // Code：路径单独一行，再原样展开 source
-    if (node.path !== undefined) 收(node.path)
-    收(node.source)
+    // TUI 暂不编辑输入/选择：只展示，不挂 key（否则 Enter 会用 press 语义误触）
+    if (node.type === 'Input') return 收(`[${node.label ?? '输入'}：${node.value ?? node.placeholder ?? ''}]`)
+    if (node.type === 'Select') return 收(`[${node.label ?? '选择'}：${node.value ?? node.options[0]?.value ?? ''}]`)
+    if (node.type === 'Code') {
+      // Code：路径单独一行，再原样展开 source
+      if (node.path !== undefined) 收(node.path)
+      return 收(node.source)
+    }
   }
   走(tree)
   if (总行 <= 最多) return 出

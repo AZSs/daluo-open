@@ -134,7 +134,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   失败帧不提交回调（不会污染上一帧）；整个从树里移除的旧回调暂时保留（已知边界）。
 - **先校验 band+pane、再应用**：跨树同 key 报错时不会出现「band 已进 store、pane 失败」的半应用。
   **revision 只在树真的变化时 +1**，面板更新不换带快照引用。
-- **本刀只做 `Button`**：`Input`/`Select` 需要焦点、键盘与提交语义，下一刀再做。
+- **`Button` / `Input` / `Select` 都已接**：`Input` 在桌面端 Enter 提交（值随事件回传）、`Select` 选择即回传；
+  TUI 暂只展示这两件（不参与 Enter，避免用 press 语义误触）。
 
 ### 决策 7：桌面端**拉取式**渲染（`GET /mods`），树不进事件流（2026-11-30）
 
@@ -179,6 +180,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-12：假设 mod 用 `on('session.start', handler)` 注册，当 manager 派发该事件，则 handler 收到 payload、
   `next()` 返回 `{}`，且能更新自己的树；假设一个 handler 抛错，则同 mod 的另一个 handler 仍执行、错误如实返回。
   假设桌面端跑 `/chat`，则 `session.start` 每会话一次、`turn.start` 每轮一次，钩子抛错不拖死这次请求。
+- AC-13：假设面板里有 `Input` / `Select`，当桌面端提交输入或选择，则 handler 收到字符串值；
+  `Input`/`Select`/`Button` 的 key 共用同一命名空间（重复报坏），`Select.options` 1..64 且 value 唯一。
 
 ## 不做（明确否决）
 

@@ -569,14 +569,14 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **103 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **66 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 钩子 7 /
+**判据**：共 **105 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **68 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 11 / 表单 2 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **7 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **7 条**（行/key / 折叠 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/chat-mods.test.ts` **4 条**（每会话一次 / 跨 root / 抛错不跳 turn / 不影响 chat）
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
-`packages/web/test/modBand.test.ts` **7 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / 缺 panes 兼容 / ⚠ 与空帧）、
+`packages/web/test/modBand.test.ts` **8 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / Input+Select / 缺 panes 兼容 / ⚠ 与空帧）、
 `packages/web/test/dockTabLayout.test.ts` **1 条**（页签横排不换行）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
@@ -695,6 +695,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **钩子复核第二批已修**：TUI `setTimeout` 回调包 try（不再 unhandled 崩进程）；manager 对 `实例.事件`
   再包一层；server 去重键含 root、成功后才记、`turn.start` 独立兜错；回调只提交树里真实存在的 key
   （with-tree ghost 不再可触发）；超时帧清日志。
+- **Input / Select（AC-13，2026-11-30）**：回调表改为按 key 唯一（三种控件共用命名空间）；
+  桌面端 Input Enter 提交、Select 选择回传；事件端点接受 submit/select（值必须是字符串）；
+  TUI 暂只展示这两个控件。判据：core 表单 2 条 + web 1 条 + server 端点校验。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
