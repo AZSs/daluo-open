@@ -290,6 +290,57 @@ describe('编译（AC-6）', () => {
   })
 })
 
+/**
+ * **交互回传**（`X-03` 演进，AC-9）：`Button` 的 `onPress` 留在沙箱内，宿主经实例调用，
+ * 每次调用仍受 timeout 与 JSON 收尾约束。
+ */
+describe('交互回传（AC-9）', () => {
+  it('[AC-9] ★ 点两次按钮：状态带随回调更新，回调只在沙箱内执行', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        var n = 0
+        $.ui.设面板(
+          <Box>
+            <Button key="go" label="点我" onPress={function () {
+              n = n + 1
+              $.ui.设状态带(<Text>{"点了" + n}</Text>)
+            }} />
+          </Box>
+        )
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'panel.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.面板, '面板树不带函数，只带 key/label').toEqual({
+      type: 'Box',
+      children: [{ type: 'Button', key: 'go', label: '点我' }],
+    })
+    expect(r.实例).toBeDefined()
+    const 一 = r.实例!.调用('press', 'go')
+    expect(一.错误).toBeUndefined()
+    expect(一.树).toEqual({ type: 'Text', text: '点了1' })
+    const 二 = r.实例!.调用('press', 'go')
+    expect(二.树).toEqual({ type: 'Text', text: '点了2' })
+  })
+
+  it('[AC-9] ★ 不存在的 key / 回调抛错都如实报，不崩宿主', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="boom" label="炸" onPress={function () { throw new Error("按炸了") }} /></Box>)
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'panel.tsx'), 宿主())
+    expect(r.实例!.调用('press', 'nope').错误).toContain('没有这个回调')
+    expect(r.实例!.调用('press', 'boom').错误).toContain('按炸了')
+  })
+
+  it('[AC-9] ★ Button 缺 key / label 或 variant 非法都点名拒绝', () => {
+    expect(() => 校验树({ type: 'Button', label: 'x' })).toThrow(/Button 缺 key/)
+    expect(() => 校验树({ type: 'Button', key: 'k' })).toThrow(/Button 缺 label/)
+    expect(() => 校验树({ type: 'Button', key: 'k', label: 'x', variant: 'danger' })).toThrow(/variant/)
+  })
+})
+
 /** 第一轮审查补的判据：`register` 内死循环、超深/超节点、状态带行数封顶。 */
 describe('审查回归（X-03）', () => {
   it('★ `register` 内的死循环也被掐断（timeout 必须包住**两次**跨入）', () => {

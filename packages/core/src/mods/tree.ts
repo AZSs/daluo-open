@@ -12,7 +12,7 @@
  */
 
 /** 一期支持的元素名（**闭集**：不认识的元素名一律拒，不静默忽略）。 */
-export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link'] as const
+export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button'] as const
 export type 元素名 = (typeof MOD_ELEMENTS)[number]
 
 export interface ModTextNode {
@@ -60,7 +60,15 @@ export interface ModLinkNode {
   label?: string
 }
 
-export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode
+export interface ModButtonNode {
+  type: 'Button'
+  /** 交互回调的稳定键（mod 内唯一；宿主回传时用它定位）。 */
+  key: string
+  label: string
+  variant?: 'primary' | 'secondary'
+}
+
+export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode
 
 /**
  * 限额（对齐 wave 的量级：树给面板用，不再只是两行状态带）。
@@ -197,6 +205,22 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
         ...(typeof o.label === 'string' ? { label: o.label } : {}),
       }
     }
+    if (type === 'Button') {
+      if (typeof o.key !== 'string' || o.key === '' || o.key.length > 128) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 key（或不是 1..128 字符的字符串）`)
+      }
+      if (typeof o.label !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 label`)
+      if (o.label.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.label 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      if (o.variant !== undefined && o.variant !== 'primary' && o.variant !== 'secondary') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.variant 只认 primary / secondary`)
+      }
+      return {
+        type: 'Button',
+        key: o.key,
+        label: o.label,
+        ...(o.variant === 'primary' || o.variant === 'secondary' ? { variant: o.variant } : {}),
+      }
+    }
     throw new ModTreeError(
       `mod 元素树在 ${路径} 用了不认识的元素 ${String(type)}（当前只有 ${MOD_ELEMENTS.join(' / ')}）`,
     )
@@ -235,6 +259,10 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
     }
     if (node.type === 'Link') {
       const 文本 = node.label ?? node.href
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
+    }
+    if (node.type === 'Button') {
+      const 文本 = `[${node.label}]`
       return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
     }
     // Box：row ⇒ 拼成一行；column ⇒ 各占一行

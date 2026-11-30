@@ -9,7 +9,7 @@
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
-import { 请求 } from '../apiHttp.ts'
+import { 请求, JSON_POST } from '../apiHttp.ts'
 
 export interface ModTextNode {
   type: 'Text'
@@ -48,11 +48,19 @@ export interface ModLinkNode {
   label?: string
 }
 
-export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode
+export interface ModButtonNode {
+  type: 'Button'
+  key: string
+  label: string
+  variant?: 'primary' | 'secondary'
+}
+
+export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode
 
 export interface ModsFrame {
   revision: number
   items: { id: string; tree: ModTreeNode }[]
+  panes: { id: string; tree: ModTreeNode }[]
   failed: { id: string; reason: string }[]
 }
 
@@ -65,7 +73,7 @@ const 颜色: Record<string, string> = {
   警告: 'var(--cc-state-waiting, #f08c00)',
 }
 
-export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
+export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: (kind: 'press', key: string) => void): ReactNode {
   if (tree.type === 'Text') {
     const style: CSSProperties = {
       ...(tree.color === undefined ? {} : { color: 颜色[tree.color] ?? tree.color }),
@@ -111,6 +119,26 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
       </div>
     )
   }
+  if (tree.type === 'Button') {
+    return (
+      <button
+        key={key}
+        type="button"
+        onClick={() => onEvent?.('press', tree.key)}
+        style={{
+          padding: '2px 10px',
+          borderRadius: 4,
+          border: '1px solid var(--cc-border, #d0d5dd)',
+          background: tree.variant === 'primary' ? 'var(--cc-action-primary, #4f7cff)' : 'transparent',
+          color: tree.variant === 'primary' ? '#fff' : 'inherit',
+          cursor: 'pointer',
+          fontSize: 12,
+        }}
+      >
+        {tree.label}
+      </button>
+    )
+  }
   if (tree.type === 'Link') {
     return (
       <a key={key} href={tree.href} target="_blank" rel="noreferrer" style={{ color: 'var(--cc-text-link, #4f7cff)', whiteSpace: 'pre-wrap' }}>
@@ -128,7 +156,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
     }
     return (
       <div key={key} style={style}>
-        {tree.children.map((child, i) => 渲染mod树(child, `${key ?? 'n'}-${String(i)}`))}
+        {tree.children.map((child, i) => 渲染mod树(child, `${key ?? 'n'}-${String(i)}`, onEvent))}
       </div>
     )
   }
@@ -136,11 +164,22 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
 }
 
 /** 纯视图：给测试与「没有网络也能画」用。 */
-export function ModBandView({ frame }: { readonly frame: ModsFrame | null }): ReactNode {
+export function ModBandView({
+  frame,
+  onEvent,
+}: {
+  readonly frame: ModsFrame | null
+  readonly onEvent?: (id: string, kind: 'press', key: string) => void
+}): ReactNode {
   if (frame === null) return null
-  if (frame.items.length === 0 && frame.failed.length === 0) return null
+  if (frame.items.length === 0 && frame.panes.length === 0 && frame.failed.length === 0) return null
   return (
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
+      {frame.panes.map((pane) => (
+        <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 6 }}>
+          {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}
+        </div>
+      ))}
       {frame.items.map((item) => (
         <div key={item.id} style={{ fontSize: 12 }}>
           {渲染mod树(item.tree, item.id)}
@@ -158,12 +197,19 @@ export function ModBandView({ frame }: { readonly frame: ModsFrame | null }): Re
 /** 容器：挂载时拉一次 `/mods`；失败不拖垮页面（mod 带不是会话主面）。 */
 export function ModBand(): ReactNode {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
+  const 拉 = (): Promise<ModsFrame> => 请求<ModsFrame>('/mods')
   useEffect(() => {
     let 活的 = true
-    void 请求<ModsFrame>('/mods')
+    void 拉()
       .then((f) => { if (活的) setFrame(f) })
       .catch(() => { /* 没有 server / 未登录：当作没有 mod */ })
     return () => { 活的 = false }
   }, [])
-  return <ModBandView frame={frame} />
+  const 事件 = (id: string, kind: 'press', key: string): void => {
+    void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key }))
+      .then(() => 拉())
+      .then((f) => setFrame(f))
+      .catch(() => { /* 交互失败不拖垮页面；下一次拉取会回到服务端的真实状态 */ })
+  }
+  return <ModBandView frame={frame} onEvent={事件} />
 }

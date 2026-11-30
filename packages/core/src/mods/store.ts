@@ -14,8 +14,10 @@
 import { ModTreeError, 渲染树, type ModTreeNode } from './tree.ts'
 
 export interface ModBandState {
-  /** 每个 mod 当前报的树（按 mod id 排序输出，顺序稳定 ⇒ 快照可比较）。 */
+  /** 每个 mod 当前报的**状态带**树（按 mod id 排序输出，顺序稳定 ⇒ 快照可比较）。 */
   树s: Map<string, ModTreeNode>
+  /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
+  面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
   坏的: Map<string, string>
 }
@@ -27,7 +29,7 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 坏的: new Map() }
   const 订阅者 = new Set<() => void>()
   let 快照行: readonly string[] = []
   /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */
@@ -81,7 +83,7 @@ export function createModBandStore() {
       else 新.set(id, tree)
       const 坏 = new Map(状态.坏的)
       坏.delete(id) // 能报出树就说明它好了
-      状态 = { 树s: 新, 坏的: 坏 }
+      状态 = { ...状态, 树s: 新, 坏的: 坏 }
       通知()
     },
     /** 某个 mod 加载/调用失败：**记在面上**（`⚠` 行），不只是打日志。 */
@@ -99,8 +101,18 @@ export function createModBandStore() {
     },
     /** 当前版本（每次 `设` / `记坏` 都 +1；surface 用它丢弃旧帧）。 */
     版本: (): number => 版本,
+    /** 某个 mod 报出面板树（`undefined` = 收起）。 */
+    设面板: (id: string, tree: ModTreeNode | undefined): void => {
+      const 新 = new Map(状态.面板s)
+      if (tree === undefined) 新.delete(id)
+      else 新.set(id, tree)
+      状态 = { ...状态, 面板s: 新 }
+      通知()
+    },
     /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */
     树s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.树s),
+    /** 当前各 mod 报的面板树。 */
+    面板s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.面板s),
     /** 测试/诊断用：当前的 mod 清单。 */
     mods: (): string[] => [...状态.树s.keys()].sort(),
   }

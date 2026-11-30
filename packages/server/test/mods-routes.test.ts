@@ -59,6 +59,7 @@ async function 装mod(h: Handle, 文件: string, 源码: string): Promise<void> 
 interface ModsBody {
   revision: number
   items: { id: string; tree: unknown }[]
+  panes: { id: string; tree: unknown }[]
   failed: { id: string; reason: string }[]
 }
 
@@ -83,7 +84,7 @@ describe('GET /mods', () => {
     try {
       const 空 = await 读mods(h)
       expect(空.status).toBe(200)
-      expect(空.body).toEqual({ revision: 0, items: [], failed: [] })
+      expect(空.body).toEqual({ revision: 0, items: [], panes: [], failed: [] })
     } finally {
       await h.close()
     }
@@ -99,6 +100,51 @@ describe('GET /mods', () => {
       expect(有.body.items).toEqual([{ id: 'hello.tsx', tree: { type: 'Text', text: '桌面你好' } }])
       expect(有.body.failed).toEqual([])
       expect(有.body.revision, '装上树后版本要 > 0').toBeGreaterThan(0)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('[AC-9] ★ 面板 + Button：POST /mods/event 触发 press，状态带随之后更新', async () => {
+    const h = await startServer()
+    try {
+      await 装mod(
+        h,
+        'panel.tsx',
+        `module.exports.register = function ($) {
+           var n = 0
+           $.ui.设面板(<Box><Button key="go" label="点我" onPress={function () {
+             n = n + 1
+             $.ui.设状态带(<Text>{"点了" + n}</Text>)
+           }} /></Box>)
+         }\n`,
+      )
+      const 前 = await 读mods(h)
+      expect(前.body.panes).toEqual([{
+        id: 'panel.tsx',
+        tree: { type: 'Box', children: [{ type: 'Button', key: 'go', label: '点我' }] },
+      }])
+      expect(前.body.items).toEqual([])
+
+      const 点 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'press', key: 'go' }),
+      })
+      expect(点.status).toBe(200)
+      const 点体 = (await 点.json()) as { ok: boolean; revision: number }
+      expect(点体.ok).toBe(true)
+
+      const 后 = await 读mods(h)
+      expect(后.body.items).toEqual([{ id: 'panel.tsx', tree: { type: 'Text', text: '点了1' } }])
+      expect(后.body.revision).toBeGreaterThan(前.body.revision)
+
+      const 未知 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'press', key: 'nope' }),
+      })
+      expect(((await 未知.json()) as { ok: boolean }).ok).toBe(false)
     } finally {
       await h.close()
     }

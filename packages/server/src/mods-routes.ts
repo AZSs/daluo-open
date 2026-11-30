@@ -17,6 +17,8 @@ export interface ModsRoutesDeps {
   readonly mods: () => ModManager
 }
 
+const 最大事件体 = 64 * 1024
+
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -34,10 +36,42 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         const items = [...m.树s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))
+        const panes = [...m.面板s().entries()]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([id, tree]) => ({ id, tree }))
         return json(200, {
           revision: m.版本(),
           items,
+          panes,
           failed: m.坏掉.map((b) => ({ id: b.文件, reason: b.原因 })),
+        })
+      },
+    },
+    {
+      method: 'POST',
+      path: '/mods/event',
+      auth: 'cookie',
+      run: async (request) => {
+        const raw = await request.text()
+        if (Buffer.byteLength(raw, 'utf8') > 最大事件体) {
+          return json(413, { error: `请求体超过 ${String(最大事件体)} 字节` })
+        }
+        let body: unknown
+        try {
+          body = JSON.parse(raw)
+        } catch {
+          return json(400, { error: 'body 非 JSON' })
+        }
+        const 记录 = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+        if (typeof 记录.id !== 'string' || 记录.id === '') return json(400, { error: '缺 id' })
+        if (记录.kind !== 'press') return json(400, { error: 'kind 只认 press' })
+        if (typeof 记录.key !== 'string' || 记录.key === '') return json(400, { error: '缺 key' })
+        const m = deps.mods()
+        const 结果 = m.事件(记录.id, 'press', 记录.key, 记录.value)
+        return json(200, {
+          ok: 结果.错误 === undefined,
+          ...(结果.错误 === undefined ? {} : { error: 结果.错误 }),
+          revision: m.版本(),
         })
       },
     },

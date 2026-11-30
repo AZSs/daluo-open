@@ -28,18 +28,38 @@ export const MOD_CALL_TIMEOUT_MS = 100
 export interface ModHost {
   /** mod 报出「我的状态带应该是这棵树」。 */
   设状态带: (tree: ModTreeNode | undefined) => void
+  /** mod 报出「我的面板应该是这棵树」（可选：只画状态带的宿主可以不接）。 */
+  设面板?: (tree: ModTreeNode | undefined) => void
   /** mod 说「我变了，重新拉一次」——一期宿主只在加载时拉一次，故这是 no-op（spec 决策 4′）。 */
   失效: () => void
   /** mod 的日志（写宿主的诊断面；不进模型上下文）。 */
   日志: (level: 'log' | 'warn' | 'error', 文本: string) => void
 }
 
+export interface 调用结果 {
+  树?: ModTreeNode
+  面板?: ModTreeNode
+  错误?: string
+}
+
+/** 加载后仍活着的 mod：回调表在 context 内，宿主只能经 `调用`（带 timeout）触达。 */
+export interface ModInstance {
+  readonly 文件名: string
+  /** 触发一次交互（`press` 等）。返回值是这次调用后的树；**不是函数透传**。 */
+  调用(kind: 'press', key: string, value?: unknown): 调用结果
+  /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
+  销毁(): void
+}
+
 export interface 跑mod的结果 {
   树?: ModTreeNode
+  面板?: ModTreeNode
   /** mod 抛了没？抛了什么（入口据此记一条「这个 mod 坏了」，而不是让整个 TUI 崩）。 */
   错误?: string
   /** 有没有调用 `register`（只有调了的才算一个 mod，与 wave 同口径）。 */
   注册了: boolean
+  /** 注册成功的 mod 保留 context，交互时用；纯工具模块没有。 */
+  实例?: ModInstance
 }
 
 /**
@@ -49,13 +69,14 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, logs: [] }
+globalThis.__out = { band: null, pane: null, logs: [], callbacks: {} }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
   mod: { id: __modId },
   ui: {
     设状态带: function (t) { globalThis.__out.band = t },
+    设面板: function (t) { globalThis.__out.pane = t },
     失效: function () {}
   },
   log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
@@ -81,8 +102,18 @@ globalThis.Box = function (props, children) {
   o.children = Array.isArray(children) ? children : (children === undefined ? [] : [children])
   return o
 }
+globalThis.Button = function (props) {
+  props = props || {}
+  var k = props.key === undefined ? '' : String(props.key)
+  var o = { type: 'Button', key: k, label: props.label === undefined ? '' : String(props.label) }
+  if (props.variant === 'primary' || props.variant === 'secondary') o.variant = props.variant
+  // 回调**只留在 context 内**：树里不带函数，宿主只拿 key
+  if (typeof props.onPress === 'function') globalThis.__out.callbacks['press:' + k] = props.onPress
+  return o
+}
 globalThis.Text.elementType = 'Text'
 globalThis.Box.elementType = 'Box'
+globalThis.Button.elementType = 'Button'
 function __flatten(out, v) {
   if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
   else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
@@ -94,6 +125,7 @@ globalThis.__daluo = {
     var kids = []
     for (var i = 2; i < arguments.length; i++) __flatten(kids, arguments[i])
     if (name === 'Fragment') return { type: 'Box', children: kids }
+    if (name === 'Button') return globalThis.Button(props || {})
     var o = { type: name }
     if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
     if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }
@@ -152,8 +184,9 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
         try { r($, __on) } catch (e) { err = String(e && e.message ? e.message : e) }
       }
       var band = __out.band === undefined ? null : __out.band
+      var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, logs: __out.logs.slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, logs: __out.logs.slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -171,7 +204,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
     错误 = 一句话(e)
   }
   // ④ 宿主侧只解析**自己的**字符串/对象，不再碰 context
-  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; logs?: unknown; error?: unknown } = {}
+  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; pane?: unknown; logs?: unknown; error?: unknown } = {}
   if (typeof 结果字符串 === 'string') {
     if (结果字符串.length > MOD_MAX_RESULT_CHARS) {
       错误 ??= `mod 产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符），已丢弃`
@@ -206,5 +239,94 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
       错误 ??= 一句话(e)
     }
   }
-  return { ...(树 === undefined ? {} : { 树 }), ...(错误 === undefined ? {} : { 错误 }), 注册了 }
+  let 面板: ModTreeNode | undefined
+  if (数据.pane !== null && 数据.pane !== undefined) {
+    try {
+      面板 = 校验树(数据.pane)
+      host.设面板?.(面板)
+    } catch (e) {
+      错误 ??= 一句话(e)
+    }
+  }
+  const 实例: ModInstance | undefined = 注册了
+    ? { 文件名, 调用: (kind, key, value) => 调用mod(context, 选项, host, kind, key, value), 销毁: () => {} }
+    : undefined
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }), 注册了, ...(实例 === undefined ? {} : { 实例 }) }
+}
+
+/**
+ * 触发一次交互（`press`）。**整段在 context 内跑**：回调表、执行、产出序列化同 timeout；
+ * 宿主只接 `{ band, pane, logs, error }` 的 JSON，不碰任何 context 函数。
+ */
+function 调用mod(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  host: ModHost,
+  kind: 'press',
+  key: string,
+  value: unknown,
+): 调用结果 {
+  const 参数 = JSON.stringify({ kind, key, value: value === undefined ? null : value })
+  ;(context as { __调用参数?: unknown }).__调用参数 = 参数
+  const 脚本 = `
+    (function () {
+      var a = JSON.parse(__调用参数)
+      var cb = __out.callbacks[a.kind + ":" + a.key]
+      var err = ""
+      if (typeof cb !== "function") {
+        err = "没有这个回调：" + a.kind + ":" + a.key
+      } else {
+        try { cb(a.value === null ? undefined : a.value) } catch (e) { err = String(e && e.message ? e.message : e) }
+      }
+      return JSON.stringify(
+        {
+          band: __out.band === undefined ? null : __out.band,
+          pane: __out.pane === undefined ? null : __out.pane,
+          logs: __out.logs.splice(0, __out.logs.length),
+          error: err
+        },
+        function (k, v) { return typeof v === "function" ? undefined : v }
+      )
+    })()
+  `
+  let 字符串: unknown
+  try {
+    字符串 = runInContext(脚本, context, 选项)
+  } catch (e) {
+    return { 错误: 一句话(e) }
+  }
+  if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
+    return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
+  }
+  let 数据: { band?: unknown; pane?: unknown; logs?: unknown; error?: unknown }
+  try {
+    数据 = JSON.parse(字符串) as typeof 数据
+  } catch (e) {
+    return { 错误: 一句话(e) }
+  }
+  let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
+  let 树: ModTreeNode | undefined
+  if (数据.band !== null && 数据.band !== undefined) {
+    try {
+      树 = 校验树(数据.band)
+      host.设状态带(树)
+    } catch (e) {
+      错误 ??= 一句话(e)
+    }
+  }
+  let 面板: ModTreeNode | undefined
+  if (数据.pane !== null && 数据.pane !== undefined) {
+    try {
+      面板 = 校验树(数据.pane)
+      host.设面板?.(面板)
+    } catch (e) {
+      错误 ??= 一句话(e)
+    }
+  }
+  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+  for (const l of 日志s) {
+    const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
+    host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
+  }
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }) }
 }

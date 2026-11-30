@@ -16,7 +16,7 @@ import { join } from 'node:path'
 
 import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
 import { createModBandStore, type ModBandStore } from './store.ts'
-import { 跑mod } from './sandbox.ts'
+import { 跑mod, type ModInstance } from './sandbox.ts'
 
 /** 认的**源码**扩展名（TSX/TS/ESM 由 `compile.ts` 逐文件转成 CJS，见 spec 决策 3）。 */
 export { MOD_SOURCE_EXTENSIONS }
@@ -33,6 +33,8 @@ function 单行原因(s: string, max = 300): string {
 
 export interface 加载结果 {
   商店: ModBandStore
+  /** 注册成功的 mod 实例（交互回传用；纯工具模块不进）。 */
+  实例s: Map<string, ModInstance>
   /** 装上的 mod（文件名）。 */
   装上: string[]
   /** 坏掉的（文件名 → 原因）。 */
@@ -49,6 +51,7 @@ export function 加载mods(input: {
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
 }): 加载结果 {
   const 商店 = createModBandStore()
+  const 实例s = new Map<string, ModInstance>()
   const 装上: string[] = []
   const 坏掉: { 文件: string; 原因: string }[] = []
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
@@ -61,7 +64,7 @@ export function 加载mods(input: {
     if (existsSync(input.dir)) {
       日志('warn', `mods 目录读不了（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     }
-    return { 商店, 装上, 坏掉 }
+    return { 商店, 实例s, 装上, 坏掉 }
   }
   for (const 名 of 文件s.sort()) {
     if (!MOD_SOURCE_EXTENSIONS.some((ext) => 名.endsWith(ext))) continue
@@ -93,6 +96,7 @@ export function 加载mods(input: {
     }
     const r = 跑mod(编译后, {
       设状态带: (tree) => 商店.设(名, tree),
+      设面板: (tree) => 商店.设面板(名, tree),
       失效: () => { /* 一期：拉取式宿主每次重算，无需额外动作 */ },
       日志,
     }, 名)
@@ -104,7 +108,8 @@ export function 加载mods(input: {
       continue
     }
     if (!r.注册了) continue // 纯工具模块：不算一个 mod（与 wave 同口径）
+    if (r.实例 !== undefined) 实例s.set(名, r.实例)
     装上.push(名)
   }
-  return { 商店, 装上, 坏掉 }
+  return { 商店, 实例s, 装上, 坏掉 }
 }
