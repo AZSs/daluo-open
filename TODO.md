@@ -701,6 +701,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **表单复核已修**：Select 的 useEffect 只依赖 `node.value`（options 新引用不再把用户选择拉回）；
   `Select.value` 必须字符串且 ∈ options；回调/暂存表用无原型对象（`__proto__`/`constructor` key 安全）；
   事件 kind 必须与元素类型匹配（press 不会触发 onSubmit）；server 端点补错配/非法 kind/缺值判据。
+- **表单复核第二批**：Select 的同步改成 reconcile（只有当前值不在 options 或 mod 显式改 value 才同步），
+  避免「options 变了就重置」；server 端点补 submit 非字符串值 400、press 带 value 放行判据。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

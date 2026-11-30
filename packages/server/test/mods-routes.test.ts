@@ -190,6 +190,22 @@ describe('GET /mods', () => {
       })
       expect(非法种类.status).toBe(400)
 
+      for (const 坏值 of [123, { x: 1 }, null]) {
+        const 拒 = await fetch(`${h.base}/mods/event`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+          body: JSON.stringify({ id: 'panel.tsx', kind: 'submit', key: 'name', value: 坏值 }),
+        })
+        expect(拒.status, `submit value=${JSON.stringify(坏值)} 应 400`).toBe(400)
+      }
+
+      const 带值press = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'panel.tsx', kind: 'press', key: 'go', value: 'ignored' }),
+      })
+      expect(((await 带值press.json()) as { ok: boolean }).ok).toBe(true)
+
       const 缺值 = await fetch(`${h.base}/mods/event`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', cookie: h.cookie },
