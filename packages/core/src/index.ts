@@ -267,9 +267,9 @@ export type { PluginUiRow, PluginUiRowView } from './plugin/ui.ts'
 export { mergeTools, PLUGIN_TOOLS_SERVICE, PluginToolError, PluginToolRegistry, pluginToolsProvider, toolProblem } from './plugin/tools.ts'
 
 // ── 插件 mods（声明式界面，spec/mods.md） ──
-// **契约**：CLI（TUI）与 server（桌面端进程内）各持一个 `ModManager`；加载 / 校验 / 限额只有这一份。
-export { createModManager } from './mods/manager.ts'
-export type { ModManager, ModManagerOptions } from './mods/manager.ts'
+// **不进策展面**：编译层依赖 esbuild，而策展面的闭包只许 `@daluo/cordis/cosmokit/zod`
+// （`check:sdk-surface` 的白名单；进公开面 = 每个嵌入宿主都得多装一份 esbuild）。
+// 跨包在用的部分（CLI / server）从 `@daluo/core/internal` 拿，与其余内部 API 同一条纪律。
 
 // ── 网络安全工具（SSRF 安全网） ──
 // 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。

@@ -10,7 +10,7 @@
  */
 import { join } from 'node:path'
 
-import { createModManager, type ModManager } from '@daluo/core'
+import { createModManager, type ModManager } from '@daluo/core/internal'
 
 /**
  * 返回一个惰性 getter：首次调用才建 manager，之后复用同一个实例。
