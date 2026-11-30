@@ -29,8 +29,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 更重要的是 `vm` 的 `timeout` **只在 `runInContext` 这一层生效**——宿主直接调用 context 里的函数等于裸跑，
 一句 `while (true) {}` 就能卡死整个 CLI。所以三处入口（模块体 / `register` / 之后的回调）都包在超时里。
 
-**这是进程内隔离，不是安全边界——而且它连「手滑」都挡不全**（第一轮审查 P1-2 的实话）：`$` 是宿主对象，
-mod 拿到它仍能做出污染宿主原型这类事。`codeGeneration: { strings: false }` 已把 `Function` / `eval` 关掉
+**这是进程内隔离，不是安全边界——而且它连「手滑」都挡不全**（第一轮审查 P1-2 的实话）：`$` 与元素构造器
+都在 context 内造（对抗审查后又修掉了 `__on` 与 `Array.prototype.map` 两条宿主回调逃逸），但 mod 仍能污染自己的 realm。`codeGeneration: { strings: false }` 已把 `Function` / `eval` 关掉
 （挡住最常见的那一路），它真正挡的是「没有恶意、也没用技巧」的误用：`process.exit()`、`while(true){}`、
 `require('fs')`。要做真隔离得**子进程 + 序列化**，本版不做。
 
@@ -56,7 +56,7 @@ mod 拿到它仍能做出污染宿主原型这类事。`codeGeneration: { string
   一个坏文件只坏它自己。
 - **classic JSX pragma**：`jsxFactory: '__daluo.h'` / `jsxFragment: '__daluo.Fragment'`。
   `__daluo` 由沙箱在 context 内造——宿主仍然不往 context 里塞任何函数（决策 1 的逃逸面不扩大）。
-- **ESM 支持**：`format: 'cjs'` 把 `.mjs` / `export` 转成 CJS；`.mjs` 不带 JSX（JSX 走 `.tsx`/`.jsx`）。
+- **ESM 支持**：`format: 'cjs'` 把 `.mjs` / `export` 转成 CJS；**JSX 只在 `.tsx`/`.jsx`**（`.ts`/`.js`/`.mjs` 写 JSX 会编译失败并点名）。
 - **依赖是运行时依赖**（`packages/core` 的 `esbuild`），不是「首次使用偷偷下载」：
   装 core 就装好，行为可预期。代价是包体变大，如实记。
 
@@ -120,7 +120,7 @@ mod 拿到它仍能做出污染宿主原型这类事。`codeGeneration: { string
 - AC-3：假设 mods 目录不存在，当加载，则什么都不做；假设某文件只有 `register`，则它算 mod；假设单个 mod 坏了，则**不拖垮别人**且**留在状态带上**。
 - AC-4：假设状态带 store 变了，当订阅，则通知一次；假设不变，则快照引用稳定；假设有 mod，则**状态带出现在输入框上方**，
   没有时与改动前**逐字一致**。
-- AC-5：假设桌面端的 server 与 CLI 指向同一个 `<configHome>/mods`，当两边加载，则 `装上` 与状态带行**一致**；
+- AC-5：假设桌面端的 server 与 CLI 都经 core 的 `createModManager` 加载同一个 `<configHome>/mods`，当两边加载，则 `装上` 与状态带行**一致**；
   假设目录不存在，则拿到空管理器且**不抛**；假设目录存在但读不了，则失败原因进诊断面（不静默当成「没装 mod」）。
 - AC-6：假设 mod 是 `.tsx` / `.ts` / `.mjs`，当加载，则先**编译成 CJS** 再进沙箱并照常报树；
   假设源码有语法错误，则记一条「编译失败」并把该 mod 留在 `⚠` 行，**不拖垮别的 mod**。

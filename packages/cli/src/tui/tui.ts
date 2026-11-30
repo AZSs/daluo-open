@@ -730,10 +730,17 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * 加载器在 **core**（`createModManager`），与桌面端进程内的 server 共用同一份实现；
    * 这里只在 TUI 启动时持有一个实例。它**永不抛**（坏目录按没有 mod，第一轮审查 P1-3）。
    */
-  const mods = createModManager({
-    dir: join(userConfigDir(), 'mods'),
-    日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
-  })
+  const mods = (() => {
+    try {
+      return createModManager({
+        dir: join(userConfigDir(), 'mods'),
+        日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
+      })
+    } catch {
+      // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动
+      return createModManager({ dir: '', 日志: () => {} })
+    }
+  })()
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',

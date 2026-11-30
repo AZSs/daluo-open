@@ -1,7 +1,7 @@
 /**
  * **mod 发现与加载**（`X-03`，spec/mods.md 决策 5）。
  *
- * 一期只从一个目录读：`<configHome>/mods/*.{js,mjs,cjs}`。为什么不从插件目录读：
+ * 只从一个目录读：`<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`；TSX/TS/ESM 先编译成 CJS）。为什么不从插件目录读：
  * 本仓的插件是 **cordis 插件**（`.ts` 源码直跑），而 mod 是**另一种形态**（声明式 UI 的模块），
  * 两者生命周期不同（插件在装配期装载，mod 要在会话活着的整个期间被调用）。塞进插件目录会让
  * 「装一个插件」顺带获得 UI 权限——那不该是默认效果。**独立目录 = 独立开关**。
@@ -20,6 +20,16 @@ import { 跑mod } from './sandbox.ts'
 
 /** 认的**源码**扩展名（TSX/TS/ESM 由 `compile.ts` 逐文件转成 CJS，见 spec 决策 3）。 */
 export { MOD_SOURCE_EXTENSIONS }
+
+/**
+ * **诊断原因统一成一行**（对抗审查 P1-3）：esbuild 的报错是 `Transform failed...\n<file>:<line>...`，
+ * 原样进状态带会**一条坏 mod 占两行**，撑破 `MOD_BAND_MAX_LINES=2` 的高度预算。
+ * 只归一空白、截断超长；不吞信息（文件/行列还在）。
+ */
+function 单行原因(s: string, max = 300): string {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max)}…` : t
+}
 
 export interface 加载结果 {
   商店: ModBandStore
@@ -64,7 +74,7 @@ export function 加载mods(input: {
       if (!statSync(join(input.dir, 名)).isFile()) continue
       源码 = readFileSync(join(input.dir, 名), 'utf8')
     } catch (e) {
-      坏掉.push({ 文件: 名, 原因: `读不到：${e instanceof Error ? e.message : String(e)}` })
+      坏掉.push({ 文件: 名, 原因: 单行原因(`读不到：${e instanceof Error ? e.message : String(e)}`) })
       continue
     }
     /**
@@ -75,7 +85,7 @@ export function 加载mods(input: {
     try {
       编译后 = 编译mod(源码, 名)
     } catch (e) {
-      const 原因 = `编译失败：${e instanceof Error ? e.message : String(e)}`
+      const 原因 = 单行原因(`编译失败：${e instanceof Error ? e.message : String(e)}`)
       坏掉.push({ 文件: 名, 原因 })
       商店.记坏(名, 原因)
       日志('warn', `mod ${名} 加载失败：${原因}`)
@@ -87,9 +97,10 @@ export function 加载mods(input: {
       日志,
     }, 名)
     if (r.错误 !== undefined) {
-      坏掉.push({ 文件: 名, 原因: r.错误 })
-      商店.记坏(名, r.错误)
-      日志('warn', `mod ${名} 加载失败：${r.错误}`)
+      const 原因 = 单行原因(r.错误)
+      坏掉.push({ 文件: 名, 原因 })
+      商店.记坏(名, 原因)
+      日志('warn', `mod ${名} 加载失败：${原因}`)
       continue
     }
     if (!r.注册了) continue // 纯工具模块：不算一个 mod（与 wave 同口径）

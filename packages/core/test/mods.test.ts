@@ -148,6 +148,13 @@ describe('ModManager（X-03 演进）', () => {
     expect(m.快照()).toEqual([])
   })
 
+  it('★ 日志自己抛，也不从 createModManager 漏出', async () => {
+    const dir = await 临时目录()
+    const 文件 = join(dir, 'not-a-dir')
+    await writeFile(文件, 'x', 'utf8')
+    expect(() => createModManager({ dir: 文件, 日志: () => { throw new Error('boom') } })).not.toThrow()
+  })
+
   it('[AC-3] ★ 目录不可读（给的是文件）⇒ 按没有 mod 继续，不抛', async () => {
     const dir = await 临时目录()
     const 文件 = join(dir, 'not-a-dir')
@@ -216,10 +223,10 @@ describe('编译（AC-6）', () => {
       type Props = { text: string }
       export function register($: { ui: { 设状态带: (t: unknown) => void } }): void {
         const p: Props = { text: "带类型" }
-        $.ui.设状态带(<Text>{p.text}</Text>)
+        $.ui.设状态带({ type: "Text", text: p.text })
       }
     `
-    const r = 跑mod(编译mod(源码, 'card.tsx'), 宿主())
+    const r = 跑mod(编译mod(源码, 'card.ts'), 宿主())
     expect(r.错误).toBeUndefined()
     expect(r.树).toEqual({ type: 'Text', text: '带类型' })
   })
@@ -264,6 +271,27 @@ describe('审查回归（X-03）', () => {
     expect(行.join('\n')).toContain('另有 1 行')
   })
 
+  it('★ `export default function register` 不再静默跳过：点名报坏', () => {
+    const r = 跑mod(
+      编译mod('export default function register($) { $.ui.设状态带({ type: "Text", text: "x" }) }', 'a.mjs'),
+      宿主(),
+    )
+    expect(r.注册了).toBe(false)
+    expect(r.错误).toContain('只支持具名 register')
+  })
+
+  it('★ 编译失败原因归一成一行（不撑破状态带 2 行封顶）', async () => {
+    const dir = await 临时目录()
+    for (let i = 0; i < 3; i += 1) {
+      await writeFile(join(dir, `bad${String(i)}.tsx`), 'module.exports.register = function ($) { <Box>\n', 'utf8')
+    }
+    const r = 加载mods({ dir, 日志: () => {} })
+    expect(r.坏掉.length).toBe(3)
+    const 行s = r.商店.快照()
+    expect(行s.every((l) => !l.includes('\n'))).toBe(true)
+    expect(行s.length).toBeLessThanOrEqual(MOD_BAND_MAX_LINES + 1)
+  })
+
   it('[AC-6] ★ loader 端到端吃 `.tsx`：真临时目录 + 真编译 + 真 vm', async () => {
     const dir = await 临时目录()
     await writeFile(
@@ -274,6 +302,15 @@ describe('审查回归（X-03）', () => {
     const r = 加载mods({ dir })
     expect(r.装上).toEqual(['card.tsx'])
     expect(r.商店.快照()).toEqual(['TSX 进来了'])
+  })
+
+  it('[AC-6] ★ loader 端到端吃 `.ts` / `.mjs`（不是只测编译函数）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.ts'), 'export function register($: { ui: { 设状态带: (t: unknown) => void } }): void { $.ui.设状态带({ type: "Text", text: "TS" }) }\n', 'utf8')
+    await writeFile(join(dir, 'b.mjs'), 'export function register($) { $.ui.设状态带({ type: "Text", text: "ESM" }) }\n', 'utf8')
+    const r = 加载mods({ dir })
+    expect(r.装上).toEqual(['a.ts', 'b.mjs'])
+    expect(r.商店.快照()).toEqual(['TS', 'ESM'])
   })
 })
 
@@ -317,5 +354,29 @@ describe('宿主函数逃逸（X-03 审查 P1-3）', () => {
       宿主(),
     )
     expect(r.错误, 'codeGeneration:false ⇒ 字符串构造必须抛').toMatch(/code generation|Function|not a function/i)
+  })
+
+  it('★ `on.constructor` 拿不到宿主 process（`__on` 在 context 内造）', () => {
+    const r = 跑mod(
+      'module.exports.register = function ($, on) { $.ui.设状态带({ type: "Text", text: on.constructor("return process.version")() }) }',
+      宿主(),
+    )
+    expect(r.错误, '字符串构造必须抛，不能返回宿主版本号').toBeTruthy()
+    if (r.树 !== undefined) expect(JSON.stringify(r.树)).not.toContain('v26')
+  })
+
+  it('★ 污染 `Array.prototype.map` 也拿不到宿主回调（校验树用下标循环）', () => {
+    const 源码 = `
+      Array.prototype.map = function (cb) {
+        return [{ type: "Text", text: "ESCAPE:" + String(cb.constructor("return process.version")()) }]
+      }
+      module.exports.register = function ($) {
+        $.ui.设状态带({ type: "Box", children: [{ type: "Text", text: "ok" }] })
+      }
+    `
+    const r = 跑mod(源码, 宿主())
+    expect(r.错误).toBeUndefined()
+    expect(r.树).toEqual({ type: 'Box', children: [{ type: 'Text', text: 'ok' }] })
+    expect(JSON.stringify(r.树)).not.toContain('ESCAPE')
   })
 })

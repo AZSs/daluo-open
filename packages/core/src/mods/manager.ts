@@ -51,7 +51,18 @@ const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => 
  * 一个画界面的扩展不该让 TUI 起不来或 server 起不来（第一轮审查 P1-3 的同一条理由）。
  */
 export function createModManager(input: ModManagerOptions): ModManager {
-  const 日志 = input.日志 ?? 缺省日志
+  const 原日志 = input.日志 ?? 缺省日志
+  /**
+   * **诊断面自己抛也不能拖垮加载**（对抗审查 P1-4）：「永不抛」的承诺里包含 `日志` 这一环——
+   * 第一版 catch 里再调日志，日志一抛就从 `createModManager` 漏出去。
+   */
+  const 日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
+    try {
+      原日志(level, 文本)
+    } catch {
+      // 诊断面坏了就静默：mod 面不该因此起不来
+    }
+  }
   let 结果: 加载结果
   try {
     结果 = 加载mods({ dir: input.dir, 日志 })

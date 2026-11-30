@@ -4,8 +4,8 @@
  * 为什么是 esbuild 的 `transform`（逐文件、不打包）：
  * - mod 是 **agent 进程内**的可信扩展（与 hooks / MCP 同层），不是 webview 里的第三方代码；
  * - 逐文件编译的报错天然带 `sourcefile`，一个坏 mod 只坏它自己；
- * - 不打包、不解析 `node_modules`：相对 import 由沙箱的 `require` 解析（本期先不支持多文件，
- *   spec 边界里如实写；下一刀再补 import 图）。
+ * - 不打包、不解析 `node_modules`：**本期不支持多文件**（相对 import 不会被递归编译，沙箱也没有
+ *   CJS `require` 解析器）；这是下一刀，spec 边界里如实写。
  *
  * **JSX 用 classic pragma**（`__daluo.h` / `__daluo.Fragment`）：`__daluo` 由沙箱在 context 内造，
  * 宿主不往 context 里塞任何函数（第一轮审查 P1-3 的逃逸面）。
