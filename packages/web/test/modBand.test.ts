@@ -69,6 +69,12 @@ describe('mod 树渲染', () => {
     expect(html.indexOf('点我')).toBeLessThan(html.indexOf('带'))
   })
 
+  it('★ 老响应缺 panes 也不崩（向后兼容）', () => {
+    const 老 = { revision: 1, items: [{ id: 'a.js', tree: { type: 'Text', text: '带' } }], failed: [] } as unknown as ModsFrame
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame: 老 }))
+    expect(html).toContain('带')
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,

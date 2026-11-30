@@ -209,7 +209,9 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
       if (typeof o.key !== 'string' || o.key === '' || o.key.length > 128) {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 key（或不是 1..128 字符的字符串）`)
       }
-      if (typeof o.label !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 label`)
+      if (typeof o.label !== 'string' || o.label === '') {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Button 缺 label（或为空）`)
+      }
       if (o.label.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.label 超过 ${String(MOD_MAX_TEXT)} 字符`)
       if (o.variant !== undefined && o.variant !== 'primary' && o.variant !== 'secondary') {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Button.variant 只认 primary / secondary`)

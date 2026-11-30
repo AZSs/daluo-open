@@ -63,13 +63,18 @@ export function createModBandStore() {
       const 文本 = 渲染树(状态.树s.get(id)).map((段) => 段.text).join('\n')
       收(文本, 1)
     }
-    快照行 = 总行 <= MOD_BAND_MAX_LINES
+    const 新快照 = 总行 <= MOD_BAND_MAX_LINES
       ? 出
       : [
         ...出.slice(0, MOD_BAND_MAX_LINES),
         `…另有 ${String(总行 - 出.length)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
       ]
+    // 内容没变就**保持同一个引用**（Ink 的 useSyncExternalStore 要求；面板更新不该让带重渲染）
+    if (新快照.length === 快照行.length && 新快照.every((行, i) => 行 === 快照行[i])) return
+    快照行 = 新快照
   }
+  const 同树 = (a: ModTreeNode | undefined, b: ModTreeNode | undefined): boolean =>
+    JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const 通知 = (): void => {
     版本 += 1
     重算()
@@ -78,6 +83,8 @@ export function createModBandStore() {
   return {
     /** 某个 mod 报出新树（`undefined` = 它不再画）。 */
     设: (id: string, tree: ModTreeNode | undefined): void => {
+      // 没变就不通知：revision 只在真实变化时 +1（对抗复核 P2）
+      if (同树(状态.树s.get(id), tree) && !状态.坏的.has(id)) return
       const 新 = new Map(状态.树s)
       if (tree === undefined) 新.delete(id)
       else 新.set(id, tree)
@@ -103,6 +110,7 @@ export function createModBandStore() {
     版本: (): number => 版本,
     /** 某个 mod 报出面板树（`undefined` = 收起）。 */
     设面板: (id: string, tree: ModTreeNode | undefined): void => {
+      if (同树(状态.面板s.get(id), tree)) return
       const 新 = new Map(状态.面板s)
       if (tree === undefined) 新.delete(id)
       else 新.set(id, tree)
@@ -113,8 +121,8 @@ export function createModBandStore() {
     树s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.树s),
     /** 当前各 mod 报的面板树。 */
     面板s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.面板s),
-    /** 测试/诊断用：当前的 mod 清单。 */
-    mods: (): string[] => [...状态.树s.keys()].sort(),
+    /** 测试/诊断用：当前的 mod 清单（带 + 面板，去重）。 */
+    mods: (): string[] => [...new Set([...状态.树s.keys(), ...状态.面板s.keys()])].sort(),
   }
 }
 
