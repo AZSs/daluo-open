@@ -678,6 +678,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **桌面面板改落右栏（2026-11-30，用户指出）**：wave/CC 的桌面形态是「面板进右侧栏、输入框上方只放状态带」。
   已把 `panes` 从 `ModBand` 拆到 `ModPaneView`，Dock 新增「面板」页签并在有面板时自动打开；状态带仍在上方。
   两处共用 `useModsFrame`，交互后广播 `daluo:mods-changed` 让两边重拉。
+- **TUI 交互复核 P1 已修**：焦点块只吞可打印键（Ctrl+C/D/F/O/U 继续走壳级处理）；
+  `press` 返回结果，TUI 在面板上显示 `⚠ 错误原话`（不再 void 丢弃）；多行 Button 只在首行带 key、
+  Box row 里的按钮保留 key、Progress 恢复字符条；无按钮时自动退出焦点。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

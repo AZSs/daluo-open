@@ -133,8 +133,8 @@ export interface TuiAppProps {
   modPane?: {
     subscribe: (f: () => void) => () => void
     getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
-    /** 触发按钮（`Ctrl+G` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
-    press?: (id: string, key: string) => void
+    /** 触发按钮（`Ctrl+P` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
+    press?: (id: string, key: string) => { readonly 错误?: string } | void
   }
 
   meta: TuiMeta

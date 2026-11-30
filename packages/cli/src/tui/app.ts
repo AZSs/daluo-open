@@ -223,6 +223,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const termCols = 终端.cols
   const [modPaneFocus, setModPaneFocus] = useState(false)
   const [modPaneSelected, setModPaneSelected] = useState(0)
+  const [modError, setModError] = useState<string | null>(null)
   const modPanes = useSyncExternalStore(
     props.modPane?.subscribe ?? 常量订阅,
     props.modPane?.getSnapshot ?? 空面板快照,
@@ -238,6 +239,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const 面板键s = 面板行s.filter((l): l is { readonly 文本: string; readonly 键: string } => l.键 !== undefined)
   const 选中索引 = 面板键s.length === 0 ? 0 : Math.min(modPaneSelected, 面板键s.length - 1)
   const 选中键 = 面板键s[选中索引]?.键
+  useEffect(() => {
+    // 面板变成无按钮/空时焦点必须退出，否则可打印键会被吞掉、用户按 Esc 才能出来
+    if (面板键s.length === 0) setModPaneFocus(false)
+  }, [面板键s.length])
   /** 焦点在面板时用 `❯` 标出选中按钮；不在焦点时**不加前缀**（与改动前逐字一致）。 */
   const 面板显示行s = 面板行s.map((l) =>
     modPaneFocus ? `${l.键 !== undefined && l.键 === 选中键 ? '❯' : ' '} ${l.文本}` : l.文本,
@@ -383,7 +388,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * store 侧还有总行数封顶（`MOD_BAND_MAX_LINES`），两处一起才闭合。
    */
   const 状态带行数 = modBand.length
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数 + 面板行s.length) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
+  const 面板总行 = 面板显示行s.length + (modError === null ? 0 : 1)
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数 + 面板总行) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
   const 会话文件Ref = useRef(会话.logFile)
@@ -799,7 +805,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       采纳: acceptItem,
     })) return
 
-    // ⑥′ mod 面板（`X-03`，AC-11）：`Ctrl+G` 进/出面板；焦点在面板时 ↑↓ 选按钮、Enter 触发、
+    // ⑥′ mod 面板（`X-03`，AC-11）：`Ctrl+P` 进/出面板；焦点在面板时 ↑↓ 选按钮、Enter 触发、
     // Esc 退出，其余可打印键吞掉（不漏进输入区）。**排在浮层之后**：对话框是模态，先归它。
     if (key.ctrl && input === 'p') {
       if (面板键s.length > 0) {
@@ -809,17 +815,21 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     if (modPaneFocus) {
-      if (key.escape) { setModPaneFocus(false); return }
+      if (key.escape) { setModPaneFocus(false); setModError(null); return }
       if (面板键s.length > 0) {
         if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, -1)); return }
         if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板键s.length, 1)); return }
         if (key.return) {
           const 键 = 面板键s[选中索引]?.键
           const pane = modPanes[0]
-          if (键 !== undefined && pane !== undefined) props.modPane?.press?.(pane.id, 键)
+          if (键 !== undefined && pane !== undefined) {
+            const 结果 = props.modPane?.press?.(pane.id, 键)
+            setModError(结果 !== undefined && '错误' in 结果 && 结果.错误 !== undefined ? 结果.错误 : null)
+          }
           return
         }
-        if (input !== '') return
+        // 只吞**可打印键**：Ctrl+C/D/F/O/U 等控制键必须继续走到后面的壳级处理
+        if (!key.ctrl && !key.meta && input >= ' ') return
       }
     }
 
@@ -1017,6 +1027,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         ...主体,
         h(Box, { flexDirection: 'column' }, ...menu),
         ...(面板显示行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        ...(modError === null ? [] : [h(Text, { key: 'mp-err', color: 主题.色.工具失败 }, 裁到宽(`⚠ ${modError}`, 内容宽))]),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
@@ -1027,7 +1038,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ),
     )
   }
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand, modPane: 面板显示行s })
+  return frameView({
+    表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand,
+    modPane: modError === null ? 面板显示行s : [...面板显示行s, `⚠ ${modError}`],
+  })
 }
 
 /** 面板高度封顶：面板 + 状态带合计仍要守住消息区（TUI pane 第一刀只读显示）。 */

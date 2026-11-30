@@ -102,7 +102,7 @@ describe('TUI 面板（AC-10）', () => {
     const 算式行 = src.split('\n').find((l) => l.includes('bodyHeight(termRows'))
     expect(算式行).toBeDefined()
     const 代码部分 = (算式行 ?? '').split('//')[0] ?? ''
-    expect(代码部分).toContain('面板行s.length')
+    expect(代码部分).toContain('面板总行')
   })
 })
 
