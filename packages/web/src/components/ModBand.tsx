@@ -214,7 +214,16 @@ function ModInput({ node, onEvent }: { readonly node: ModInputNode; readonly onE
 
 function ModSelect({ node, onEvent }: { readonly node: ModSelectNode; readonly onEvent?: ModEvent }): ReactNode {
   const [值, set值] = useState(node.value ?? node.options[0]?.value ?? '')
-  useEffect(() => { set值(node.value ?? node.options[0]?.value ?? '') }, [node.value])
+  /**
+   * 只在「当前选择已不在 options」或「mod 显式改了 value」时同步：
+   * 不能一看到 options 新引用就重置（那会把用户刚选的拉回第一项）。
+   */
+  useEffect(() => {
+    set值((当前) => {
+      if (node.value !== undefined) return node.value
+      return node.options.some((o) => o.value === 当前) ? 当前 : (node.options[0]?.value ?? '')
+    })
+  }, [node.value, node.options])
   return (
     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
       {node.label === undefined ? null : <span>{node.label}</span>}
