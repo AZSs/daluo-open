@@ -475,6 +475,50 @@ describe('交互回传（AC-9）', () => {
   })
 })
 
+/**
+ * **生命周期钩子**（`X-03` 演进，AC-12）：`on(name, handler)` 注册，manager 派发；
+ * handler 在沙箱内跑，`next()` 对观察型事件返回 `{}`，单个 handler 抛错不影响别人。
+ */
+describe('生命周期钩子（AC-12）', () => {
+  it('[AC-12] ★ session.start 派发拿到 payload，handler 能更新状态带', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'hook.tsx'), `
+      module.exports.register = function ($, on) {
+        on('session.start', function (e, next) {
+          var r = next()
+          if (e.session && r && typeof r === 'object') {
+            $.ui.设状态带(<Text>{"start:" + e.session}</Text>)
+          }
+        })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.快照(), '注册时不自动派发').toEqual([])
+    const 结果 = m.钩子('session.start', { session: 's1' })
+    expect(结果).toEqual([{ id: 'hook.tsx', 结果s: [null] }])
+    expect(m.快照()).toEqual(['start:s1'])
+  })
+
+  it('[AC-12] ★ 一个 handler 抛错不影响同 mod 的另一个 handler，错误如实返回', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'hook.tsx'), `
+      module.exports.register = function ($, on) {
+        on('turn.start', function () { throw new Error('炸了') })
+        on('turn.start', function () { $.ui.设状态带(<Text>第二个仍在</Text>) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const 结果 = m.钩子('turn.start', {})
+    expect(结果[0]?.错误).toContain('炸了')
+    expect(m.快照()).toEqual(['第二个仍在'])
+  })
+
+  it('[AC-12] ★ 没有注册该事件的 mod 不报错（空结果）', () => {
+    const m = createModManager({ dir: join(tmpdir(), 'daluo-mods-none-hook-xyz'), 日志: () => {} })
+    expect(m.钩子('session.start', {})).toEqual([])
+  })
+})
+
 /** 第一轮审查补的判据：`register` 内死循环、超深/超节点、状态带行数封顶。 */
 describe('审查回归（X-03）', () => {
   it('★ `register` 内的死循环也被掐断（timeout 必须包住**两次**跨入）', () => {

@@ -105,6 +105,15 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
+### 决策 9：生命周期钩子（`on(name, handler)`，2026-11-30）
+
+- `register($, on)` 的 `on(name, handler)` 把 handler 存进 context 的 `__out.hooks[name]`（每 mod 最多 32 条）；
+  handler 签名 `(e, next)`，`next()` 对观察型事件返回 `{}`（与 wave 同语义）。
+- 宿主经 `ModManager.钩子(name, payload)` 派发；**每条 handler 独立 try/catch**，一个抛错不影响别人。
+- 单次派发预算 5 秒；错误进诊断面（`warn`），不拖垮会话。
+- 首刀集成：TUI 在会话起来后派发一次 `session.start`（payload：`session` / `cwd`）；server 侧下一刀接。
+- **本刀不做**：`tool.call` 拦截/改写、`prompt.*` 改写、`next()` 的链式语义——先有「观察 + 自己的树」这一层。
+
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
 
 - **回调只留在沙箱内**：`Button({ key, label, onPress })` 的 `onPress` 存进 context 的
@@ -163,6 +172,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-11：假设 TUI 面板里有按钮，当按 `Ctrl+P` 进入、↑↓ 选择、`Enter`，则调用该按钮的 `press`
   （进程内 manager，不走 HTTP）；`Esc` 退出面板焦点；其余**可打印键**不漏进输入区，
   **Ctrl+C/D/F/O/U 等控制键不被吞**；press 失败时面板上可见错误原话。
+- AC-12：假设 mod 用 `on('session.start', handler)` 注册，当 manager 派发该事件，则 handler 收到 payload、
+  `next()` 返回 `{}`，且能更新自己的树；假设一个 handler 抛错，则同 mod 的另一个 handler 仍执行、错误如实返回。
 
 ## 不做（明确否决）
 

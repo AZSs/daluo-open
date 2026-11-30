@@ -46,6 +46,8 @@ export interface ModManager {
   面板树s(): readonly { id: string; tree: ModTreeNode }[]
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press', key: string, value?: unknown): 调用结果
+  /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
+  钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
 }
 
 const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
@@ -104,6 +106,17 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       return 实例.调用(kind, key, value)
+    },
+    钩子: (名, payload) => {
+      const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
+      for (const id of [...结果.实例s.keys()].sort()) {
+        const 实例 = 结果.实例s.get(id)
+        if (实例 === undefined) continue
+        const r = 实例.事件(名, payload)
+        if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
+        出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
+      }
+      return 出
     },
   }
 }
