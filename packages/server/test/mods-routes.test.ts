@@ -152,6 +152,12 @@ describe('GET /mods', () => {
         body: JSON.stringify({ id: 'panel.tsx', kind: 'press', key: 'x'.repeat(129) }),
       })
       expect(超长.status).toBe(400)
+      const 长id = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'x'.repeat(257), kind: 'press', key: 'go' }),
+      })
+      expect(长id.status).toBe(400)
     } finally {
       await h.close()
     }

@@ -213,7 +213,10 @@ export function ModBand(): ReactNode {
       .then((r) => { if (!r.ok) console.warn(`mod 交互失败：${r.error ?? '未知原因'}`) })
       .then(() => 拉())
       .then((f) => setFrame(f))
-      .catch(() => { /* 交互失败不拖垮页面；下一次拉取会回到服务端的真实状态 */ })
+      .catch((e: unknown) => {
+        // 交互失败不拖垮页面；给一条诊断，下一次拉取会回到服务端的真实状态
+        console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`)
+      })
   }
   return <ModBandView frame={frame} onEvent={事件} />
 }

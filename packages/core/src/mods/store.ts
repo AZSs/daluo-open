@@ -74,7 +74,7 @@ export function createModBandStore() {
     快照行 = 新快照
   }
   const 同树 = (a: ModTreeNode | undefined, b: ModTreeNode | undefined): boolean =>
-    JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+    a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const 通知 = (): void => {
     版本 += 1
     重算()
@@ -95,6 +95,8 @@ export function createModBandStore() {
     },
     /** 某个 mod 加载/调用失败：**记在面上**（`⚠` 行），不只是打日志。 */
     记坏: (id: string, 原因: string): void => {
+      // 同一句原因重复记不该涨 revision
+      if (状态.坏的.get(id) === 原因) return
       const 坏 = new Map(状态.坏的)
       坏.set(id, 原因)
       状态 = { ...状态, 坏的: 坏 }

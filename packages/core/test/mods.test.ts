@@ -341,7 +341,24 @@ describe('交互回传（AC-9）', () => {
     expect(() => 校验树({ type: 'Button', key: 'k', label: 'x', variant: 'danger' })).toThrow(/variant/)
   })
 
-  it('★ 重复 Button key 点名报坏（不静默覆盖）', () => {
+  it('[AC-9] ★ 稳定 key 在 onPress 里重画面板是正常模式（不判重复）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        var n = 0
+        function 画() {
+          $.ui.设面板(<Box><Button key="go" label={"点了" + n} onPress={function () { n = n + 1; 画() }} /></Box>)
+        }
+        画()
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'stable.tsx'), 宿主())
+    expect(r.错误).toBeUndefined()
+    const 结果 = r.实例!.调用('press', 'go')
+    expect(结果.错误, '稳定 key 重渲染不该报重复').toBeUndefined()
+    expect(结果.面板).toEqual({ type: 'Box', children: [{ type: 'Button', key: 'go', label: '点了1' }] })
+  })
+
+  it('★ 重复 Button key 点名报坏（同一棵树内）', () => {
     const 源码 = `
       module.exports.register = function ($) {
         $.ui.设面板(<Box>
@@ -419,6 +436,14 @@ describe('审查回归（X-03）', () => {
     expect(行.length).toBe(2) // 每 mod 1 行 + 摘要
     expect(行[0]).toBe('1')
     expect(行.join('\n')).toContain('另有 4 行')
+  })
+
+  it('★ 记坏同一句原因重复记不涨 revision', () => {
+    const store = createModBandStore()
+    store.记坏('x.js', '坏了')
+    const 版本 = store.版本()
+    store.记坏('x.js', '坏了')
+    expect(store.版本()).toBe(版本)
   })
 
   it('★ revision 只在真实变化时 +1；面板更新不改状态带快照引用', () => {

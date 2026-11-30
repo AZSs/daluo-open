@@ -569,7 +569,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **74 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **52 条**（沙箱 3 / 树校验 3 / 非交互元素 5 / 交互 6 /
+**判据**：共 **76 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **54 条**（沙箱 3 / 树校验 3 / 非交互元素 5 / 交互 8 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
@@ -660,6 +660,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   死循环可在 timeout 外挂死宿主 / getter-only 让端点 500）；重复 `Button.key` 点名报坏；`revision`
   只在树真变化时 +1（面板更新不换带快照引用）；Button 空 label 拒绝；事件 key ≤128、先看 Content-Length；
   Web 缺 `panes` 向后兼容、band 里的 Button 也能点、`ok:false` 有 console.warn。
+- **交互复核 P1 回修**：重复 key 检查从「全局 callbacks」改成「同一棵树内唯一」——稳定 key 在
+  onPress 里重画面板恢复正常（回调允许覆盖）；`记坏` 同原因重复不涨 revision；事件 id ≤256；
+  Web 交互请求失败有 warn。复核确认参数内联后 setter/getter 探针 0-1ms 返回、HTTP 200。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
