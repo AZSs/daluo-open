@@ -1,0 +1,70 @@
+/**
+ * **TUI 的 mod 面板渲染**（`X-03`，spec/mods.md AC-10/AC-11）：把声明式树拍成「行 + 按钮 key」。
+ *
+ * 为什么单独一个纯函数：焦点/Enter 需要知道「哪一行是哪个按钮」；`core` 的 `树文本行` 只产文本、
+ * 不带 key。这里不执行 mod 代码，只做布局（与 `frame.ts` 的零回归同理）。
+ */
+import type { ModTreeNode } from '@daluo/core/internal'
+
+export interface 面板行 {
+  readonly 文本: string
+  /** 只有 Button 行有；焦点/Enter 用它定位回调。 */
+  readonly 键?: string
+}
+
+/** 行的内联文本（用于 `Box row` 拼接；Button 显示 `[label]`）。 */
+function 内联文本(node: ModTreeNode): string {
+  if (node.type === 'Text') return node.text
+  if (node.type === 'Button') return `[${node.label}]`
+  if (node.type === 'Link') return node.label ?? node.href
+  if (node.type === 'Progress') {
+    const 最大 = node.max ?? 1
+    const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (node.value ?? 0) / 最大))
+    return `${node.label} ${node.valueText ?? `${String(Math.round(比例 * 100))}%`}`
+  }
+  return ''
+}
+
+/**
+ * 树 → 面板行（最多 `最多` 行；超了用最后一行如实说还剩几行）。
+ * 只认 `Box`/`Text`/`Button`/`Progress`/`Code`/`Link`（与 core 元素表一致）。
+ */
+export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最多: number): 面板行[] {
+  if (tree === undefined || 最多 <= 0) return []
+  const 出: 面板行[] = []
+  let 总行 = 0
+  const 收 = (文本: string, 键?: string): void => {
+    for (const 行 of 文本.split('\n')) {
+      总行 += 1
+      if (出.length >= 最多) continue
+      const 裁 = 行.length > 宽 ? `${行.slice(0, Math.max(0, 宽 - 1))}…` : 行
+      出.push(键 === undefined ? { 文本: 裁 } : { 文本: 裁, 键 })
+    }
+  }
+  const 走 = (node: ModTreeNode): void => {
+    if (node.type === 'Box') {
+      if (node.flexDirection === 'row') {
+        收(node.children.map(内联文本).join(''))
+      } else {
+        for (const child of node.children) 走(child)
+      }
+      return
+    }
+    if (node.type === 'Button') return 收(`[${node.label}]`, node.key)
+    if (node.type === 'Text') return 收(node.text)
+    if (node.type === 'Link') return 收(node.label ?? node.href)
+    if (node.type === 'Progress') return 收(内联文本(node))
+    // Code：路径单独一行，再原样展开 source
+    if (node.path !== undefined) 收(node.path)
+    收(node.source)
+  }
+  走(tree)
+  if (总行 <= 最多) return 出
+  return [...出.slice(0, Math.max(0, 最多 - 1)), { 文本: `…另有 ${String(总行 - 最多 + 1)} 行` }]
+}
+
+/** 焦点在面板时移动选中按钮：循环、夹在 0..数量-1（数量为 0 时恒 0）。 */
+export function 移动选中(当前: number, 数量: number, 方向: -1 | 1): number {
+  if (数量 <= 0) return 0
+  return (当前 + 方向 + 数量) % 数量
+}
