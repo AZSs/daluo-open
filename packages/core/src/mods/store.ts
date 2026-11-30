@@ -35,27 +35,37 @@ export function createModBandStore() {
   const 重算 = (): void => {
     /**
      * **不 spread 整棵树的行**（对抗复核实测 P1）：`出.push(...树文本行(...))` 在 20 万行时
-     * 直接 `RangeError: Maximum call stack size exceeded`，整个 mod 面会被 manager 兜成空。
-     * 这里只留前 `MOD_BAND_MAX_LINES` 行、其余只**计数**；且 `⚠` 排在最前（否则坏 mod 会被树挤掉）。
+     * 直接 `RangeError`，整个 mod 面会被 manager 兜成空。
+     * **每个 mod 最多占 1 行**、跳过空行：2 行封顶下，一个吵闹的 mod 不许把别的 mod 全挤掉。
+     * `⚠` 排最前（坏 mod 必须可见）。
      */
     const 出: string[] = []
     let 总行 = 0
-    const 收 = (文本: string): void => {
-      for (let i = 0; i < 文本.length; i += 1) if (文本.charCodeAt(i) === 10) 总行 += 1
-      总行 += 1
-      const 还要 = MOD_BAND_MAX_LINES - 出.length
-      if (还要 > 0) 出.push(...文本.split('\n', 还要))
+    const 收 = (文本: string, 每项最多 = 1): void => {
+      let 起始 = 0
+      let 已加 = 0
+      for (let i = 0; i <= 文本.length; i += 1) {
+        if (i !== 文本.length && 文本.charCodeAt(i) !== 10) continue
+        const 段 = 文本.slice(起始, i)
+        起始 = i + 1
+        if (段.trim() === '') continue
+        总行 += 1
+        if (出.length < MOD_BAND_MAX_LINES && 已加 < 每项最多) {
+          出.push(段)
+          已加 += 1
+        }
+      }
     }
-    // 坏掉的优先：2 行封顶下，`⚠` 必须留在面上（AC-3）
     for (const id of [...状态.坏的.keys()].sort()) 收(`⚠ mod ${id} 坏了：${状态.坏的.get(id) ?? '未知原因'}`)
     for (const id of [...状态.树s.keys()].sort()) {
-      for (const 段 of 渲染树(状态.树s.get(id))) 收(段.text)
+      const 文本 = 渲染树(状态.树s.get(id)).map((段) => 段.text).join('\n')
+      收(文本, 1)
     }
     快照行 = 总行 <= MOD_BAND_MAX_LINES
       ? 出
       : [
         ...出.slice(0, MOD_BAND_MAX_LINES),
-        `…另有 ${String(总行 - MOD_BAND_MAX_LINES)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
+        `…另有 ${String(总行 - 出.length)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
       ]
   }
   const 通知 = (): void => {

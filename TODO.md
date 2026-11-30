@@ -569,7 +569,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **63 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **44 条**（沙箱 3 / 树校验 3 / 非交互元素 5 /
+**判据**：共 **65 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **46 条**（沙箱 3 / 树校验 3 / 非交互元素 5 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
@@ -649,6 +649,9 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   计数；`⚠` 优先于树，坏 mod 不再被挤掉）；`Link` 回环改 `new URL` 精确判 host（前缀 / userinfo / 子域
   绕过全拒，localhost:8080 与 [::1] 放行）；`Progress.label` / `Code.path` / `Link.label` / `Text.color`
   补字段上限；Web 的 label 换行与终端一致（`pre-wrap`）。
+- **复核第四批 P2 已修**：状态带每个 mod 最多 1 行 + 跳过空行（吵闹 mod 不再挤掉别人）；
+  折叠计数按「实际显示行数」算；Web 的 `Progress.valueText` / `Code.path` 补 `pre-wrap`；
+  Code 多行 → store 封顶、valueText/language 字段上限补判据。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
