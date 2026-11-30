@@ -296,8 +296,8 @@ export function ModBandView({
   return (
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
       {显示.map((e) => e.是坏
-        ? <div key={e.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>⚠ mod {e.坏?.id} 坏了：{e.坏?.reason}</div>
-        : <div key={e.id} style={{ fontSize: 12 }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key) => onEvent?.(e.项!.id, kind, key))}</div>)}
+        ? <div key={e.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)', maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>⚠ mod {e.坏?.id} 坏了：{e.坏?.reason}</div>
+        : <div key={e.id} style={{ fontSize: 12, maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key) => onEvent?.(e.项!.id, kind, key))}</div>)}
       {条目.length > 2 ? <div style={{ fontSize: 12, opacity: 0.7 }}>…另有 {条目.length - 2} 条状态带未显示</div> : null}
     </div>
   )

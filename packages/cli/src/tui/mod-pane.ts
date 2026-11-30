@@ -38,11 +38,14 @@ export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最
   if (tree === undefined || 最多 <= 0) return []
   const 出: 面板行[] = []
   let 总行 = 0
-  const 收 = (文本: string, 键?: string): void => {
+  const 收 = (文本: string, 键?: string, 保留空行 = false): void => {
+    const 原始 = 文本.split('\n')
+    // Code/Markdown 的**内部空行**是有意的（段落/代码可读性）：只裁首尾空行，不跳过中间
+    while (保留空行 && 原始.length > 0 && 原始[0]!.trim() === '') 原始.shift()
+    while (保留空行 && 原始.length > 0 && 原始[原始.length - 1]!.trim() === '') 原始.pop()
     let 第一行 = true
-    for (const 行 of 文本.split('\n')) {
-      // 与 store 的带一致：空行跳过，不占面板高度预算
-      if (行.trim() === '') continue
+    for (const 行 of 原始) {
+      if (!保留空行 && 行.trim() === '') continue
       总行 += 1
       if (出.length >= 最多) continue
       const 裁 = 行.length > 宽 ? `${行.slice(0, Math.max(0, 宽 - 1))}…` : 行
@@ -68,13 +71,13 @@ export function 渲染面板行s(tree: ModTreeNode | undefined, 宽: number, 最
     if (node.type === 'Progress') return 收(内联文本(node))
     // TUI 暂不编辑输入/选择：只展示，不挂 key（否则 Enter 会用 press 语义误触）
     if (node.type === 'Svg') return 收(`[图：${node.alt}]`)
-    if (node.type === 'Markdown') return 收(node.text)
+    if (node.type === 'Markdown') return 收(node.text, undefined, true)
     if (node.type === 'Input') return 收(`[${node.label ?? '输入'}：${node.value ?? node.placeholder ?? ''}]`)
     if (node.type === 'Select') return 收(`[${node.label ?? '选择'}：${node.value ?? node.options[0]?.value ?? ''}]`)
     if (node.type === 'Code') {
       // Code：路径单独一行，再原样展开 source
       if (node.path !== undefined) 收(node.path)
-      return 收(node.source)
+      return 收(node.source, undefined, true)
     }
   }
   走(tree)
