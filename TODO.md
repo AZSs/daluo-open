@@ -569,12 +569,12 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **54 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **36 条**（沙箱 3 / 树校验 3 /
+**判据**：共 **57 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/mods.test.ts` **38 条**（沙箱 3 / 树校验 3 / 非交互元素 2 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
 `packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/mods-routes.test.ts` **4 条**（401 / 空目录 / 有树+revision / 坏 mod 进 failed）、
-`packages/web/test/modBand.test.ts` **3 条**（row 布局 / token+hex+bold / ⚠ 行与空帧不占位）。
+`packages/web/test/modBand.test.ts` **4 条**（row 布局 / token+hex+bold / Progress+Code+Link / ⚠ 行与空帧不占位）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -638,6 +638,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **复核新增 P2 已修**：`export default helper` 不再误伤纯工具模块（只在 default 名 `register` 时报坏）；
   CJS `module.exports = function register` 支持；TUI catch 补 stderr（不再静默吞配置错误）；
   build-desktop 缺 esbuild/平台包直接 throw（不再产出启动即坏的 app）。
+- **非交互元素（AC-8，2026-11-30）**：树新增 `Progress` / `Code` / `Link`；限额抬到 wave 量级
+  （节点 2000 / 深度 24 / 文本 100k / Link 2048）。`Link` 只许 https 与本地回环；`Code.format` 只认 diff。
+  Web 渲染器画出进度条 / 代码块 / 外链；终端有文本回退。`树文本行` 按 `\n` 展开，`Code` 的多行不再绕过
+  store 的 2 行封顶。判据：core 非交互 2 条 + web 1 条；`check:spec-scenarios` AC-8。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
   import 在下一笔才改），只影响 bisect 可追溯性。

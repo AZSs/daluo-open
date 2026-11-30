@@ -39,6 +39,23 @@ describe('mod 树渲染', () => {
     expect(html).toContain('font-weight:600')
   })
 
+  it('[AC-8] ★ Progress / Code / Link 各自画出来（与 core 的校验对齐）', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        'div',
+        null,
+        渲染mod树({ type: 'Progress', label: '下载', value: 1, max: 4 }),
+        渲染mod树({ type: 'Code', source: 'diff --git a/x b/x', path: 'x.ts', format: 'diff' }),
+        渲染mod树({ type: 'Link', href: 'https://example.com', label: '站点' }),
+      ),
+    )
+    expect(html).toContain('下载')
+    expect(html).toContain('25%')
+    expect(html).toContain('diff --git')
+    expect(html).toContain('href="https://example.com"')
+    expect(html).toContain('站点')
+  })
+
   it('★ 坏 mod 的 ⚠ 行可见；空帧不渲染', () => {
     const frame: ModsFrame = {
       revision: 2,
