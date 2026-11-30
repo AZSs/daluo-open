@@ -11,7 +11,7 @@
  *
  * **进程内运行态**（原则 1 豁免）：这里面没有一个字节是会话真相，进程死即灭。
  */
-import { ModTreeError, 树文本行, type ModTreeNode } from './tree.ts'
+import { ModTreeError, 渲染树, type ModTreeNode } from './tree.ts'
 
 export interface ModBandState {
   /** 每个 mod 当前报的树（按 mod id 排序输出，顺序稳定 ⇒ 快照可比较）。 */
@@ -33,16 +33,29 @@ export function createModBandStore() {
   /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */
   let 版本 = 0
   const 重算 = (): void => {
+    /**
+     * **不 spread 整棵树的行**（对抗复核实测 P1）：`出.push(...树文本行(...))` 在 20 万行时
+     * 直接 `RangeError: Maximum call stack size exceeded`，整个 mod 面会被 manager 兜成空。
+     * 这里只留前 `MOD_BAND_MAX_LINES` 行、其余只**计数**；且 `⚠` 排在最前（否则坏 mod 会被树挤掉）。
+     */
     const 出: string[] = []
-    for (const id of [...状态.树s.keys()].sort()) {
-      出.push(...树文本行(状态.树s.get(id)))
+    let 总行 = 0
+    const 收 = (文本: string): void => {
+      for (let i = 0; i < 文本.length; i += 1) if (文本.charCodeAt(i) === 10) 总行 += 1
+      总行 += 1
+      const 还要 = MOD_BAND_MAX_LINES - 出.length
+      if (还要 > 0) 出.push(...文本.split('\n', 还要))
     }
-    for (const id of [...状态.坏的.keys()].sort()) 出.push(`⚠ mod ${id} 坏了：${状态.坏的.get(id) ?? '未知原因'}`)
-    快照行 = 出.length <= MOD_BAND_MAX_LINES
+    // 坏掉的优先：2 行封顶下，`⚠` 必须留在面上（AC-3）
+    for (const id of [...状态.坏的.keys()].sort()) 收(`⚠ mod ${id} 坏了：${状态.坏的.get(id) ?? '未知原因'}`)
+    for (const id of [...状态.树s.keys()].sort()) {
+      for (const 段 of 渲染树(状态.树s.get(id))) 收(段.text)
+    }
+    快照行 = 总行 <= MOD_BAND_MAX_LINES
       ? 出
       : [
         ...出.slice(0, MOD_BAND_MAX_LINES),
-        `…另有 ${String(出.length - MOD_BAND_MAX_LINES)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
+        `…另有 ${String(总行 - MOD_BAND_MAX_LINES)} 行 mod 状态带未显示（上限 ${String(MOD_BAND_MAX_LINES)} 行）`,
       ]
   }
   const 通知 = (): void => {

@@ -84,7 +84,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
     const 比例 = 最大 <= 0 ? 0 : Math.min(1, Math.max(0, (tree.value ?? 0) / 最大))
     return (
       <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-        <span>{tree.label}</span>
+        <span style={{ whiteSpace: 'pre-wrap' }}>{tree.label}</span>
         <div style={{ flex: '0 0 120px', height: 6, borderRadius: 3, background: 'var(--cc-bg-hover, #e9ecef)', overflow: 'hidden' }}>
           <div style={{ width: `${String(Math.round(比例 * 100))}%`, height: '100%', background: 'var(--cc-action-primary, #4f7cff)' }} />
         </div>
@@ -113,7 +113,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string): ReactNode {
   }
   if (tree.type === 'Link') {
     return (
-      <a key={key} href={tree.href} target="_blank" rel="noreferrer" style={{ color: 'var(--cc-text-link, #4f7cff)' }}>
+      <a key={key} href={tree.href} target="_blank" rel="noreferrer" style={{ color: 'var(--cc-text-link, #4f7cff)', whiteSpace: 'pre-wrap' }}>
         {tree.label ?? tree.href}
       </a>
     )

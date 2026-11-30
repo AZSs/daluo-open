@@ -97,6 +97,9 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
       if (o.text.length > MOD_MAX_TEXT) {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Text 超过 ${String(MOD_MAX_TEXT)} 字符（状态带放不下）`)
       }
+      if (typeof o.color === 'string' && o.color.length > 256) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Text.color 超过 256 字符`)
+      }
       return {
         type: 'Text',
         text: o.text,
@@ -132,6 +135,10 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
           throw new ModTreeError(`mod 元素树在 ${路径} 的 Progress.${键} 不是有限数字`)
         }
       }
+      if (o.label.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Progress.label 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      if (typeof o.valueText === 'string' && o.valueText.length > MOD_MAX_TEXT) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Progress.valueText 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      }
       return {
         type: 'Progress',
         label: o.label,
@@ -143,6 +150,11 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
     if (type === 'Code') {
       if (typeof o.source !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Code 缺 source（或不是字符串）`)
       if (o.source.length > MOD_MAX_TEXT) throw new ModTreeError(`mod 元素树在 ${路径} 的 Code 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      for (const [键, 值] of [['path', o.path], ['language', o.language]] as const) {
+        if (typeof 值 === 'string' && 值.length > 1024) {
+          throw new ModTreeError(`mod 元素树在 ${路径} 的 Code.${键} 超过 1024 字符`)
+        }
+      }
       if (o.format !== undefined && o.format !== 'diff') {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Code.format 只认 diff`)
       }
@@ -161,9 +173,24 @@ export function 校验树(input: unknown): ModTreeNode | undefined {
     if (type === 'Link') {
       if (typeof o.href !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Link 缺 href（或不是字符串）`)
       if (o.href.length > MOD_MAX_LINK) throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 超过 ${String(MOD_MAX_LINK)} 字符`)
-      // 只允许 https 与本地回环 http（不在 webview 里导航外站）
-      const 允许 = o.href.startsWith('https://') || o.href.startsWith('http://127.0.0.1') || o.href.startsWith('http://localhost')
-      if (!允许) throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 只允许 https 或本地回环 http`)
+      if (typeof o.label === 'string' && o.label.length > MOD_MAX_TEXT) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.label 超过 ${String(MOD_MAX_TEXT)} 字符`)
+      }
+      /**
+       * **按 URL 解析后判 host，不用 `startsWith`**（对抗复核实测）：
+       * `http://127.0.0.1.evil.com` / `http://localhost@evil.com` / `http://localhost.evil.com`
+       * 都能骗过前缀判断。只允许 https（任意 host）与 http 的**精确回环 host**。
+       */
+      let 解析: URL
+      try {
+        解析 = new URL(o.href)
+      } catch {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 不是合法 URL`)
+      }
+      const 回环 = 解析.hostname === '127.0.0.1' || 解析.hostname === 'localhost' || 解析.hostname === '[::1]'
+      if (解析.protocol !== 'https:' && !(解析.protocol === 'http:' && 回环)) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Link.href 只允许 https 或本地回环 http`)
+      }
       return {
         type: 'Link',
         href: o.href,
