@@ -298,6 +298,26 @@ describe('审查回归（X-03）', () => {
     expect(r.错误).toBeUndefined()
   })
 
+  it('★ CJS 纯工具函数 / class 导出不被当成 register（spec 决定 6）', () => {
+    const 工具 = 跑mod('module.exports = function helper() { return 1 }', 宿主())
+    expect(工具.注册了).toBe(false)
+    expect(工具.错误).toBeUndefined()
+    const 类 = 跑mod('module.exports = class Foo {}', 宿主())
+    expect(类.注册了).toBe(false)
+    expect(类.错误).toBeUndefined()
+  })
+
+  it('★ register 抛错时 logs / 半成品树仍带回（诊断线索不丢）', () => {
+    const 日志: string[] = []
+    const r = 跑mod(
+      'module.exports.register = function ($) { $.log("before"); $.ui.设状态带({ type: "Text", text: "partial" }); throw new Error("boom") }',
+      { ...宿主(), 日志: (_level, 文本) => { 日志.push(文本) } },
+    )
+    expect(r.错误).toContain('boom')
+    expect(r.树).toEqual({ type: 'Text', text: 'partial' })
+    expect(日志).toContain('before')
+  })
+
   it('★ CJS `module.exports = function register` 也能装上', () => {
     const r = 跑mod('module.exports = function register($) { $.ui.设状态带({ type: "Text", text: "cjs" }) }', 宿主())
     expect(r.注册了).toBe(true)

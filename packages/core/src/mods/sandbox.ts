@@ -120,6 +120,9 @@ function 一句话(e: unknown): string {
  * 跑一个 mod 的源码。`源码` 必须是**已编译好的 CommonJS 形态**（`compile.ts` 把 TSX/TS/ESM 逐文件转成 CJS，
  * 见 spec 决策 3）；这里不认源码形态。
  */
+/** 收尾 JSON 的字符上限：再大就丢弃（避免宿主在 timeout 外解析一个巨型字符串）。 */
+export const MOD_MAX_RESULT_CHARS = 2_000_000
+
 export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑mod的结果 {
   let 错误: string | undefined
   // **context 里只有一个空对象**：没有任何宿主函数/对象能从这里爬到宿主 realm
@@ -136,13 +139,21 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   const 收尾 = `
     (function () {
       var m = module.exports
-      var r = typeof m === "function" ? m : (m && m.register)
+      // CJS 函数导出只在函数名就是 register 时才当 mod（否则纯工具函数会被 $ 调用并计入装上）
+      var r = typeof m === "function"
+        ? (m.name === "register" ? m : null)
+        : (m && m.register)
       var d = (m && typeof m === "object" && typeof m.default === "function") ? String(m.default.name) : ""
       var called = false
-      if (typeof r === "function") { r($, __on); called = true }
+      var err = ""
+      if (typeof r === "function") {
+        called = true
+        // register 抛错也把 logs/半成品树带回去：它们是诊断这件事的唯一线索
+        try { r($, __on) } catch (e) { err = String(e && e.message ? e.message : e) }
+      }
       var band = __out.band === undefined ? null : __out.band
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, logs: __out.logs.slice(-50) },
+        { called: called, defaultName: d, band: band, logs: __out.logs.slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -160,14 +171,19 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
     错误 = 一句话(e)
   }
   // ④ 宿主侧只解析**自己的**字符串/对象，不再碰 context
-  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; logs?: unknown } = {}
+  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; logs?: unknown; error?: unknown } = {}
   if (typeof 结果字符串 === 'string') {
-    try {
-      数据 = JSON.parse(结果字符串) as typeof 数据
-    } catch (e) {
-      错误 ??= 一句话(e)
+    if (结果字符串.length > MOD_MAX_RESULT_CHARS) {
+      错误 ??= `mod 产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符），已丢弃`
+    } else {
+      try {
+        数据 = JSON.parse(结果字符串) as typeof 数据
+      } catch (e) {
+        错误 ??= 一句话(e)
+      }
     }
   }
+  if (typeof 数据.error === 'string' && 数据.error !== '') 错误 ??= 数据.error
   const 注册了 = 数据.called === true
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
