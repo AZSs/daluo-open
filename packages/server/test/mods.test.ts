@@ -1,0 +1,106 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { LlmClient } from '@daluo/core'
+import { createDaluoFetch, type DaluoFetchHandle } from '../src/server.ts'
+
+/**
+ * **桌面端的 mods 装配**（`X-03` 演进，spec/mods.md）：桌面端跑的是 Electron 进程内的 server，
+ * 它必须和 CLI 共用 core 的同一份加载器，而不是把 vm 沙箱再抄一遍。
+ *
+ * 判据钉三件：①`<configHome>/mods` 里的 mod 能经 `handle.mods` 看到（装上 + 状态带行）；
+ * ②没有目录时是空管理器、不是错误；③坏 mod 的 `⚠` 行同样留在面上（与 TUI 同一份语义）。
+ */
+const dirs: string[] = []
+async function 临时目录(): Promise<string> {
+  const d = await mkdtemp(join(tmpdir(), 'daluo-server-mods-'))
+  dirs.push(d)
+  return d
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  dirs.length = 0
+})
+
+function 造服务(cwd: string, configHome: string): DaluoFetchHandle {
+  return createDaluoFetch({
+    llm: new LlmClient({ baseUrl: 'http://127.0.0.1:1', apiKey: 'test', model: 'test' }),
+    cwd,
+    configHome,
+    guardian: false,
+  })
+}
+
+async function 装mod(configHome: string, 文件: string, 源码: string): Promise<void> {
+  await mkdir(join(configHome, 'mods'), { recursive: true })
+  await writeFile(join(configHome, 'mods', 文件), 源码, 'utf8')
+}
+
+describe('桌面端 mods 装配（AC-3）', () => {
+  it('[AC-5] ★ 与 CLI 共用 core 加载器：`<configHome>/mods` 装上后 `handle.mods` 可见', async () => {
+    const dir = await 临时目录()
+    const configHome = join(dir, 'cfg')
+    await 装mod(
+      configHome,
+      'hello.js',
+      'module.exports.register = function ($) { $.ui.设状态带({type:"Text",text:"桌面你好"}) }\n',
+    )
+    const handle = 造服务(dir, configHome)
+    try {
+      expect(handle.mods.装上).toEqual(['hello.js'])
+      expect(handle.mods.快照()).toEqual(['桌面你好'])
+      expect(handle.mods.mods()).toEqual(['hello.js'])
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('[AC-3] ★ 没有 mods 目录 ⇒ 空管理器，不是错误', async () => {
+    const dir = await 临时目录()
+    const handle = 造服务(dir, join(dir, 'cfg'))
+    try {
+      expect(handle.mods.装上).toEqual([])
+      expect(handle.mods.快照()).toEqual([])
+      expect(handle.mods.坏掉).toEqual([])
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('★ 惰性：不访问 `handle.mods` 就不读盘；访问后才出现诊断', async () => {
+    const dir = await 临时目录()
+    const configHome = join(dir, 'cfg')
+    await mkdir(configHome, { recursive: true })
+    // 把 `mods` 做成文件（不是目录）：一旦被读，loader 会说「目录读不了」——用它当读盘探针
+    await writeFile(join(configHome, 'mods'), 'not a dir', 'utf8')
+    const warns: string[] = []
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warns.push(args.map((a) => String(a)).join(' '))
+    })
+    const handle = 造服务(dir, configHome)
+    try {
+      expect(warns.filter((w) => w.includes('mods')).length, '没访问就不该读盘').toBe(0)
+      void handle.mods.快照()
+      expect(warns.join('\n')).toContain('mods 目录读不了')
+    } finally {
+      spy.mockRestore()
+      await handle.close()
+    }
+  })
+
+  it('[AC-3] ★ 坏 mod 的 `⚠` 行同样留在面上（与 TUI 同一份语义）', async () => {
+    const dir = await 临时目录()
+    const configHome = join(dir, 'cfg')
+    await 装mod(configHome, 'bad.js', 'throw new Error("炸了")\n')
+    const handle = 造服务(dir, configHome)
+    try {
+      expect(handle.mods.装上).toEqual([])
+      expect(handle.mods.坏掉.map((b) => b.文件)).toEqual(['bad.js'])
+      expect(handle.mods.快照().join('\n')).toContain('⚠ mod bad.js 坏了：炸了')
+    } finally {
+      await handle.close()
+    }
+  })
+})

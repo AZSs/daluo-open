@@ -11,7 +11,7 @@
  * - 单个 mod 坏掉**不拖垮别的**（记录 + `⚠` 行，继续加载下一个）；
  * - 目录不存在 ⇒ **什么都不做**（没有 mod 是常态，不是错误）。
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createModBandStore, type ModBandStore } from './store.ts'
@@ -44,8 +44,12 @@ export function 加载mods(input: {
   let 文件s: string[]
   try {
     文件s = readdirSync(input.dir)
-  } catch {
-    // 目录不存在 / 读不到 ⇒ 没有 mod（常态，不报错）
+  } catch (e) {
+    // 目录不存在 ⇒ 没有 mod（常态，不报错）。
+    // 目录**在但读不了**（权限 / 路径其实是个文件）是配置问题：说一句，不静默当成「没装 mod」。
+    if (existsSync(input.dir)) {
+      日志('warn', `mods 目录读不了（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
+    }
     return { 商店, 装上, 坏掉 }
   }
   for (const 名 of 文件s.sort()) {

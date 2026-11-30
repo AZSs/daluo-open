@@ -553,8 +553,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：`packages/cli/test/mods.test.ts` **24 条**（沙箱 3 / 逃逸探针 3 / 树校验 3 / 加载与状态带 4 /
-frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + 微任务 2）。
+**判据**：共 **31 条**，按面拆开——`packages/core/test/mods.test.ts` **22 条**（沙箱 3 / 树校验 3 /
+加载与状态带 4 / `ModManager` 3 / 审查回归 4 / 微任务 2 / 宿主逃逸 3）、
+`packages/cli/test/mods.test.ts` **5 条**（frame / 位置 / 高度预算 / 超宽裁剪）、
+`packages/server/test/mods.test.ts` **4 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -563,6 +565,15 @@ frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + �
 `export` 明确报错）；③**只同步、只在加载时报一次**（没有活读数——要「后台 3 个任务在跑」得先有子进程隔离）；
 ④**无热重载**（改 mod 要重启）；⑤**同步加载**拖慢启动（坏 mod 多时最坏 N×~200ms）；⑥**没有 e2e**
 （没有「真 CLI + 真终端」那条；`tui.ts` 接线只由类型与装配处保证）；⑦不做交互元素/事件钩子/多 surface。
+
+**演进（2026-11-30）：加载器下沉 core，TUI 与桌面端共用**
+- `packages/core/src/mods/{tree,sandbox,store,loader}.ts` 由 `packages/cli/src/mods` 搬来，新增
+  `manager.ts`（`createModManager`，**永不抛**：坏目录 / 读不了都退化成「没有 mod」），从 core 策展导出。
+- CLI 的 `tui.ts` 改用它；server 的 `DaluoFetchHandle.mods` **惰性**持有（`<configHome>/mods`，与 CLI 同一约定），
+  没访问不读盘。桌面端（Electron 进程内 server）因此与 TUI 共用同一份加载 / 校验 / 限额。
+- 判据：上述 31 条 + `check:spec-scenarios` 的 AC-5（两端看同一目录得到同样的 `装上` / 状态带行）；
+  惰性用「把 `mods` 做成文件，访问后才出现『目录读不了』」探针钉住。
+- 如实边界：桌面端**渲染**未做（下一步 `web-rpc` / `web-renderer`）；不做 IDE；无热重载；无桌面窗口 e2e。
 
 ### `U-31` 遗留清空 + `fsync` 开关 ✅（2026-11-27）
 
