@@ -47,6 +47,7 @@ import {
   type Tool,
   type 遥测,
 } from '@daluo/core'
+import type { ModManager } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
 import {
   createAskChannel,
@@ -129,11 +130,37 @@ export interface ChatRoutesDeps {
   /** 新会话文件名（`s-<毫秒>.jsonl`，同毫秒不撞名）：占号在载体侧的那个模块级集合里。 */
   readonly newLogFile: (root: string, ts: number) => string
   /** 子运行的按模型预算（`G5-57`）：角色/成员/席位换了模型时窗口要跟着换。 */
+  /** 插件 mods（`X-03`）：派发 `session.start` / `turn.start`。 */
+  readonly mods: () => ModManager
   readonly compactForModelResolver: (
     provider: Parameters<typeof compactBudgetForModel>[0],
     compact: Parameters<typeof compactBudgetForModel>[2],
     env: Record<string, string | undefined>,
   ) => (model: string) => Parameters<typeof compactBudgetForModel>[2]
+}
+
+/** 每个会话只派发一次 `session.start`（进程内运行态；进程死即灭）。 */
+const 已派发会话 = new Set<string>()
+
+/**
+ * 派发 mod 生命周期钩子：`session.start` 每会话一次、`turn.start` 每轮一次。
+ * **失败不影响会话**：钩子是扩展面，不能把一次 /chat 拖死。
+ */
+export function 派发mod钩子(
+  mods: Pick<ModManager, '钩子'>,
+  logFile: string,
+  cwd: string,
+  已派发: Set<string> = 已派发会话,
+): void {
+  try {
+    if (!已派发.has(logFile)) {
+      已派发.add(logFile)
+      mods.钩子('session.start', { session: logFile, cwd })
+    }
+    mods.钩子('turn.start', { session: logFile, cwd })
+  } catch {
+    // 钩子面坏了不该影响这一轮会话
+  }
 }
 
 export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
@@ -418,6 +445,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           const abort = 本run.abort
           let 无通道拒绝数 = 0
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
+          // mods 生命周期（session.start 每会话一次 / turn.start 每轮一次）——在真正开跑之前
+          派发mod钩子(deps.mods(), chatLogFile, deps.root())
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)

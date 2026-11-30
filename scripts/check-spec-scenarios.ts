@@ -81,6 +81,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/cli/test/mod-pane.test.ts',
       'packages/server/test/mods.test.ts',
       'packages/server/test/mods-routes.test.ts',
+      'packages/server/test/chat-mods.test.ts',
       'packages/web/test/modBand.test.ts',
     ],
   },
