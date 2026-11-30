@@ -59,6 +59,35 @@ describe('mods tool.call', () => {
     expect(JSON.stringify(out.output)).not.toContain('不许用')
   })
 
+  it('[AC-16] ★ 大 input 只给摘要、循环 input 给 unserializable（不拖慢/不抛）', async () => {
+    const 捕获: { input?: unknown }[] = []
+    const decision = new Context()
+    decision.provide(MODS_SERVICE, {
+      钩子: (_名: string, payload?: unknown) => {
+        捕获.push(payload as { input?: unknown })
+        return []
+      },
+    })
+    const 不回显: Tool = {
+      name: 'sink',
+      readOnly: true,
+      description: 'ignore input',
+      parameters: { type: 'object', properties: {}, required: [] },
+      run: async () => ({ kind: 'success', output: 'ok' }),
+    }
+    await executeCall(decision, registryOf(不回显), {
+      toolCallId: 'c1', toolName: 'sink', input: { big: 'x'.repeat(70_000) },
+    }, new Set(), new Map())
+    expect(捕获[0]?.input).toMatchObject({ truncated: true, bytes: expect.any(Number) })
+
+    const 环: Record<string, unknown> = {}
+    环.self = 环
+    await executeCall(decision, registryOf(不回显), {
+      toolCallId: 'c2', toolName: 'sink', input: 环,
+    }, new Set(), new Map())
+    expect(捕获[1]?.input).toEqual({ unserializable: true })
+  })
+
   it('★ 钩子列表里只有带 deny 的对象才算拒绝', () => {
     expect(mod工具拒绝([{ 结果s: [{}] }, { 结果s: [{ deny: 'x' }] }])).toBe('x')
     expect(mod工具拒绝([{ 结果s: [] }, { 错误: '坏了' }])).toBeUndefined()

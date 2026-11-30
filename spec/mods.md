@@ -109,10 +109,13 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 ### 决策 10：`tool.call` 观察 + 可选 `deny`（2026-11-30）
 
 - 载体把 `ModManager` provide 到 decision ctx 的 `MODS_SERVICE`（CLI：`s.decision`；server：决策点装配完成后）。
-- tool-dispatch 在 **策略放行/询问之后、真正执行之前**派发 `tool.call`（payload：`toolCallId` / `toolName` / `input` / `sessionId`），
+- tool-dispatch 在 **策略决策之后、执行/询问之前**派发 `tool.call`（payload：`toolCallId` / `toolName` / `input` / `sessionId`），
   每条 handler 仍独立 5 秒预算。
 - **只允许 `deny`**（任一结果 `{ deny: string }` 即拒，前缀 `policy-denied`）——mods 不能改 input、不能替策略放行。
-- 钩子面抛错不影响工具执行（观察面坏了照常跑）。
+- 钩子面抛错不影响工具执行（观察面坏了照常跑）；**`input` 超过 64KiB 只给摘要**（`truncated/bytes/preview`），
+  不可 JSON 化给 `{unserializable:true}`。
+- **观察有成本**：每条 handler 最多 5s，工具执行会等它（最坏 N×5s）；deny 只约束工具执行，
+  不撤销其它 mod 已更新的树。`deny` 只认非空字符串。
 
 ### 决策 9：生命周期钩子（`on(name, handler)`，2026-11-30）
 

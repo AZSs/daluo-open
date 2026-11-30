@@ -174,6 +174,27 @@ export async function mapWithConcurrency<T, R>(
  * **mods 的 `tool.call` 观察钩子**（spec 决策 10）：只读 + **可选 deny**，不改 input。
  * 返回拒绝原话（第一条带 `deny` 的结果）；没有就 `undefined`。
  */
+/** `tool.call` 的 payload 输入上限（字节级近似：JSON 字符数）。 */
+export const MOD_TOOL_INPUT_MAX = 64 * 1024
+
+/**
+ * **把工具 input 变成可安全交给 mod 的数据**：过大截断、循环/不可序列化给标记。
+ * 不这样做的话，一个 10MB 的 write_file content 会被逐 handler JSON 化 + 进 context，拖慢真正的执行。
+ */
+export function mod钩子输入(input: unknown): unknown {
+  let 文本: string
+  try {
+    文本 = JSON.stringify(input)
+  } catch {
+    return { unserializable: true }
+  }
+  if (typeof 文本 !== 'string') return null
+  if (文本.length > MOD_TOOL_INPUT_MAX) {
+    return { truncated: true, bytes: 文本.length, preview: 文本.slice(0, 2048) }
+  }
+  return input
+}
+
 export function mod工具拒绝(结果s: readonly { 结果s?: readonly unknown[]; 错误?: string }[]): string | undefined {
   for (const r of 结果s) {
     for (const v of r.结果s ?? []) {
@@ -416,7 +437,7 @@ export async function executeCall(
         const 结果s = mods.钩子('tool.call', {
           toolCallId: call.toolCallId,
           toolName: call.toolName,
-          input: 带脚本面,
+          input: mod钩子输入(带脚本面),
           ...(hookContext?.sessionId === undefined ? {} : { sessionId: hookContext.sessionId }),
         })
         const deny = mod工具拒绝(结果s)
