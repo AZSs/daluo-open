@@ -12,7 +12,7 @@
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore } from './store.ts'
 import { MODS_SERVICE } from './service.ts'
-import type { ModTreeNode } from './tree.ts'
+import { 交互键s, type ModTreeNode } from './tree.ts'
 import type { 调用结果 } from './sandbox.ts'
 
 export { MODS_SERVICE }
@@ -51,6 +51,15 @@ export interface ModManager {
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
   钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
+}
+
+/** 当前 store 里 band + pane 的全部交互 key（并集：只更新一侧时不会误删另一侧）。 */
+function 当前交互键s(商店: 加载结果['商店']): string[] {
+  const 出: string[] = []
+  for (const tree of [...商店.树s().values(), ...商店.面板s().values()]) {
+    for (const k of 交互键s(tree)) if (!出.includes(k)) 出.push(k)
+  }
+  return 出
 }
 
 const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
@@ -108,7 +117,9 @@ export function createModManager(input: ModManagerOptions): ModManager {
     事件: (id, kind, key, value) => {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
-      return 实例.调用(kind, key, value)
+      const r = 实例.调用(kind, key, value)
+      实例.剪枝(当前交互键s(结果.商店))
+      return r
     },
     钩子: (名, payload) => {
       const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
@@ -128,6 +139,9 @@ export function createModManager(input: ModManagerOptions): ModManager {
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
+      // 钩子也可能改树：按**当前 band+pane 的并集**剪枝（只更新 band 时面板 key 仍在）
+      const 键s = 当前交互键s(结果.商店)
+      for (const 实例 of 结果.实例s.values()) 实例.剪枝(键s)
       return 出
     },
   }

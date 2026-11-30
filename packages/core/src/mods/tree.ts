@@ -453,3 +453,17 @@ export function 树文本行(tree: ModTreeNode | undefined, 宽?: number): strin
   // **按 `\n` 展开成多行**：`Code` 的 source 自带换行，若不拆，store 的 2 行封顶会被一条字符串绕过
   return 渲染树(tree, 宽).flatMap((s) => s.text.split('\n'))
 }
+
+/** 树里所有可交互控件的 key（Button/Input/Select），按出现顺序去重。 */
+export function 交互键s(tree: ModTreeNode | undefined): string[] {
+  const 出: string[] = []
+  const 走 = (node: ModTreeNode): void => {
+    if (node.type === 'Button' || node.type === 'Input' || node.type === 'Select') {
+      if (!出.includes(node.key)) 出.push(node.key)
+      return
+    }
+    if (node.type === 'Box') for (const child of node.children) 走(child)
+  }
+  if (tree !== undefined) 走(tree)
+  return 出
+}
