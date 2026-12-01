@@ -72,6 +72,8 @@ export function 加载mods(input: {
   商店?: ModBandStore
   /** CC 桥需要的事实（session/usage 等；缺省给安全默认）。 */
   ccFacts?: CcFacts
+  /** CC 请求重绘（blit/invalidate）；由 manager 注入。 */
+  cc请求重绘?: (id: string) => void
   /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
   广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
@@ -387,6 +389,7 @@ export function 加载mods(input: {
           if (名 !== '') { 命令表[名] = { description: typeof s.description === 'string' ? s.description : '' }; 商店.设命令s(id, { ...命令表 }) }
         },
         onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
+        onBlit: () => { input.cc请求重绘?.(id) },
         onClose: () => { 商店.设面板(id, undefined) },
       }
       // 社区入口先编译成自包含 ESM（无扩展名 import / TS），再交给运行时

@@ -3,6 +3,7 @@ export function register(on) {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'go', description: 'Go' })
     await $.ui.open({ id: 'pane-1', title: 'Pane', focus: true })
+    await $.ui.blit({ requestId: 'pane-1', key: 'map', cells: 'ZZ', columns: 2, rows: 1 })
     return next(e)
   })
   on('command.run', { command: 'go' }, () => ({ text: 'RAN' }))

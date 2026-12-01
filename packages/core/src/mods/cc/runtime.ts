@@ -35,6 +35,7 @@ export interface CcDollar {
     status: (t: string) => void
     toast: (t: string, ms?: number) => void
     log: (t: string) => void
+    blit: (o: unknown) => Promise<{ deny?: string }>
   }
   command: { register: (spec: unknown) => Promise<void> }
   fs?: CcFacts['fs']
@@ -56,6 +57,8 @@ export interface CcFacts {
   /** 打开/关闭面板（pane id）；宿主据此登记到自己的面板面。 */
   onOpen?: (o: { id: string; title?: string; focus?: boolean }) => void
   onClose?: (id: string) => void
+  /** blit 之后请求宿主重绘（loader/manager 提供）。 */
+  onBlit?: () => void
   /** 受工作区门约束的文件面（loader 注入）；缺省时 `$ .fs` 调用点名缺服务。 */
   fs?: {
     read: (path: string) => Promise<string>
@@ -82,6 +85,23 @@ export interface CcRuntime {
 
 const 钩子超时毫秒 = 5000
 
+function 应用blit(node: ModTreeNode, 状态: Map<string, { cells: string; columns: number; rows: number }>, requestId: string): ModTreeNode {
+  const 节点 = node as unknown as Record<string, unknown>
+  let 新 = node
+  if (节点.type === 'Raster') {
+    const 有条目 = [...状态.entries()].filter(([k]) => k.startsWith(`${requestId}:`))
+    const b = typeof 节点.key === 'string'
+      ? 状态.get(`${requestId}:${节点.key}`)
+      : 有条目[有条目.length - 1]?.[1]
+    if (b !== undefined) 新 = { ...(节点 as object), ...b } as ModTreeNode
+  }
+  const children = (新 as unknown as { children?: ModTreeNode[] }).children
+  if (Array.isArray(children)) {
+    新 = { ...(新 as object), children: children.map((c) => 应用blit(c, 状态, requestId)) } as ModTreeNode
+  }
+  return 新
+}
+
 export async function 启动CcMod(input: {
   modId: string
   modulePath?: string
@@ -96,6 +116,7 @@ export async function 启动CcMod(input: {
   const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
   const 中止 = new AbortController()
   const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
+  const blit状态 = new Map<string, { cells: string; columns: number; rows: number }>()
   const 命令表 = new Map<string, { description: string }>()
   const 日志 = input.日志 ?? (() => {})
 
@@ -141,6 +162,19 @@ export async function 启动CcMod(input: {
       status: (t) => input.facts.onStatus?.(t),
       toast: (t, ms) => input.facts.onToast?.(t, ms),
       log: (t) => input.facts.onLog?.(t),
+      blit: async (o) => {
+        const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
+        const requestId = typeof r.requestId === 'string' ? r.requestId : ''
+        const key = typeof r.key === 'string' ? r.key : ''
+        const cells = typeof r.cells === 'string' ? r.cells : ''
+        const columns = typeof r.columns === 'number' ? r.columns : 0
+        const rows = typeof r.rows === 'number' ? r.rows : 0
+        if (requestId === '' || key === '') return { deny: 'ui.blit 需要 requestId 与 key' }
+        if (columns <= 0 || rows <= 0 || cells.length !== columns * rows) return { deny: 'ui.blit 的 cells 长度与 columns×rows 不符' }
+        blit状态.set(`${requestId}:${key}`, { cells, columns, rows })
+        input.facts.onBlit?.()
+        return {}
+      },
     },
     command: {
       register: async (spec) => {
@@ -234,7 +268,9 @@ export async function 启动CcMod(input: {
     },
     渲染: async (e) => {
       const tree = await 跑链(选中('ui.render', e), 0, e)
-      return tree !== null && typeof tree === 'object' && 'type' in tree ? tree as ModTreeNode : undefined
+      if (tree === null || typeof tree !== 'object' || !('type' in tree)) return undefined
+      const requestId = typeof e.requestId === 'string' ? e.requestId : ''
+      return requestId === '' ? tree as ModTreeNode : 应用blit(tree as ModTreeNode, blit状态, requestId)
     },
     释放: () => { 中止.abort(); for (const t of 定时器s) { clearTimeout(t); clearInterval(t) } 定时器s.clear() },
   }

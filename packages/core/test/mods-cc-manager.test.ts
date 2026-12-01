@@ -136,4 +136,18 @@ export function register(on) {
       m.关闭()
     }
   })
+
+  it('[AC-12] ★ ui.blit 覆盖 Pane 里的 Raster（cells 2×1）', async () => {
+    const dir = await 夹具('cc-pane')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const 面板 = m.面板s().get('pane.mjs') as unknown as { children?: { type?: string; cells?: string }[] }
+      const 矩阵 = 面板?.children?.find((c) => c.type === 'Raster')
+      expect(矩阵?.cells).toBe('ZZ')
+    } finally {
+      m.关闭()
+    }
+  })
 })
