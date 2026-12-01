@@ -720,6 +720,9 @@ function 提交回调(
  * 跑一个 mod 的源码。`源码` 必须是**已编译好的 CommonJS 形态**（`compile.ts` 把 TSX/TS/ESM 逐文件转成 CJS，
  * 见 spec 决策 3）；这里不认源码形态。
  */
+/** 钩子入站载荷的字符上限（AC-40 验收 P2-4）：防上游把 2MB 的载荷接力给下游。 */
+export const MOD_MAX_HOOK_PAYLOAD_CHARS = 262_144
+
 /** 一次钩子派发的预算（spec：每条 5 秒）。 */
 export const MOD_HOOK_TIMEOUT_MS = 5000
 
@@ -1079,6 +1082,9 @@ function 触发钩子(
   } catch (e) {
     return { 结果s: [], 错误: `事件 payload 不能 JSON 化：${一句话(e)}` }
   }
+  if (参数.length > MOD_MAX_HOOK_PAYLOAD_CHARS) {
+    return { 结果s: [], 错误: `事件 payload 超过 ${String(MOD_MAX_HOOK_PAYLOAD_CHARS)} 字符` }
+  }
   let 数量 = 0
   try {
     数量 = Number(runInContext(`(__out.hooks[${JSON.stringify(名)}] || []).length`, context, 选项))
@@ -1116,7 +1122,8 @@ function 触发钩子(
             } catch (e) { throw new Error('next 的值不能 JSON 化') }
             if (typeof 文本 !== "string") throw new Error('next 的值不能 JSON 化')
             if (文本.length > 65536) throw new Error('next 的值超过 65536 字符')
-            globalThis.__out.nextValue = 值
+            // **存快照而不是活引用**：否则 next(o) 之后改 o 就能绕过上面的校验（AC-40 验收 P1-2）
+            globalThis.__out.nextValue = JSON.parse(文本)
             globalThis.__out.nextSet = true
             return {}
           })

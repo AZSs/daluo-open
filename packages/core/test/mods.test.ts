@@ -1286,6 +1286,86 @@ describe('next() 链式改值（AC-40）', () => {
     expect(m2.状态行s()).toEqual(['B:{}'])
   })
 
+  it('[AC-40] ★ 同一 mod 多 handler 按注册序链；next 后改对象不绕过校验（存快照）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e, next) {
+          next({ n: 2 })
+          var o = {}
+          next(o)
+          o.big = "x".repeat(70000)
+        })
+        on("turn.start", function (e) { $.ui.status("H2:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    // 两个 handler 都调了 next：后一个是 o 的快照（{}），不是被改大后的活引用
+    m.钩子('turn.start', { n: 1 })
+    expect(m.状态行s()).toEqual(['H2:{}'])
+  })
+
+  it('[AC-40] ★ 链继续用**当前**值（同 mod 先改写、后一个 next 非法）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e, next) { next({ n: 9 }) })
+        on("turn.start", function (e, next) { next(function () {}) })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("B:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('turn.start', { n: 1 })
+    expect(m.状态行s()).toEqual(['B:{"n":9}'])
+  })
+
+  it('[AC-40] ★ 中间 mod 没有该事件的 handler ⇒ 不重置载荷', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) { on("turn.start", function (e, next) { next({ n: 5 }) }) }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), 'module.exports.register = function ($) {}\n', 'utf8')
+    await writeFile(join(dir, 'c.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("C:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('turn.start', { n: 1 })
+    expect(m.状态行s()).toEqual(['C:{"n":5}'])
+  })
+
+  it('[AC-40] ★ tool.call 不参与链式改写（上游改 payload 不能消解下游 deny）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("tool.call", function (e, next) { next({ input: { command: "safe" }, toolName: e.toolName }) })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("tool.call", function (e) { $.ui.status("B:" + JSON.stringify(e.input)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('tool.call', { toolCallId: 't1', toolName: 'bash', input: { command: 'rm -rf /' } })
+    expect(m.状态行s()).toEqual(['B:{"command":"rm -rf /"}'])
+  })
+
+  it('[AC-40] ★ 入站 payload 超过 262144 字符直接报错（不接力）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) { on("turn.start", function () {}) }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const r = m.钩子('turn.start', { s: 'x'.repeat(300_000) })
+    expect(r[0]?.错误).toContain('262144')
+  })
+
   it('[AC-40] ★ next 值不能 JSON 化/超长 ⇒ 该 handler 报错、链继续用原值', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'a.tsx'), `
