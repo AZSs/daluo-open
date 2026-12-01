@@ -34,6 +34,8 @@ export interface ModHost {
   设状态行?: (文本: string | undefined) => void
   /** 一次性短提示（`$.ui.toast`）；宿主负责 TTL 与展示。 */
   提示?: (文本: string, ttlMs?: number) => void
+  /** `$.command.register` 的整份声明。 */
+  设命令s?: (commands: Record<string, { description: string }>) => void
   /** `$.ui.open({focus,rows})`：请求打开/聚焦自己的面板。 */
   设打开?: (opts: { focus: boolean; rows?: number }) => void
   /** `$.store` 的整份快照（宿主判重后落盘）。 */
@@ -47,6 +49,7 @@ export interface ModHost {
 export interface 调用结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
+  commands?: Record<string, { description: string }>
   after?: Record<string, { ms: number; repeat?: boolean }>
   错误?: string
 }
@@ -75,6 +78,7 @@ export interface ModInstance {
 export interface 跑mod的结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
+  commands?: Record<string, { description: string }>
   after?: Record<string, { ms: number; repeat?: boolean }>
   /** mod 抛了没？抛了什么（入口据此记一条「这个 mod 坏了」，而不是让整个 TUI 崩）。 */
   错误?: string
@@ -91,7 +95,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -109,6 +113,17 @@ var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 var $ = {
   mod: { id: __modId },
+  command: {
+    register: function (name, opts) {
+      var n = String(name)
+      if (n === '' || n.length > 64) throw new Error('命令名必须 1..64 字符')
+      if (globalThis.__out.commands[n] !== undefined) throw new Error('命令重复：' + n)
+      if (Object.keys(globalThis.__out.commands).length >= 32) throw new Error('一个 mod 最多 32 个命令')
+      var o = opts && typeof opts === 'object' ? opts : {}
+      globalThis.__out.commands[n] = { description: typeof o.description === 'string' ? o.description.slice(0, 200) : '' }
+      return n
+    }
+  },
   noun: {
     on: function (name, fn) {
       if (typeof fn !== 'function') throw new Error('$.noun.on 需要函数')
@@ -407,9 +422,13 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; commands?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown }): void {
   if (typeof 数据.store === 'object' && 数据.store !== null && !Array.isArray(数据.store)) {
     host.存store?.(数据.store as Record<string, unknown>)
+  }
+  if (数据.commands !== undefined) {
+    const cmds = 数据.commands
+    if (typeof cmds === 'object' && cmds !== null && !Array.isArray(cmds)) host.设命令s?.(cmds as Record<string, { description: string }>)
   }
   if (typeof 数据.toast === 'object' && 数据.toast !== null) {
     const t = 数据.toast as { text?: unknown; ttlMs?: unknown }
@@ -553,7 +572,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()

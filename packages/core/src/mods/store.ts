@@ -22,6 +22,8 @@ export interface ModBandState {
   提示s: Map<string, { text: string; expires: number }>
   /** `$.ui.open` 的请求：surface 据此切/聚焦面板。 */
   打开s: Map<string, { focus: boolean; rows?: number }>
+  /** `$.command.register` 的声明（每 mod 一份）。 */
+  命令s: Map<string, Record<string, { description: string }>>
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
   面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
@@ -35,7 +37,7 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 坏的: new Map() }
   /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
   const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
@@ -149,6 +151,17 @@ export function createModBandStore() {
       状态 = { ...状态, 打开s: 新 }
       通知()
     },
+    /** 登记命令（整份替换；空对象 = 清掉）。 */
+    设命令s: (id: string, cmds: Record<string, { description: string }>): void => {
+      const 新 = new Map(状态.命令s)
+      if (Object.keys(cmds).length === 0) 新.delete(id)
+      else 新.set(id, cmds)
+      状态 = { ...状态, 命令s: 新 }
+      通知()
+    },
+    /** 当前命令声明（按 id 排序）。 */
+    命令s: (): readonly { id: string; commands: Record<string, { description: string }> }[] =>
+      [...状态.命令s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, commands]) => ({ id, commands })),
     /** 当前 open 请求（按 id 排序）。 */
     打开s: (): readonly { id: string; focus: boolean; rows?: number }[] =>
       [...状态.打开s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, o]) => ({ id, ...o })),
@@ -200,7 +213,7 @@ export function createModBandStore() {
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
-      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 坏的: new Map() }
+      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 坏的: new Map() }
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),

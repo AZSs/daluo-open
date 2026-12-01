@@ -178,6 +178,7 @@ export function 加载mods(input: {
       设状态行: (文本) => 商店.设状态(id, 文本),
       提示: (文本, ttlMs) => 商店.设提示(id, 文本, ttlMs),
       设打开: (opts) => 商店.设打开(id, opts),
+      设命令s: (cmds) => 商店.设命令s(id, cmds),
       失效: () => 商店.失效(),
       存store: (store) => {
         try {
