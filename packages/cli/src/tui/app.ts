@@ -255,7 +255,14 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    */
   useEffect(() => { setModDrafts(Object.create(null) as Record<string, string>) }, [modPanes])
   const 草稿值s = modPaneFocus ? modDrafts : (Object.create(null) as Record<string, string>)
-  const 面板行s = modPanes.length === 0 ? [] : 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, 草稿值s)
+  const 面板行s = modPanes.length === 0
+    ? []
+    : modPanes.length === 1
+      ? 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, 草稿值s).map((r) => ({ ...r, 面板: modPanes[0]!.id }))
+      : modPanes.flatMap((p) => {
+          const 行s = 渲染面板行s(p.tree, Math.max(1, 内容宽 - 2), Math.max(1, Math.floor(MOD_PANE_MAX_ROWS / modPanes.length)), 草稿值s)
+          return [{ 文本: `〔${p.id}〕`, 面板: p.id }, ...行s.map((r) => ({ ...r, 面板: p.id }))]
+        })
   const 面板交互行s = 面板行s.filter((l) => l.键 !== undefined && l.控件 !== undefined)
   const 选中索引 = 面板交互行s.length === 0 ? 0 : Math.min(modPaneSelected, 面板交互行s.length - 1)
   const 选中行 = 面板交互行s[选中索引]
@@ -867,10 +874,10 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, -1)); return }
         if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, 1)); return }
         const 键 = 选中行.键
-        const pane = modPanes[0]
-        if (键 !== undefined && pane !== undefined) {
+        const paneId = 选中行.面板 ?? modPanes[0]?.id
+        if (键 !== undefined && paneId !== undefined) {
           const 触发 = (kind: 'press' | 'submit' | 'select', value?: string): void => {
-            const 结果 = props.modPane?.press?.(pane.id, kind, 键, value)
+            const 结果 = props.modPane?.press?.(paneId, kind, 键, value)
             // 隔离宿主是异步的：先清错，结果到了再设（store 订阅负责重绘）
             if (结果 instanceof Promise) {
               setModError(null)

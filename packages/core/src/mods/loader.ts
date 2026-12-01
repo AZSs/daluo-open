@@ -338,7 +338,7 @@ export function 加载mods(input: {
           日志('warn', `插件包 ${pkg.name}：命令重名 ${命令.name}，保留第一个`)
           continue
         }
-        命令表[命令.name] = { description: 命令.description, ...(命令.argumentHint === undefined ? {} : { argumentHint: 命令.argumentHint }), prompt: 命令.prompt }
+        命令表[命令.name] = { description: 命令.description, ...(命令.argumentHint === undefined ? {} : { argumentHint: 命令.argumentHint }), ...(命令.arguments === undefined ? {} : { arguments: 命令.arguments }), prompt: 命令.prompt }
       } catch (e) {
         日志('warn', `插件包 ${pkg.name}：命令 ${basename(文件)} 读不了：${e instanceof Error ? e.message : String(e)}`)
       }
@@ -409,9 +409,29 @@ export function 加载mods(input: {
             try { u = new URL(url) } catch { throw new Error('$.http.fetch URL 不合法') }
             if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('$.http.fetch 只允许 http(s)')
             const res = await fetch(u, { method: init?.method ?? 'GET', headers: init?.headers, body: init?.body, signal: AbortSignal.timeout(30_000) })
-            const 文本 = await res.text()
-            if (文本.length > 4_000_000) throw new Error('$.http.fetch 响应超过 4MB')
-            return { status: res.status, text: 文本 }
+            const 声明 = Number(res.headers.get('content-length') ?? '')
+            if (Number.isFinite(声明) && 声明 > 4_000_000) throw new Error('$.http.fetch 响应超过 4MB')
+            // **流式读、边读边判上限**：先 res.text() 再判会让 10GB 响应在拒绝前打爆内存
+            const 读 = res.body?.getReader()
+            if (读 === undefined) {
+              const 文本 = await res.text()
+              if (文本.length > 4_000_000) throw new Error('$.http.fetch 响应超过 4MB')
+              return { status: res.status, text: 文本 }
+            }
+            const 块s: Uint8Array[] = []
+            let 字节 = 0
+            for (;;) {
+              const { done, value } = await 读.read()
+              if (done) break
+              if (value === undefined) continue
+              字节 += value.byteLength
+              if (字节 > 4_000_000) { try { await 读.cancel() } catch { /* 已结束 */ } throw new Error('$.http.fetch 响应超过 4MB') }
+              块s.push(value)
+            }
+            const 合并 = new Uint8Array(字节)
+            let 偏移 = 0
+            for (const b of 块s) { 合并.set(b, 偏移); 偏移 += b.byteLength }
+            return { status: res.status, text: new TextDecoder().decode(合并) }
           },
         },
         nounEvent: (名: string, payload: unknown) => { input.广播名词?.(id, [{ 名, payload }]) },

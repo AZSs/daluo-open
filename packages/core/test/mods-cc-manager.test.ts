@@ -194,7 +194,13 @@ export function register(on) {
       const { readFile } = await import('node:fs/promises')
       expect(await readFile(join(ws, 'shell-ran.txt'), 'utf8')).toBe('ran')
       const 结果 = await m.钩子('tool.call', { toolName: 'bash', toolCallId: 't', sessionId: 's1', input: { command: 'ls' } }) as readonly { 结果s?: readonly unknown[] }[]
-      expect(JSON.stringify(结果)).toContain('shell says no')
+      const 文本 = JSON.stringify(结果)
+      expect(文本).toContain('shell says no')
+      expect(文本).toContain('exit-two-blocked')
+      // prompt.submit 的字段归一：server 传 prompt、CLI 传 text，shell 都要收到 prompt
+      await m.钩子('prompt.submit', { prompt: 'P-FROM-SERVER' })
+      const 见 = await readFile(join(ws, 'prompt-seen.json'), 'utf8')
+      expect(见).toContain('P-FROM-SERVER')
     } finally {
       m.关闭()
     }
