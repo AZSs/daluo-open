@@ -136,13 +136,19 @@ async function 跑shell钩子s(
   const 基础 = { session_id: p.session ?? p.sessionId ?? '', cwd, hook_event_name: 事件, transcript_path: '' }
   let 输入 = 基础 as Record<string, unknown>
   if (名 === 'tool.call') 输入 = { ...基础, tool_name: CC_TOOL_ALIASES[String(p.toolName ?? '')] ?? String(p.toolName ?? ''), tool_input: p.input ?? {} }
-  else if (名 === 'prompt.submit') 输入 = { ...基础, prompt: String(p.text ?? '') }
+  else if (名 === 'prompt.submit') 输入 = { ...基础, prompt: String(p.text ?? p.prompt ?? '') }
   const 文本 = JSON.stringify(输入)
   const 出: { id: string; 结果s: readonly unknown[] }[] = []
-  await Promise.all(结果.shell钩子s.filter((h) => h.事件 === 事件).map(async (h) => {
+  const 条目s = 结果.shell钩子s.filter((h) => h.事件 === 事件)
+  /**
+   * **blocking** 的 hook 并行等待；`asyncRewake` 的 hook 只负责起跑（不阻塞事件、不产出 deny）。
+   * CC 的 PreToolUse 拦截语义：**exit code 2 + stderr** 是 block，stdout JSON 只是可选的另一条。
+   */
+  const 执行一份 = async (h: (typeof 条目s)[number]): Promise<string | undefined> => {
     const 超时 = (h.超时秒 ?? 10) * 1000
-    const 输出 = await new Promise<string>((resolve) => {
-      let 累积 = ''
+    const 结果 = await new Promise<{ code: number | null; stdout: string; stderr: string; 超时: boolean }>((resolve) => {
+      let stdout = ''
+      let stderr = ''
       let 已解析 = false
       const 子 = spawn('sh', ['-c', h.命令], {
         cwd,
@@ -153,26 +159,54 @@ async function 跑shell钩子s(
         },
         stdio: ['pipe', 'pipe', 'pipe'],
       })
+      // 子进程快速退出时写 stdin 会 EPIPE；不接会变未捕获异常
+      子.stdin.on('error', () => { /* 已退出 */ })
       子.stdin.end(文本)
-      子.stdout.on('data', (b: Buffer) => { if (累积.length < 262_144) 累积 += b.toString('utf8').slice(0, 262_144 - 累积.length) })
-      子.stderr.on('data', () => { /* 诊断面：忽略，避免撑爆 */ })
+      子.stdout.on('data', (b: Buffer) => { if (stdout.length < 262_144) stdout += b.toString('utf8').slice(0, 262_144 - stdout.length) })
+      子.stderr.on('data', (b: Buffer) => { if (stderr.length < 8192) stderr += b.toString('utf8').slice(0, 8192 - stderr.length) })
+      const 完成 = (code: number | null, 超时了 = false): void => {
+        if (已解析) return
+        已解析 = true
+        clearTimeout(计时); clearTimeout(兜底)
+        resolve({ code, stdout, stderr, 超时: 超时了 })
+      }
       const 计时 = setTimeout(() => { try { 子.kill('SIGKILL') } catch { /* 已退 */ } }, 超时)
-      const 完成 = (): void => { if (已解析) return; 已解析 = true; clearTimeout(计时); resolve(累积) }
-      子.once('error', (e) => { 日志('warn', `shell hook 启动失败：${e.message}`); 完成() })
-      子.once('close', 完成)
+      // 孙进程持有 stdout 时 close 可能迟迟不来：超时后再兜底 resolve（不再等管道）
+      const 兜底 = setTimeout(() => 完成(null, true), 超时 + 500)
+      子.once('error', (e) => { 日志('warn', `shell hook 启动失败：${e.message}`); 完成(null) })
+      子.once('close', (code) => 完成(code))
     })
-    const 原文 = 输出.trim()
-    if (原文 === '') return
-    try {
-      const o = JSON.parse(原文) as Record<string, unknown>
-      const 拒绝 = o.decision === 'block'
-        ? String(o.reason ?? 'shell hook blocked')
-        : ((o.hookSpecificOutput as Record<string, unknown> | undefined)?.permissionDecision === 'deny'
-          ? String(((o.hookSpecificOutput as Record<string, unknown>).permissionDecisionReason) ?? 'shell hook denied')
-          : undefined)
-      if (拒绝 !== undefined) 出.push({ id: `shell:${h.命令.slice(0, 32)}`, 结果s: [{ deny: 拒绝 }] })
-    } catch { /* 非 JSON 输出按无决策处理 */ }
-  }))
+    const 原文 = 结果.stdout.trim()
+    let 拒绝: string | undefined
+    if (结果.code === 2) 拒绝 = 结果.stderr.trim() !== '' ? 结果.stderr.trim().slice(0, 2000) : 'hook exited 2'
+    if (原文 !== '') {
+      try {
+        const o = JSON.parse(原文) as Record<string, unknown>
+        const 特定 = (o.hookSpecificOutput ?? {}) as Record<string, unknown>
+        if (o.decision === 'block' || 特定.permissionDecision === 'deny') {
+          拒绝 = String(o.reason ?? 特定.permissionDecisionReason ?? 拒绝 ?? 'shell hook blocked')
+        } else if (特定.permissionDecision === 'ask') {
+          // 无交互通道的 headless 钩子面：ask 不能静默变 allow（fail-closed）
+          拒绝 = String(特定.permissionDecisionReason ?? 'shell hook asked for approval (no interactive channel)')
+        }
+      } catch { /* 非 JSON 输出按无决策处理 */ }
+    }
+    if (拒绝 !== undefined && 事件 === 'PreToolUse') {
+      return 拒绝
+    }
+    if (拒绝 !== undefined) 日志('warn', `shell hook 对 ${事件} 返回了 block/deny，但该事件不消费拒绝（仅 PreToolUse）`)
+    return undefined
+  }
+  const 一份 = async (h: (typeof 条目s)[number]): Promise<string | undefined> => {
+    const 任务 = 执行一份(h)
+    if (h.asyncRewake === true) { void 任务.catch(() => undefined); return undefined } // 只起跑，不阻塞
+    return await 任务
+  }
+  const 结果s = await Promise.all(条目s.map((h) => 一份(h)))
+  结果s.forEach((拒绝, i) => {
+    if (拒绝 === undefined) return
+    出.push({ id: `shell:${条目s[i]!.命令.slice(0, 32)}`, 结果s: [{ deny: 拒绝 }] })
+  })
   return 出
 }
 
@@ -191,13 +225,13 @@ function cc事件体(名: string, payload?: unknown): Record<string, unknown> {
     const input = (typeof p.input === 'object' && p.input !== null && !Array.isArray(p.input) ? p.input : {}) as Record<string, unknown>
     return { ...input, tool: 工具, tool_use_id: p.toolCallId, ...(p.sessionId === undefined ? {} : { session_id: p.sessionId }) }
   }
-  if (名 === 'prompt.submit') return { ...p, origin: { kind: 'composer' } }
+  if (名 === 'prompt.submit') return { ...p, text: String(p.text ?? p.prompt ?? ''), prompt: String(p.prompt ?? p.text ?? ''), origin: { kind: 'composer' } }
   if (名 === 'session.start') return { ...p, source: 'startup' }
   return p
 }
 
 /** 让 CC mod 重画 band（AbovePrompt）并发布到状态带；失败只进诊断。 */
-async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void, 视口: { columns: number; rows: number }, 只?: ReadonlySet<string>): Promise<void> {
+async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void, 视口: { columns: number; rows: number }, 开状态: Map<string, string>, 只?: ReadonlySet<string>): Promise<void> {
   for (const [id, rt] of 结果.ccs) {
     if (只 !== undefined && !只.has(id)) continue
     try {
@@ -211,11 +245,19 @@ async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | '
         期望.add(key)
         const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 视口.columns, bodyRows: 视口.rows, maxRows: 视口.rows, placement: 'right', scroll: { bodyColumns: 视口.columns, bodyRows: 视口.rows } } })
         结果.商店.设面板(key, 面板树)
-        结果.商店.设打开(key, { focus: p.focus === true })
+        const 签名 = `${key}|${p.focus === true ? '1' : '0'}`
+        // 只有真正第一次打开/焦点变化才发 open 请求：否则每次重绘都涨 seq，桌面会被反复拉回 mod 页签
+        if (开状态.get(key) !== 签名) {
+          结果.商店.设打开(key, { focus: p.focus === true })
+          开状态.set(key, 签名)
+        }
       }
       // 单/多切换或 pane 关闭后，清掉本轮不存在的旧 key
       for (const k of [...结果.商店.面板s().keys()]) {
-        if ((k === id || k.startsWith(`${id}#`)) && !期望.has(k)) 结果.商店.设面板(k, undefined)
+        if ((k === id || k.startsWith(`${id}#`)) && !期望.has(k)) {
+          结果.商店.设面板(k, undefined)
+          开状态.delete(k)
+        }
       }
     } catch (e) {
       日志('warn', `CC mod ${id} 渲染失败：${e instanceof Error ? e.message : String(e)}`)
@@ -361,6 +403,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       日志('warn', `mods 热重载失败（保留旧实例）：${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  const cc开状态 = new Map<string, string>()
   const 视口 = (): { columns: number; rows: number } => {
     let v: { columns?: number; rows?: number } = {}
     try { v = input.ccViewport?.() ?? {} } catch { v = {} }
@@ -387,7 +430,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
             轮 += 1
             const ids = new Set(重绘待)
             重绘待.clear()
-            await cc重绘(结果, 日志, 视口(), ids)
+            await cc重绘(结果, 日志, 视口(), cc开状态, ids)
           }
           if (重绘待.size > 0) {
             重绘待.clear()
@@ -514,12 +557,14 @@ export function createModManager(input: ModManagerOptions): ModManager {
     })(),
     事件: (id, kind, key, value) => {
       const 井 = id.indexOf('#')
-      const 基 = 井 === -1 ? id : id.slice(0, 井)
-      const cc = 结果.ccs.get(基)
+      // 先按完整 id 精确匹配（mod 文件名可以含 '#'）；匹配不到才按 mod#pane 拆
+      const 直接 = 结果.ccs.get(id)
+      const 基 = 直接 !== undefined || 井 === -1 ? id : id.slice(0, 井)
+      const cc = 直接 ?? 结果.ccs.get(基)
       if (cc !== undefined) {
-        const paneId = 井 === -1 ? (cc.打开s()[0]?.id ?? id) : id.slice(井 + 1)
+        const paneId = 直接 !== undefined ? (cc.打开s()[0]?.id ?? id) : id.slice(井 + 1)
         return cc.交互(paneId, kind, key, typeof value === 'string' ? value : undefined).then((r) => {
-          void cc重绘(结果, 日志, 视口())
+          void cc重绘(结果, 日志, 视口(), cc开状态)
           return (typeof r === 'object' && r !== null ? r : {}) as 调用结果
         }).catch((e: unknown) => ({ 错误: e instanceof Error ? e.message : String(e) })) as unknown as 调用结果
       }
@@ -528,7 +573,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const r = 实例.调用(kind, key, value)
       if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
       按实例剪枝(结果)
-      void cc重绘(结果, 日志, 视口())
+      void cc重绘(结果, 日志, 视口(), cc开状态)
       return r
     },
     运行命令: (id, name, args) => {
@@ -552,7 +597,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       if (cc !== undefined) {
         // CC 的 command.run：异步；返回 {文本} 或 {错误}；命令可能开/关 pane，跑完重绘
         return cc.运行命令(name, args).then((r) => {
-          void cc重绘(结果, 日志, 视口())
+          void cc重绘(结果, 日志, 视口(), cc开状态)
           return r
         }) as unknown as 调用结果
       }
@@ -562,7 +607,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
-        void cc重绘(结果, 日志, 视口())
+        void cc重绘(结果, 日志, 视口(), cc开状态)
         return r
       }
       const ids = 命令ids(结果)
@@ -625,7 +670,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
             日志('warn', `CC mod ${ccId} 处理 ${名} 失败：${e instanceof Error ? e.message : String(e)}`)
           }
         }
-        await cc重绘(结果, 日志, 视口())
+        await cc重绘(结果, 日志, 视口(), cc开状态)
         return 出
       })()) as unknown as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
       } finally {

@@ -15,6 +15,8 @@ export interface 面板行 {
   readonly 控件?: 控件类型
   /** 控件节点本身（Input 编辑/Select 换项要读 options/value）。 */
   readonly 节点?: ModTreeNode
+  /** 这一行属于哪个 pane（多 pane 时交互按它路由）。 */
+  readonly 面板?: string
 }
 
 /** 行内文本（用于 `Box row` 拼接与单行渲染；编辑值优先于树里的初始值）。 */

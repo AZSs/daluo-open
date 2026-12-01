@@ -336,7 +336,7 @@ export function ModBandView({
     <div className="mod-band" style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '2px 12px' }}>
       {显示.map((e) => e.是坏
         ? <div key={e.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)', maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>⚠ mod {e.坏?.id} 坏了：{e.坏?.reason}</div>
-        : <div key={e.id} style={{ fontSize: 12, maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key) => onEvent?.(e.项!.id, kind, key))}</div>)}
+        : <div key={e.id} style={{ fontSize: 12, maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key, value) => onEvent?.(e.项!.id, kind, key, value))}</div>)}
       {条目.length > 2 ? <div style={{ fontSize: 12, opacity: 0.7 }}>…另有 {条目.length - 2} 条状态带未显示</div> : null}
       {toasts.slice(0, 1).map((line, i) => (
         <div key={`ts${String(i)}`} style={{ fontSize: 12, color: 'var(--cc-color-accent, #1971c2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -369,7 +369,7 @@ export function ModPaneView({
     <div className="mod-panes" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, maxHeight: '60vh', overflowY: 'auto' }}>
       {panes.map((pane) => (
         <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 8 }}>
-          {渲染mod树(pane.tree, pane.id, (kind, key) => onEvent?.(pane.id, kind, key))}
+          {渲染mod树(pane.tree, pane.id, (kind, key, value) => onEvent?.(pane.id, kind, key, value))}
         </div>
       ))}
     </div>

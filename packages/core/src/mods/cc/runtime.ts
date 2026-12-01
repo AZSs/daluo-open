@@ -188,7 +188,7 @@ export async function 启动CcMod(input: {
       close: async (o) => {
         const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
         const pid = typeof r.id === 'string' ? r.id : ''
-        if (pid !== '') { 面板s.delete(pid); blit状态.delete(pid); input.facts.onClose?.(pid) }
+        if (pid !== '') { 清回调(pid); 面板s.delete(pid); blit状态.delete(pid); input.facts.onClose?.(pid) }
       },
       panes: async () => [...面板s.values()],
       invalidate: () => input.facts.onInvalidate?.(),
@@ -346,6 +346,6 @@ export async function 启动CcMod(input: {
       const requestId = typeof e.requestId === 'string' ? e.requestId : ''
       return requestId === '' ? tree as ModTreeNode : 应用blit(tree as ModTreeNode, blit状态, requestId)
     },
-    释放: () => { 中止.abort(); for (const t of 定时器s) { clearTimeout(t); clearInterval(t) } 定时器s.clear() },
+    释放: () => { 中止.abort(); for (const t of 定时器s) { clearTimeout(t); clearInterval(t) } 定时器s.clear(); 回调s.clear(); 面板s.clear(); blit状态.clear() },
   }
 }

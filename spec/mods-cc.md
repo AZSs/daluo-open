@@ -58,7 +58,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-11：假设 readline chat 跑一轮，则 `turn.start`/`prompt.submit`/`turn.complete`（`ok` 反映成败）都派发给 mods/CC 桥。
 - AC-12：假设 mod 调 `ui.blit({requestId,key,cells,columns,rows})`，则渲染该 pane 时对应 `Raster` 节点的 cells/columns/rows 被覆盖（blit 后动画帧可见）。
 - AC-13：假设 mod 调 `$.process.run(argv)`，则白名单内的命令以 argv（无 shell）、工作区 cwd、超时、最小 env 执行并返回 stdout/code；白名单外（如 `rm`）点名拒绝。
-- AC-14：假设 `hooks/hooks.json` 有 classic `type:"command"` hooks，则 `SessionStart` 以 stdin JSON/超时/`CLAUDE_PLUGIN_ROOT` 执行（副作用可见），`PreToolUse` 输出 `{"decision":"block"}` 时进入钩子结果（可拦工具）。
+- AC-14：假设 `hooks/hooks.json` 有 classic `type:"command"` hooks，则 `SessionStart` 以 stdin JSON/超时/`CLAUDE_PLUGIN_ROOT` 执行（副作用可见），`PreToolUse` 的 `{"decision":"block"}` **与 `exit 2`+stderr** 都进入钩子结果（可拦工具）；`prompt.submit` 的 `text`/`prompt` 两种载荷都归一成 CC 的 `prompt`。
 - AC-15：假设 mod 用 `$.env.get/set`、`$.noun.event`、`$.tool.call`、`$.http.fetch`，则会话级 env 可读写、noun 事件进广播面、tool.call 走工具链、http 只允许 http(s) 且带超时/4MB 上限。
 - AC-16：假设 mod 打开多个 pane，则面板/打开请求用 `mod#pane` 复合 id 并存；surface 发 `press` 时按 requestId 调渲染期登记的 `onPress` 回调（单 pane 仍用 mod id）。
 - AC-17：假设命令 md frontmatter 声明 `arguments: system`，则正文 `$system` 展开为第 1 个参数、`$ARGUMENTS` 仍为整段；未声明时 `$system` 原样保留。
