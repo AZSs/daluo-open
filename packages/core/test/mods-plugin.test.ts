@@ -21,9 +21,10 @@ describe('mods 作为 cordis 插件/服务（AC-20）', () => {
     const ctx = new Context()
     const 日志: string[] = []
     const a = applyMods(ctx, { dir: '', 日志: (_l, t) => { 日志.push(t) } })
-    const b = applyMods(ctx, { dir: '', fsWrite: 'deny', 日志: (_l, t) => { 日志.push(t) } })
+    const b = applyMods(ctx, { dir: '', fsWrite: 'deny', watch: true, 日志: (_l, t) => { 日志.push(t) } })
     expect(b).toBe(a)
     expect(日志.join('\n')).toContain('fsWrite=deny')
+    expect(日志.join('\n')).toContain('watch=true')
   })
 
   it('[AC-20] ★ applyMods 同步提供 ctx.mods；dispose 幂等', async () => {

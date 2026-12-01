@@ -205,8 +205,10 @@ export function createModManager(input: ModManagerOptions): ModManager {
   /** 热重载监听与防抖计时（AC-42）。 */
   let 监听: FSWatcher | undefined
   let 重载计时: ReturnType<typeof setTimeout> | undefined
+  let 已关 = false
   /** 用**同一个 store** 重建：已订阅的 surface 与快照缓存不能换对象。 */
   const 重载 = (): void => {
+    if (已关) return
     const 旧 = 结果
     try {
       // **先加载、后清理**：加载异常时旧实例与旧面都还在（spec：失败保留旧实例）
@@ -220,7 +222,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
         商店: 旧.商店,
       })
       // 已不存在的 mod：树/状态/命令/坏的都清掉（否则无主条目一直留在面上）
-      const 存活 = new Set<string>([...新.装上, ...新.坏掉.map((b) => b.文件), ...新.商店.命令s().map((c) => c.id)])
+      // 存活集只能来自**本轮加载产出**：复用 store 时 命令s() 里还有上一轮的旧 id
+      const 存活 = new Set<string>(新.本次ids)
       旧.商店.保留(存活)
       旧.清定时器?.()
       结果 = 新
@@ -239,13 +242,13 @@ export function createModManager(input: ModManagerOptions): ModManager {
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
-    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 清定时器: () => {} }
+    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 本次ids: [], 清定时器: () => {} }
   }
   if (input.watch === true) {
     const 触发 = (文件名: string | Buffer | null): void => {
       const 名 = 文件名 === null ? '' : String(文件名)
-      // store 落盘就在插件目录里：不排除会自触发成死循环
-      if (名.includes('.daluo-store')) return
+      // store 落盘就在插件目录里：按**路径段**精确排除（子串会误伤 foo.daluo-store.tsx）
+      if (名.split(/[\\/]/).includes('.daluo-store')) return
       if (重载计时 !== undefined) clearTimeout(重载计时)
       重载计时 = setTimeout(() => { 重载计时 = undefined; 重载() }, 200)
       重载计时.unref?.()
@@ -318,7 +321,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     提示详情s: () => 结果.商店.提示详情s(),
-    关闭: () => { 停止监听(); 结果.清定时器?.(); 结果.商店.关闭() },
+    关闭: () => { 已关 = true; 停止监听(); 结果.清定时器?.(); 结果.商店.关闭() },
     提示s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined
       return () => {

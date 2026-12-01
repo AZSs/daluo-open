@@ -318,6 +318,7 @@ export function createModBandStore() {
         命令s: 筛(状态.命令s),
         提示命令s: 筛(状态.提示命令s),
         坏的: 筛(状态.坏的),
+        prompt请求s: 状态.prompt请求s.filter((r) => ids.has(r.id)),
       }
       通知()
     },

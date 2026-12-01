@@ -20,6 +20,7 @@ export interface ModsService {
   /** 装配时的实际配置（幂等冲突时用来比对，AC-41）。 */
   readonly workspace?: string
   readonly fsWrite?: 'workspace' | 'deny'
+  readonly watch?: boolean
   /** `tool-dispatch` 通过 ctx 调它派发 `tool.call`。 */
   钩子: ModManager['钩子']
   dispose(): void
@@ -56,6 +57,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     if (已有.dir !== config.dir) 差异.push(`dir=${config.dir}`)
     if (已有.workspace !== config.workspace) 差异.push(`workspace=${String(config.workspace)}`)
     if (已有.fsWrite !== config.fsWrite) 差异.push(`fsWrite=${String(config.fsWrite)}`)
+    if (已有.watch !== config.watch) 差异.push(`watch=${String(config.watch)}`)
     if (差异.length > 0) {
       try { config.日志?.('warn', `applyMods 已装配（${已有.dir}），忽略新配置：${差异.join('、')}`) } catch { /* 诊断面自己抛也不能冒出去 */ }
     }
@@ -75,6 +77,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     dir: config.dir,
     workspace: config.workspace,
     fsWrite: config.fsWrite,
+    watch: config.watch,
     钩子: (名, payload, opts) => manager.钩子(名, payload, opts),
     dispose: () => {
       if (已关) return
