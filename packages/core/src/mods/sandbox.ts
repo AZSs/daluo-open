@@ -113,6 +113,10 @@ const 引导 = `
 globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, turnAbort: null, noun出: [], after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
+// 相对 import 已在打包期内联；裸模块名仍会 require(...) —— 这里给出可读错误（沙箱不开模块解析）
+globalThis.require = function (spec) {
+  throw new Error('没有 require：只支持相对 import（打包期已内联），不能用 ' + String(spec))
+}
 ;globalThis.__out.store = (function () {
   var st = Object.create(null)
   try {

@@ -61,20 +61,23 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 `Svg` 走 data URL 的 `<img>`（img 上下文不执行脚本），终端回退成 `[图：alt]`；`Markdown` 当前是**纯文本**
 （不解析 HTML/Markdown 语法，先保证不注入）。
 
-### 决策 3：**逐文件编译** TSX / TS / ESM（esbuild `transform`，不打包）
+### 决策 3：入口**打包编译**（esbuild `build`，只内联相对 import）
 
 2026-11-30 改口径（对齐 CC/wave 的 mods）：插件作者应该能写 TSX，而不是先自己找一个编译步骤。
+2026-12-01 再做一刀：**支持多文件相对 import**（AC-39）。
 
-- **esbuild 的 `transformSync`，逐文件**：不打包、不解析 `node_modules`，报错天然带 `sourcefile`；
-  一个坏文件只坏它自己。
+- **入口 `bundle`**：`buildSync({ bundle: true, packages: 'external', format: 'cjs' })` 把入口用到的
+  **相对 import/require** 内联成一份 CJS；嵌套、TS/TSX/JS 混用都由 esbuild 解析。
+- **裸模块名保持外部引用**：`packages: 'external'` 不解析 `node_modules`；运行到 `require` 时沙箱的
+  垫片报「没有 require」——不开模块解析是沙箱的安全边界。
+- **包内校验**：`metafile.inputs` 逐条 `realpath` 比较插件包根；`../escape` 与包内 symlink 指向包外
+  都编译失败（AC-39），不给加载期留洞。
 - **classic JSX pragma**：`jsxFactory: '__daluo.h'` / `jsxFragment: '__daluo.Fragment'`。
   `__daluo` 由沙箱在 context 内造——宿主仍然不往 context 里塞任何函数（决策 1 的逃逸面不扩大）。
 - **ESM 支持**：`format: 'cjs'` 把 `.mjs` / `export` 转成 CJS；**JSX 只在 `.tsx`/`.jsx`**（`.ts`/`.js`/`.mjs` 写 JSX 会编译失败并点名）。
+- **单文件 `transform` 仍在**（`编译mod`）：测试与旧调用点用；loader 走 `编译mod入口`。
 - **依赖是运行时依赖**（`packages/core` 的 `esbuild`），不是「首次使用偷偷下载」：
   装 core 就装好，行为可预期。代价是包体变大，如实记。
-
-**本期仍不支持多文件**：入口 `import './lib.js'` 不会被递归编译，沙箱也没有 `require` 解析器。
-这是下一刀（与 wave 的「相对 import 图」对齐），边界里写明，不假装支持。
 
 ### 决策 4：状态带**必须进高度预算**，并**总行数封顶 2 行**
 
@@ -320,12 +323,13 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-38：假设 mod A 调 `$.noun.event('x', payload)`，则 A 自己的监听同步先收到；宿主在帧应用后把事件转给
   同进程其它 mod（按 id 排序、发送方跳过）；链式广播深度 ≤8、单次交互总派发 ≤64，超限截断并进诊断面；
   payload 必须 JSON 可序列化（函数/循环引用报错）。
+- AC-39：假设 mod 入口用相对 `import`/`require` 引用包内其它源码，则编译期打包内联（嵌套、TS/TSX/JS 混用都行），
+  入口仍以 `module.exports.register` 装载、helper 不算 mod；包外相对路径（含包内 symlink 指向包外）编译失败并报
+  「越出插件包」；裸模块名保持外部引用，运行到 `require` 时报「没有 require」。
 
 
 ## 不做（明确否决）
 
-- **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
-  单文件够状态带用，import 图是下一刀。
 - **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.submit` 只观察，
   `$.prompt.fill/submit` 只操作用户输入框；`$.turn.abort` 只能收当前轮（不能改历史、不能替策略放行）。
 - **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
@@ -352,7 +356,6 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - **`$.clock` 只能在 `register` 里注册**：命令/交互/钩子里注册会明确报错（宿主只在加载期排定时器），
   不会静默吞掉配额。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
-- **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
 - **Svg 外链不保证被拦**：`<image href=…>` 会被编码进 data URL，靠 `img` 的 secure static 行为；
   编码后 data URL 最大可到 ~1.18MB（131072 字符 × 3），这是性能边界。
 - **单字段上限**：`Text.text` / `Progress.label` / `Code.source` / `Link.label` ≤ 100k 字符，

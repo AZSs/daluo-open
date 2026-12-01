@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { realpathSync } from 'node:fs'
 
-import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
+import { MOD_SOURCE_EXTENSIONS, 编译mod入口 } from './compile.ts'
 import { 发现插件包s, 读插件包, type PluginPackage } from './packages.ts'
 import { createModBandStore, type ModBandStore, type 提示命令 } from './store.ts'
 import { 读命令md } from './command-md.ts'
@@ -174,17 +174,11 @@ export function 加载mods(input: {
     while (已用id.has(id)) { id = `${基}~${String(n)}`; n += 1 }
     已用id.add(id)
 
-    let 源码: string
-    try {
-      if (!statSync(文件).isFile()) return
-      源码 = readFileSync(文件, 'utf8')
-    } catch (e) {
-      坏掉.push({ 文件: id, 原因: 单行原因(`读不到：${e instanceof Error ? e.message : String(e)}`) })
-      return
-    }
     let 编译后: string
     try {
-      编译后 = 编译mod(源码, basename(文件))
+      if (!statSync(文件).isFile()) return
+      // 入口打包：相对 import 内联；包外/symlink 逃逸与裸模块在编译期判定
+      编译后 = 编译mod入口(文件, pkg.dir)
     } catch (e) {
       const 原因 = 单行原因(`编译失败：${e instanceof Error ? e.message : String(e)}`)
       坏掉.push({ 文件: id, 原因 })
