@@ -1286,11 +1286,15 @@ describe('next() 链式改值（AC-40）', () => {
     expect(m2.状态行s()).toEqual(['B:{}'])
   })
 
-  it('[AC-40] ★ next 值不能 JSON 化 ⇒ 该 handler 报错、链继续用原值', async () => {
+  it('[AC-40] ★ next 值不能 JSON 化/超长 ⇒ 该 handler 报错、链继续用原值', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'a.tsx'), `
       module.exports.register = function ($, on) {
-        on("turn.start", function (e, next) { next(function () {}) })
+        on("turn.start", function (e, next) {
+          if (e.n === 1) next(function () {})
+          else if (e.n === 2) next({ f: function () {} })
+          else next({ s: "x".repeat(70000) })
+        })
       }
     `, 'utf8')
     await writeFile(join(dir, 'b.tsx'), `
@@ -1302,6 +1306,14 @@ describe('next() 链式改值（AC-40）', () => {
     const 结果 = m.钩子('turn.start', { n: 1 })
     expect(结果.find((r) => r.id === 'a.tsx')?.错误).toContain('不能 JSON 化')
     expect(m.状态行s()).toEqual(['B:{"n":1}'])
+
+    const 结果2 = m.钩子('turn.start', { n: 2 })
+    expect(结果2.find((r) => r.id === 'a.tsx')?.错误).toContain('不能 JSON 化')
+    expect(m.状态行s()).toEqual(['B:{"n":2}'])
+
+    const 结果3 = m.钩子('turn.start', { n: 3 })
+    expect(结果3.find((r) => r.id === 'a.tsx')?.错误).toContain('65536')
+    expect(m.状态行s()).toEqual(['B:{"n":3}'])
   })
 })
 

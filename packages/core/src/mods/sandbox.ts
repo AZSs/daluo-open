@@ -1108,8 +1108,14 @@ function 触发钩子(
           var r = h(载荷, function next(v) {
             var 值 = v === undefined ? {} : v
             var 文本
-            try { 文本 = JSON.stringify(值) } catch (e) { throw new Error('next 的值不能 JSON 化') }
+            try {
+              文本 = JSON.stringify(值, function (key, x) {
+                if (typeof x === 'function' || typeof x === 'symbol') throw new Error('不能 JSON 化')
+                return x
+              })
+            } catch (e) { throw new Error('next 的值不能 JSON 化') }
             if (typeof 文本 !== "string") throw new Error('next 的值不能 JSON 化')
+            if (文本.length > 65536) throw new Error('next 的值超过 65536 字符')
             globalThis.__out.nextValue = 值
             globalThis.__out.nextSet = true
             return {}
