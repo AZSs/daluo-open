@@ -47,6 +47,9 @@
 - AC-3：假设同一 manager 并发两次命令，则串行执行、结果按请求 id 对应；主线程不被阻塞。
 - AC-4：假设 `DALUO_MODS_ISOLATE` 未开，则行为与当前逐字一致（同一套 mods 用例全绿）。
 - AC-5：假设子进程请求超时，则子进程内 vm 的 `timeout` 仍生效（双保险），无半截帧应用（沿用整帧快照/回滚）。
+- AC-6：假设隔离子进程里执行提示词命令 / 设 toast，则 `prompt请求s` 与 toast 详情镜像到父进程（保留 seq/剩余 TTL），
+  `取走prompt请求(seq)` 回传子进程后两侧都清空。
+
 
 ## 不做（本设计明确）
 
@@ -65,6 +68,7 @@
 - `packages/core/scripts/mods-host.ts`：子进程内用**现有 loader/sandbox**（不重写）；每次请求回全量渲染帧；定时器/交互的版本变化异步推 `frame`。
 - `isolated/client.ts`：`createIsolatedModManager` —— 异步 `事件/运行命令/钩子`、父进程 store 镜像、崩溃感知与 pending 拒绝、关闭幂等。
 - 测试：`packages/core/test/mods-isolated.test.ts` AC-1..5（死循环不阻塞父进程需 ≥10 次事件循环 tick 且 5s 超时；崩溃拒绝；超时不留半帧；非隔离模式行为不变）。
-- **阶段 1 明确不做**：toast/open/prompt/noun 的镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
+- **已完成**：toast/open/prompt 请求的镜像与 `取走prompt请求` 回传（AC-6）；提示词命令在隔离模式恢复可用。
+- **仍不做（阶段 2 剩余）**：noun 事件的跨进程镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
 - **阶段 1 的语义边界**：`钩子` 尚不传 `收当前轮`（隔离模式下 `$.turn.abort` 为 no-op）；提示词命令显式返回
   「不支持」并消费掉请求（不静默成功）；父侧 30s 超时视为**宿主失联**（SIGKILL 子进程），不是「请求失败继续跑」。

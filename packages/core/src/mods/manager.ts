@@ -73,6 +73,8 @@ export interface ModManager {
   提示s(): readonly string[]
   /** 未过期提示的详情（text + expiresAt）。 */
   提示详情s(): readonly { text: string; expiresAt: number }[]
+  /** toast 详情（带 id；隔离镜像用）。 */
+  提示镜像s(): readonly { id: string; text: string; expires: number }[]
   /** `$.ui.open` 请求的快照（同一版本同一引用）。 */
   打开s(): readonly { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[]
   /** `$.command.register` 声明（同一版本同一引用）。 */
@@ -323,6 +325,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     提示详情s: () => 结果.商店.提示详情s(),
+    提示镜像s: () => 结果.商店.提示镜像s(),
     关闭: () => { 已关 = true; 停止监听(); 结果.清定时器?.(); 结果.商店.关闭() },
     提示s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined

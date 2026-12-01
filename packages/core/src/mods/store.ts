@@ -322,6 +322,33 @@ export function createModBandStore() {
       }
       通知()
     },
+    /** 隔离宿主镜像：整份替换 open 请求（保留子进程侧 seq/epoch，避免 surface 去重失效）。 */
+    镜像打开s: (entries: readonly { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[]): void => {
+      const 新 = new Map<string, { focus: boolean; rows?: number; seq: number; epoch: string }>()
+      for (const e of entries) 新.set(e.id, { focus: e.focus, ...(e.rows === undefined ? {} : { rows: e.rows }), seq: e.seq, epoch: e.epoch })
+      状态 = { ...状态, 打开s: 新 }
+      通知()
+    },
+    /** 隔离宿主镜像：整份替换 prompt 请求（保留子进程侧 seq，取走时按 seq 回传）。 */
+    镜像prompt请求s: (entries: readonly ModPromptRequest[]): void => {
+      状态 = { ...状态, prompt请求s: [...entries] }
+      通知()
+    },
+    /** 隔离宿主镜像：toast（expires 是子进程的绝对时刻，父进程按自身时钟换算剩余 TTL）。 */
+    镜像提示s: (entries: readonly { id: string; text: string; expires: number }[]): void => {
+      const now = Date.now()
+      const 新 = new Map<string, { text: string; expires: number }>()
+      for (const e of entries) {
+        const 剩 = Math.max(0, e.expires - now)
+        if (剩 > 0) 新.set(e.id, { text: e.text, expires: e.expires })
+      }
+      状态 = { ...状态, 提示s: 新 }
+      通知()
+    },
+    /** toast 详情（带 id；镜像帧用）。 */
+    提示镜像s: (): readonly { id: string; text: string; expires: number }[] =>
+      [...状态.提示s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, v]) => ({ id, text: v.text, expires: v.expires })),
+
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
     /** 状态行详情（id → 文本）：隔离宿主把渲染态镜像回父进程时用。 */
