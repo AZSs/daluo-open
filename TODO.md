@@ -2375,10 +2375,17 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 - 坏 frontmatter/空正文/非法文件名/重名只告警不加载；展开后 >100000 字符拒绝。
 - 判据：`packages/core/test/mods-command-md.test.ts` 6 条（解析/展开/转义）、core 集成 3 条、server 端到端 1 条、TUI 列表 1 条；typecheck 0 错误。
 
+**code-modernization 移植夹具（2026-12-01，自建）**：
+- 上游源码本地不可得（全仓只有本仓待办引用），按此前实测的能力面**自建**夹具：
+  `packages/core/test/fixtures/plugins/code-modernization/` = 12 个命令 md + `pane.js`
+  （`$.ui.blit` 画 Raster 迁移地图、`$.store` 存进度、`$.fs` 读工作区 `map.json`、`$.clock.after` 定时刷新、命令 `advance`）。
+- 判据：`packages/core/test/mods-port-fixture.test.ts` 4 条——12 条命令全进命令面（id=包名、argument-hint 保留）、
+  Raster cells = columns×rows、命令执行展开模板经 `$.prompt` 交付、`advance` 推进 store、定时回调读到最新 store。
+- 不声称逐字移植上游；它钉的是「真实插件形状能被兼容层完整装载并运行」。
+
 下一步（按顺序）：
-1. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
-2. 桌面命令发现/执行入口（协议已有，web 界面未做）。
-3. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
+1. 桌面命令发现/执行入口（协议已有，web 界面未做）。
+2. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
 
 已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
 桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；`$.prompt.*` 请求只有「有输入框的 surface」会消费（桌面需会话视图挂载 ModBand），无消费端时请求留在 store。
