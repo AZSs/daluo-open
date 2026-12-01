@@ -1238,6 +1238,69 @@ describe('跨 mod $.noun 广播（AC-38）', () => {
   }, 3000)
 })
 
+describe('$.fs 写权限档（AC-41）', () => {
+  it('[AC-41] ★ deny ⇒ write 报只读、文件不变；read 仍可用；缺省仍可写', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'fsmode.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("read", { run: function () { $.ui.status("read:" + $.fs.read("data.txt")) } })
+        $.command.register("stat", { run: function () { $.ui.status("stat:" + $.fs.stat("data.txt").size) } })
+        $.command.register("list", { run: function () { $.ui.status("list:" + ($.fs.list(".").indexOf("data.txt") >= 0)) } })
+        $.command.register("write", { run: function () {
+          try { $.fs.write("data.txt", "pwn"); $.ui.status("wrote") } catch (e) { $.ui.status("blocked:" + e.message) }
+        } })
+        $.command.register("writeNew", { run: function () {
+          try { $.fs.write("new.txt", "x"); $.ui.status("wrote-new") } catch (e) { $.ui.status("blocked-new:" + e.message) }
+        } })
+        $.command.register("writeRaw", { run: function () { $.fs.write("data.txt", "raw") } })
+        $.command.register("writeLink", { run: function () { $.fs.write("dangling.txt", "pwn") } })
+      }
+    `, 'utf8')
+    const 区 = await mkdtemp(join(tmpdir(), 'daluo-fsmode-'))
+    dirs.push(区)
+    await writeFile(join(区, 'data.txt'), 'orig', 'utf8')
+
+    const 只读 = createModManager({ dir, workspace: 区, fsWrite: 'deny', 日志: () => {} })
+    expect(只读.运行命令('fsmode.tsx', 'read').错误).toBeUndefined()
+    expect(只读.状态行s()).toEqual(['read:orig'])
+    // 读侧三件都不受影响
+    expect(只读.运行命令('fsmode.tsx', 'stat').错误).toBeUndefined()
+    expect(只读.状态行s()).toEqual(['stat:4'])
+    expect(只读.运行命令('fsmode.tsx', 'list').错误).toBeUndefined()
+    expect(只读.状态行s()).toEqual(['list:true'])
+    expect(只读.运行命令('fsmode.tsx', 'write').错误).toBeUndefined()
+    expect(只读.状态行s()).toEqual(['blocked:工作区写权限已关闭（只读档）'])
+    expect(await readFile(join(区, 'data.txt'), 'utf8')).toBe('orig')
+    // 只读下写新文件也不会创建
+    expect(只读.运行命令('fsmode.tsx', 'writeNew').错误).toBeUndefined()
+    expect(只读.状态行s()).toEqual(['blocked-new:工作区写权限已关闭（只读档）'])
+    const { existsSync } = await import('node:fs')
+    expect(existsSync(join(区, 'new.txt'))).toBe(false)
+    // 不 catch 时，运行命令如实返回错误原话
+    expect(只读.运行命令('fsmode.tsx', 'writeRaw').错误).toContain('只读档')
+
+    // 非法档 fail-closed（当只读）并出声
+    const 日志: string[] = []
+    const 非法 = createModManager({ dir, workspace: 区, fsWrite: 'readonly' as never, 日志: (_l, t) => { 日志.push(t) } })
+    expect(非法.运行命令('fsmode.tsx', 'write').错误).toBeUndefined()
+    expect(非法.状态行s()[0]).toContain('只读档')
+    expect(日志.join('\n')).toContain('未知的 fsWrite')
+
+    // 悬空 symlink 指向区外：写不得跟随（否则区外会被创建文件）；workspace 档同样拒绝
+    const 区外 = join(区, '..', `outside-${String(process.pid)}.txt`)
+    await symlink(区外, join(区, 'dangling.txt'))
+    const 写链 = createModManager({ dir, workspace: 区, 日志: () => {} })
+    expect(写链.运行命令('fsmode.tsx', 'writeLink').错误).toContain('不跟随符号链接')
+    const { existsSync: exists2 } = await import('node:fs')
+    expect(exists2(区外)).toBe(false)
+
+    const 可写 = createModManager({ dir, workspace: 区, 日志: () => {} })
+    expect(可写.运行命令('fsmode.tsx', 'write').错误).toBeUndefined()
+    expect(可写.状态行s()).toEqual(['wrote'])
+    expect(await readFile(join(区, 'data.txt'), 'utf8')).toBe('pwn')
+  })
+})
+
 describe('next() 链式改值（AC-40）', () => {
   it('[AC-40] ★ A 的 next({...}) 对后续 B 可见；不调 next 则沿用原值', async () => {
     const dir = await 临时目录()
