@@ -44,7 +44,7 @@ describe('code-modernization 夹具（AC-21/23/35）', () => {
     expect(Object.keys(命令s).sort()).toEqual([
       'adr', 'checkpoint', 'deps', 'hotspots', 'migrate', 'plan', 'report', 'rollback', 'scan', 'strangler', 'tests', 'verify',
     ])
-    expect(命令s.migrate).toEqual({ description: '迁移指定模块并保持行为等价', argumentHint: '<模块> [--dry]' })
+    expect(命令s.migrate).toEqual({ description: '迁移指定模块并保持行为等价', argumentHint: '<模块> [--dry]', prompt: true })
     expect(命令s.scan?.argumentHint).toBe('[路径]')
     expect(命令s.report?.argumentHint).toBeUndefined()
   })
