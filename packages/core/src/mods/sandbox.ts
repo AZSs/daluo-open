@@ -53,13 +53,23 @@ export interface ModHost {
 export interface 调用结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
+  /** 这一帧里 `$.noun.event` 发出的事件（宿主据此跨 mod 广播，AC-38）。 */
+  名词事件s?: readonly 名词事件[]
   错误?: string
+}
+
+/** `$.noun.event` 的跨 mod 转发单位（payload 已保证 JSON 可序列化）。 */
+export interface 名词事件 {
+  readonly 名: string
+  readonly payload: unknown
 }
 
 /** 加载后仍活着的 mod：回调表在 context 内，宿主只能经 `调用`（带 timeout）触达。 */
 export interface 钩子结果 {
   /** 每条 handler 的返回值（JSON 化；`next()` 返回 `{}`）。 */
   结果s: readonly unknown[]
+  /** 这批 handler 里发出的 noun 事件（AC-38，宿主据此跨 mod 广播）。 */
+  名词事件s?: readonly 名词事件[]
   错误?: string
 }
 
@@ -71,8 +81,10 @@ export interface ModInstance {
   事件(名: string, payload?: unknown): 钩子结果
   /** 按当前树里还存在的 key 剪掉回调/类型表（控件整个移除后不能再触发）。 */
   剪枝(键s: readonly string[]): void
-  /** 宿主定时器到点：执行 after 回调并应用其输出。 */
-  触发定时器(id: string): void
+  /** 宿主定时器到点：执行 after 回调并应用其输出（返回值带这一帧的 noun 事件）。 */
+  触发定时器(id: string): 调用结果
+  /** 把另一个 mod 发来的 noun 事件送进本 context 的监听（AC-38）。 */
+  名词事件(名: string, payload: unknown): 调用结果
   /** `$.command.register` 的 `run(args)`：一次 `runInContext`（5s 预算）并应用其输出。 */
   运行命令(name: string, args?: string): 调用结果
   /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
@@ -98,7 +110,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, turnAbort: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, turnAbort: null, noun出: [], after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -191,10 +203,17 @@ var $ = {
       }
     },
     event: function (name, payload) {
-      var hs = globalThis.__out.nounHooks[String(name)] || []
+      var k = String(name)
+      var hs = globalThis.__out.nounHooks[k] || []
       for (var i = 0; i < hs.length; i++) {
         try { hs[i](payload) } catch (e) {}
       }
+      // 跨 mod 广播（AC-38）：本 mod 的监听已同步跑过；把事件记进帧，宿主在这些帧应用后转发给其它 mod。
+      var 载荷 = payload === undefined ? null : payload
+      var 文本
+      try { 文本 = JSON.stringify(载荷) } catch (e) { throw new Error('$.noun.event 的 payload 不能 JSON 化') }
+      if (typeof 文本 !== "string") throw new Error('$.noun.event 的 payload 不能 JSON 化')
+      globalThis.__out.noun出.push({ 名: k, payload: 载荷 })
     }
   },
   clock: {
@@ -517,6 +536,18 @@ function 一句话(e: unknown): string {
   return String(e)
 }
 
+/** 帧里的 `noun出` → 宿主侧事件列表（形状不对的条目直接丢）。 */
+function 读名词事件s(数据: { noun出?: unknown }): 名词事件[] {
+  const 出: 名词事件[] = []
+  if (!Array.isArray(数据.noun出)) return 出
+  for (const x of 数据.noun出) {
+    if (typeof x !== 'object' || x === null) continue
+    const r = x as { 名?: unknown; payload?: unknown }
+    if (typeof r.名 === 'string' && r.名 !== '') 出.push({ 名: r.名, payload: r.payload })
+  }
+  return 出
+}
+
 /**
  * **失败帧的 store 回滚**：超时/产出被丢弃的跨入可能已经写过 `$.store`。
  * 不回滚的话，下一次成功帧会把这些「没执行完的副作用」一起交给宿主落盘。
@@ -537,7 +568,7 @@ function 提交store(context: ReturnType<typeof createContext>): void {
  */
 function 丢弃帧(context: ReturnType<typeof createContext>): void {
   try {
-    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.open = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
+    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.open = null; __out.noun出 = []; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
   } catch { /* 实例已坏就让它坏 */ }
   回滚store(context)
 }
@@ -548,7 +579,7 @@ function 触发定时回调(
   选项: { timeout: number; filename: string },
   host: ModHost,
   id: string,
-): void {
+): 调用结果 {
   const 脚本 = `
     (function (id) {
       var h = __out.after[id]
@@ -565,7 +596,7 @@ function 触发定时回调(
         status: __out.status,
         toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
         open: (function () { var o = __out.open; __out.open = null; return o })(),
-        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
+        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
         store: __out.store,
         closed: __out.closed,
         invalidated: __out.invalidated,
@@ -580,16 +611,16 @@ function 触发定时回调(
   } catch (e) {
     丢弃帧(context)
     host.日志('warn', `mod ${选项.filename} 的定时回调失败：${一句话(e)}`)
-    return
+    return {}
   }
   if (typeof 字符串 !== 'string') {
     丢弃帧(context)
-    return
+    return {}
   }
-  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try { 数据 = JSON.parse(字符串) as typeof 数据 } catch {
     丢弃帧(context)
-    return
+    return {}
   }
   应用ui状态(host, 数据)
   提交store(context)
@@ -604,6 +635,9 @@ function 触发定时回调(
   } catch (e) {
     host.日志('warn', `mod ${选项.filename} 的定时回调树不合法：${一句话(e)}`)
   }
+  const 事件s = 读名词事件s(数据)
+  const 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
+  return { ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错误 === undefined ? {} : { 错误 }) }
 }
 
 /** 按「当前仍显示的控件 key」剪枝；失败不影响本次结果。 */
@@ -677,7 +711,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: (function () { var o = __out.open; __out.open = null; return o })(), prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: (function () { var o = __out.open; __out.open = null; return o })(), prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -767,6 +801,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
         事件: (名, payload) => 触发钩子(context, 选项, host, 名, payload),
         剪枝: (键s) => 剪枝回调(context, 选项, 键s),
         触发定时器: (id) => 触发定时回调(context, 选项, host, id),
+        名词事件: (名, payload) => 触发名词回调(context, 选项, host, 名, payload),
         运行命令: (name, args) => 运行命令mod(context, 选项, host, name, args),
         销毁: () => {},
       }
@@ -816,7 +851,7 @@ function 调用mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: (function () { var o = __out.open; __out.open = null; return o })(),
-          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -839,7 +874,7 @@ function 调用mod(
     丢弃帧(context)
     return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
-  let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; commands?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; commands?: unknown; open?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
@@ -872,7 +907,8 @@ function 调用mod(
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
     host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
   }
-  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }) }
+  const 事件s = 读名词事件s(数据)
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错误 === undefined ? {} : { 错误 }) }
 }
 
 
@@ -915,7 +951,7 @@ function 运行命令mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: (function () { var o = __out.open; __out.open = null; return o })(),
-          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -939,7 +975,7 @@ function 运行命令mod(
     丢弃帧(context)
     return { 错误: `命令产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
-  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; commands?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
@@ -971,7 +1007,8 @@ function 运行命令mod(
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
     host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
   }
-  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }) }
+  const 事件s = 读名词事件s(数据)
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错误 === undefined ? {} : { 错误 }) }
 }
 
 /**
@@ -1002,6 +1039,7 @@ function 触发钩子(
 
   const 结果s: unknown[] = []
   const 错s: string[] = []
+  const 事件s: 名词事件[] = []
   for (let i = 0; i < 数量; i += 1) {
     const 脚本 = `
       (function (事件名, 载荷文本, 序号) {
@@ -1030,7 +1068,7 @@ function 触发钩子(
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
             open: (function () { var o = __out.open; __out.open = null; return o })(),
-            prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
+            prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
             store: __out.store,
             commands: 命令变了 ? __out.commands : undefined,
             closed: __out.closed,
@@ -1055,7 +1093,7 @@ function 触发钩子(
       丢弃帧(context)
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
@@ -1068,6 +1106,7 @@ function 触发钩子(
     else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
 
     应用ui状态(host, 数据)
+    for (const e of 读名词事件s(数据)) 事件s.push(e)
     提交store(context)
     const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
     for (const l of 日志s) {
@@ -1092,5 +1131,95 @@ function 触发钩子(
       if (树 !== undefined || 面板 !== undefined) 提交回调(context, 选项, 键s)
     }
   }
-  return { 结果s, ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }
+  return { 结果s, ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }
+}
+
+/**
+ * **跨 mod noun 广播的接收端**（spec AC-38）：把别的 mod 发来的事件送进本 context 的 noun 监听。
+ * 与命令/钩子同一条纪律：整段一次 `runInContext`（5s），宿主只收 JSON；失败整帧丢弃。
+ */
+function 触发名词回调(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  host: ModHost,
+  名: string,
+  payload: unknown,
+): 调用结果 {
+  let 参数: string
+  try {
+    参数 = JSON.stringify(payload ?? null)
+  } catch (e) {
+    return { 错误: `noun payload 不能 JSON 化：${一句话(e)}` }
+  }
+  const 脚本 = `
+    (function (事件名, 载荷文本) {
+      __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      __out.closed = false; __out.invalidated = false
+      __storeSnapshot()
+      var hs = __out.nounHooks[事件名] || []
+      var 载荷 = JSON.parse(载荷文本)
+      var err = ""
+      for (var i = 0; i < hs.length; i++) {
+        try { hs[i](载荷) } catch (e) { err = String(e && e.message ? e.message : e) }
+      }
+      return JSON.stringify({
+        band: __out.band === undefined ? null : __out.band,
+        pane: __out.pane === undefined ? null : __out.pane,
+        status: __out.status,
+        toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+        open: (function () { var o = __out.open; __out.open = null; return o })(),
+        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), noun出: (function () { var a = __out.noun出; __out.noun出 = []; return a })(),
+        turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
+        store: __out.store,
+        closed: __out.closed,
+        invalidated: __out.invalidated,
+        logs: __out.logs.splice(0, __out.logs.length),
+        error: err
+      }, function (k, v) { return typeof v === "function" ? undefined : v })
+    })(${JSON.stringify(名)}, ${JSON.stringify(参数)})
+  `
+  let 字符串: unknown
+  try {
+    字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  } catch (e) {
+    丢弃帧(context)
+    return { 错误: 一句话(e) }
+  }
+  if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
+    丢弃帧(context)
+    return { 错误: 'noun 监听产出过大或不是字符串' }
+  }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  try {
+    数据 = JSON.parse(字符串) as typeof 数据
+  } catch (e) {
+    丢弃帧(context)
+    return { 错误: 一句话(e) }
+  }
+  let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
+  const 键s = new Set<string>()
+  let 树: ModTreeNode | undefined
+  let 面板: ModTreeNode | undefined
+  let 校验失败 = false
+  try {
+    if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
+    if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
+  } catch (e) {
+    错误 ??= 一句话(e)
+    树 = undefined
+    面板 = undefined
+    校验失败 = true
+  }
+  if (树 !== undefined) host.设状态带(树)
+  if (面板 !== undefined) host.设面板?.(面板)
+  if (!校验失败) 提交回调(context, 选项, 键s)
+  应用ui状态(host, 数据)
+  提交store(context)
+  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+  for (const l of 日志s) {
+    const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
+    host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
+  }
+  const 事件s = 读名词事件s(数据)
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错误 === undefined ? {} : { 错误 }) }
 }

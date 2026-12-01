@@ -12,6 +12,7 @@
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
 import { 展开命令模板 } from './command-md.ts'
+import type { 名词事件 } from './sandbox.ts'
 import { MODS_SERVICE } from './service.ts'
 import { 交互键s, type ModTreeNode } from './tree.ts'
 import type { 调用结果 } from './sandbox.ts'
@@ -96,6 +97,47 @@ function 命令ids(结果: 加载结果): string[] {
   return [...new Set([...结果.装上, ...结果.商店.命令s().map((c) => c.id)])].sort()
 }
 
+/** 跨 mod noun 的防护上限（AC-38）：链式深度与单次交互的总派发量。 */
+const NOUN_DEPTH_MAX = 8
+const NOUN_TOTAL_MAX = 64
+
+/**
+ * 把一帧的 `$.noun.event` 转给**其它** mod（发送方自己的监听已在沙箱内同步跑过）。
+ * 深度/总量封顶防互踢死循环；单个 mod 的监听失败只进诊断面，不打断别人。
+ */
+function 广播名词事件s(
+  结果: 加载结果,
+  发送者: string,
+  事件s: readonly 名词事件[],
+  日志: (level: 'log' | 'warn' | 'error', 文本: string) => void,
+  深度 = 0,
+  /** **全链共用**的派发计数：只按深度封顶的话，分支会把派发量指数放大。 */
+  计数: { n: number } = { n: 0 },
+): void {
+  if (事件s.length === 0) return
+  if (深度 >= NOUN_DEPTH_MAX || 计数.n + 事件s.length > NOUN_TOTAL_MAX) {
+    日志('warn', `mod noun 广播超过上限（深度 ${String(深度)}/${String(NOUN_DEPTH_MAX)}，数量 ${String(计数.n)}/${String(NOUN_TOTAL_MAX)}），已截断`)
+    return
+  }
+  计数.n += 事件s.length
+  for (const 事件 of 事件s) {
+    for (const [id, 实例] of [...结果.实例s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (id === 发送者) continue
+      let r
+      try {
+        r = 实例.名词事件(事件.名, 事件.payload)
+      } catch (e) {
+        日志('warn', `mod ${id} 处理 noun ${事件.名} 失败：${e instanceof Error ? e.message : String(e)}`)
+        continue
+      }
+      if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 noun ${事件.名} 失败：${r.错误}`)
+      if (r.名词事件s !== undefined && r.名词事件s.length > 0) {
+        广播名词事件s(结果, id, r.名词事件s, 日志, 深度 + 1, 计数)
+      }
+    }
+  }
+}
+
 /**
  * **按实例**剪枝（band∪pane 是本 mod 自己的两张树）。用全局并集会让 A 移除的 key
  * 被 B 的同名 key 保活——`POST /mods/event` 拿旧 key 仍能触发 A 的失效回调。
@@ -140,7 +182,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   }
   let 结果: 加载结果
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志, 收当前轮: 收轮 })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志) } })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
@@ -225,6 +267,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       const r = 实例.调用(kind, key, value)
+      if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
       按实例剪枝(结果)
       return r
     },
@@ -248,6 +291,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 !== undefined) {
         const r = 实例.运行命令(name, args)
+        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
         return r
@@ -278,6 +322,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
           continue
         }
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
+        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
