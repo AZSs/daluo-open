@@ -1076,6 +1076,89 @@ describe('CC 对抗验收回归（2026-12-01）', () => {
   })
 })
 
+describe('跨 mod $.noun 广播（AC-38）', () => {
+  it('[AC-38] ★ A 发 B 收：发送方自己的监听仍同步先执行，B 的 status/树也更新', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("ping", function (v) { $.ui.status("A:" + v.n) })
+        $.command.register("go", { run: function () { $.noun.event("ping", { n: 7 }) } })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        $.noun.on("ping", function (v) { $.ui.status("B:" + v.n); $.ui.设状态带(<Text>{"b" + v.n}</Text>) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('a.tsx', 'go').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['A:7', 'B:7'])
+    expect(m.树s().get('b.tsx')).toMatchObject({ type: 'Text', text: 'b7' })
+  })
+
+  it('[AC-38] ★ 链式广播：B 的监听里再发 y，C 收得到', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("go", { run: function () { $.noun.event("x", {}) } })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("x", function () { $.noun.event("y", { from: "b" }) })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'c.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("y", function (v) { $.ui.status("C:" + v.from) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('a.tsx', 'go').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['C:b'])
+  })
+
+  it('[AC-38] ★ 互踢死循环被上限截断（不卡死），进诊断面', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("loop", function () { $.noun.event("loop", {}) })
+        $.command.register("go", { run: function () { $.noun.event("loop", {}) } })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("loop", function () { $.noun.event("loop", {}) })
+      }
+    `, 'utf8')
+    const 日志: string[] = []
+    const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    const 起 = Date.now()
+    expect(m.运行命令('a.tsx', 'go').错误).toBeUndefined()
+    expect(Date.now() - 起).toBeLessThan(3000)
+    expect(日志.join('\n')).toContain('超过上限')
+  })
+
+  it('[AC-38] ★ 定时回调里发的事件也广播；payload 不能 JSON 化时报错', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 't.tsx'), `
+      module.exports.register = function ($) {
+        $.clock.after(200, function () { $.noun.event("tick", { n: 1 }) })
+        $.command.register("bad", { run: function () { $.noun.event("bad", function () {}) } })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'u.tsx'), `
+      module.exports.register = function ($) {
+        $.noun.on("tick", function (v) { $.ui.status("U:" + v.n) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('t.tsx', 'bad').错误).toContain('不能 JSON 化')
+    await new Promise((r) => setTimeout(r, 320))
+    expect(m.状态行s()).toEqual(['U:1'])
+  }, 3000)
+})
+
 describe('$.prompt.fill/submit（AC-33）', () => {
   it('[AC-33] ★ fill 落成一次性请求；take 后不重放；submit 单独来是 submit', async () => {
     const dir = await 临时目录()

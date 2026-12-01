@@ -56,6 +56,8 @@ export function 加载mods(input: {
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
   /** `$.turn.abort` 的宿主动作（manager 逐帧传入）。 */
   收当前轮?: (reason: string) => void
+  /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
+  广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
   const 商店 = createModBandStore()
   const 实例s = new Map<string, ModInstance>()
@@ -245,7 +247,12 @@ export function 加载mods(input: {
     if (r.实例 !== undefined) 实例s.set(id, r.实例)
     if (r.实例 !== undefined && r.after !== undefined) {
       for (const [键, spec] of Object.entries(r.after)) {
-        const 触发 = (): void => { try { r.实例?.触发定时器(键) } catch { /* 失败只进诊断面 */ } }
+        const 触发 = (): void => {
+          try {
+            const 帧 = r.实例?.触发定时器(键)
+            if (帧?.名词事件s !== undefined && 帧.名词事件s.length > 0) input.广播名词?.(id, 帧.名词事件s)
+          } catch { /* 失败只进诊断面 */ }
+        }
         if (spec.repeat === true) {
           const t = setInterval(触发, spec.ms)
           t.unref?.()

@@ -292,7 +292,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-28：假设 mod 调 `$.clock.every(ms, fn)`，则宿主按 ms 重复把回调送进 `runInContext`；ms 夹 200..3600000，
   与 after 合计每 mod ≤8 个；dispose 清掉 interval。
 - AC-29：假设 mod `$.noun.on('x', fn)` 后 `$.noun.event('x', payload)`，则同一 mod 的监听同步执行；
-  每 mod 最多 16 个监听；跨 mod 广播未做（明确边界）。
+  每 mod 最多 16 个监听；跨 mod 转发见下一条场景。
 - AC-30：假设 mod 调 `$.command.register(name, { description, run })`，则声明经 manager 可见；名字 1..64、
   不能含空白、每 mod ≤32、重名报错；`run` 给出时必须是函数（缺省允许，执行时报「没有可执行实现」）；
   执行面见本表最后一条。
@@ -316,6 +316,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   失败原话就地显示、执行中不能重复点；没有命令时如实显示空态。
 - AC-37：假设 mod 调 `$.ui.open`，则请求带单调 `seq`：surface 只对没见过的 seq 触发动作（重复拉取不重放），
   帧里该请求读到即清（没有新 open 的帧不重设、不涨 revision）；面板收起后请求被清掉。
+- AC-38：假设 mod A 调 `$.noun.event('x', payload)`，则 A 自己的监听同步先收到；宿主在帧应用后把事件转给
+  同进程其它 mod（按 id 排序、发送方跳过）；链式广播深度 ≤8、单次交互总派发 ≤64，超限截断并进诊断面；
+  payload 必须 JSON 可序列化（函数/循环引用报错）。
 
 
 ## 不做（明确否决）
