@@ -181,4 +181,22 @@ export function register(on) {
       m.关闭()
     }
   }, 20_000)
+
+  it('[AC-14] ★ classic shell hooks：SessionStart 落盘、PreToolUse 输出 deny', async () => {
+    const dir = await 夹具('cc-shell')
+    const ws = await mkdtemp(join(tmpdir(), 'daluo-cc-shell-ws-'))
+    临时.push(ws)
+    const m = createModManager({ dir, workspace: ws, ccFacts: { sessionId: 's1', cwd: ws } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', { session: 's1', cwd: ws })
+      await new Promise((r) => setTimeout(r, 100))
+      const { readFile } = await import('node:fs/promises')
+      expect(await readFile(join(ws, 'shell-ran.txt'), 'utf8')).toBe('ran')
+      const 结果 = await m.钩子('tool.call', { toolName: 'bash', toolCallId: 't', sessionId: 's1', input: { command: 'ls' } }) as readonly { 结果s?: readonly unknown[] }[]
+      expect(JSON.stringify(结果)).toContain('shell says no')
+    } finally {
+      m.关闭()
+    }
+  }, 20_000)
 })
