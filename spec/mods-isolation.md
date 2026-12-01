@@ -30,11 +30,14 @@
   3. **钩子面**：`decision` 的 `tool.call` 预执行改为 await（runner 的 tool-dispatch 已是 async）。
   4. **定时器**：宿主定时器搬进子进程；主进程只收帧。
 - 过渡期用 `DALUO_MODS_ISOLATE=1` 开关；两种实现共用同一套测试（同一份 AC）。
+  **阶段 1 尚未引入该开关**（surface 未切换，仍只有进程内 manager；`createIsolatedModManager` 只能被显式调用）。
 
 ## 决策 3：**安全边界如实升级**
 
 - 子进程隔离后，「mod 不能杀宿主 / 不能读宿主内存」成立；但**不是**沙箱逃逸的绝对保证（同用户权限、可读写工作区与 plugins）。
 - 子进程默认无网络？**不设**（与现状一致；网络由 `$.fs`/命令面之外的现有策略决定，不在本文扩权）。
+- **阶段 1 已实现的资源/通道约束**：`--max-old-space-size=256`；子进程只继承 PATH/HOME/TMPDIR/TMP/TEMP/LANG/LC_ALL
+  （不继承 token）；协议走子进程 stdout（与不可信运行时共用——vm 逃逸后可伪造帧，属阶段 2 要改成独立 fd 的点）。
 - 资源上限：子进程 `--max-old-space-size`、单请求墙钟、并发 1（同 manager 串行）。
 
 ## 验收场景
@@ -63,3 +66,5 @@
 - `isolated/client.ts`：`createIsolatedModManager` —— 异步 `事件/运行命令/钩子`、父进程 store 镜像、崩溃感知与 pending 拒绝、关闭幂等。
 - 测试：`packages/core/test/mods-isolated.test.ts` AC-1..5（死循环不阻塞父进程需 ≥10 次事件循环 tick 且 5s 超时；崩溃拒绝；超时不留半帧；非隔离模式行为不变）。
 - **阶段 1 明确不做**：toast/open/prompt/noun 的镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
+- **阶段 1 的语义边界**：`钩子` 尚不传 `收当前轮`（隔离模式下 `$.turn.abort` 为 no-op）；提示词命令显式返回
+  「不支持」并消费掉请求（不静默成功）；父侧 30s 超时视为**宿主失联**（SIGKILL 子进程），不是「请求失败继续跑」。

@@ -15,7 +15,8 @@ const manager = createModManager({
   dir: 配置.dir ?? '',
   ...(配置.workspace === undefined ? {} : { workspace: 配置.workspace }),
   ...(配置.fsWrite === undefined ? {} : { fsWrite: 配置.fsWrite }),
-  日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`[mods-host] ${文本}\n`) },
+  // 诊断全部进 stderr（stdout 只跑协议）；log 也保留，否则 mod 的 console.log 会被静默吞掉
+  日志: (level, 文本) => { process.stderr.write(`[mods-host:${level}] ${文本}\n`) },
 })
 
 const 发 = (帧: 子到父): void => { process.stdout.write(`${JSON.stringify(帧)}\n`) }
@@ -56,8 +57,13 @@ const 行 = createInterface({ input: process.stdin })
       return
     }
     if (请求.op === '运行命令') {
+      const 前 = manager.prompt请求s().length
       const result = manager.运行命令(请求.modId, 请求.name, 请求.args)
-      发({ id: 请求.id, ok: true, result, frame: 当前帧() })
+      const 新增 = manager.prompt请求s().slice(前)
+      // 阶段 1 不镜像 prompt：静默成功会让调用方以为命令生效；消费掉并明确告知不支持
+      const 未支持提示词 = result.错误 === undefined && 新增.length > 0
+      for (const req of 新增) manager.取走prompt请求(req.seq)
+      发({ id: 请求.id, ok: true, result, ...(未支持提示词 ? { 未支持提示词: true } : {}), frame: 当前帧() })
       return
     }
     if (请求.op === '钩子') {
@@ -74,6 +80,9 @@ const 行 = createInterface({ input: process.stdin })
     发({ id: 请求.id, ok: false, error: e instanceof Error ? e.message : String(e) })
   }
 })
+
+// 父进程死了，stdin 会关：子进程必须自退，别留着定时器变孤儿
+行.on('close', () => { try { manager.关闭() } catch { /* 已关 */ } process.exit(0) })
 
 process.on('uncaughtException', (e) => {
   发({ type: 'fatal', error: e instanceof Error ? e.message : String(e) })

@@ -25,6 +25,6 @@ export type 父到子 =
 export type 子到父 =
   | { readonly type: 'ready'; readonly frame: 隔离帧 }
   | { readonly type: 'frame'; readonly frame: 隔离帧 }
-  | { readonly id: number; readonly ok: true; readonly result?: unknown; readonly frame: 隔离帧 }
+  | { readonly id: number; readonly ok: true; readonly result?: unknown; readonly 未支持提示词?: boolean; readonly frame: 隔离帧 }
   | { readonly id: number; readonly ok: false; readonly error: string }
   | { readonly type: 'fatal'; readonly error: string }
