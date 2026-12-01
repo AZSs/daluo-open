@@ -2364,11 +2364,15 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 - 加载面验收（P0/P1）：①**`__fsHostRef` 是宿主函数，可经 `.constructor` 逃到宿主 `process`** → 桥函数摘原型链（`Object.setPrototypeOf`）；②更深一层：**宿主 `Error` 跨 realm 抛进 mod**，`e.constructor.constructor` 同样能拿回宿主 `process` → 桥只返回 JSON 字符串（`{ok,value}`/`{ok:false,error}`）、context 自己抛 Error，补 `[AC-1]` 回归；③symlink 指向包外可加载 → `realpath` 二次判定；④manifest 声明全无效时回退扫包根源码 → 加 `declared` 标记。P2 已修：root manifest 坏不拖垮子包、包级 warning 只打一次、`..foo` 不误判越界、同 basename id 冲突加序号、`/configHome/mods`→`/plugins` 文档漂移。
 - 能力面验收（P1/P2）：AC-18 toast 在 TUI 被排在 status 之后（测试还把错序钉死）→ 两条渲染路径改为 toast 在前、测试断言同步；AC-22 `设面板(null)` 原来静默无效、无面板时 `close()` 清不掉 open → `设面板` 不再早退；AC-24 写侧跟 symlink 逃逸 + 写按字符/读按字节 → `realpath` 复检 + 统一按字节；AC-29 退订只减计数 → 真 splice；AC-27/28 定时回调新画的 Button 按不了 → 定时帧补 `提交回调`；另修：丢弃帧补清 `prompt`、status 截 500、剪枝按实例自己的树（不再用跨 mod 并集）、`deps.mods()` 也进 try。回归测试 7 条（`CC 对抗验收回归`）+ 既有 AC 用例，core mods 112 条。
 
+**`$.turn.abort` 收当前轮（2026-12-01，AC-34）**：
+- TUI：`applyMods` 传 `收当前轮: interrupt.abort`——单轮进程，button/命令/钩子里都能收；`InterruptController.abort()` 空闲 no-op、同轮幂等、不退出。
+- 桌面：`派发mod钩子`/`派发prompt提交` 带上本 run 的 `abort` 作为钩子期覆盖（`manager.钩子(..., {收当前轮})`，嵌套派发恢复上一层）；按钮/命令事件没有会话上下文，不提供收轮（边界）。
+- 判据：core `[AC-34]` 3 条（默认目标/钩子覆盖/原因截 200）、interrupt 1 条、server 1 条；`npm run typecheck` 0 错误。
+
 下一步（按顺序）：
-1. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
-2. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
-3. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
-4. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
+1. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
+2. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+3. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
 
 已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
 桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；`$.prompt.*` 请求只有「有输入框的 surface」会消费（桌面需会话视图挂载 ModBand），无消费端时请求留在 store。

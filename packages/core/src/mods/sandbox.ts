@@ -38,6 +38,8 @@ export interface ModHost {
   设命令s?: (commands: Record<string, { description: string }>) => void
   /** `$.prompt.fill/submit` 的一次性请求（surface 消费后即删，不重放）。 */
   设prompt?: (req: { kind: 'fill'; text: string } | { kind: 'submit'; text?: string }) => void
+  /** `$.turn.abort(reason)`（AC-34）：宿主收当前轮；没有进行中的轮时宿主自行 no-op。 */
+  收当前轮?: (reason: string) => void
   /** `$.ui.open({focus,rows})`：请求打开/聚焦自己的面板。 */
   设打开?: (opts: { focus: boolean; rows?: number }) => void
   /** `$.store` 的整份快照（宿主判重后落盘）。 */
@@ -96,7 +98,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, turnAbort: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -139,6 +141,11 @@ function __fsCall(op, p, text) {
 }
 var $ = {
   mod: { id: __modId },
+  turn: {
+    abort: function (reason) {
+      globalThis.__out.turnAbort = reason === undefined || reason === null ? 'mod-abort' : String(reason).slice(0, 200)
+    }
+  },
   prompt: {
     fill: function (text) {
       if (typeof text !== 'string') throw new Error('$.prompt.fill 需要字符串')
@@ -461,10 +468,11 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; commands?: unknown; open?: unknown; prompt?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; commands?: unknown; open?: unknown; prompt?: unknown; turnAbort?: unknown; closed?: unknown; invalidated?: unknown }): void {
   if (typeof 数据.store === 'object' && 数据.store !== null && !Array.isArray(数据.store)) {
     host.存store?.(数据.store as Record<string, unknown>)
   }
+  if (typeof 数据.turnAbort === 'string' && 数据.turnAbort !== '') host.收当前轮?.(数据.turnAbort)
   if (typeof 数据.prompt === 'object' && 数据.prompt !== null) {
     const p = 数据.prompt as { kind?: unknown; text?: unknown }
     if (p.kind === 'fill' && typeof p.text === 'string') host.设prompt?.({ kind: 'fill', text: p.text })
@@ -529,7 +537,7 @@ function 提交store(context: ReturnType<typeof createContext>): void {
  */
 function 丢弃帧(context: ReturnType<typeof createContext>): void {
   try {
-    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
+    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
   } catch { /* 实例已坏就让它坏 */ }
   回滚store(context)
 }
@@ -557,7 +565,7 @@ function 触发定时回调(
         status: __out.status,
         toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
         open: __out.open,
-        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
+        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
         store: __out.store,
         closed: __out.closed,
         invalidated: __out.invalidated,
@@ -669,7 +677,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -808,7 +816,7 @@ function 调用mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: __out.open,
-          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -907,7 +915,7 @@ function 运行命令mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: __out.open,
-          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -1022,7 +1030,7 @@ function 触发钩子(
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
             open: __out.open,
-            prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
+            prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
             store: __out.store,
             commands: 命令变了 ? __out.commands : undefined,
             closed: __out.closed,

@@ -53,6 +53,8 @@ export function 加载mods(input: {
   /** mod 的 `$.fs` 基点（工作区根）；缺省 = `$.fs` 不可用。 */
   workspace?: string
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+  /** `$.turn.abort` 的宿主动作（manager 逐帧传入）。 */
+  收当前轮?: (reason: string) => void
 }): 加载结果 {
   const 商店 = createModBandStore()
   const 实例s = new Map<string, ModInstance>()
@@ -208,6 +210,7 @@ export function 加载mods(input: {
       设打开: (opts) => 商店.设打开(id, opts),
       设命令s: (cmds) => 商店.设命令s(id, cmds),
       设prompt: (req) => 商店.设prompt(id, req),
+      收当前轮: input.收当前轮,
       失效: () => 商店.失效(),
       存store: (store) => {
         try {

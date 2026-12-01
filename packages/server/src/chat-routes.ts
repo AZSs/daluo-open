@@ -151,12 +151,14 @@ export function 派发mod钩子(
   logFile: string,
   cwd: string,
   已派发: Set<string> = 已派发会话,
+  收当前轮?: (reason: string) => void,
 ): void {
+  const 钩子选项 = 收当前轮 === undefined ? undefined : { 收当前轮 }
   // 去重键要带 root：不同工作区可能有同名会话文件
   const 键 = `${cwd}\u0000${logFile}`
   if (!已派发.has(键)) {
     try {
-      mods.钩子('session.start', { session: logFile, cwd })
+      mods.钩子('session.start', { session: logFile, cwd }, 钩子选项)
       // **成功后再记**：一次瞬时失败不该让这个会话永远收不到 session.start
       已派发.add(键)
     } catch {
@@ -164,15 +166,15 @@ export function 派发mod钩子(
     }
   }
   try {
-    mods.钩子('turn.start', { session: logFile, cwd })
+    mods.钩子('turn.start', { session: logFile, cwd }, 钩子选项)
   } catch {
     // 钩子面坏了不该影响这一轮会话
   }
 }
 
 /** 用户提交：`prompt.submit` 每轮一次（只观察，不改写 prompt）。 */
-export function 派发prompt提交(mods: Pick<ModsService, '钩子'>, 文本: string, logFile: string, cwd: string): void {
-  try { mods.钩子('prompt.submit', { prompt: 文本, session: logFile, cwd }) } catch { /* 观察面失败不影响 */ }
+export function 派发prompt提交(mods: Pick<ModsService, '钩子'>, 文本: string, logFile: string, cwd: string, 收当前轮?: (reason: string) => void): void {
+  try { mods.钩子('prompt.submit', { prompt: 文本, session: logFile, cwd }, 收当前轮 === undefined ? undefined : { 收当前轮 }) } catch { /* 观察面失败不影响 */ }
 }
 
 /** 一轮结束：`turn.complete` 每轮一次；失败不影响收尾。 */
@@ -469,8 +471,10 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           // mods 生命周期（session.start 每会话一次 / turn.start 每轮一次）——在真正开跑之前
           // `deps.mods()` 也包在 try 里：服务已关闭时 get() 会抛，观察面不该拖垮这一轮
           try {
-            派发mod钩子(deps.mods(), chatLogFile, deps.root())
-            派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root())
+            // `$.turn.abort`（AC-34）：桌面只有钩子内知道「当前轮」是哪个 run，就把它的 abort 递进去
+            const 收本轮 = (reason: string): void => { if (!abort.signal.aborted) abort.abort(reason) }
+            派发mod钩子(deps.mods(), chatLogFile, deps.root(), undefined, 收本轮)
+            派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root(), 收本轮)
           } catch { /* 观察面失败不影响这一轮 */ }
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null

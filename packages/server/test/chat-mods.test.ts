@@ -20,6 +20,26 @@ describe('server mods 生命周期', () => {
     expect(调用.map((c) => c.名)).toEqual(['session.start', 'turn.start', 'turn.start', 'session.start', 'turn.start'])
   })
 
+  it('[AC-34] ★ 钩子带上「收当前轮」回调（server 把本 run 的 abort 递进去）', () => {
+    const 收到: { 名: string; opts?: { 收当前轮?: (reason: string) => void } }[] = []
+    const mods = {
+      钩子: (名: string, _payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }) => {
+        收到.push({ 名, ...(opts === undefined ? {} : { opts }) })
+        return []
+      },
+    }
+    const 收: string[] = []
+    派发mod钩子(mods, 's1.jsonl', '/w', new Set<string>(), (r) => { 收.push(r) })
+    expect(收到.map((x) => x.名)).toEqual(['session.start', 'turn.start'])
+    收到[0]?.opts?.收当前轮?.('原因')
+    expect(收).toEqual(['原因'])
+
+    收到.length = 0
+    派发prompt提交(mods, 'hi', 's1.jsonl', '/w', (r) => { 收.push(`p:${r}`) })
+    收到[0]?.opts?.收当前轮?.('x')
+    expect(收).toContain('p:x')
+  })
+
   it('[AC-12] ★ 去重键含 root：不同工作区同名会话文件各自派发 session.start', () => {
     const 调用: string[] = []
     const mods = { 钩子: (名: string) => { 调用.push(名); return [] } }

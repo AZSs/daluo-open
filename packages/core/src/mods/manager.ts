@@ -28,6 +28,11 @@ export interface ModManagerOptions {
   dir: string
   /** 诊断面（缺省写 `console.warn`；不进模型上下文）。 */
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+  /**
+   * `$.turn.abort` 的默认目标（AC-34）：TUI 传 `interrupt.abort`（单轮，任意回调都收得到）；
+   * server 不传——它按「这次钩子属于哪个 run」在 `钩子(..., {收当前轮})` 里临时覆盖。
+   */
+  收当前轮?: (reason: string) => void
 }
 
 /** 命令参数的字符上限（TUI 直调没有 HTTP body 兜底，与 server 的 64KB 上限互补）。 */
@@ -76,8 +81,11 @@ export interface ModManager {
    * `args` 原样交给 `run`（缺省空串）；命令里的 status/树/store 变更由沙箱应用。
    */
   运行命令(id: string, name: string, args?: string): 调用结果
-  /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
-  钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
+  /**
+   * 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。
+   * `opts.收当前轮` 只在这一批钩子期间覆盖默认收轮目标（server：本 run 的 abort）。
+   */
+  钩子(名: string, payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
 }
 
 /**
@@ -117,9 +125,14 @@ export function createModManager(input: ModManagerOptions): ModManager {
       // 诊断面坏了就静默：mod 面不该因此起不来
     }
   }
+  /** 钩子期间的临时收轮目标（嵌套派发时恢复上一层）。 */
+  let 覆盖收轮: ((reason: string) => void) | undefined
+  const 收轮 = (reason: string): void => {
+    try { (覆盖收轮 ?? input.收当前轮)?.(reason) } catch { /* 收轮失败不影响 mod */ }
+  }
   let 结果: 加载结果
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志 })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志, 收当前轮: 收轮 })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
@@ -221,8 +234,11 @@ export function createModManager(input: ModManagerOptions): ModManager {
       按实例剪枝(结果)
       return r
     },
-    钩子: (名, payload) => {
+    钩子: (名, payload, opts) => {
       const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
+      const 前 = 覆盖收轮
+      覆盖收轮 = opts?.收当前轮
+      try {
       for (const id of [...结果.实例s.keys()].sort()) {
         const 实例 = 结果.实例s.get(id)
         if (实例 === undefined) continue
@@ -242,6 +258,9 @@ export function createModManager(input: ModManagerOptions): ModManager {
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
       按实例剪枝(结果)
       return 出
+      } finally {
+        覆盖收轮 = 前
+      }
     },
   }
 }
