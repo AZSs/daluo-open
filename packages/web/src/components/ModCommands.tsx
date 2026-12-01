@@ -8,7 +8,7 @@
  */
 import { useState, type ReactNode } from 'react'
 
-import { 列命令, 筛选命令, 格式化命令项, type 命令项 } from '../modCommands.ts'
+import { 列命令, 筛选命令, 格式化命令项, 命令执行哨兵, type 命令项 } from '../modCommands.ts'
 import type { ModsFrame } from './ModBand.tsx'
 
 /** 与 core 的 `MOD_ARGS_MAX` 对齐：前端先挡一层，超长时给出可见提示而不是静默失败。 */
@@ -17,9 +17,11 @@ const 参数上限 = 8192
 export interface ModCommandsViewProps {
   readonly frame: ModsFrame | null
   readonly onRun: (id: string, name: string, args?: string) => Promise<{ ok: boolean; error?: string }>
+  /** 当前是否在会话视图：提示词命令只有在会话视图里才有输入框可交付（AC-44）。 */
+  readonly 会话视图?: boolean
 }
 
-export function ModCommandsView({ frame, onRun }: ModCommandsViewProps): ReactNode {
+export function ModCommandsView({ frame, onRun, 会话视图 = true }: ModCommandsViewProps): ReactNode {
   const [query, setQuery] = useState('')
   const [选中, set选中] = useState<string | null>(null)
   const [参数, set参数] = useState('')
@@ -31,6 +33,8 @@ export function ModCommandsView({ frame, onRun }: ModCommandsViewProps): ReactNo
 
   const 执行 = (c: 命令项): void => {
     if (执行中) return
+    const 拒绝 = 命令执行哨兵(c, 会话视图)
+    if (拒绝 !== undefined) { set错误(拒绝); return }
     set执行中(true)
     set错误(null)
     void onRun(c.id, c.name, 参数.trim() === '' ? undefined : 参数)
@@ -59,7 +63,7 @@ export function ModCommandsView({ frame, onRun }: ModCommandsViewProps): ReactNo
               <button
                 key={key}
                 className="dock-add-item"
-                title={格式化命令项(c)}
+                title={c.prompt === true ? `${格式化命令项(c)}（提示词命令${会话视图 ? '' : '，需会话视图'}）` : 格式化命令项(c)}
                 onClick={() => { set选中(key); set参数(''); set错误(null) }}
                 style={key === 选中 ? { outline: '1px solid var(--cc-action-primary, #4f7cff)' } : undefined}
               >
@@ -74,6 +78,7 @@ export function ModCommandsView({ frame, onRun }: ModCommandsViewProps): ReactNo
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--cc-border, #e4e7ec)', paddingTop: 8 }}>
           <div style={{ fontSize: 12 }}>
             <b>{当前.id}</b> · {当前.name}
+            {当前.prompt === true ? <span style={{ opacity: 0.7 }}>（提示词命令）</span> : null}
             {当前.argumentHint === undefined ? null : <span style={{ opacity: 0.7 }}> {当前.argumentHint}</span>}
           </div>
           <textarea
@@ -92,9 +97,12 @@ export function ModCommandsView({ frame, onRun }: ModCommandsViewProps): ReactNo
               执行(当前)
             }}
           />
-          <button className="btn" disabled={执行中} onClick={() => { 执行(当前) }}>
-            {执行中 ? '执行中…' : '执行'}
+          <button className="btn" disabled={执行中 || (当前.prompt === true && !会话视图)} onClick={() => { 执行(当前) }}>
+            {执行中 ? '执行中…' : 当前.prompt === true && !会话视图 ? '需会话视图' : '执行'}
           </button>
+          {当前.prompt === true && !会话视图 ? (
+            <div style={{ fontSize: 12, opacity: 0.75 }}>提示词命令会填进输入框再提交；切回会话后执行。</div>
+          ) : null}
           {错误 === null ? null : (
             <div role="alert" style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>命令失败：{错误}</div>
           )}

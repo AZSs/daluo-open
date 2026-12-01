@@ -9,6 +9,8 @@ export interface 命令项 {
   readonly name: string
   readonly description: string
   readonly argumentHint?: string
+  /** 来自 CC `commands/*.md`：执行时产生的是「填输入框并提交」，需要会话视图。 */
+  readonly prompt?: boolean
 }
 
 /** 摊平并按 (id, name) 排序：顺序稳定，UI 与测试都不会因 Map 顺序漂。 */
@@ -21,6 +23,7 @@ export function 列命令(命令表s: NonNullable<ModsFrame['commands']> | undef
         name,
         description: meta.description,
         ...(meta.argumentHint === undefined ? {} : { argumentHint: meta.argumentHint }),
+        ...(meta.prompt === true ? { prompt: true } : {}),
       })
     }
   }
@@ -32,6 +35,12 @@ export function 筛选命令(条目s: readonly 命令项[], query: string): 命�
   const q = query.trim().toLowerCase()
   if (q === '') return [...条目s]
   return 条目s.filter((c) => `${c.id} ${c.name} ${c.description}`.toLowerCase().includes(q))
+}
+
+/** 是否允许在当前视图执行；返回拒绝原因（undefined = 可执行）。 */
+export function 命令执行哨兵(c: 命令项, 会话视图: boolean): string | undefined {
+  if (c.prompt === true && !会话视图) return '这是提示词命令：需要会话视图（会填进输入框再提交），请切回会话再执行'
+  return undefined
 }
 
 /** 一行展示：`id · name <hint> — description`（与 TUI `/mods` 同形状）。 */

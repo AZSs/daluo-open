@@ -589,6 +589,7 @@ export function App() {
       {palette ? <CommandPalette items={paletteItems} onClose={() => { setPalette(false) }} /> : null}
       <Dock
         collapsed={!dockOpen}
+        inConversation={view === 'conv'}
         changesSignal={changesSignal}
         openFileSignal={openFileSignal}
         workspaceRoot={groups.find((group) => group.active)?.root ?? groups[0]?.root ?? ''}

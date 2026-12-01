@@ -74,7 +74,7 @@ export interface ModManager {
   /** `$.ui.open` 请求的快照（同一版本同一引用）。 */
   打开s(): readonly { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[]
   /** `$.command.register` 声明（同一版本同一引用）。 */
-  命令s(): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
+  命令s(): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[]
   /** 命令面能接受的 id：装上的 mod + CC 提示词命令的包名（`/mods <id>` 用）。 */
   命令ids(): readonly string[]
   /** `$.prompt.*` 的未消费请求（同一版本同一引用）。 */
