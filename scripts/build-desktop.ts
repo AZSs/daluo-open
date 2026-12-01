@@ -47,6 +47,18 @@ export async function buildDesktop(): Promise<void> {
     logLevel: 'warning',
   })
 
+  // **mods 隔离宿主**：单独打包成 ESM（main.cjs 是 CJS，不能指望 import.meta.url 定位源码）。
+  await build({
+    entryPoints: [join(仓根, 'packages', 'core', 'scripts', 'mods-host.ts')],
+    outfile: join(产物, 'mods-host.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: 外部,
+    logLevel: 'warning',
+  })
+
   /**
    * **esbuild 必须 external + 随产物带**（对抗审查 P0-1）：
    * 它的 JS API 不能被打包（CJS 里 `require("fs")`，进 ESM 产物就是
@@ -108,7 +120,7 @@ export async function buildDesktop(): Promise<void> {
     optionalDependencies: { 'node-pty': '^1.1.0' },
   }, null, 2)}\n`, 'utf8')
 
-  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / splash.html / icon）')
+  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / mods-host.mjs / splash.html / icon）')
 }
 
 

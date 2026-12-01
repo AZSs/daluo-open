@@ -8,6 +8,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { 调用结果 } from '../sandbox.ts'
@@ -17,6 +18,8 @@ import type { 子到父, 隔离帧 } from './protocol.ts'
 
 export interface IsolatedModManagerOptions {
   readonly dir: string
+  /** 覆盖 host 入口（缺省：`DALUO_MODS_HOST` 或源码路径）。 */
+  readonly host?: string
   readonly workspace?: string
   readonly fsWrite?: 'workspace' | 'deny'
 }
@@ -70,6 +73,8 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
   let 就绪resolve: (() => void) | undefined
   let 就绪reject: ((e: Error) => void) | undefined
   const 就绪 = new Promise<void>((resolve, reject) => { 就绪resolve = resolve; 就绪reject = reject })
+  // 没人 await 时也不要让未处理拒绝炸掉宿主（surface 会在自己的 await 上看到同一个错误）
+  void 就绪.catch(() => {})
 
   const 应用帧 = (帧: 隔离帧): void => {
     装上 = 帧.装上
@@ -94,7 +99,16 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     }
   }
 
-  const host = fileURLToPath(new URL('../../../scripts/mods-host.ts', import.meta.url))
+  /**
+   * 主机入口：桌面端会先把 host 脚本单独打包成 `mods-host.mjs` 并用 `DALUO_MODS_HOST` 注入绝对路径
+   * （main.cjs 是 CJS，`import.meta.url` 为空，不能靠它定位）；CLI/测试走源码默认路径。
+   */
+  const host = opts.host ?? process.env.DALUO_MODS_HOST ?? (() => {
+    const 此处 = typeof import.meta.url === 'string' ? import.meta.url : ''
+    if (此处 !== '') return fileURLToPath(new URL('../../../scripts/mods-host.ts', 此处))
+    // 兜底：从当前工作目录找（仓内直跑）
+    return join(process.cwd(), 'packages', 'core', 'scripts', 'mods-host.ts')
+  })()
   const 配置 = {
     dir: opts.dir,
     ...(opts.workspace === undefined ? {} : { workspace: opts.workspace }),
@@ -109,6 +123,8 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     const v = process.env[k]
     if (v !== undefined) 子环境[k] = v
   }
+  // 桌面端 `process.execPath` 是 Electron：不加这个开关，子进程会被当成「加载一个 App」而不是跑 Node 脚本
+  if (process.versions.electron !== undefined) 子环境.ELECTRON_RUN_AS_NODE = '1'
   子 = spawn(process.execPath, ['--max-old-space-size=256', host, JSON.stringify(配置)], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: 子环境,

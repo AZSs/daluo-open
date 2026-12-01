@@ -31,12 +31,15 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
       method: 'GET',
       path: '/mods',
       auth: 'cookie',
-      run: (request) => {
+      run: async (request) => {
         const m = deps.mods()
+        // 隔离宿主是异步加载的：等第一帧镜像到位再读，否则首屏拿到空树/空命令（AC-7 真机发现）
+        await Promise.resolve(m.就绪)
         /** `?prompt=1` 才消费 `$.prompt.*` 请求：状态带与 Dock 各拉一次，不能让 Dock 抢走。 */
         const 要prompt = new URL(request.url).searchParams.get('prompt') === '1'
         // 先消费再取 revision：`取走prompt请求` 自己会涨版本，否则这一帧带的是消费前的 revision
-        const prompt = 要prompt ? m.取走prompt请求() : undefined
+        // 隔离宿主是异步的：不 await 会把这个 Promise 序列化成 `{}`，渲染层按数组迭代就崩
+        const prompt = 要prompt ? await Promise.resolve(m.取走prompt请求()) : undefined
         const items = [...m.树s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))

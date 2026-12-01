@@ -181,11 +181,14 @@ async function main(): Promise<void> {
    * 真窗口里断言「面板自动进 Dock + 命令页签列得出命令」；不碰用户 `~/.config/daluo`。
    */
   const 要冒烟mods = process.argv.includes('--mods')
+  const 要隔离 = process.argv.includes('--isolate')
+  if (要隔离) env.DALUO_MODS_ISOLATE = '1'
   if (要冒烟mods && process.argv.includes('--shot-run')) {
     throw new Error('--mods 与 --shot-run 不能同时用：前者用 XDG 夹具、后者用临时 HOME，配置根会互相覆盖')
   }
   let 临时配置根: string | null = null
-  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace' && a !== '--mods')
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace' && a !== '--mods' && a !== '--isolate')
+  if (要隔离) process.stdout.write('[mods] 隔离模式：DALUO_MODS_ISOLATE=1（子进程执行）\n')
   if (要冒烟mods) {
     const 根 = mkdtempSync(join(tmpdir(), 'daluo-smoke-xdg-'))
     临时配置根 = 根

@@ -59,6 +59,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_GOAL', 用途: '目标模式（goal）缺省档', 缺省: 'off（`spec/a2-plan-goal.md` 的改判）', 落点: 'spec/goal.md', 默认关的子系统: true },
   { 名: 'DALUO_DANGER', 用途: '危险模式：不挂 Guardian 审查 + 权限档固定 danger-full（policy 硬墙仍在）', 缺省: '关', 落点: 'spec/permission-response.md', 默认关的子系统: true },
   { 名: 'DALUO_ESCALATION_TTL_MS', 用途: '会话内权限提升的 TTL（毫秒；到期自动回落到初始档。缺省不设 = 整会话有效）', 缺省: '不设（行为与改动前逐字相同）', 落点: 'spec/authorization.md' },
+  { 名: 'DALUO_MODS_HOST', 用途: '隔离宿主的 host 脚本绝对路径（桌面构建自动注入；一般不用手配）', 缺省: '源码路径（CLI/测试）', 落点: 'spec/mods-isolation.md' },
   { 名: 'DALUO_MODS_ISOLATE', 用途: 'mods 执行搬到常驻子进程（桌面/server 过渡开关）；写 1 开', 缺省: '关（不设 = 进程内）', 落点: 'spec/mods-isolation.md', 默认关的子系统: true },
   { 名: 'DALUO_REMOTE', 用途: '桌面端远程入口：`user@host:端口:launchToken` ⇒ 首个窗口连远端（本地只是客户端；`ssh -L` 隧道 + `/auth` 换 cookie）', 缺省: '不设（本地 host，行为与改动前逐字相同）', 落点: 'spec/web-desktop-shell.md' },
   { 名: 'DALUO_INVARIANTS', 用途: '每轮请求前后跑「可重建」不变式断言', 缺省: '关（一次检查 = 一次全量 IO）', 落点: 'spec/llm-transport.md', 默认关的子系统: true },

@@ -84,6 +84,11 @@
 - **已完成**：toast/open/prompt 请求的镜像与 `取走prompt请求` 回传（AC-6）；提示词命令在隔离模式恢复可用。
 - **服务层已改造（阶段 2 前置）**：`ModsActionManager`（读同步、动作允许异步）已进 `ModsService`；
   `applyMods({ manager })` 可注入隔离宿主；`tool.call` 钩子已 `await`（deny 不会因 Promise 失效）。
+- **真机验证（2026-12-01）**：`npm run desktop:smoke:mods:isolate` 在真 Electron 窗口通过 24 条断言
+  （此前只跑单测）。真机暴露并修复四处：Electron `execPath` 需 `ELECTRON_RUN_AS_NODE=1`；CJS 里
+  `import.meta.url` 为空 ⇒ host 路径改由 `DALUO_MODS_HOST` 注入 + 桌面单独打包 `mods-host.mjs`；
+  `GET /mods?prompt=1` 未 await 异步 `取走prompt请求`（Promise 序列化成 `{}` 导致白屏）；
+  GET 首帧需等 `就绪`（否则空树/空命令）。
 - **server 已切换（AC-7）**：`DALUO_MODS_ISOLATE=1` 时桌面端走隔离宿主；不设 = 进程内。
   热重载/重启策略在隔离模式**暂未接**（子进程常驻、崩溃即失败）。
 - **chat 已切换（AC-8）**；**TUI 已切换（AC-9）**；**仍不做（阶段 2 剩余）**：noun 事件的跨进程镜像。

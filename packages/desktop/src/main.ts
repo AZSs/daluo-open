@@ -45,6 +45,8 @@ protocol.registerSchemesAsPrivileged([
 // 冒烟开关是**命令行参数**，不是 env 旋钮：它只在 `npm run desktop:smoke` 里出现，
 // 不该进入配置面（配置闸会要求每个 DALUO_* 都登记，而这不是给用户的开关）。
 const 冒烟 = process.argv.includes('--desktop-smoke')
+// 隔离宿主：构建产物与 main.cjs 同级（CJS 里 import.meta.url 为空，必须显式注入）
+process.env.DALUO_MODS_HOST = join(__dirname, 'mods-host.mjs')
 const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
 
 // 冒烟用独立 userData：否则会与用户正在跑的桌面端抢单实例锁（第二个实例直接退出，冒烟拿不到结果）。
@@ -311,6 +313,15 @@ async function 启动(): Promise<void> {
    * **`will-redirect` 也要拦**（`U-32` 审查）：规格里写的是「`will-navigate` / `will-redirect` 只放行本应用」，
    * 而实现只挂了 `will-navigate` —— 服务端 302 到外站就绕过了导航锁。两者用同一个判定。
    */
+  if (冒烟) {
+    // 冒烟诊断：渲染进程的报错默认只进 DevTools，拿不到就无法解释「白屏但 /health 200」
+    主窗口.webContents.on('console-message', (_e, level, message, line, source) => {
+      process.stderr.write(`[renderer:${String(level)}] ${message} (${source}:${String(line)})\n`)
+    })
+    主窗口.webContents.on('render-process-gone', (_e, details) => {
+      process.stderr.write(`[renderer-gone] ${JSON.stringify(details)}\n`)
+    })
+  }
   主窗口.webContents.on('will-redirect', (event, url) => {
     if (允许导航(url)) return
     event.preventDefault()
