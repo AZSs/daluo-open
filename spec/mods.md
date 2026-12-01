@@ -314,6 +314,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-36：假设桌面端 Dock 有「命令」页签，当打开，则列出 `GET /mods` 的 `commands`（`id · name <hint> — description`）、
   可按 id/名称/说明筛选；选中命令并填参数后「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉；
   失败原话就地显示、执行中不能重复点；没有命令时如实显示空态。
+- AC-37：假设 mod 调 `$.ui.open`，则请求带单调 `seq`：surface 只对没见过的 seq 触发动作（重复拉取不重放），
+  帧里该请求读到即清（没有新 open 的帧不重设、不涨 revision）；面板收起后请求被清掉。
 
 
 ## 不做（明确否决）

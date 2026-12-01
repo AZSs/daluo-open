@@ -948,6 +948,29 @@ describe('$.turn.abort（AC-34）', () => {
   })
 })
 
+describe('$.ui.open 一次性（AC-37）', () => {
+  it('[AC-37] ★ 每次 open 带单调 seq；没有新 open 的帧不重设（版本不涨）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'open2.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="b" label="B" onPress={function () {}} /></Box>)
+        $.ui.open({ focus: true })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const 首 = m.打开s()
+    expect(首).toHaveLength(1)
+    const v0 = m.版本()
+    m.事件('open2.tsx', 'press', 'b')
+    // 帧里 open 已读清：不重新设、不会把版本顶起来
+    expect(m.版本()).toBe(v0)
+    expect(m.打开s()[0]?.seq).toBe(首[0]?.seq)
+    // 新的 open 才有新 seq
+    m.钩子('session.start', {})
+    expect(m.打开s()[0]?.seq).toBe(首[0]?.seq)
+  })
+})
+
 describe('CC 对抗验收回归（2026-12-01）', () => {
   it('[AC-1] ★ 宿主异常也不能成为逃逸通道（e.constructor.constructor）', async () => {
     const dir = await 临时目录()
@@ -1319,7 +1342,8 @@ describe('$.ui 状态面（AC-17）', () => {
       }
     `, 'utf8')
     const m = createModManager({ dir, 日志: () => {} })
-    expect(m.打开s()).toEqual([{ id: 'open.tsx', focus: true, rows: 8 }])
+    expect(m.打开s()).toMatchObject([{ id: 'open.tsx', focus: true, rows: 8 }])
+    expect(m.打开s()[0]?.seq).toBeGreaterThan(0)
     expect(m.事件('open.tsx', 'press', 'c').错误).toBeUndefined()
     expect(m.打开s()).toEqual([])
   })
