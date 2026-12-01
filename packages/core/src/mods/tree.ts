@@ -23,6 +23,8 @@ export interface ModTextNode {
   color?: string
   bold?: boolean
   dimColor?: boolean
+  /** 桌面端按 Markdown 渲染（TUI 仍按纯文本显示标记；缺省 false = 纯文本）。 */
+  markdown?: boolean
 }
 
 export interface ModBoxNode {

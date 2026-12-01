@@ -353,13 +353,19 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   mod 面板自动出现在 Dock、切到「命令」页签能看到 `commands/*.md` 的命令、`GET /mods` 至少 1 条命令；
   该冒烟不碰用户 `~/.config/daluo`，且先重建 `packages/web/dist`（避免跑到旧 UI）。
 
+- AC-46：假设 TUI 面板里的 mod `Input` 获得焦点，当按 ←/→ 并在中间输入/退格，则文本在光标处编辑（光标夹在 0..长度）；
+  `Enter` 提交的是编辑后的整段文本。
+- AC-47：假设 mod 的 `Text` 声明 `markdown: true`，则桌面端按 Markdown 渲染（粗体/行内代码生效、原始 HTML 只当文本）；
+  未声明 `markdown` 时逐字显示；TUI 不解析 Markdown、按原文显示。
+
 
 ## 不做（明确否决）
 
 - **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.submit` 只观察，
   `$.prompt.fill/submit` 只操作用户输入框；`$.turn.abort` 只能收当前轮（不能改历史、不能替策略放行）。
-- **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
-- **Markdown 不做语法解析**：当前纯文本（先保证不注入），格式渲染留后续。
+- **Input 光标编辑（AC-46）**：TUI 的 mod Input 支持左右移动、中间插入、光标处退格；桌面输入框仍是原生控件。
+- **Markdown（AC-47）**：mod 的 `Text` 节点可显式声明 `markdown: true`，桌面端按 Markdown 渲染（不执行原始 HTML）；
+  未声明仍是纯文本；TUI 无格式，按原文显示标记。
 - **不做后台自刷新**（决策 4′ 余下的部分）：没有异步 I/O（`Promise`/定时器之外的异步都拿掉），
   树的更新来源只有交互、生命周期钩子、`$.clock` 到点回调——mod 不能自己起后台任务。
 - **不做 IDE**：没有 VS Code / JetBrains 端（2026-11-30 用户定稿）。渲染面只有 TUI 与桌面端。

@@ -117,6 +117,31 @@ export function 退格输入(当前: string): string {
   return 当前.slice(0, -1)
 }
 
+/** 光标夹在 `0..文本.length`（对坏输入容错）。 */
+export function 夹光标(文本: string, 光标: number): number {
+  if (!Number.isFinite(光标)) return 文本.length
+  return Math.max(0, Math.min(文本.length, Math.trunc(光标)))
+}
+
+/** 左右移动光标（按 UTF-16 码元，与其余编辑逻辑一致）。 */
+export function 移动输入光标(文本: string, 光标: number, 方向: -1 | 1): number {
+  return 夹光标(文本, 夹光标(文本, 光标) + 方向)
+}
+
+/** 在光标处插入；返回新文本与新光标。 */
+export function 插入输入(文本: string, 光标: number, 输入: string): { 文本: string; 光标: number } {
+  const i = 夹光标(文本, 光标)
+  const 新 = `${文本.slice(0, i)}${输入}${文本.slice(i)}`
+  return { 文本: 新, 光标: i + 输入.length }
+}
+
+/** 退格（删光标前一个码元）；光标在 0 时不动。 */
+export function 退格输入在(文本: string, 光标: number): { 文本: string; 光标: number } {
+  const i = 夹光标(文本, 光标)
+  if (i === 0) return { 文本, 光标: 0 }
+  return { 文本: 文本.slice(0, i - 1) + 文本.slice(i), 光标: i - 1 }
+}
+
 /** Select 换项：在 options 里循环（当前值不在 options 时从第一项开始）。 */
 export function 换选项(节点: ModTreeNode, 当前: string, 方向: -1 | 1): string {
   if (节点.type !== 'Select' || 节点.options.length === 0) return 当前

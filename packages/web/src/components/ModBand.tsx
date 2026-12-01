@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 
 import { 请求, JSON_POST } from '../apiHttp.ts'
 import { 跑命令动作, 取新open } from '../modCommands.ts'
+import { renderMarkdown } from '../markdown.tsx'
 
 export interface ModTextNode {
   type: 'Text'
@@ -18,6 +19,8 @@ export interface ModTextNode {
   color?: string
   bold?: boolean
   dimColor?: boolean
+  /** 桌面端按 Markdown 渲染（TUI 仍纯文本；缺省 false）。 */
+  markdown?: boolean
 }
 
 export interface ModBoxNode {
@@ -133,6 +136,10 @@ let 已见openEpoch: string | undefined
 
 export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent): ReactNode {
   if (tree.type === 'Text') {
+    // opt-in：mod 显式声明 markdown 才解析（既有纯文本 mod 的显示不变）
+    if (tree.markdown === true) {
+      return <div key={key} className="md mod-md">{renderMarkdown(tree.text)}</div>
+    }
     const style: CSSProperties = {
       ...(tree.color === undefined ? {} : { color: 颜色[tree.color] ?? tree.color }),
       ...(tree.bold === true ? { fontWeight: 600 } : {}),
