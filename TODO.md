@@ -2338,3 +2338,18 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 
 **排期原则**：L 批不先动工；每项开工前先把对应历史裁定（`G5-14` / `G9-43`）从「排低」改成「立项」并写触发证据，
 避免两份账本各说各话。
+
+### 兼容层交接（2026-12-01，round 17）
+
+已完成：`ctx.mods` 插件化、插件包加载、`$.ui`（status/toast/open/close/invalidate/log/blit）、`$.store`、`$.fs`、`$.clock`（now/after/every）、`$.noun.event`、`$.command.register`（声明 + `/mods.commands`）、`turn.complete`。
+
+下一步（按顺序）：
+1. `command.run` 执行面：`$.command.register(name,{description,run})` 存 handler；manager 暴露 `运行命令(id,name,args)`；
+   sandbox 用一次 `runInContext`（5s）执行并应用 status/树/store；CLI 命令表先接，桌面 `/mods/event` 加 kind=`command`。
+2. `$.prompt.fill/submit`：TUI 填 editor、桌面填输入框；`prompt.submit` 事件先观察（不加改写）。
+3. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
+4. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
+5. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+6. 每项完成后尽力重试 Claude Code 验收；通道当前 `invalid-result`，不可用就内置代理代验并记录。
+
+已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档、时钟回调动态注册。
