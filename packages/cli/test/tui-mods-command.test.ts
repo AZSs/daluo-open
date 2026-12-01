@@ -123,4 +123,12 @@ describe('/mods 命令（AC-32）', () => {
     const dispatch = await readFile(new URL('packages/cli/src/tui/dispatch.ts', 根), 'utf8')
     expect(dispatch).toContain('await 命令面.run')
   })
+
+  it('[AC-5] ★ TUI 一轮里派发 turn.start / prompt.submit / turn.complete（成败都发）', async () => {
+    const src = await readFile(new URL('../../../packages/cli/src/tui/tui.ts', import.meta.url), 'utf8')
+    expect(src).toContain("钩子('turn.start'")
+    expect(src).toContain("钩子('prompt.submit'")
+    expect(src).toContain("钩子('turn.complete'")
+    expect(src).toContain('ok: !失败')
+  })
 })

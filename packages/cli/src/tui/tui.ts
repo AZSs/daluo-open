@@ -386,6 +386,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
     if (压缩中 !== undefined) await 压缩中
     const 工具遥测 = 带遥测工具(s, onToolCall, onToolResult)
     const signal = interrupt.beginTurn()
+    // CC mods / 生命周期钩子（spec/mods-cc.md AC-5）：轮首与提示提交；结束在 finally（成败都发）
+    void Promise.resolve(mods.钩子('turn.start', { session: 当前.sessionId, cwd })).catch(() => undefined)
+    void Promise.resolve(mods.钩子('prompt.submit', { session: 当前.sessionId, cwd, text: prompt, origin: { kind: 'composer' } })).catch(() => undefined)
     // 刀20：这一轮开始就摆忙碌标题 + 让 tab 转起来（零宽序列，屏上的东西一个字不动）
     const 起跑 = Date.now()
     外提示(摆标题(true) + 进度序列('运行中'))
@@ -421,6 +424,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       失败 = true
       throw error
     } finally {
+      void Promise.resolve(mods.钩子('turn.complete', { session: 当前.sessionId, cwd, ok: !失败 })).catch(() => undefined)
       interrupt.endTurn()
       // 收尾的外提示：标题交还空闲态；失败**不**把进度条清掉（那一格留着 ✗ 才是这一轮的结果，
       // 也只有它能告诉已经切走的用户「刚才那次挂了」）；跑完了就清（一轮跑完 tab 该回到常态）。
