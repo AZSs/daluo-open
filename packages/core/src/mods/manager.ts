@@ -209,9 +209,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
   const 重载 = (): void => {
     const 旧 = 结果
     try {
-      旧.清定时器?.()
-      旧.商店.关闭()
-      结果 = 加载mods({
+      // **先加载、后清理**：加载异常时旧实例与旧面都还在（spec：失败保留旧实例）
+      const 新 = 加载mods({
         dir: input.dir,
         ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
         ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }),
@@ -220,6 +219,11 @@ export function createModManager(input: ModManagerOptions): ModManager {
         广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) },
         商店: 旧.商店,
       })
+      // 已不存在的 mod：树/状态/命令/坏的都清掉（否则无主条目一直留在面上）
+      const 存活 = new Set<string>([...新.装上, ...新.坏掉.map((b) => b.文件), ...新.商店.命令s().map((c) => c.id)])
+      旧.商店.保留(存活)
+      旧.清定时器?.()
+      结果 = 新
       日志('log', `mods 已重载：装 ${String(结果.装上.length)} 个、坏 ${String(结果.坏掉.length)} 个`)
     } catch (e) {
       日志('warn', `mods 热重载失败（保留旧实例）：${e instanceof Error ? e.message : String(e)}`)
