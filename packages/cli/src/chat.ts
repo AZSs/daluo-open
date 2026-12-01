@@ -17,7 +17,7 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
-import { applyMods, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
+import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
 import { permissionModeOf } from './permission-mode.ts'
@@ -471,14 +471,22 @@ export async function chatMain(argv: string[]): Promise<void> {
    * 这里没有面板渲染，只提供 `/mods`（列表/状态行/执行）与启动时的一行状态输出。
    * mod 的树/面板不画——那是 TUI/桌面的面，readline 不假装有。
    */
+  /**
+   * **隔离模式**（spec/mods-isolation.md AC-8）：`DALUO_MODS_ISOLATE=1` 时执行搬到子进程，
+   * chat 只读镜像；不设 = 进程内（行为不变）。
+   */
+  const 隔离管理器 = process.env.DALUO_MODS_ISOLATE === '1'
+    ? createIsolatedModManager({ dir: join(userConfigDir(), 'plugins'), workspace: cwd })
+    : undefined
   const modsService = applyMods(decision, {
     dir: join(userConfigDir(), 'plugins'),
     workspace: cwd,
-    watch: true,
+    ...(隔离管理器 === undefined ? { watch: true } : { manager: 隔离管理器 }),
     日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
   })
+  if (隔离管理器 !== undefined) await 隔离管理器.就绪
   // **先派发 session.start，再读状态行**：handler 里设的状态行也要出现在启动输出里
-  try { modsService.manager.钩子('session.start', { session: sessionId, cwd }) } catch { /* 钩子面失败不影响 chat */ }
+  try { await modsService.manager.钩子('session.start', { session: sessionId, cwd }) } catch { /* 钩子面失败不影响 chat */ }
   const 启动状态行 = modsService.manager.状态行s()
   if (启动状态行.length > 0) process.stdout.write(`[mod] ${启动状态行.join(' / ')}\n`)
   // readline 面只派发 session.start；每轮钩子（turn.start/turn.complete/prompt.submit）仍只在 TUI/桌面
@@ -618,6 +626,7 @@ export async function chatMain(argv: string[]): Promise<void> {
     // 每条清理各自兜错：一条抛不能连坐后面的 readline/LSP/ctx 拆除
     try { 子任务板?.收尾() } catch { /* 已尽力 */ }
     try { modsService.dispose() } catch { /* 停 watcher / 清定时器（AC-43） */ }
+    if (隔离管理器 !== undefined) { try { await 隔离管理器.关闭() } catch { /* 子进程已退 */ } }
     ask.close()
     try { await assembly.close() } catch { /* LSP + MCP 外部资源 */ }
     try { await decision.fiber.dispose() } catch { /* ctx 拆除 */ }
