@@ -836,7 +836,7 @@ argument-hint: <路径>
 迁移 $1，参数：$ARGUMENTS
 `, 'utf8')
     const m = createModManager({ dir, 日志: () => {} })
-    expect(m.命令s()).toEqual([{ id: 'test', commands: { migrate: { description: '迁一代', argumentHint: '<路径>' } } }])
+    expect(m.命令s()).toEqual([{ id: 'test', commands: { migrate: { description: '迁一代', argumentHint: '<路径>', prompt: true } } }])
     expect(m.命令ids()).toContain('test')
     expect(m.运行命令('test', 'migrate', 'a b').错误).toBeUndefined()
     expect(m.prompt请求s()).toMatchObject([{ id: 'test', kind: 'submit', text: '迁移 a，参数：a b' }])
@@ -889,7 +889,7 @@ describe('插件包命令面边界（AC-35）', () => {
     }
     const 日志: string[] = []
     const m = createModManager({ dir: 根, 日志: (_l, t) => { 日志.push(t) } })
-    expect(m.命令s()).toEqual([{ id: 'same', commands: { one: { description: '' } } }])
+    expect(m.命令s()).toEqual([{ id: 'same', commands: { one: { description: '', prompt: true } } }])
     expect(日志.join('\n')).toContain('重名')
   })
 })

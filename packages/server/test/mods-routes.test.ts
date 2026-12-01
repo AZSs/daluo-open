@@ -249,7 +249,7 @@ describe('CC commands/*.md（AC-35）', () => {
       await writeFile(join(h.dir, 'plugins', 'commands', 'plan.md'), '---\ndescription: 做计划\nargument-hint: <目标>\n---\n按 $ARGUMENTS 做计划', 'utf8')
 
       const 前 = await 读mods(h)
-      expect(前.body.commands).toEqual([{ id: 'demo', commands: { plan: { description: '做计划', argumentHint: '<目标>' } } }])
+      expect(前.body.commands).toEqual([{ id: 'demo', commands: { plan: { description: '做计划', argumentHint: '<目标>', prompt: true } } }])
 
       const 跑 = await fetch(`${h.base}/mods/event`, {
         method: 'POST',
