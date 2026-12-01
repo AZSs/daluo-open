@@ -205,12 +205,19 @@ export function 加载mods(input: {
     if (r.实例 !== undefined) 实例s.set(id, r.实例)
     if (r.实例 !== undefined && r.after !== undefined) {
       for (const [键, spec] of Object.entries(r.after)) {
-        const t = setTimeout(() => {
-          定时器s.delete(`${id}:${键}`)
-          try { r.实例?.触发定时器(键) } catch { /* 失败只进诊断面 */ }
-        }, spec.ms)
-        t.unref?.()
-        定时器s.set(`${id}:${键}`, t)
+        const 触发 = (): void => { try { r.实例?.触发定时器(键) } catch { /* 失败只进诊断面 */ } }
+        if (spec.repeat === true) {
+          const t = setInterval(触发, spec.ms)
+          t.unref?.()
+          定时器s.set(`${id}:${键}`, t as unknown as ReturnType<typeof setTimeout>)
+        } else {
+          const t = setTimeout(() => {
+            定时器s.delete(`${id}:${键}`)
+            触发()
+          }, spec.ms)
+          t.unref?.()
+          定时器s.set(`${id}:${键}`, t)
+        }
       }
     }
     装上.push(id)
