@@ -1,4 +1,5 @@
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -19,17 +20,18 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-const 夹具 = new URL('./fixtures/plugins/code-modernization', import.meta.url).pathname
+const 夹具 = fileURLToPath(new URL('./fixtures/plugins/code-modernization', import.meta.url))
 
-async function 装夹具(): Promise<{ m: ReturnType<typeof createModManager>; 工作区: string }> {
+async function 装夹具(写地图 = true): Promise<{ m: ReturnType<typeof createModManager>; 工作区: string; 日志: string[] }> {
   const 根 = await mkdtemp(join(tmpdir(), 'daluo-port-'))
   dirs.push(根)
   const 包 = join(根, 'plugin')
   await cp(夹具, 包, { recursive: true })
   const 工作区 = join(根, 'ws')
   await mkdir(工作区, { recursive: true })
-  await writeFile(join(工作区, 'map.json'), JSON.stringify({ cols: 5, rows: 4, cells: 'x'.repeat(20) }), 'utf8')
-  return { m: createModManager({ dir: 包, workspace: 工作区, 日志: () => {} }), 工作区 }
+  if (写地图) await writeFile(join(工作区, 'map.json'), JSON.stringify({ cols: 5, rows: 4, cells: 'x'.repeat(20) }), 'utf8')
+  const 日志: string[] = []
+  return { m: createModManager({ dir: 包, workspace: 工作区, 日志: (level, t) => { if (level !== 'log') 日志.push(t) } }), 工作区, 日志 }
 }
 
 describe('code-modernization 夹具（AC-21/23/35）', () => {
@@ -43,13 +45,16 @@ describe('code-modernization 夹具（AC-21/23/35）', () => {
       'adr', 'checkpoint', 'deps', 'hotspots', 'migrate', 'plan', 'report', 'rollback', 'scan', 'strangler', 'tests', 'verify',
     ])
     expect(命令s.migrate).toEqual({ description: '迁移指定模块并保持行为等价', argumentHint: '<模块> [--dry]' })
+    expect(命令s.scan?.argumentHint).toBe('[路径]')
+    expect(命令s.report?.argumentHint).toBeUndefined()
   })
 
   it('[AC-23] ★ pane 用工作区 map.json 画 Raster（cells 长度 = columns×rows）', async () => {
-    const { m } = await 装夹具()
+    const { m, 日志 } = await 装夹具()
+    expect(日志).toEqual([])
     const 面板 = m.面板s().get('pane.js')
     expect(面板).toMatchObject({ type: 'Raster', columns: 5, rows: 4, alt: '迁移地图' })
-    expect((面板 as { cells: string }).cells).toHaveLength(20)
+    expect((面板 as { cells: string }).cells).toBe('x'.repeat(20))
     expect(m.状态行s()).toEqual(['迁移进度 0/12'])
   })
 
@@ -63,6 +68,27 @@ describe('code-modernization 夹具（AC-21/23/35）', () => {
     }])
     expect(m.运行命令('pane.js', 'advance').错误).toBeUndefined()
     expect(m.状态行s()).toEqual(['迁移进度 1/12'])
+    // 无占位符命令 + 参数 ⇒ 追加（夹具层的集成断言）
+    expect(m.运行命令('code-modernization', 'report', '额外说明').错误).toBeUndefined()
+    expect(m.prompt请求s().at(-1)?.kind).toBe('submit')
+    expect((m.prompt请求s().at(-1) as { text?: string }).text).toMatch(/额外说明$/)
+  })
+
+  it('[AC-24] ★ 夹具的 $.fs.write：save 把进度写进工作区', async () => {
+    const { m, 工作区 } = await 装夹具()
+    m.运行命令('pane.js', 'advance')
+    expect(m.运行命令('pane.js', 'save').错误).toBeUndefined()
+    expect(await readFile(join(工作区, 'progress.txt'), 'utf8')).toBe('进度 1/12')
+    expect(m.状态行s()).toEqual(['已保存 progress.txt'])
+  })
+
+  it('[AC-23] ★ 没有 map.json ⇒ 降级为空地图（合法 Raster + toast 说明），mod 仍装上', async () => {
+    const { m } = await 装夹具(false)
+    expect(m.装上).toContain('pane.js')
+    const 面板 = m.面板s().get('pane.js')
+    expect(面板).toMatchObject({ type: 'Raster', columns: 6, rows: 3 })
+    expect((面板 as { cells: string }).cells).toHaveLength(18)
+    expect(m.提示s().join(' ')).toContain('地图不可读')
   })
 
   it('[AC-27] ★ clock.after 到点读到最新 store（夹具的定时刷新）', async () => {

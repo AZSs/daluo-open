@@ -2381,7 +2381,8 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
   （`$.ui.blit` 画 Raster 迁移地图、`$.store` 存进度、`$.fs` 读工作区 `map.json`、`$.clock.after` 定时刷新、命令 `advance`）。
 - 判据：`packages/core/test/mods-port-fixture.test.ts` 4 条——12 条命令全进命令面（id=包名、argument-hint 保留）、
   Raster cells = columns×rows、命令执行展开模板经 `$.prompt` 交付、`advance` 推进 store、定时回调读到最新 store。
-- 不声称逐字移植上游；它钉的是「真实插件形状能被兼容层完整装载并运行」。
+- 不声称逐字移植上游、也不声称能力面全覆盖（`.js` 走编译直通）：它钉的是「真实插件形状能被完整装载并运行」；
+  降级路径（没有 map.json）也钉住：合法空地图 + toast 说明，不把 mod 判坏。
 
 **桌面命令页签（2026-12-01，AC-36）**：
 - Dock 新增「命令」页签：列出 `GET /mods` 的 commands（mod 命令 + CC 命令 md），按 id/名称/说明筛选；
