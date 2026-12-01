@@ -120,6 +120,15 @@ describe('mod 树渲染', () => {
     expect(下次重拉毫秒([950], 1000)).toBe(50)
   })
 
+  it('[AC-23] ★ Raster 在桌面回退成等宽文本', () => {
+    const html = renderToStaticMarkup(createElement(ModPaneView, {
+      frame: { revision: 1, items: [], panes: [{ id: 'r.js', tree: { type: 'Raster', cells: 'abcd', columns: 2, rows: 2 } }], failed: [] },
+    }))
+    expect(html).toContain('<pre')
+    expect(html).toContain('ab')
+    expect(html).toContain('cd')
+  })
+
   it('[AC-13] ★ Input / Select 画成真控件', () => {
     const html = renderToStaticMarkup(
       createElement(ModPaneView, {

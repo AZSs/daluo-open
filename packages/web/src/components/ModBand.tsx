@@ -81,12 +81,20 @@ export interface ModSvgNode {
   height?: number
 }
 
+export interface ModRasterNode {
+  type: 'Raster'
+  cells: string
+  columns: number
+  rows: number
+  alt?: string
+}
+
 export interface ModMarkdownNode {
   type: 'Markdown'
   text: string
 }
 
-export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode
+export type ModTreeNode = ModTextNode | ModBoxNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode | ModRasterNode
 
 export interface ModsFrame {
   revision: number
@@ -179,6 +187,11 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
         style={{ maxWidth: '100%' }}
       />
     )
+  }
+  if (tree.type === 'Raster') {
+    const 行s: string[] = []
+    for (let r = 0; r < tree.rows; r += 1) 行s.push(tree.cells.slice(r * tree.columns, (r + 1) * tree.columns))
+    return <pre key={key} style={{ margin: 0, fontSize: 10, lineHeight: 1.05, overflowX: 'auto' }}>{行s.join('\n')}</pre>
   }
   if (tree.type === 'Markdown') {
     // 一期纯文本（不解析 HTML/Markdown 语法）：先保证「不注入」，渲染格式下一刀

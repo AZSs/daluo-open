@@ -12,7 +12,7 @@
  */
 
 /** 一期支持的元素名（**闭集**：不认识的元素名一律拒，不静默忽略）。 */
-export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button', 'Input', 'Select', 'Svg', 'Markdown'] as const
+export const MOD_ELEMENTS = ['Box', 'Text', 'Progress', 'Code', 'Link', 'Button', 'Input', 'Select', 'Svg', 'Markdown', 'Raster'] as const
 export type 元素名 = (typeof MOD_ELEMENTS)[number]
 
 export interface ModTextNode {
@@ -106,7 +106,16 @@ export interface ModMarkdownNode {
   text: string
 }
 
-export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode
+export interface ModRasterNode {
+  type: 'Raster'
+  /** 行优先的字符矩阵（长度应为 columns × rows）。 */
+  cells: string
+  columns: number
+  rows: number
+  alt?: string
+}
+
+export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode | ModRasterNode
 
 /**
  * 限额（对齐 wave 的量级：树给面板用，不再只是两行状态带）。
@@ -366,6 +375,20 @@ export function 校验树(input: unknown, 键s: Set<string> = new Set()): ModTre
         ...(typeof o.height === 'number' ? { height: o.height } : {}),
       }
     }
+    if (type === 'Raster') {
+      if (typeof o.cells !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Raster.cells 不是字符串`)
+      if (typeof o.columns !== 'number' || !Number.isInteger(o.columns) || o.columns < 1 || o.columns > 200) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Raster.columns 必须是 1..200 的整数`)
+      }
+      if (typeof o.rows !== 'number' || !Number.isInteger(o.rows) || o.rows < 1 || o.rows > 100) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Raster.rows 必须是 1..100 的整数`)
+      }
+      if (o.cells.length !== o.columns * o.rows) {
+        throw new ModTreeError(`mod 元素树在 ${路径} 的 Raster.cells 长度必须等于 columns×rows`)
+      }
+      if (o.alt !== undefined && typeof o.alt !== 'string') throw new ModTreeError(`mod 元素树在 ${路径} 的 Raster.alt 不是字符串`)
+      return { type: 'Raster', cells: o.cells, columns: o.columns, rows: o.rows, ...(typeof o.alt === 'string' ? { alt: o.alt } : {}) }
+    }
     if (type === 'Markdown') {
       if (typeof o.text !== 'string' || o.text.length > MOD_MAX_TEXT) {
         throw new ModTreeError(`mod 元素树在 ${路径} 的 Markdown.text 不是字符串或超过 ${String(MOD_MAX_TEXT)} 字符`)
@@ -434,6 +457,12 @@ export function 渲染树(tree: ModTreeNode | undefined, 宽?: number): { text: 
     }
     if (node.type === 'Markdown') {
       return [{ text: node.text, 样式: { type: 'Text', text: node.text } }]
+    }
+    if (node.type === 'Raster') {
+      const 行s: string[] = []
+      for (let r = 0; r < node.rows; r += 1) 行s.push(node.cells.slice(r * node.columns, (r + 1) * node.columns))
+      const 文本 = 行s.join('\n')
+      return [{ text: 文本, 样式: { type: 'Text', text: 文本 } }]
     }
     // Box：row ⇒ 拼成一行；column ⇒ 各占一行
     if (node.flexDirection === 'row') {

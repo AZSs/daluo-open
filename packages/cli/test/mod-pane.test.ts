@@ -58,6 +58,11 @@ describe('TUI mod 面板', () => {
     expect(行s.map((l) => l.文本)).toEqual(['a', 'b'])
   })
 
+  it('[AC-23] ★ Raster 按 rows/columns 切成多行', () => {
+    const 行s = 渲染面板行s({ type: 'Raster', cells: 'abcd', columns: 2, rows: 2 }, 40, 6)
+    expect(行s.map((l) => l.文本)).toEqual(['ab', 'cd'])
+  })
+
   it('[AC-15] ★ Input 可挂 submit、Select 可挂 select；本地草稿覆盖显示值', () => {
     const 行s = 渲染面板行s({
       type: 'Box',
