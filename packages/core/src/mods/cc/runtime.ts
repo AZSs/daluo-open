@@ -73,9 +73,9 @@ export interface CcFacts {
   fs?: {
     read: (path: string) => Promise<string>
     write: (path: string, text: string) => Promise<void>
-    list: (path: string) => Promise<readonly string[]>
+    list: (path: string) => Promise<readonly { name: string; kind: 'file' | 'dir' | 'other'; size: number; isLink?: boolean }[]>
     exists: (path: string) => Promise<boolean>
-    stat: (path: string) => Promise<{ size: number }>
+    stat: (path: string) => Promise<{ kind: 'file' | 'dir' | 'other'; size: number; mtimeMs: number }>
   }
   /** `$.store` 的宿主实现（缺省用进程内 Map，便于测试）。 */
   store?: { get: (k: string) => unknown; set: (k: string, v: unknown) => void; delete: (k: string) => void; keys: () => string[] }

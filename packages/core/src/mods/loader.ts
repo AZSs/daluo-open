@@ -379,9 +379,12 @@ export function 加载mods(input: {
         if (!isAbsolute(p)) return p
         const 区 = 工作区
         if (区 === undefined || 区 === '') throw new Error('mods 没有工作区，$.fs 不可用')
-        const 相对 = relative(区, p)
+        // 工作区与 session cwd 可能分别是 /tmp 与 /private/tmp（macOS 符号链接）：
+        // 先各自 realpath，再做 relative——词法 relative 会把同一目录判成越界。
+        const 真 = 真路径(p, true)
+        const 相对 = relative(realpathSync(区), 真)
         if (相对 === '..' || 相对.startsWith(`..${sep}`) || isAbsolute(相对)) throw new Error('$.fs 路径越界')
-        return 相对
+        return 相对 === '' ? '.' : 相对 // 工作区根本身
       }
       const 事实: CcFacts = {
         sessionId: input.ccFacts?.sessionId ?? '',
@@ -397,9 +400,28 @@ export function 加载mods(input: {
           // 这里把工作区内的绝对路径折成相对；区外仍由 fsHost 的 realpath 复核拒绝。
           read: async (p) => fsHost('read', cc相对路径(p)),
           write: async (p, t) => { fsHost('write', cc相对路径(p), t) },
-          list: async (p) => JSON.parse(fsHost('list', cc相对路径(p))) as readonly string[],
+          // CC 的 list 是**条目对象**（name/kind/size/isLink），stat 是 {kind,size,mtimeMs}——
+          // 不是我们自有 mods 的 `string[]` / `isFile` 形状；官方面板靠 kind 识别 analysis 目录。
+          list: async (p) => {
+            const abs = 在区内(cc相对路径(p))
+            const 真 = 真路径(abs)
+            return readdirSync(真, { withFileTypes: true }).slice(0, 200).map((e) => {
+              const 子 = join(abs, e.name)
+              let isLink = false
+              try { isLink = lstatSync(子).isSymbolicLink() } catch { /* 已消失 */ }
+              try {
+                const st = statSync(join(真, e.name))
+                return { name: e.name, kind: st.isDirectory() ? 'dir' as const : st.isFile() ? 'file' as const : 'other' as const, size: st.size, ...(isLink ? { isLink: true } : {}) }
+              } catch {
+                return { name: e.name, kind: 'other' as const, size: 0, ...(isLink ? { isLink: true } : {}) }
+              }
+            })
+          },
           exists: async (p) => fsHost('exists', cc相对路径(p)) === '1',
-          stat: async (p) => JSON.parse(fsHost('stat', cc相对路径(p))) as { size: number },
+          stat: async (p) => {
+            const st = statSync(真路径(在区内(cc相对路径(p))))
+            return { kind: st.isDirectory() ? 'dir' as const : st.isFile() ? 'file' as const : 'other' as const, size: st.size, mtimeMs: st.mtimeMs }
+          },
         },
         commandRegister: (spec) => {
           const s = (typeof spec === 'object' && spec !== null ? spec : {}) as Record<string, unknown>

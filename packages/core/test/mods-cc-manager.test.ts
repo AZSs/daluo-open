@@ -275,7 +275,7 @@ export function register(on) {
     try {
       await m.cc就绪
       await m.钩子('session.start', { cwd: ws })
-      expect(m.状态行s()).toContain('abs:ABS-OK')
+      expect(m.状态行s()).toContain('abs:ABS-OK|list:file:6|stat:file')
     } finally {
       m.关闭()
     }
