@@ -161,6 +161,8 @@ export function 加载mods(input: {
   if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 清定时器 }
 
   const 已用id = new Set<string>()
+  /** 包名 → 命令面 id：两个包同名时**保留第一个**并告警（不许后一个静默覆盖） */
+  const 命令包名 = new Set<string>()
   const 装一个 = (pkg: PluginPackage, 文件: string): void => {
     let id = basename(文件)
     if (已用id.has(id)) id = `${pkg.name}/${id}`
@@ -268,7 +270,7 @@ export function 加载mods(input: {
      * **CC `commands/*.md` → 提示词命令**（AC-35）：命令面可见（id = 包名），执行时展开模板
      * 交给 `$.prompt.fill+submit`。解析失败/重名只告警，不拖垮同包其它命令。
      */
-    const 命令表: Record<string, 提示命令> = {}
+    const 命令表 = Object.create(null) as Record<string, 提示命令>
     for (const 文件 of pkg.commands) {
       try {
         const 命令 = 读命令md(文件, readFileSync(文件, 'utf8'))
@@ -276,7 +278,7 @@ export function 加载mods(input: {
           日志('warn', `插件包 ${pkg.name}：命令 ${basename(文件)} 解析失败（缺正文/文件名不合法/未闭合 frontmatter），已跳过`)
           continue
         }
-        if (命令表[命令.name] !== undefined) {
+        if (Object.prototype.hasOwnProperty.call(命令表, 命令.name)) {
           日志('warn', `插件包 ${pkg.name}：命令重名 ${命令.name}，保留第一个`)
           continue
         }
@@ -285,7 +287,14 @@ export function 加载mods(input: {
         日志('warn', `插件包 ${pkg.name}：命令 ${basename(文件)} 读不了：${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    if (Object.keys(命令表).length > 0) 商店.设提示命令s(pkg.name, 命令表)
+    if (Object.keys(命令表).length > 0) {
+      if (命令包名.has(pkg.name)) {
+        日志('warn', `插件包 ${pkg.name}：命令面 id 重名（另一个包已占用），本包命令不加载`)
+      } else {
+        命令包名.add(pkg.name)
+        商店.设提示命令s(pkg.name, 命令表)
+      }
+    }
     /**
      * **显式声明优先**（对抗验收 P1）：manifest 声明过 mods/modules 但有效项为 0 时，
      * 不能回退去扫包根全部源码——那会让「声明」形同虚设，也让越界声明变成「加载了别的东西」。

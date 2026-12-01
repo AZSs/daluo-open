@@ -842,15 +842,25 @@ argument-hint: <路径>
     expect(m.prompt请求s()).toMatchObject([{ id: 'test', kind: 'submit', text: '迁移 a，参数：a b' }])
   })
 
-  it('[AC-35] ★ 坏命令只告警不加载；重名保留第一个', async () => {
+  it('[AC-35] ★ 展开后为空 ⇒ 明确报错（不假装成功）', async () => {
+    const dir = await 临时目录()
+    await mkdir(join(dir, 'commands'), { recursive: true })
+    await writeFile(join(dir, 'commands', 'need.md'), '$1', 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('test', 'need').错误).toContain('展开后为空')
+    expect(m.prompt请求s()).toEqual([])
+  })
+
+  it('[AC-35] ★ 坏命令只告警不加载；`.MD` 大写扩展名也收集', async () => {
     const dir = await 临时目录()
     await mkdir(join(dir, 'commands'), { recursive: true })
     await writeFile(join(dir, 'commands', 'good.md'), '好的', 'utf8')
+    await writeFile(join(dir, 'commands', 'UPPER.MD'), '大写的也收', 'utf8')
     await writeFile(join(dir, 'commands', 'bad.md'), '---\ndescription: 没闭合', 'utf8')
     await writeFile(join(dir, 'commands', 'empty.md'), '---\ndescription: x\n---\n', 'utf8')
     const 日志: string[] = []
     const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
-    expect(m.命令s()).toEqual([{ id: 'test', commands: { good: { description: '' } } }])
+    expect(Object.keys(m.命令s()[0]!.commands).sort()).toEqual(['UPPER', 'good'])
     expect(日志.join('\n')).toContain('解析失败')
   })
 
@@ -864,6 +874,23 @@ argument-hint: <路径>
     expect(m.运行命令('test', 'plan', '重构').错误).toBeUndefined()
     expect(m.prompt请求s()).toMatchObject([{ kind: 'submit', text: '按 重构 做计划' }])
     expect(m.运行命令('test', 'nope').错误).toContain('没有这条命令')
+  })
+})
+
+describe('插件包命令面边界（AC-35）', () => {
+  it('[AC-35] ★ 两个包同名 ⇒ 保留第一个并告警（不静默覆盖）', async () => {
+    const 根 = await mkdtemp(join(tmpdir(), 'daluo-cmd-dup-'))
+    dirs.push(根)
+    for (const [目录, 命令] of [['a', 'one'], ['b', 'two']] as const) {
+      const 包 = join(根, 目录)
+      await mkdir(join(包, 'commands'), { recursive: true })
+      await writeFile(join(包, 'plugin.json'), JSON.stringify({ name: 'same' }), 'utf8')
+      await writeFile(join(包, 'commands', `${命令}.md`), '正文', 'utf8')
+    }
+    const 日志: string[] = []
+    const m = createModManager({ dir: 根, 日志: (_l, t) => { 日志.push(t) } })
+    expect(m.命令s()).toEqual([{ id: 'same', commands: { one: { description: '' } } }])
+    expect(日志.join('\n')).toContain('重名')
   })
 })
 

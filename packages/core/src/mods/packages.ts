@@ -101,7 +101,20 @@ export function 读插件包(dir: string): PluginPackage | undefined {
   const commandsDir = join(dir, 'commands')
   try {
     if (existsSync(commandsDir)) {
-      for (const f of readdirSync(commandsDir)) if (f.endsWith('.md')) commands.push(join(commandsDir, f))
+      for (const f of readdirSync(commandsDir)) {
+        if (!/\.md$/i.test(f)) continue
+        // 与 mod 路径同一套门：词法 + realpath（commands/x.md 也能是 symlink）
+        const abs = 在包内(dir, relative(dir, join(commandsDir, f)))
+        if (abs === undefined) { warnings.push(`命令路径越界：${f}`); continue }
+        try {
+          // 与 $.fs 读口径对齐：命令 md 不该无限大
+          if (statSync(abs).size > 262_144) { warnings.push(`命令文件过大（>262144 字节）：${f}`); continue }
+        } catch {
+          warnings.push(`命令文件读不了：${f}`)
+          continue
+        }
+        commands.push(abs)
+      }
     }
   } catch { /* 只登记；读不了就空 */ }
   return {

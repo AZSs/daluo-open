@@ -232,24 +232,25 @@ export function createModManager(input: ModManagerOptions): ModManager {
       if (args !== undefined && args.length > MOD_ARGS_MAX) {
         return { 错误: `命令参数超过 ${String(MOD_ARGS_MAX)} 字符` }
       }
+      /**
+       * **先查提示词命令**（AC-35）：`命令s()` 里提示命令覆盖同 id 的同名 mod 命令，
+       * 执行面必须与列表一致——否则包名恰好等于 mod id 时会出现「列得出、跑不了」。
+       */
+      const 模板 = 结果.商店.提示命令(id, name)
+      if (模板 !== undefined) {
+        const 文本 = 展开命令模板(模板.prompt, args ?? '')
+        if (文本.trim() === '') return { 错误: `命令 ${name} 展开后为空（缺少参数？）` }
+        if (文本.length > 100000) return { 错误: '命令模板展开后超过 100000 字符' }
+        结果.商店.设prompt(id, { kind: 'fill', text: 文本 })
+        结果.商店.设prompt(id, { kind: 'submit' })
+        return {}
+      }
       const 实例 = 结果.实例s.get(id)
       if (实例 !== undefined) {
         const r = 实例.运行命令(name, args)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
         return r
-      }
-      /**
-       * **CC 提示词命令**（AC-35，id = 包名）：没有 `run` handler，做法是把正文模板展开成
-       * 一段输入填进输入框并提交（AC-33）——用户看得见将要发出去的东西，不偷偷发。
-       */
-      const 模板 = 结果.商店.提示命令(id, name)
-      if (模板 !== undefined) {
-        const 文本 = 展开命令模板(模板.prompt, args ?? '')
-        if (文本.length > 100000) return { 错误: '命令模板展开后超过 100000 字符' }
-        结果.商店.设prompt(id, { kind: 'fill', text: 文本 })
-        结果.商店.设prompt(id, { kind: 'submit' })
-        return {}
       }
       const ids = 命令ids(结果)
       // id 本身有命令面（比如只有 commands/*.md 的包）⇒ 是「命令名不存在」，不是「没有这个 mod」

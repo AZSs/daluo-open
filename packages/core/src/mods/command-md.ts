@@ -12,7 +12,7 @@
  *
  * 为什么正文是**模板**而不是源码：CC 的插件命令本来就只是「把一段提示词塞给模型」；
  * 因此加载后不需要 `run` handler，执行面直接走 `$.prompt.fill+submit`（AC-33）——
- * 用户能在输入框里看见将要发出去的那段话，而不是被偷偷发出去。
+ * 与 CC 一致：命令就是「展开后直接提交的一段提示词」，不是让用户先审阅的草稿。
  */
 import { basename } from 'node:path'
 
@@ -34,7 +34,8 @@ export function 合法命令名(name: string): boolean {
 /** 去 BOM；只处理 `description` / `argument-hint` 两个键（其余键忽略但保留正文）。 */
 export function 解析命令md(源码: string, name: string): 命令md | undefined {
   if (!合法命令名(name)) return undefined
-  const 文本 = 源码.replace(/^\uFEFF/, '')
+  // CRLF 归一化：正文内部的 `\r` 也必须去掉，否则会原样送进模型
+  const 文本 = 源码.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const 行s = 文本.split('\n')
   let 正文起 = 0
   let description = ''
@@ -68,14 +69,17 @@ export function 读命令md(文件: string, 源码: string): 命令md | undefine
  * 替换用函数形式，避免参数里的 `$&` / `$'` 被当成替换语法。
  */
 export function 展开命令模板(模板: string, args: string): string {
-  const 原文 = args
   const 词s = args.trim() === '' ? [] : args.trim().split(/\s+/)
   let 用了占位 = false
-  let 出 = 模板.replace(/\$ARGUMENTS/g, () => { 用了占位 = true; return 原文 })
-  for (let i = 1; i <= 9; i += 1) {
-    const 词 = 词s[i - 1] ?? ''
-    出 = 出.replace(new RegExp(`\\$${String(i)}(?!\\d)`, 'g'), () => { 用了占位 = true; return 词 })
-  }
-  if (!用了占位 && args.trim() !== '') 出 = `${出.trimEnd()}\n\n${args.trim()}`
+  /**
+   * **单趟替换**：绝不能先插 `$ARGUMENTS` 再对结果扫 `$1..$9`——那样参数原文里的
+   * `$1`/`$2` 会被二次替换（静默改写用户输入），甚至被吞成空串（对抗验收 P1-1）。
+   */
+  const 出 = 模板.replace(/\$ARGUMENTS|\$([1-9])(?!\d)/g, (整段: string, 序号?: string) => {
+    用了占位 = true
+    if (整段 === '$ARGUMENTS') return args
+    return 词s[Number(序号) - 1] ?? ''
+  })
+  if (!用了占位 && args.trim() !== '') return `${出.trimEnd()}\n\n${args.trim()}`
   return 出
 }

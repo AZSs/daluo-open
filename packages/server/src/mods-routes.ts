@@ -35,6 +35,8 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         const m = deps.mods()
         /** `?prompt=1` 才消费 `$.prompt.*` 请求：状态带与 Dock 各拉一次，不能让 Dock 抢走。 */
         const 要prompt = new URL(request.url).searchParams.get('prompt') === '1'
+        // 先消费再取 revision：`取走prompt请求` 自己会涨版本，否则这一帧带的是消费前的 revision
+        const prompt = 要prompt ? m.取走prompt请求() : undefined
         const items = [...m.树s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))
@@ -50,7 +52,7 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
           open: m.打开s(),
           commands: m.命令s(),
           // `$.prompt.*`（AC-33）：一次性请求，`?prompt=1` 读到即消费（桌面输入框由 web 侧应用）
-          ...(要prompt ? { prompt: m.取走prompt请求() } : {}),
+          ...(prompt === undefined ? {} : { prompt }),
           toastExpiresAt: m.提示详情s().map((t) => t.expiresAt),
           failed: m.坏掉.map((b) => ({ id: b.文件, reason: b.原因 })),
         })

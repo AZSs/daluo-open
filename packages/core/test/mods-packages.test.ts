@@ -50,6 +50,18 @@ describe('插件包 manifest（AC-21）', () => {
     expect(scan.packages.map((p) => p.name)).toEqual(['p'])
   })
 
+  it('[AC-21] ★ commands/ 里的 symlink 指向包外 ⇒ 只告警、不进命令面', async () => {
+    const 根 = await 临时目录()
+    const 包 = join(根, 'p')
+    await mkdir(join(包, 'commands'), { recursive: true })
+    await writeFile(join(根, 'outside.md'), '包外正文', 'utf8')
+    await symlink(join(根, 'outside.md'), join(包, 'commands', 'leak.md'))
+    await writeFile(join(包, 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
+    const pkg = 读插件包(包)
+    expect(pkg?.commands).toEqual([])
+    expect(pkg?.warnings.join(' ')).toContain('越界')
+  })
+
   it('[AC-21] ★ symlink 指向包外 ⇒ 只告警不加载；`..foo` 是包内合法文件名', async () => {
     const 根 = await 临时目录()
     const 包 = join(根, 'p')

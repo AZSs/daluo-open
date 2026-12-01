@@ -220,7 +220,9 @@ export function createModBandStore() {
         : 合并
           ? { id, seq: promptSeq, kind: 'submit', text: 尾.text }
           : { id, seq: promptSeq, kind: 'submit', ...(req.text === undefined ? {} : { text: req.text }) }
-      状态 = { ...状态, prompt请求s: 合并 ? [...当前.slice(0, -1), 新项] : [...当前, 新项] }
+      // 没有消费面时也不能无界增长：保留最近 32 条（最旧的丢掉）
+      const 下一 = 合并 ? [...当前.slice(0, -1), 新项] : [...当前, 新项]
+      状态 = { ...状态, prompt请求s: 下一.slice(-32) }
       通知()
     },
     /** 未消费的 prompt 请求（顺序 = 产生顺序；surface 取走后必须调 `取走prompt请求`）。 */
