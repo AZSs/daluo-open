@@ -327,8 +327,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   入口仍以 `module.exports.register` 装载、helper 不算 mod；包外相对路径（含包内 symlink 指向包外）编译失败并报
   「越出插件包」；裸模块名保持外部引用，运行到 `require` 时报「没有 require」。
 - AC-40：假设 mod A 的 handler 调 `next({...})`，则同一事件**后续** mod 的 handler 收到改写后的 payload（不调 next 则沿用当前值；
-  `next()` 无参 = `{}`）；next 值必须 JSON 可序列化（否则该 handler 报错、链继续用原值）；改写只影响后续观察载荷，
-  不改变宿主行为（`tool.call` 仍只按 deny 拒绝）。
+  同一 mod 的多个 handler 按注册序传递；`next()` 无参 = `{}`）；next 值必须 JSON 可序列化且 ≤65536（存**快照**，之后改对象无效），
+  非法则该 handler 报错、链继续用当前值；入站 payload ≤262144；**`tool.call` 不参与链式改写**（每个 mod 都收原始载荷，
+  上游改不了下游 deny 的依据）；`next` 后抛错仍生效，超时/丢弃帧整帧丢弃。
 
 
 ## 不做（明确否决）
