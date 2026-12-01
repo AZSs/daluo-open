@@ -108,6 +108,8 @@ export interface ModsFrame {
   toastExpiresAt?: number[]
   /** `$.ui.open` 请求：surface 据此切/聚焦「面板」页签。 */
   open?: { id: string; focus: boolean; rows?: number }[]
+  /** 命令面（AC-30/35）：mod 命令 + CC 命令 md；桌面 Dock 的「命令」页签用它。 */
+  commands?: { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
   /** `$.prompt.*`（AC-33）：一次性请求，只在 `?prompt=1` 的拉取里出现（读完即清）。 */
   prompt?: { id: string; seq: number; kind: 'fill' | 'submit'; text?: string }[]
   failed: { id: string; reason: string }[]
@@ -371,7 +373,11 @@ export function 下次重拉毫秒(过期s: readonly number[], now: number): num
  * `/mods` 的拉取器（状态带与 Dock 共用一份协议）。**不做全局单例**：两处各拉各的，
  * 但交互后广播 `daluo:mods-changed`，两边都会重拉，避免状态带停在旧帧。
  */
-export function useModsFrame(opts: { prompt?: boolean } = {}): { frame: ModsFrame | null; 事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void } {
+export function useModsFrame(opts: { prompt?: boolean } = {}): {
+  frame: ModsFrame | null
+  事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
+  跑命令: (id: string, name: string, args?: string) => void
+} {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
   // 只有一处（状态带）带 `?prompt=1`：请求是读后即清的一次性资源，两处抢会丢
   const 路径 = opts.prompt === true ? '/mods?prompt=1' : '/mods'
@@ -410,7 +416,14 @@ export function useModsFrame(opts: { prompt?: boolean } = {}): { frame: ModsFram
       .catch((e: unknown) => { console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`) })
       .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
   }, [])
-  return { frame, 事件 }
+  /** 命令面（AC-32/35）：`kind=command`；执行完广播 changed，命令页签与状态带都会重拉。 */
+  const 跑命令 = useCallback((id: string, name: string, args?: string): void => {
+    void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind: 'command', key: name, ...(args === undefined ? {} : { value: args }) }))
+      .then((r) => { if (!r.ok) console.warn(`mod 命令失败：${r.error ?? '未知原因'}`) })
+      .catch((e: unknown) => { console.warn(`mod 命令请求失败：${e instanceof Error ? e.message : String(e)}`) })
+      .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
+  }, [])
+  return { frame, 事件, 跑命令 }
 }
 
 /** 输入框上方的状态带容器。 */
