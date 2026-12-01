@@ -15,9 +15,92 @@ import { GLYPH, mark } from './layout.ts'
 import { displayWidth } from './text-width.ts'
 import type { PanelActions } from './panels.ts'
 
+/** mod 命令面（`spec/mods.md` AC-32）：CLI 命令表与沙箱执行面之间的薄接线。 */
+export interface DispatchMods {
+  /** 当前命令声明（按 mod id 排序；不含 handler）。 */
+  list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+  /** 执行一条命令；返回 manager/沙箱的判定（`错误` 是给用户看的原话）。 */
+  run: (id: string, name: string, args?: string) => { readonly 错误?: string }
+}
+
+/** 一条 mod 命令的用法（与 `/mods` 的回执同源，不抄第二份）。 */
+const MODS用法 = '用法：/mods <mod> <命令> [参数…]（不带参数列出全部）'
+
+/** 一组命令声明 → 给用户看的行（列表与「只看一个 mod」共用）。 */
+function 命令行s(声明: readonly { id: string; commands: Record<string, { description: string }> }[]): string[] {
+  const 行: string[] = []
+  for (const m of 声明) {
+    for (const [名, meta] of Object.entries(m.commands)) {
+      行.push(`  ${m.id} · ${名}${meta.description === '' ? '' : ` — ${meta.description}`}`)
+    }
+  }
+  return 行
+}
+
+/**
+ * `/mods`（AC-32）：不带参数列出；`<mod> <命令> [参数…]` 执行；只给 mod 就列这个 mod 的命令。
+ *
+ * **mod id 按已声明 id 的最长前缀匹配**：id 来自文件名，可以含空格，按第一个 token 硬切会切坏。
+ * 参数取**命令名之后的整段**，不按词重拼：命令参数是自由文本，重拼会把连续空格吃掉。
+ */
+function 处理mods(args: string, d: DispatchDeps): void {
+  const 命令面 = d.mods
+  if (命令面 === undefined) {
+    d.回执('/mods 在本入口没有 mod 命令面')
+    return
+  }
+  const 声明 = 命令面.list()
+  const 原文 = args.trim()
+  if (原文 === '') {
+    if (声明.length === 0) {
+      d.回执('（没有 mod 命令）')
+      return
+    }
+    d.回执(['mod 命令（/mods <mod> <命令> [参数…]）：', ...命令行s(声明)].join('\n'))
+    return
+  }
+  const 候选 = 声明
+    .map((m) => m.id)
+    .filter((id) => 原文 === id || 原文.startsWith(`${id} `))
+    .sort((a, b) => b.length - a.length)
+  /**
+   * 声明里没有匹配时**回落到首个 token**：id 可能还没装上/刚坏掉，交给 manager 报
+   * 「没有这个 mod（已装：…）」比在 CLI 这层猜更准。
+   */
+  const 首空白原文 = 原文.search(/\s/)
+  const id = 候选[0] ?? (首空白原文 === -1 ? undefined : 原文.slice(0, 首空白原文))
+  if (id === undefined) {
+    d.回执(`没有这个 mod：${原文}（${MODS用法}）`)
+    return
+  }
+  const 余 = 原文.slice(id.length).replace(/^\s+/, '')
+  if (余 === '') {
+    const 这个 = 声明.filter((m) => m.id === id)
+    const 行 = 命令行s(这个)
+    d.回执(行.length === 0 ? `${id} 没有注册命令` : [`${id} 的命令：`, ...行].join('\n'))
+    return
+  }
+  const 首空白 = 余.search(/\s/)
+  const 名 = 首空白 === -1 ? 余 : 余.slice(0, 首空白)
+  // 分隔符吃掉一个空白，之后的原文原样交给命令（含连续空格）
+  const 参数 = 首空白 === -1 ? '' : 余.slice(首空白 + 1)
+  const r = 命令面.run(id, 名, 参数)
+  if (r.错误 !== undefined) {
+    d.回执(`命令执行失败：${r.错误}`)
+    return
+  }
+  d.回执(`已执行 ${id} · ${名}`)
+}
+
 export interface DispatchDeps {
   /** 面板那几条命令的接线（`panels.ts`）。 */
   面板: PanelActions
+  /**
+   * mod 命令面（`spec/mods.md` AC-32）：列表 + 执行。
+   *
+   * 可选：没有 mod 面的入口不传——`/mods` 要如实说「没有命令面」，不能列出一张点了就报错的表。
+   */
+  mods?: DispatchMods
   /** `/vim`（刀24）。 */
   切键位: (args: string) => void
   /** `/exit`。 */
@@ -57,6 +140,7 @@ export function dispatchCommand(name: string, args: string, d: DispatchDeps): vo
     // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
     case 'status': d.打开状态面板(); return
     case 'model': d.面板.openModelPanel(); return
+    case 'mods': 处理mods(args, d); return
     case 'resume': d.面板.openSessionPanel(); return
     case 'new': d.面板.newSession(); return
     case 'fork': d.面板.fork(args); return

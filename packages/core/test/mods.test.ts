@@ -588,6 +588,151 @@ describe('$.command.register（AC-30）', () => {
     const m = createModManager({ dir, 日志: () => {} })
     expect(m.命令s()).toEqual([{ id: 'cmd.tsx', commands: { modernize: { description: '迁一代' } } }])
   })
+
+  it('[AC-30] ★ 命令名不能含空白；run 给非函数报错（坏 mod 留在面上）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'ws.tsx'), 'module.exports.register = function ($) { $.command.register("a b", {}) }\n', 'utf8')
+    await writeFile(join(dir, 'fn.tsx'), 'module.exports.register = function ($) { $.command.register("x", { run: 1 }) }\n', 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.坏掉.some((b) => b.文件 === 'ws.tsx' && b.原因.includes('不能含空白'))).toBe(true)
+    expect(m.坏掉.some((b) => b.文件 === 'fn.tsx' && b.原因.includes('需要函数'))).toBe(true)
+    expect(m.命令s()).toEqual([])
+  })
+})
+
+describe('$.command.run 执行面（AC-32）', () => {
+  it('[AC-32] ★ 运行命令：run 收到参数，status / 树 / store 被应用且 store 持久', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'run.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.status("init:" + String($.store.get("last")))
+        $.command.register("hi", { description: "打个招呼", run: function (args) {
+          $.store.set("last", args)
+          $.ui.status("hi:" + args)
+          $.ui.设状态带({ type: "Text", text: "ran" })
+        } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.状态行s()).toEqual(['init:undefined'])
+    // 声明里不带 handler（函数不进快照/协议）
+    expect(m.命令s()).toEqual([{ id: 'run.tsx', commands: { hi: { description: '打个招呼' } } }])
+    const r = m.运行命令('run.tsx', 'hi', '世界')
+    expect(r.错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['hi:世界'])
+    expect(m.树s().get('run.tsx')).toMatchObject({ type: 'Text', text: 'ran' })
+    // store 真落盘：重载后 register 读到上一次 run 写的值
+    const 再 = createModManager({ dir, 日志: () => {} })
+    expect(再.状态行s()).toEqual(['init:世界'])
+  })
+
+  it('[AC-32] ★ 未知 id / 未知 name / 没有 run 实现都报错', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'bare.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("bare", { description: "只有说明" })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('没有.tsx', 'bare').错误).toContain('没有这个 mod')
+    expect(m.运行命令('bare.tsx', 'nope').错误).toContain('没有这条命令')
+    expect(m.运行命令('bare.tsx', 'bare').错误).toContain('没有可执行实现')
+  })
+
+  it('[AC-32] ★ run 抛错返回原话；死循环被 5s 预算掐断', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'bad.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("boom", { run: function () { throw new Error("炸了") } })
+        $.command.register("spin", { run: function () { while (true) {} } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('bad.tsx', 'boom').错误).toContain('炸了')
+    const 起 = Date.now()
+    const r = m.运行命令('bad.tsx', 'spin')
+    expect(r.错误).toBeTruthy()
+    expect(Date.now() - 起, '要在 5s 预算附近回来，而不是永远').toBeLessThan(8000)
+  }, 12_000)
+
+  it('[AC-32] ★ run 里新注册的命令立刻可运行（handler 留在 context 内）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'dyn.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("add", { run: function () {
+          $.command.register("later", { description: "后加", run: function () { $.ui.status("later-ran") } })
+        } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('dyn.tsx', 'add').错误).toBeUndefined()
+    // 新命令的声明要出现在命令快照里，且能执行
+    expect(m.命令s()[0]?.commands.later).toEqual({ description: '后加' })
+    expect(m.运行命令('dyn.tsx', 'later').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['later-ran'])
+  })
+
+  it('[AC-32] ★ 超时命令写过的 store 会回滚，不会被下一帧带出去', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'residue.tsx'), `
+      module.exports.register = function ($) {
+        $.store.set("k", "base")
+        $.command.register("spin", { run: function () { $.store.set("k", "half"); while (true) {} } })
+        $.command.register("peek", { run: function () { $.ui.status("k=" + String($.store.get("k"))) } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('residue.tsx', 'spin').错误).toBeTruthy()
+    expect(m.运行命令('residue.tsx', 'peek').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['k=base'])
+  }, 12_000)
+
+  it('[AC-32] ★ args 原样交给 run（引号/换行/反引号），超 8192 字符拒绝', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'args.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("echo", { run: function (args) { $.ui.status("len=" + String(args.length) + ":" + args) } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    // 引号/反引号/换行/`${}` 都不能穿出参数内联
+    const 参数 = 'a"b`c\nd\te${globalThis.process}'
+    expect(m.运行命令('args.tsx', 'echo', 参数).错误).toBeUndefined()
+    expect(m.状态行s()).toEqual([`len=${String(参数.length)}:${参数}`])
+    expect(m.运行命令('args.tsx', 'echo', 'x'.repeat(8193)).错误).toContain('8192')
+    expect(m.运行命令('args.tsx', 'echo', 'x'.repeat(8192)).错误).toBeUndefined()
+  })
+
+  it('[AC-32] ★ press 里注册的命令立刻出现在命令面（不用等下一次 run）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'press.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="add" label="加" onPress={function () {
+            $.command.register("fromPress", { description: "按下才有", run: function () { $.ui.status("ran") } })
+          }} />
+        </Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.命令s()).toEqual([])
+    expect(m.事件('press.tsx', 'press', 'add').错误).toBeUndefined()
+    expect(m.命令s()).toEqual([{ id: 'press.tsx', commands: { fromPress: { description: '按下才有' } } }])
+  })
+
+  it('[AC-32] ★ 命令里注册 $.clock 被明确拒绝（不静默吃掉定时器配额）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'clockcmd.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("timer", { run: function () {
+          $.clock.after(1000, function () { $.ui.status("never") })
+        } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('clockcmd.tsx', 'timer').错误).toContain('只能在 register 里注册')
+    expect(m.状态行s()).toEqual([])
+  })
 })
 
 describe('$.noun.event（AC-29）', () => {

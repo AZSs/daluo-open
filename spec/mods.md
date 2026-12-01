@@ -17,8 +17,9 @@
 wave 的 mods 补的正是这件事：插件带一个模块，运行在 agent 进程内，向宿主返回一棵**声明式元素树**，
 宿主按自己的渲染能力画。CC 的 mods 是同一形态。
 
-当前交付的是**声明式界面 + 受控交互 + 生命周期钩子**：状态带、右侧面板、10 种元素、
-`Button`/`Input`/`Select` 回传、`session.start`/`turn.start`/`tool.call` 钩子。
+当前交付的是**声明式界面 + 受控交互 + 生命周期钩子 + 受控能力面**：状态带、右侧面板、10 种元素、
+`Button`/`Input`/`Select` 回传、`session.start`/`turn.start`/`turn.complete`/`tool.call`/`prompt.submit` 钩子，
+`$.ui` / `$.store` / `$.fs` / `$.clock` / `$.noun` / `$.command`（声明 + 执行）。
 源码形态支持 **TSX / TS / ESM**（逐文件编译成 CJS 再进同一个沙箱；多文件相对 import 仍未支持，见边界）。
 
 ## 决策
@@ -78,16 +79,19 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 ①`extraRows` 里加状态带行数；②store 侧 `MOD_BAND_MAX_LINES = 2`，超了**如实折叠**（末行说还剩几条）。
 折叠时**每个 mod 最多占 1 行、跳过空行、`⚠` 优先**：2 行封顶下，一个吵闹的 mod 不许把别的 mod 全挤掉。
 
-### 决策 4′：没有异步，但**事件/钩子可以更新树**（如实记）
+### 决策 4′：没有异步 I/O，但**事件/钩子/定时器可以更新树**（如实记）
 
-**与 wave 的实质差异**：wave 的 mod 能起定时器、在后台持续刷新；本版**没有异步**
-（决策 1 把 `Promise`/定时器都拿掉了，因为它们能把死循环送到 timeout 之外）。
+**与 wave 的实质差异**：wave 的 mod 能起任意异步任务；本版**没有异步 I/O**
+（决策 1 把 `Promise`/`queueMicrotask` 与沙箱自己的定时器都拿掉了，因为它们能把死循环送到 timeout 之外）。
+2026-12-01 起 `$.clock.after/every` 由**宿主**排定时器（AC-27/28），回调仍被送回 `runInContext` 并各占一次 5s 预算；
+但只能在 `register` 里注册（宿主只在加载期排表），命令/交互/钩子里注册会明确报错，不静默吞掉。
 
-- mod 在 `register()` 里报初始树；之后可以在 **Button/Input/Select 回传**或
-  **`session.start` / `turn.start` / `tool.call` handler** 里重新 `设状态带` / `设面板`；
+- mod 在 `register()` 里报初始树；之后可以在 **Button/Input/Select 回传**、
+  **`session.start` / `turn.start` / `tool.call` handler** 或 **`$.clock` 到点回调**里重新 `设状态带` / `设面板`；
 - surface 是**拉取式**：桌面 `GET /mods` 带 `revision`，TUI 的 `快照()` 在变化时重算并保持引用稳定
   （Ink 的 `useSyncExternalStore` 要求「没变就给同一个引用」）；
-- 想要「后台有 3 个任务在跑」这种**活读数**，本版做不到——那是异步能力，得先有子进程隔离。
+- 想要「后台有 3 个任务在跑」这种**真异步**活读数，本版做不到（没有异步 I/O）；周期性刷新可以用
+  `$.clock.every`（AC-28），但任务本身不能由 mod 起。
 
 没装 mod ⇒ 空数组 ⇒ 一行都不画（**与改动前逐字一致**）。
 
@@ -278,17 +282,21 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   读/写 ≤262144；`list` 最多 200 项；没有 workspace 时 `$.fs` 报“不可用”。
 - AC-25：假设一轮 /chat 结束（成功或失败），则 `turn.complete` 每轮派发一次，payload 带 `session/cwd/ok`；
   钩子抛错不影响收尾。
-- AC-26：假设 mod 调 `$.clock.now()`，则返回毫秒时间戳（上下文内 Date）；`every/after` 的宿主定时器下一刀实现。
+- AC-26：假设 mod 调 `$.clock.now()`，则返回毫秒时间戳（上下文内 Date）；定时器见 AC-27 / AC-28。
 - AC-27：假设 mod 在 register 里 `$.clock.after(ms, fn)`，则宿主在 ms 后把回调送进 `runInContext` 执行，
   回调里的 status/树/store 被应用；ms 夹在 200..3600000，每 mod 最多 8 个；dispose 清掉未触发的定时器。
 - AC-28：假设 mod 调 `$.clock.every(ms, fn)`，则宿主按 ms 重复把回调送进 `runInContext`；ms 夹 200..3600000，
   与 after 合计每 mod ≤8 个；dispose 清掉 interval。
 - AC-29：假设 mod `$.noun.on('x', fn)` 后 `$.noun.event('x', payload)`，则同一 mod 的监听同步执行；
   每 mod 最多 16 个监听；跨 mod 广播未做（明确边界）。
-- AC-30：假设 mod 调 `$.command.register(name, { description })`，则声明经 manager 可见；名字 1..64、每 mod ≤32、
-  重名报错；`command.run` 执行面未做。
+- AC-30：假设 mod 调 `$.command.register(name, { description, run })`，则声明经 manager 可见；名字 1..64、
+  不能含空白、每 mod ≤32、重名报错；`run` 给出时必须是函数（缺省允许，执行时报「没有可执行实现」）；
+  执行面见本表最后一条。
 - AC-31：假设用户提交一轮 /chat，则开跑前派发 `prompt.submit`（prompt/session/cwd），只观察、不改写；
   钩子抛错不影响这一轮。
+- AC-32：假设 mod 注册了带 `run` 的命令，当宿主调 `manager.运行命令(id, name, args)`，则 `run(args)` 在
+  `runInContext` 内执行（5s 预算，抛错/超时返回原话），`status`/树/`store` 变更被应用；未注册的 id 或 name 报错；
+  TUI `/mods` 能列出并执行（回执报成功或错误原话），桌面 `POST /mods/event` 的 `kind=command` 同路。
 
 
 ## 不做（明确否决）
@@ -298,11 +306,11 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.*` 改写未做。
 - **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
 - **Markdown 不做语法解析**：当前纯文本（先保证不注入），格式渲染留后续。
-- **不做持久化刷新**（决策 4′）：没有异步/定时器；树只能由交互或钩子更新，不能后台自刷新。
+- **不做后台自刷新**（决策 4′ 余下的部分）：没有异步 I/O（`Promise`/定时器之外的异步都拿掉），
+  树的更新来源只有交互、生命周期钩子、`$.clock` 到点回调——mod 不能自己起后台任务。
 - **不做 IDE**：没有 VS Code / JetBrains 端（2026-11-30 用户定稿）。渲染面只有 TUI 与桌面端。
-- **状态行未做**：桌面端状态带 + 右侧面板 + `Input`/`Select` 已落地；输入框下方的常驻状态行还没做。
-- **不做 `$.process.spawn` / `$.clock` / `$.store`**：进程、定时器与持久 store 都是「mod 能持久影响世界」的能力；
-  当前只有声明式树 + 交互/钩子，没有这些。
+- **不做 `$.process.spawn`**：进程是「mod 能持久影响世界」的能力，本版不开；`$.clock` / `$.store` / `$.fs`
+  已落地（AC-19 / AC-24 / AC-26..28）。
 
 ## 边界（如实记）
 
@@ -311,6 +319,12 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   超长直接拒（`MOD_MAX_TEXT`）。
 - **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager；
   `GET /mods` 已带 `revision`（每次树变化 +1），surface 可据此丢弃旧帧。
+- **命令发现面只在 TUI**：桌面 `GET /mods` 已返回 `commands`，`POST /mods/event` 也接受
+  `kind=command`，但 web 渲染层还没有命令列表/执行入口（协议在，界面未做）。
+- **命令执行是同步的**：一次 `runInContext` 最长 5s，期间 TUI 与 server 都被阻塞（Ctrl+C 也要等它回来）；
+  真异步执行要等子进程隔离。
+- **`$.clock` 只能在 `register` 里注册**：命令/交互/钩子里注册会明确报错（宿主只在加载期排定时器），
+  不会静默吞掉配额。
 - **没有热重载**：改 mod 要重启 CLI 或 server。
 - **只做单文件**：相对 import 不支持（编译期不递归、沙箱没有 CJS `require` 解析器）——多文件是下一刀。
 - **Svg 外链不保证被拦**：`<image href=…>` 会被编码进 data URL，靠 `img` 的 secure static 行为；

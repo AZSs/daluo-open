@@ -29,6 +29,9 @@ export interface ModManagerOptions {
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
 }
 
+/** 命令参数的字符上限（TUI 直调没有 HTTP body 兜底，与 server 的 64KB 上限互补）。 */
+export const MOD_ARGS_MAX = 8192
+
 export interface ModManager {
   readonly dir: string
   /** 装上的 mod（文件名，按目录序）。 */
@@ -63,6 +66,11 @@ export interface ModManager {
   关闭(): void
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
+  /**
+   * 执行一条 mod 命令（`$.command.register(name, { run })`，AC-32）。
+   * `args` 原样交给 `run`（缺省空串）；命令里的 status/树/store 变更由沙箱应用。
+   */
+  运行命令(id: string, name: string, args?: string): 调用结果
   /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
   钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
 }
@@ -174,6 +182,20 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       const r = 实例.调用(kind, key, value)
+      实例.剪枝(当前交互键s(结果.商店))
+      return r
+    },
+    运行命令: (id, name, args) => {
+      const 实例 = 结果.实例s.get(id)
+      if (实例 === undefined) {
+        const 已装 = 结果.装上.length === 0 ? '（没有装上的 mod）' : `（已装：${结果.装上.join('、')}）`
+        return { 错误: `没有这个 mod：${id}${已装}` }
+      }
+      if (args !== undefined && args.length > MOD_ARGS_MAX) {
+        return { 错误: `命令参数超过 ${String(MOD_ARGS_MAX)} 字符` }
+      }
+      const r = 实例.运行命令(name, args)
+      // 命令可能改了树/面板：按当前并集剪枝，旧控件不能继续触发
       实例.剪枝(当前交互键s(结果.商店))
       return r
     },

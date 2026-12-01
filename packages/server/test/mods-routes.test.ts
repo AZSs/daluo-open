@@ -61,6 +61,7 @@ interface ModsBody {
   revision: number
   items: { id: string; tree: unknown }[]
   panes: { id: string; tree: unknown }[]
+  commands?: { id: string; commands: Record<string, { description: string }> }[]
   failed: { id: string; reason: string }[]
 }
 
@@ -233,6 +234,84 @@ describe('GET /mods', () => {
       const r = await 读mods(h)
       expect(r.body.items.map((i) => i.id)).toEqual(['good.js'])
       expect(r.body.failed).toEqual([{ id: 'bad.js', reason: '炸了' }])
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('POST /mods/event kind=command（AC-32）', () => {
+  it('[AC-32] ★ 执行 mod 命令：参数到位、状态带随之更新；未知命令 ok:false', async () => {
+    const h = await startServer()
+    try {
+      await 装mod(h, 'cmd.tsx', `module.exports.register = function ($) {
+        $.command.register("hi", { description: "打招呼", run: function (args) {
+          $.ui.设状态带(<Text>{"hi:" + args}</Text>)
+        } })
+      }\n`)
+      const 前 = await 读mods(h)
+      expect(前.body.commands).toEqual([{ id: 'cmd.tsx', commands: { hi: { description: '打招呼' } } }])
+
+      const 跑 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'cmd.tsx', kind: 'command', key: 'hi', value: '世界' }),
+      })
+      expect(跑.status).toBe(200)
+      const 跑体 = (await 跑.json()) as { ok: boolean; revision: number }
+      expect(跑体.ok).toBe(true)
+
+      const 后 = await 读mods(h)
+      expect(后.body.items).toEqual([{ id: 'cmd.tsx', tree: { type: 'Text', text: 'hi:世界' } }])
+      expect(后.body.revision).toBeGreaterThan(前.body.revision)
+
+      const 未知 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'cmd.tsx', kind: 'command', key: 'nope' }),
+      })
+      expect(未知.status).toBe(200)
+      const 未知体 = (await 未知.json()) as { ok: boolean; error?: string }
+      expect(未知体.ok).toBe(false)
+      expect(未知体.error).toContain('没有这条命令')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('[AC-32] ★ 不带 value 时 args 为空串；value 非字符串 400；未知 mod ok:false', async () => {
+    const h = await startServer()
+    try {
+      await 装mod(h, 'cmd2.tsx', `module.exports.register = function ($) {
+        $.command.register("echo", { run: function (args) {
+          $.ui.设状态带(<Text>{"len:" + String(args.length)}</Text>)
+        } })
+      }\n`)
+      const 无参 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'cmd2.tsx', kind: 'command', key: 'echo' }),
+      })
+      expect(无参.status).toBe(200)
+      expect(((await 无参.json()) as { ok: boolean }).ok).toBe(true)
+      expect((await 读mods(h)).body.items).toEqual([{ id: 'cmd2.tsx', tree: { type: 'Text', text: 'len:0' } }])
+
+      const 坏值 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'cmd2.tsx', kind: 'command', key: 'echo', value: 123 }),
+      })
+      expect(坏值.status).toBe(400)
+
+      const 无此mod = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'nope.tsx', kind: 'command', key: 'echo' }),
+      })
+      const 无此mod体 = (await 无此mod.json()) as { ok: boolean; error?: string }
+      expect(无此mod.status).toBe(200)
+      expect(无此mod体.ok).toBe(false)
+      expect(无此mod体.error).toContain('没有这个 mod')
     } finally {
       await h.close()
     }
