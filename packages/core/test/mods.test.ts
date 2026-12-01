@@ -600,6 +600,39 @@ describe('Input / Select（AC-13）', () => {
   })
 })
 
+describe('$.store（AC-19）', () => {
+  it('[AC-19] ★ store 跨 manager 重载持久（每 mod 一个文件）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'count.tsx'), `
+      module.exports.register = function ($) {
+        var n = ($.store.get("n") || 0) + 1
+        $.store.set("n", n)
+        $.ui.status("n=" + n)
+      }
+    `, 'utf8')
+    const a = createModManager({ dir, 日志: () => {} })
+    expect(a.状态行s()).toEqual(['n=1'])
+    const b = createModManager({ dir, 日志: () => {} })
+    expect(b.状态行s()).toEqual(['n=2'])
+  })
+
+  it('[AC-19] ★ 单值 8192 / 总量 65536 限额；delete 后 get 为空', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'limit.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="big" label="B" onPress={function () { $.store.set("big", "x".repeat(9000)) }} />
+          <Button key="del" label="D" onPress={function () { $.store.set("k", 1); $.store.delete("k"); $.ui.status(String($.store.get("k"))) }} />
+        </Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.事件('limit.tsx', 'press', 'big').错误).toContain('8192')
+    expect(m.事件('limit.tsx', 'press', 'del').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['undefined'])
+  })
+})
+
 describe('$.ui 状态面（AC-17）', () => {
   it('[AC-17] ★ status 设/清、ui.log 进诊断面', async () => {
     const dir = await 临时目录()

@@ -34,6 +34,8 @@ export interface ModHost {
   设状态行?: (文本: string | undefined) => void
   /** 一次性短提示（`$.ui.toast`）；宿主负责 TTL 与展示。 */
   提示?: (文本: string, ttlMs?: number) => void
+  /** `$.store` 的整份快照（宿主判重后落盘）。 */
+  存store?: (store: Record<string, unknown>) => void
   /** mod 说「我变了，重新拉一次」——一期宿主只在加载时拉一次，故这是 no-op（spec 决策 4′）。 */
   失效: () => void
   /** mod 的日志（写宿主的诊断面；不进模型上下文）。 */
@@ -83,11 +85,46 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, closed: false, invalidated: false, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
+;globalThis.__out.store = (function () {
+  var st = Object.create(null)
+  try {
+    var raw = globalThis.__initStore === undefined ? '{}' : String(globalThis.__initStore)
+    var parsed = JSON.parse(raw)
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (var k in parsed) if (Object.prototype.hasOwnProperty.call(parsed, k)) st[k] = parsed[k]
+    }
+  } catch (e) {}
+  return st
+})()
 var $ = {
   mod: { id: __modId },
+  store: {
+    get: function (k) {
+      var key = String(k)
+      return Object.prototype.hasOwnProperty.call(globalThis.__out.store, key) ? globalThis.__out.store[key] : undefined
+    },
+    set: function (k, v) {
+      var key = String(k)
+      if (key === '' || key.length > 128) throw new Error('store key 必须 1..128 字符')
+      var text
+      try { text = JSON.stringify(v) } catch (e) { throw new Error('store 值不能 JSON 化') }
+      if (typeof text !== 'string') throw new Error('store 值不能 JSON 化')
+      if (text.length > 8192) throw new Error('store 单值超过 8192 字符')
+      var next = Object.assign(Object.create(null), globalThis.__out.store)
+      next[key] = v
+      if (JSON.stringify(next).length > 65536) throw new Error('store 总量超过 65536 字符')
+      globalThis.__out.store = next
+    },
+    delete: function (k) {
+      var key = String(k)
+      var next = Object.assign(Object.create(null), globalThis.__out.store)
+      delete next[key]
+      globalThis.__out.store = next
+    }
+  },
   ui: {
     设状态带: function (t) { globalThis.__out.band = t },
     设面板: function (t) { globalThis.__out.pane = t },
@@ -282,7 +319,10 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown }): void {
+  if (typeof 数据.store === 'object' && 数据.store !== null && !Array.isArray(数据.store)) {
+    host.存store?.(数据.store as Record<string, unknown>)
+  }
   if (typeof 数据.toast === 'object' && 数据.toast !== null) {
     const t = 数据.toast as { text?: unknown; ttlMs?: unknown }
     if (typeof t.text === 'string') host.提示?.(t.text, typeof t.ttlMs === 'number' ? t.ttlMs : undefined)
@@ -338,7 +378,7 @@ export const MOD_HOOK_TIMEOUT_MS = 5000
 /** 收尾 JSON 的字符上限：再大就丢弃（避免宿主在 timeout 外解析一个巨型字符串）。 */
 export const MOD_MAX_RESULT_CHARS = 2_000_000
 
-export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑mod的结果 {
+export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初始store = '{}'): 跑mod的结果 {
   let 错误: string | undefined
   // **context 里只有一个空对象**：没有任何宿主函数/对象能从这里爬到宿主 realm
   const context = createContext({}, { codeGeneration: { strings: false, wasm: false } })
@@ -370,7 +410,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), store: __out.store, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -379,6 +419,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   try {
     // ① 引导（把所有能力面造在 context 内）
     ;(context as { __modId?: unknown }).__modId = 文件名
+    ;(context as { __initStore?: unknown }).__initStore = 初始store
     runInContext(引导, context, 选项)
     // ② 模块体（**必须**走 runInContext：超时只在这一层生效）
     runInContext(源码, context, 选项)
@@ -483,6 +524,7 @@ function 调用mod(
           pane: __out.pane === undefined ? null : __out.pane,
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+          store: __out.store,
           closed: __out.closed,
           invalidated: __out.invalidated,
           logs: __out.logs.splice(0, __out.logs.length),
@@ -588,6 +630,7 @@ function 触发钩子(
             pane: __out.pane === undefined ? null : __out.pane,
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+            store: __out.store,
             closed: __out.closed,
             invalidated: __out.invalidated,
             logs: __out.logs.splice(0, __out.logs.length)
@@ -609,7 +652,7 @@ function 触发钩子(
       错s.push('钩子产出过大或不是字符串')
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
