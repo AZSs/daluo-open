@@ -68,4 +68,12 @@ describe('chat /mods（AC-43）', () => {
     expect(await registry.execute(log, '/mods')).toBeUndefined()
     expect(registry.list().some((c) => c.name === 'mods')).toBe(false)
   })
+
+  it('[AC-8] ★ chat 隔离开关接线：DALUO_MODS_ISOLATE / 等就绪 / 退出关闭', async () => {
+    const src = await readFile(new URL('../src/chat.ts', import.meta.url), 'utf8')
+    expect(src).toContain("process.env.DALUO_MODS_ISOLATE === '1'")
+    expect(src).toContain('createIsolatedModManager')
+    expect(src).toContain('await 隔离管理器.就绪')
+    expect(src).toContain('await 隔离管理器.关闭()')
+  })
 })
