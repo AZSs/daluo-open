@@ -59,6 +59,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '首个真桌面场景接入时（另需真 GUI 与权限，测试里只用假 driver）',
   },
   {
+    面: 'DALUO_MODS_ISOLATE',
+    开了才有什么: 'mods 执行搬到常驻子进程（桌面/server 的隔离宿主）',
+    消费方: '桌面端/server 的 mods 面（createLazyModsService）',
+    证据: '只有测试证据',
+    落点: 'spec/mods-isolation.md',
+    触发条件: '隔离路径成为缺省并真机长跑验证过内存/崩溃恢复之后',
+  },
+  {
     面: 'DALUO_GOAL',
     开了才有什么: '目标模式：把「做到什么算完」写成目标并据此收敛',
     消费方: '显式开目标模式的使用者（CLI / web 的设置面板）',

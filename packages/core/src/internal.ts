@@ -261,5 +261,6 @@ export { 无审批通道错误 } from './agent/guardian.ts'
 // mods（`X-03` 演进）：**只走内部面**。编译层依赖 esbuild，进策展面会让 `check:sdk-surface` 的
 // 「宿主只需白名单三依赖」失效；CLI / server 都从这里拿 `createModManager`（与其余内部 API 同一纪律）。
 export * from './mods/manager.ts'
+export * from './mods/isolated/client.ts'
 export * from './mods/plugin.ts'
 export * from './mods/tree.ts'

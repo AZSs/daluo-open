@@ -22,7 +22,9 @@ export interface IsolatedModManagerOptions {
 }
 
 export interface IsolatedModManager {
+  readonly dir: string
   readonly pid: number | undefined
+  readonly 就绪: Promise<void>
   /** 子进程异常退出的原因（undefined = 还活着/正常关闭）。 */
   readonly 退出原因: string | undefined
   readonly 装上: readonly string[]
@@ -34,14 +36,20 @@ export interface IsolatedModManager {
   树s(): ReadonlyMap<string, ModTreeNode>
   面板s(): ReadonlyMap<string, ModTreeNode>
   状态行s(): readonly string[]
+  状态行详情s(): readonly { id: string; 文本: string }[]
   命令s(): ReturnType<ReturnType<typeof createModBandStore>['命令s']>
+  命令ids(): readonly string[]
+  面板树s(): readonly { id: string; tree: ModTreeNode }[]
+  提示s(): readonly string[]
+  提示镜像s(): ReturnType<ReturnType<typeof createModBandStore>['提示镜像s']>
   提示详情s(): ReturnType<ReturnType<typeof createModBandStore>['提示详情s']>
   打开s(): ReturnType<ReturnType<typeof createModBandStore>['打开s']>
+  mods(): string[]
   prompt请求s(): readonly import('../store.ts').ModPromptRequest[]
   取走prompt请求(seq?: number): Promise<readonly import('../store.ts').ModPromptRequest[]>
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): Promise<调用结果>
   运行命令(id: string, name: string, args?: string): Promise<调用结果>
-  钩子(名: string, payload?: unknown): Promise<readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]>
+  钩子(名: string, payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }): Promise<readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]>
   关闭(): Promise<void>
 }
 
@@ -197,6 +205,7 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
   return {
     get pid() { return 子?.pid },
     get 退出原因() { return 退出原因 },
+    get 就绪() { return 就绪 },
     get 装上() { return 装上 },
     get 坏掉() { return 坏掉 },
     启动: () => 就绪,
@@ -206,7 +215,15 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     树s: 商店.树s,
     面板s: 商店.面板s,
     状态行s: 商店.状态行s,
+    状态行详情s: 商店.状态详情s,
     命令s: 商店.命令s,
+    命令ids: (): readonly string[] => [...new Set([...装上, ...商店.命令s().map((c) => c.id)])].sort(),
+    get dir() { return opts.dir },
+    mods: () => [...商店.树s().keys()],
+    面板树s: (): readonly { id: string; tree: ModTreeNode }[] =>
+      [...商店.面板s().entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, tree]) => ({ id, tree })),
+    提示s: 商店.提示s,
+    提示镜像s: 商店.提示镜像s,
     提示详情s: 商店.提示详情s,
     打开s: 商店.打开s,
     prompt请求s: 商店.prompt请求s,
