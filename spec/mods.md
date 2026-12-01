@@ -35,6 +35,10 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 （挡住最常见的那一路），它真正挡的是「没有恶意、也没用技巧」的误用：`process.exit()`、`while(true){}`、
 `require('fs')`。要做真隔离得**子进程 + 序列化**，本版不做。
 
+**宿主桥只递字符串**（2026-12-01 对抗验收）：`$.fs` 的宿主函数摘掉原型链，**异常也编码成 JSON 文本**
+（`{ok:false,error}`），由 context 自己抛 `Error`——否则 mod `catch (e)` 拿到的是宿主 realm 的 `Error`，
+`e.constructor.constructor('return process')()` 就能绕过 `codeGeneration:false`（AC-1 有回归用例）。
+
 **产出搬运也在 context 内完成**（对抗复核，实测）：宿主在 `runInContext` 之外读 context 的
 `length` getter / 迭代器会被挂死（Proxy 的 `length` 死循环、污染 `Array.prototype[Symbol.iterator]`）。
 所以 register 探测与调用、日志/树导出、`JSON.stringify` **整段在一次带 timeout 的跨入里**，
@@ -124,15 +128,15 @@ root 自身有 manifest 时也允许一个包（测试/单包场景）。包内 
 - **具体 mod 不是 cordis 插件**：它们是服务加载的沙箱模块（vm + 声明式树），与进程内受信任插件不同层。
 - CLI 在 `s.decision` 上 `applyMods`；server 在私有 `Context` 上惰性 `applyMods`，**decision ctx 提供 service**
   （不是裸 manager）；`handle.close` 会 dispose 该服务（清 toast 定时器）。`applyMods` 幂等：同一 ctx 重复调返回同一个服务。
-- **插件包**（manifest + commands/hooks/mods 能力声明）是下一步；`<configHome>/mods` 最终退化为无 manifest 的兼容 provider。
+- **插件包**（manifest + commands/hooks/mods 能力声明）已落地（AC-21）；散落在 `<configHome>/mods` 的文件不再加载。
 
 ### 决策 5′：加载器在 **core**，TUI 与桌面端的 server 共用同一份实现（2026-11-30）
 
 第一版的加载器长在 `packages/cli`，只有 TUI 能拿到——桌面端要画同一份 mod 面时只能把 vm 沙箱再抄一遍，
 那就是两份实现、两套限额。现在：
 
-- `packages/core/src/mods/manager.ts` 的 `createModManager({ dir })` 是唯一入口，CLI 与 server 都用它；
-- **目录仍由载体算**（`<configHome>/mods`）：core 不猜用户目录（与 settings / 凭证同一条纪律）；
+- `packages/core/src/mods/manager.ts` 的 `createModManager({ dir })` 是**唯一加载实现**；CLI 与 server 经 `applyMods`（AC-20）用它，不再直接调；
+- **目录仍由载体算**（`<configHome>/plugins`）：core 不猜用户目录（与 settings / 凭证同一条纪律）；
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
@@ -183,7 +187,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - 集成：TUI 在**首帧之后**派发一次 `session.start`；桌面端（server）在 `/chat` 真正开跑前派发
   ——`session.start` 每会话一次（去重键含 root）、`turn.start` 每轮一次；两段各自兜错，
   `session.start` 抛错不跳过这一轮的 `turn.start`，也不影响这次 /chat。
-- **边界**：`tool.call` 只做观察 + `deny`（决策 10）；`prompt.*` 改写与 `next()` 的链式改值未做。
+- **边界**：`tool.call` 只做观察 + `deny`（决策 10）；`prompt.submit` 事件只观察，`next()` 的链式改值未做。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
 
@@ -233,7 +237,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-3：假设 mods 目录不存在，当加载，则什么都不做；假设某文件只有 `register`，则它算 mod；假设单个 mod 坏了，则**不拖垮别人**且**留在状态带上**。
 - AC-4：假设状态带 store 变了，当订阅，则通知一次；假设不变，则快照引用稳定；假设有 mod，则**状态带出现在输入框上方**，
   没有时与改动前**逐字一致**。
-- AC-5：假设桌面端的 server 与 CLI 都经 core 的 `createModManager` 加载同一个 `<configHome>/mods`，当两边加载，则 `装上` 与状态带行**一致**；
+- AC-5：假设桌面端的 server 与 CLI 都经 `applyMods` 装配同一个 `<configHome>/plugins`（插件包根），当两边加载，则 `装上` 与状态带行**一致**；
   假设目录不存在，则拿到空管理器且**不抛**；假设目录存在但读不了，则失败原因进诊断面（不静默当成「没装 mod」）。
 - AC-6：假设 mod 是 `.tsx` / `.ts` / `.mjs`，当加载，则先**编译成 CJS** 再进沙箱并照常报树；
   假设源码有语法错误，则记一条「编译失败」并把该 mod 留在 `⚠` 行，**不拖垮别的 mod**。
@@ -297,13 +301,17 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-32：假设 mod 注册了带 `run` 的命令，当宿主调 `manager.运行命令(id, name, args)`，则 `run(args)` 在
   `runInContext` 内执行（5s 预算，抛错/超时返回原话），`status`/树/`store` 变更被应用；未注册的 id 或 name 报错；
   TUI `/mods` 能列出并执行（回执报成功或错误原话），桌面 `POST /mods/event` 的 `kind=command` 同路。
+- AC-33：假设 mod 调 `$.prompt.fill('x')`，则用户输入框被填成 `x`（TUI 的 editor / 桌面输入框）；调
+  `$.prompt.submit()` 提交当前输入；同一帧先 fill 后 submit 合并为「直接提交 x」（不依赖渲染时序），
+  文本 0..100000 字符（空串 = 清空输入框）、非字符串报错；每条请求只被消费一次（消费后不重放）；提交空文本是 no-op。
 
 
 ## 不做（明确否决）
 
 - **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
   单文件够状态带用，import 图是下一刀。
-- **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.*` 改写未做。
+- **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.submit` 只观察，
+  `$.prompt.fill/submit` 只操作用户输入框（不改已提交的那一轮）。
 - **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
 - **Markdown 不做语法解析**：当前纯文本（先保证不注入），格式渲染留后续。
 - **不做后台自刷新**（决策 4′ 余下的部分）：没有异步 I/O（`Promise`/定时器之外的异步都拿掉），

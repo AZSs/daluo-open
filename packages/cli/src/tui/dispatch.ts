@@ -19,6 +19,8 @@ import type { PanelActions } from './panels.ts'
 export interface DispatchMods {
   /** 当前命令声明（按 mod id 排序；不含 handler）。 */
   list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+  /** 已装载的 mod id（含**零命令**的 mod：`/mods <id>` 要能说「它没有注册命令」而不是「没这个 mod」）。 */
+  ids?: () => readonly string[]
   /** 执行一条命令；返回 manager/沙箱的判定（`错误` 是给用户看的原话）。 */
   run: (id: string, name: string, args?: string) => { readonly 错误?: string }
 }
@@ -59,8 +61,8 @@ function 处理mods(args: string, d: DispatchDeps): void {
     d.回执(['mod 命令（/mods <mod> <命令> [参数…]）：', ...命令行s(声明)].join('\n'))
     return
   }
-  const 候选 = 声明
-    .map((m) => m.id)
+  const 已知 = 命令面.ids?.() ?? 声明.map((m) => m.id)
+  const 候选 = 已知
     .filter((id) => 原文 === id || 原文.startsWith(`${id} `))
     .sort((a, b) => b.length - a.length)
   /**

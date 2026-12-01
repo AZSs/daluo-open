@@ -36,6 +36,8 @@ export interface ModHost {
   提示?: (文本: string, ttlMs?: number) => void
   /** `$.command.register` 的整份声明。 */
   设命令s?: (commands: Record<string, { description: string }>) => void
+  /** `$.prompt.fill/submit` 的一次性请求（surface 消费后即删，不重放）。 */
+  设prompt?: (req: { kind: 'fill'; text: string } | { kind: 'submit'; text?: string }) => void
   /** `$.ui.open({focus,rows})`：请求打开/聚焦自己的面板。 */
   设打开?: (opts: { focus: boolean; rows?: number }) => void
   /** `$.store` 的整份快照（宿主判重后落盘）。 */
@@ -94,7 +96,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, prompt: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -123,8 +125,32 @@ globalThis.__storeRollback = function () {
 }
 var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
+/**
+ * 宿主桥接只回一个**字符串**（ok/error 都是 JSON 文本）；context 自己造 Error。
+ * 直接让宿主异常穿进来时，catch 到的是宿主 realm 的 Error：
+ * e.constructor.constructor 就是宿主 Function，codeGeneration:false 管不到（P0）。
+ */
+function __fsCall(op, p, text) {
+  if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+  var raw = __fsHostRef(op, String(p), text === undefined ? undefined : String(text))
+  var r = JSON.parse(String(raw))
+  if (r === null || r.ok !== true) throw new Error(String(r && r.error ? r.error : '$.fs 失败'))
+  return r.value
+}
 var $ = {
   mod: { id: __modId },
+  prompt: {
+    fill: function (text) {
+      if (typeof text !== 'string') throw new Error('$.prompt.fill 需要字符串')
+      if (text.length > 100000) throw new Error('$.prompt.fill 文本超过 100000 字符')
+      globalThis.__out.prompt = { kind: 'fill', text: text }
+    },
+    submit: function () {
+      // 同帧先 fill 后 submit：在沙箱内就合并成「提交这段文本」（免得早先的 fill 被覆盖掉）
+      var p = globalThis.__out.prompt
+      globalThis.__out.prompt = p && p.kind === 'fill' ? { kind: 'submit', text: p.text } : { kind: 'submit' }
+    }
+  },
   command: {
     register: function (name, opts) {
       var n = String(name)
@@ -148,7 +174,14 @@ var $ = {
       if (!globalThis.__out.nounHooks[k]) globalThis.__out.nounHooks[k] = []
       globalThis.__out.nounCount += 1
       globalThis.__out.nounHooks[k].push(fn)
-      return function () { globalThis.__out.nounCount -= 1 }
+      return function () {
+        var arr = globalThis.__out.nounHooks[k]
+        if (!arr) return
+        var i = arr.indexOf(fn)
+        if (i < 0) return
+        arr.splice(i, 1)
+        globalThis.__out.nounCount -= 1
+      }
     },
     event: function (name, payload) {
       var hs = globalThis.__out.nounHooks[String(name)] || []
@@ -179,26 +212,11 @@ var $ = {
     }
   },
   fs: {
-    exists: function (p) {
-      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
-      return __fsHostRef('exists', String(p))
-    },
-    list: function (p) {
-      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
-      return JSON.parse(__fsHostRef('list', String(p)))
-    },
-    read: function (p) {
-      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
-      return __fsHostRef('read', String(p))
-    },
-    stat: function (p) {
-      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
-      return JSON.parse(__fsHostRef('stat', String(p)))
-    },
-    write: function (p, text) {
-      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
-      return __fsHostRef('write', String(p), String(text))
-    }
+    exists: function (p) { return __fsCall('exists', String(p)) },
+    list: function (p) { return JSON.parse(__fsCall('list', String(p))) },
+    read: function (p) { return __fsCall('read', String(p)) },
+    stat: function (p) { return JSON.parse(__fsCall('stat', String(p))) },
+    write: function (p, text) { return __fsCall('write', String(p), String(text)) }
   },
   store: {
     get: function (k) {
@@ -226,9 +244,12 @@ var $ = {
   },
   ui: {
     设状态带: function (t) { globalThis.__out.band = t },
-    设面板: function (t) { globalThis.__out.pane = t },
+    设面板: function (t) {
+      if (t === null) { globalThis.__out.pane = null; globalThis.__out.closed = true }
+      else { globalThis.__out.pane = t }
+    },
     /** 一行常驻状态（wave 的 $.ui.status）；传 null/空串 = 清掉。 */
-    status: function (t) { globalThis.__out.status = t === null || t === undefined ? null : String(t) },
+    status: function (t) { globalThis.__out.status = t === null || t === undefined ? null : String(t).slice(0, 500) },
     关闭: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
     close: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
     open: function (opts) {
@@ -440,9 +461,14 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; commands?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; commands?: unknown; open?: unknown; prompt?: unknown; closed?: unknown; invalidated?: unknown }): void {
   if (typeof 数据.store === 'object' && 数据.store !== null && !Array.isArray(数据.store)) {
     host.存store?.(数据.store as Record<string, unknown>)
+  }
+  if (typeof 数据.prompt === 'object' && 数据.prompt !== null) {
+    const p = 数据.prompt as { kind?: unknown; text?: unknown }
+    if (p.kind === 'fill' && typeof p.text === 'string') host.设prompt?.({ kind: 'fill', text: p.text })
+    else if (p.kind === 'submit') host.设prompt?.({ kind: 'submit', ...(typeof p.text === 'string' ? { text: p.text } : {}) })
   }
   if (数据.commands !== undefined) {
     const cmds = 数据.commands
@@ -487,13 +513,25 @@ function 一句话(e: unknown): string {
  * **失败帧的 store 回滚**：超时/产出被丢弃的跨入可能已经写过 `$.store`。
  * 不回滚的话，下一次成功帧会把这些「没执行完的副作用」一起交给宿主落盘。
  */
-function 回滚store(context: ReturnType<typeof createContext>, 选项: { timeout: number; filename: string }): void {
+function 回滚store(context: ReturnType<typeof createContext>): void {
   try { runInContext('__storeRollback()', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
 }
 
 /** 成功帧的 store 提交（丢掉快照，保留本帧写入）。 */
-function 提交store(context: ReturnType<typeof createContext>, 选项: { timeout: number; filename: string }): void {
+function 提交store(context: ReturnType<typeof createContext>): void {
   try { runInContext('__storeCommit()', context, { timeout: 100 }) } catch { /* 同上 */ }
+}
+
+/**
+ * **丢弃一帧**（超时 / 产出过大 / JSON 解析失败）：AC-32 的「丢弃」必须是整帧丢弃。
+ * 只回滚 store 不够——`status`/`toast`/`open`/`closed`/`invalidated` 每次成功帧都会被
+ * 无条件带回并应用，半截帧留下的值会在下一次任意帧里「复活」到屏上。
+ */
+function 丢弃帧(context: ReturnType<typeof createContext>): void {
+  try {
+    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
+  } catch { /* 实例已坏就让它坏 */ }
+  回滚store(context)
 }
 
 /** 宿主定时器到点：在 context 内执行并应用（单次 5s 预算）。 */
@@ -509,6 +547,7 @@ function 触发定时回调(
       if (!h) return "{}"
       if (!h.repeat) delete __out.after[id]
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      __out.closed = false; __out.invalidated = false
       __storeSnapshot()
       var err = ""
       try { h.fn() } catch (e) { err = String(e && e.message ? e.message : e) }
@@ -516,8 +555,9 @@ function 触发定时回调(
         band: __out.band === undefined ? null : __out.band,
         pane: __out.pane === undefined ? null : __out.pane,
         status: __out.status,
-        toast: __out.toast,
+        toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
         open: __out.open,
+        prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
         store: __out.store,
         closed: __out.closed,
         invalidated: __out.invalidated,
@@ -530,27 +570,29 @@ function 触发定时回调(
   try {
     字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
   } catch (e) {
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    丢弃帧(context)
     host.日志('warn', `mod ${选项.filename} 的定时回调失败：${一句话(e)}`)
     return
   }
   if (typeof 字符串 !== 'string') {
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    丢弃帧(context)
     return
   }
   let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try { 数据 = JSON.parse(字符串) as typeof 数据 } catch {
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    丢弃帧(context)
     return
   }
   应用ui状态(host, 数据)
-  提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  提交store(context)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) host.日志(l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log', typeof l.text === 'string' ? l.text : String(l.text))
   const 键s = new Set<string>()
   try {
     if (数据.band !== null && 数据.band !== undefined) host.设状态带(校验树(数据.band, 键s))
     if (数据.pane !== null && 数据.pane !== undefined) host.设面板?.(校验树(数据.pane, 键s))
+    // 定时回调里新画的 Button 也要能按（否则永远「没有这个回调」）
+    提交回调(context, 选项, 键s)
   } catch (e) {
     host.日志('warn', `mod ${选项.filename} 的定时回调树不合法：${一句话(e)}`)
   }
@@ -627,7 +669,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -637,7 +679,25 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
     // ① 引导（把所有能力面造在 context 内）
     ;(context as { __modId?: unknown }).__modId = 文件名
     ;(context as { __initStore?: unknown }).__initStore = 初始store
-    ;(context as { __fsHost?: unknown }).__fsHost = fsHost
+    if (fsHost !== undefined) {
+      /**
+       * **不能把裸宿主函数放进 context**（对抗审查 P0）：函数对象的 `.constructor` 是宿主 realm 的
+       * `Function`，`__fsHostRef.constructor('return process')()` 就绕开了 `codeGeneration:false`。
+       * 把原型链摘掉（`Object.setPrototypeOf(fn, null)`）后只剩「能被直接调用」这一件事：
+       * 没有 `.constructor` / `.call` / `.bind`，也拿不到任何宿主对象。
+       */
+      const 桥 = (op: string, path: string, text?: string): string => {
+        // **只回字符串**：宿主异常（Error 对象）一旦穿进 context，e.constructor.constructor
+        // 就是宿主 Function（实测可拿回 process）。错误也编码成 JSON 文本。
+        try {
+          return JSON.stringify({ ok: true, value: fsHost(op, path, text) })
+        } catch (e) {
+          return JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) })
+        }
+      }
+      Object.setPrototypeOf(桥, null)
+      ;(context as { __fsHost?: unknown }).__fsHost = 桥
+    }
     runInContext(引导, context, 选项)
     // ② 模块体（**必须**走 runInContext：超时只在这一层生效）
     runInContext(源码, context, 选项)
@@ -748,6 +808,7 @@ function 调用mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: __out.open,
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -763,18 +824,18 @@ function 调用mod(
   try {
     字符串 = runInContext(脚本, context, 选项)
   } catch (e) {
-    回滚store(context, 选项)
+    丢弃帧(context)
     return { 错误: 一句话(e) }
   }
   if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
-    回滚store(context, 选项)
+    丢弃帧(context)
     return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
   let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; commands?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
-    回滚store(context, 选项)
+    丢弃帧(context)
     return { 错误: 一句话(e) }
   }
   let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
@@ -797,7 +858,7 @@ function 调用mod(
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
   if (!校验失败) 提交回调(context, 选项, 键s)
   应用ui状态(host, 数据)
-  提交store(context, 选项)
+  提交store(context)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
@@ -846,6 +907,7 @@ function 运行命令mod(
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: __out.open,
+          prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
@@ -861,20 +923,19 @@ function 运行命令mod(
   try {
     字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
   } catch (e) {
-    // 超时帧的半截输出不能留到下一次调用（store 也要回滚，否则半截写入会被下一次成功帧带出去）
-    try { runInContext('__out.band = null; __out.pane = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    // 超时帧必须整帧丢弃（store/status/树/命令变更都不许留到下一次）
+    丢弃帧(context)
     return { 错误: 一句话(e) }
   }
   if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    丢弃帧(context)
     return { 错误: `命令产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
   let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
-    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    丢弃帧(context)
     return { 错误: 一句话(e) }
   }
   let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
@@ -896,7 +957,7 @@ function 运行命令mod(
   // 命令可能画出新控件：只在整帧通过校验后提交回调
   if (!校验失败) 提交回调(context, 选项, 键s)
   应用ui状态(host, 数据)
-  提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  提交store(context)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
@@ -961,6 +1022,7 @@ function 触发钩子(
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
             open: __out.open,
+            prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(),
             store: __out.store,
             commands: 命令变了 ? __out.commands : undefined,
             closed: __out.closed,
@@ -976,14 +1038,13 @@ function 触发钩子(
       字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
     } catch (e) {
       错s.push(一句话(e))
-      // 超时帧的半截树/半截 store 不能留到下一次派发
-      try { runInContext('__out.band = null; __out.pane = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
-      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+      // 超时帧整帧丢弃：树/store/status 都不许留到下一次派发
+      丢弃帧(context)
       continue
     }
     if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
       错s.push('钩子产出过大或不是字符串')
-      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+      丢弃帧(context)
       continue
     }
     let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
@@ -991,7 +1052,7 @@ function 触发钩子(
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
       错s.push(一句话(e))
-      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+      丢弃帧(context)
       continue
     }
     const 单条 = (typeof 数据.out === 'object' && 数据.out !== null ? 数据.out : {}) as { ok?: unknown; value?: unknown; error?: unknown }
@@ -999,7 +1060,7 @@ function 触发钩子(
     else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
 
     应用ui状态(host, 数据)
-    提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    提交store(context)
     const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
     for (const l of 日志s) {
       const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'

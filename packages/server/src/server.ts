@@ -239,7 +239,7 @@ export interface DaluoFetchHandle {
   runs: RunRegistry
   /**
    * **mod 管理器**（`X-03`）：桌面端画 mod 面的唯一来源，与 CLI 共用 core 的加载器 / 限额。
-   * 惰性：没访问不读 `<configHome>/mods`（接线见 `./mods.ts`）。
+   * 惰性：没访问不读 `<configHome>/plugins`（接线见 `./mods.ts`）。
    */
   readonly mods: ModManager
   /**
@@ -340,7 +340,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
-  /** mods 服务（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
+  /** mods 服务（惰性；目录 `<configHome>/plugins`，与 CLI 同一约定）。 */
   const modsBridge = createLazyModsService(configDir, () => activeRoot)
   const modsServiceOf = () => modsBridge.get()
   const modsOf = () => modsServiceOf().manager
@@ -656,7 +656,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     routes: endpointRoutes.list(),
     // R10：装配方直接查/验注册表（诊断、测试断言、产品自己做进度面板）
     runs,
-    // mods：惰性建，首次访问才读 `<configHome>/mods`（见 `modsOf`）
+    // mods：惰性建，首次访问才读 `<configHome>/plugins`（见 `modsOf`）
     get mods() { return modsOf() },
     // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
     maxBodyBytesFor,

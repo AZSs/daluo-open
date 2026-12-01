@@ -316,4 +316,33 @@ describe('POST /mods/event kind=command（AC-32）', () => {
       await h.close()
     }
   })
+
+  it('[AC-32] ★ value:null 等同无参数；POST 未鉴权 401', async () => {
+    const h = await startServer()
+    try {
+      await 装mod(h, 'cmd3.tsx', `module.exports.register = function ($) {
+        $.command.register("echo", { run: function (args) {
+          $.ui.设状态带(<Text>{"len:" + String(args.length)}</Text>)
+        } })
+      }
+`)
+      const 空值 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'cmd3.tsx', kind: 'command', key: 'echo', value: null }),
+      })
+      expect(空值.status).toBe(200)
+      expect(((await 空值.json()) as { ok: boolean }).ok).toBe(true)
+      expect((await 读mods(h)).body.items).toEqual([{ id: 'cmd3.tsx', tree: { type: 'Text', text: 'len:0' } }])
+
+      const 未鉴权 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'cmd3.tsx', kind: 'command', key: 'echo' }),
+      })
+      expect(未鉴权.status).toBe(401)
+    } finally {
+      await h.close()
+    }
+  })
 })

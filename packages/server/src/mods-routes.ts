@@ -31,8 +31,10 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
       method: 'GET',
       path: '/mods',
       auth: 'cookie',
-      run: () => {
+      run: (request) => {
         const m = deps.mods()
+        /** `?prompt=1` 才消费 `$.prompt.*` 请求：状态带与 Dock 各拉一次，不能让 Dock 抢走。 */
+        const 要prompt = new URL(request.url).searchParams.get('prompt') === '1'
         const items = [...m.树s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))
@@ -47,6 +49,8 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
           toasts: m.提示s(),
           open: m.打开s(),
           commands: m.命令s(),
+          // `$.prompt.*`（AC-33）：一次性请求，`?prompt=1` 读到即消费（桌面输入框由 web 侧应用）
+          ...(要prompt ? { prompt: m.取走prompt请求() } : {}),
           toastExpiresAt: m.提示详情s().map((t) => t.expiresAt),
           failed: m.坏掉.map((b) => ({ id: b.文件, reason: b.原因 })),
         })
@@ -85,7 +89,7 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         if (种类 !== 'press' && 种类 !== 'command' && typeof 记录.value !== 'string') {
           return json(400, { error: `${String(种类)} 需要字符串 value` })
         }
-        if (种类 === 'command' && 记录.value !== undefined && typeof 记录.value !== 'string') {
+        if (种类 === 'command' && 记录.value !== undefined && 记录.value !== null && typeof 记录.value !== 'string') {
           return json(400, { error: 'command 的 value 必须是字符串（命令参数）' })
         }
         const m = deps.mods()

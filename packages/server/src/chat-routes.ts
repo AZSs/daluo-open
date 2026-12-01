@@ -467,8 +467,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           let 无通道拒绝数 = 0
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
           // mods 生命周期（session.start 每会话一次 / turn.start 每轮一次）——在真正开跑之前
-          派发mod钩子(deps.mods(), chatLogFile, deps.root())
-          派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root())
+          // `deps.mods()` 也包在 try 里：服务已关闭时 get() 会抛，观察面不该拖垮这一轮
+          try {
+            派发mod钩子(deps.mods(), chatLogFile, deps.root())
+            派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root())
+          } catch { /* 观察面失败不影响这一轮 */ }
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)
@@ -640,7 +643,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
-          派发turn完成(deps.mods(), chatLogFile, deps.root(), true)
+          try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), true) } catch { /* 观察面失败不影响结果 */ }
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
           // 被中断时**如实说**（探针可证：abort 不会抛，`runner.run` 正常返回、reply 为空——
@@ -659,7 +662,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(无通道拒绝数 > 0 ? { deniedWithoutChannel: 无通道拒绝数 } : {}),
           })
         } catch (error) {
-          if (chatLogFile !== undefined) 派发turn完成(deps.mods(), chatLogFile, deps.root(), false)
+          if (chatLogFile !== undefined) { try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), false) } catch { /* 同上 */ } }
           // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
           // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里
           // 那条 `cancelled` 也救不回来）。所以先看信号，再按错误收尾。

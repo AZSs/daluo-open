@@ -724,7 +724,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const 全屏 = parsed.flags.has('fullscreen')
   外提示(摆标题(false))
   /**
-   * **mods**（`X-03`，spec/mods.md）：从 `<configHome>/mods` 加载一次，把状态带的
+   * **mods**（`X-03`，spec/mods.md）：从 `<configHome>/plugins` 加载一次，把状态带的
    * `subscribe`/`getSnapshot` 交给 TUI。没有目录 / 没有 mod ⇒ 空快照（与改动前逐字一致）。
    *
    * 加载器在 **core**（mods 插件提供的 `ctx.mods` 服务），与桌面端进程内的 server 共用同一份实现；
@@ -772,7 +772,14 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // `/mods`（AC-32）：命令面与执行面都在 manager，TUI 只做解析与回执
       modCommands: {
         list: mods.命令s,
+        ids: () => mods.装上,
         run: (id, name, args) => mods.运行命令(id, name, args),
+      },
+      // `/mods`（AC-33）：`$.prompt.fill/submit` 的一次性请求，壳按序消费
+      modPrompt: {
+        subscribe: mods.订阅,
+        getSnapshot: mods.prompt请求s,
+        take: (seq) => { mods.取走prompt请求(seq) },
       },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：

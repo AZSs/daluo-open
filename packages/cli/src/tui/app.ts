@@ -713,19 +713,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     发出(r.next)
   }
 
-  const submit = (): void => {
-    const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
-    const 图 = 取图片(editor)
+  /**
+   * 提交当前输入。`指定文本` = mod 的同帧 fill+submit 合并请求（AC-33）：直接用那段文本，
+   * 不再读 editor（它此刻可能还没渲染成新草稿），也不带图片（mod 不能绑图）。
+   */
+  const submit = (指定文本?: string): void => {
+    const text = (指定文本 ?? expandPastes(editor)).trim() // 折叠的粘贴块在此展开回原文
+    const 图 = 指定文本 === undefined ? 取图片(editor) : undefined
     if (!text) return
     // 历史回填/手打的 `[图片 #N]` 没有绑定（`editorFromText` 只还原文本）：**如实警告**，别让两边都以为有图。
-    if (图.遗留.length > 0) {
+    if (图 !== undefined && 图.遗留.length > 0) {
       setModel((m) => pushSystem(m, `⚠ ${图.遗留.join(' ')} 没有绑定图片（历史里回填的占位符）：这一句不会带图`))
     }
     // **回合跑着的时候回车 = 排队**（刀60）。改前这里是 `if (!text || busy) return`：
     // 用户说了一句话、按了回车，屏上什么都没发生——比拒绝更糟，他会以为键没生效。
     if (busy) {
       // 队列项是**字符串**，带图排队会把图丢掉：不排也不发，草稿留在输入区并说清原因（比少一张图诚实）。
-      if (图.附件.length > 0) {
+      if (图 !== undefined && 图.附件.length > 0) {
         setModel((m) => pushSystem(m, '⏸ 这一轮还在跑：带图的这句先留在输入区（排队只保留文字），等它跑完再回车'))
         return
       }
@@ -741,8 +745,26 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     setEditor(emptyEditor())
-    发出(text, 图.附件)
+    发出(text, 图?.附件 ?? [])
   }
+
+  /**
+   * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill` 填 editor、`$.prompt.submit` 提交。
+   * **一次只消费一条**：fill 之后下一帧才 submit，才拿得到新草稿（同帧 fill+submit 已被 store 合并成
+   * 一条带 text 的 submit，不会踩这个时序）。消费后 take(seq) 把它摘掉，不会重放。
+   */
+  const modPrompt = useSyncExternalStore(
+    props.modPrompt?.subscribe ?? 常量订阅,
+    props.modPrompt?.getSnapshot ?? 空prompt快照,
+    props.modPrompt?.getSnapshot ?? 空prompt快照,
+  )
+  useEffect(() => {
+    const 请求 = modPrompt[0]
+    if (请求 === undefined) return
+    if (请求.kind === 'fill') setEditor(editorFromText(请求.text))
+    else submit(请求.text)
+    props.modPrompt?.take(请求.seq)
+  }, [modPrompt])
 
   /** 搜索态每次变化：**同时**落状态与「敷到输入区的预览」（预览就是 Enter 会得到的那份）。
    *  无命中写回**草稿状态本身**——只留文本会丢掉折叠块表（见 `history-search.ts`）。 */
@@ -1074,8 +1096,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         ...(面板显示行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         ...(modError === null ? [] : [h(Text, { key: 'mp-err', color: 主题.色.工具失败 }, 裁到宽(`⚠ ${modError}`, 内容宽))]),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
-        ...(状态显示).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         ...(提示显示).map((line, i) => h(Text, { key: `mt${String(i)}`, color: 主题.色.强调 }, 裁到宽(line, 内容宽))),
+        ...(状态显示).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
         ...(队列行 === null ? [] : [h(Text, { key: 'queue', color: 主题.色.次要 }, 队列行)]),
@@ -1100,3 +1122,6 @@ const MOD_PANE_MAX_ROWS = 6
 const 常量订阅 = (): (() => void) => () => {}
 const 空快照 = (): readonly string[] => []
 const 空面板快照 = (): readonly { id: string; tree: ModTreeNode }[] => []
+/** `modPrompt` 的缺省快照要**同一引用**（`useSyncExternalStore` 的契约，别每次返回新数组）。 */
+const 空prompt列表: readonly [] = []
+const 空prompt快照 = (): readonly [] => 空prompt列表
