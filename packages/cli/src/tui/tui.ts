@@ -752,6 +752,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
             收当前轮: (reason) => { interrupt.abort(reason) },
             // 热重载（AC-42）：改 plugins/ 下的文件，TUI 自己重载
             watch: true,
+            // CC 渲染视口：用真实终端尺寸（spec/mods-cc.md AC-10）
+            ccViewport: () => ({ columns: process.stdout.columns, rows: process.stdout.rows }),
           }
         : { dir: join(userConfigDir(), 'plugins'), workspace: cwd, manager: 隔离管理器 })
     } catch (e) {
