@@ -298,6 +298,29 @@ export function createModBandStore() {
       // 清空也是一次真实变化：surface 要重拉（热重载靠这条把旧树撤掉）
       通知()
     },
+    /**
+     * **热重载后清掉已不存在的 mod**（AC-42）：只保留给定 id 的条目。
+     * 为什么不是先 `关闭()` 再加载：那样加载一异常就丢了旧面（与「失败保留旧实例」矛盾）。
+     */
+    保留: (ids: ReadonlySet<string>): void => {
+      const 筛 = <T>(m: Map<string, T>): Map<string, T> => {
+        const 新 = new Map<string, T>()
+        for (const [k, v] of m) if (ids.has(k)) 新.set(k, v)
+        return 新
+      }
+      状态 = {
+        ...状态,
+        树s: 筛(状态.树s),
+        面板s: 筛(状态.面板s),
+        状态s: 筛(状态.状态s),
+        提示s: 筛(状态.提示s),
+        打开s: 筛(状态.打开s),
+        命令s: 筛(状态.命令s),
+        提示命令s: 筛(状态.提示命令s),
+        坏的: 筛(状态.坏的),
+      }
+      通知()
+    },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
     /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */
