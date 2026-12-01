@@ -301,7 +301,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
     监听 = undefined
   }
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) } })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) }, cc请求重绘: (id) => { void cc重绘(结果, 日志, 视口()) } })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）

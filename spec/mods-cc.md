@@ -56,3 +56,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-9：假设跑 `npm run desktop:smoke:cc`（真 Electron + 临时 XDG + 官方 code-modernization），则 `/chat` 触发 `session.start` 后执行 `modernize-panel` 返回 ok、Dock「面板」页签渲染出官方 Pane（文案含 `Modernization`）。
 - AC-10：假设宿主提供 `ccViewport`（TUI 用真实终端尺寸），则 `ui.render` 的 `e.props.bodyColumns/bodyRows` 与 `scroll` 用该视口，不再固定 120×10。
 - AC-11：假设 readline chat 跑一轮，则 `turn.start`/`prompt.submit`/`turn.complete`（`ok` 反映成败）都派发给 mods/CC 桥。
+- AC-12：假设 mod 调 `ui.blit({requestId,key,cells,columns,rows})`，则渲染该 pane 时对应 `Raster` 节点的 cells/columns/rows 被覆盖（blit 后动画帧可见）。
