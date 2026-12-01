@@ -52,6 +52,9 @@ export interface CcFacts {
   onStatus?: (text: string) => void
   onToast?: (text: string, ms?: number) => void
   onLog?: (text: string) => void
+  /** 打开/关闭面板（pane id）；宿主据此登记到自己的面板面。 */
+  onOpen?: (o: { id: string; title?: string; focus?: boolean }) => void
+  onClose?: (id: string) => void
   /** `$.store` 的宿主实现（缺省用进程内 Map，便于测试）。 */
   store?: { get: (k: string) => unknown; set: (k: string, v: unknown) => void; delete: (k: string) => void; keys: () => string[] }
 }
@@ -61,6 +64,8 @@ export interface CcRuntime {
   readonly 注册s: readonly 注册[]
   派发: (名: string, e: Record<string, unknown>) => Promise<unknown>
   渲染: (e: Record<string, unknown>) => Promise<ModTreeNode | undefined>
+  /** 当前打开的 pane（CC 的 `$.ui.open`）。 */
+  打开s: () => readonly { id: string; title?: string; focus?: boolean }[]
   释放: () => void
 }
 
@@ -78,6 +83,7 @@ export async function 启动CcMod(input: {
   const 状态 = new Map<string, unknown>()
   const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
   const 中止 = new AbortController()
+  const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
   const 日志 = input.日志 ?? (() => {})
 
   const on = (名: string, a?: unknown, b?: unknown): void => {
@@ -103,9 +109,21 @@ export async function 启动CcMod(input: {
     },
     ui: {
       resolve: () => 元素表,
-      open: async () => ({ isPlaced: false, reason: '阶段 1 只画状态带：没有可放置的 pane（spec/mods-cc.md）' }),
-      close: async () => {},
-      panes: async () => [],
+      open: async (o) => {
+        const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
+        const pid = typeof r.id === 'string' ? r.id : ''
+        if (pid === '') return { isPlaced: false, reason: 'ui.open 需要 id' }
+        const 开 = { id: pid, ...(typeof r.title === 'string' ? { title: r.title } : {}), ...(r.focus === true ? { focus: true } : {}) }
+        面板s.set(pid, 开)
+        input.facts.onOpen?.(开)
+        return { isPlaced: true }
+      },
+      close: async (o) => {
+        const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
+        const pid = typeof r.id === 'string' ? r.id : ''
+        if (pid !== '') { 面板s.delete(pid); input.facts.onClose?.(pid) }
+      },
+      panes: async () => [...面板s.values()],
       invalidate: () => input.facts.onInvalidate?.(),
       status: (t) => input.facts.onStatus?.(t),
       toast: (t, ms) => input.facts.onToast?.(t, ms),
@@ -169,6 +187,7 @@ export async function 启动CcMod(input: {
     get 缺口() { return [...缺口] },
     注册s,
     派发: async (名, e) => await 跑链(选中(名, e), 0, e),
+    打开s: () => [...面板s.values()],
     渲染: async (e) => {
       const tree = await 跑链(选中('ui.render', e), 0, e)
       return tree !== null && typeof tree === 'object' && 'type' in tree ? tree as ModTreeNode : undefined
