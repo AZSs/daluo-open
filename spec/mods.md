@@ -106,6 +106,16 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
+### 决策 12：`$.store` 是**每 mod 一份**的 JSON 小状态（2026-12-01）
+
+code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信形：
+
+- `$.store.get(key)` / `$.store.set(key, value)` / `$.store.delete(key)`；key 1..128 字符，值必须 JSON 可序列化。
+- 单值 ≤8192 字符、整份 ≤65536 字符；超限抛可读错误（mod 自己能看到）。
+- 落盘：`<mods>/.daluo-store/<文件名>.json`（隐藏目录，loader 只认源码扩展名），临时文件 + rename 原子写。
+- **不是会话真相**（原则 1 豁免）：进程内运行态、进程死即灭；不参与 fold/compaction。
+- 坏 store 文件按空 store 继续，不拖垮加载；写失败只进诊断面。
+
 ### 决策 11：`$.ui` 状态面第一刀（status / close / invalidate / log，2026-12-01）
 
 兼容 code-modernization 真正用到的 `$.ui` 子集，先落**最不依赖异步**的四件：
@@ -225,6 +235,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   `$.ui.log` 进诊断面。
 - AC-18：假设 mod 调 `$.ui.toast('x', { ttlMs })`，则页面先出现 `x`（在 status 之前），TTL 到点后**桌面与 TUI 都自动消失**
   （桌面按 `toastExpiresAt` 重拉）；最小 200ms、最大 10s；换行压单行、只展示 1 条。
+- AC-19：假设 mod 在 `register` 里 `$.store.set('n', 1)`，当 manager 重新加载同目录，则 `get('n')` 仍是 1（文件持久）；
+  单值 >8192 / 总量 >65536 被拒；`delete` 后 `get` 返回 undefined。
 
 ## 不做（明确否决）
 

@@ -11,8 +11,8 @@
  * - 单个 mod 坏掉**不拖垮别的**（记录 + `⚠` 行，继续加载下一个）；
  * - 目录不存在 ⇒ **什么都不做**（没有 mod 是常态，不是错误）。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
 import { createModBandStore, type ModBandStore } from './store.ts'
@@ -55,6 +55,8 @@ export function 加载mods(input: {
   const 装上: string[] = []
   const 坏掉: { 文件: string; 原因: string }[] = []
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
+  /** `$.store` 的落盘根：隐藏子目录（loader 只认源码扩展名，不会把 json 当 mod）。 */
+  const store根 = join(input.dir, '.daluo-store')
   let 文件s: string[]
   try {
     文件s = readdirSync(input.dir)
@@ -94,14 +96,40 @@ export function 加载mods(input: {
       日志('warn', `mod ${名} 加载失败：${原因}`)
       continue
     }
+    const store文件 = join(store根, `${名}.json`)
+    let 初始store = '{}'
+    try {
+      if (existsSync(store文件)) {
+        const raw = readFileSync(store文件, 'utf8')
+        if (raw.length <= 65_536) JSON.parse(raw) // 只验可解析；坏文件按空 store
+        初始store = raw
+      }
+    } catch {
+      日志('warn', `mod ${名} 的 store 读不了（按空 store 继续）`)
+      初始store = '{}'
+    }
+    let 上次store = ''
     const r = 跑mod(编译后, {
       设状态带: (tree) => 商店.设(名, tree),
       设面板: (tree) => 商店.设面板(名, tree),
       设状态行: (文本) => 商店.设状态(名, 文本),
       提示: (文本, ttlMs) => 商店.设提示(名, 文本, ttlMs),
       失效: () => 商店.失效(),
+      存store: (store) => {
+        try {
+          const text = JSON.stringify(store)
+          if (text === 上次store || text.length > 65_536) return
+          mkdirSync(dirname(store文件), { recursive: true })
+          const tmp = `${store文件}.tmp`
+          writeFileSync(tmp, text, 'utf8')
+          renameSync(tmp, store文件)
+          上次store = text
+        } catch (e) {
+          日志('warn', `mod ${名} 的 store 写不了：${e instanceof Error ? e.message : String(e)}`)
+        }
+      },
       日志,
-    }, 名)
+    }, 名, 初始store)
     if (r.错误 !== undefined) {
       const 原因 = 单行原因(r.错误)
       坏掉.push({ 文件: 名, 原因 })
