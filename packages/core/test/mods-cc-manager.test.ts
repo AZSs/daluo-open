@@ -242,4 +242,21 @@ export function register(on) {
       await new Promise<void>((r) => 服务器.close(() => r()))
     }
   }, 20_000)
+
+  it('[AC-16] ★ 多 Pane（复合 id）+ 按钮回调回传', async () => {
+    const dir = await 夹具('cc-multi')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const keys = [...m.面板s().keys()].filter((k) => k.startsWith('multi.mjs#'))
+      expect(keys.sort()).toEqual(['multi.mjs#a', 'multi.mjs#b'])
+      expect(m.打开s().filter((o) => o.id.startsWith('multi.mjs#')).length).toBe(2)
+      await m.事件('multi.mjs#a', 'press', 'goA')
+      await new Promise((r) => setTimeout(r, 50))
+      expect(m.状态行s()).toContain('pressed-A')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
 })

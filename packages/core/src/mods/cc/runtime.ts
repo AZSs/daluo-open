@@ -27,7 +27,7 @@ export interface CcDollar {
   }
   state: { get: (k: { plugin: string; key: string }) => Promise<{ value?: unknown }>; set: (k: { plugin: string; key: string }, v: unknown) => Promise<void> }
   ui: {
-    resolve: (e: unknown) => typeof 元素表
+    resolve: (e: unknown) => Record<string, (p?: Record<string, unknown>) => ModTreeNode>
     open: (o: unknown) => Promise<{ isPlaced: boolean; reason?: string }>
     close: (o: unknown) => Promise<void>
     panes: () => Promise<readonly unknown[]>
@@ -90,6 +90,8 @@ export interface CcRuntime {
   打开s: () => readonly { id: string; title?: string; focus?: boolean }[]
   命令s: () => readonly { name: string; description: string }[]
   运行命令: (name: string, args?: string) => Promise<{ 文本?: string; 错误?: string }>
+  /** surface 交互：按 pane requestId + key 调渲染期登记的回调。 */
+  交互: (requestId: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => Promise<unknown>
   释放: () => void
 }
 
@@ -126,6 +128,8 @@ export async function 启动CcMod(input: {
   const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
   const blit状态 = new Map<string, Map<string, { cells: string; columns: number; rows: number }>>()
   const 命令表 = new Map<string, { description: string }>()
+  /** requestId → kind → key → 回调（每次 Pane 渲染重建；stale key 不残留）。 */
+  const 回调s = new Map<string, Map<string, Map<string, (v?: string) => unknown>>>()
   const 日志 = input.日志 ?? (() => {})
 
   const on = (名: string, a?: unknown, b?: unknown): void => {
@@ -150,7 +154,28 @@ export async function 启动CcMod(input: {
       set: async (k, v) => { 状态.set(键(k), v) },
     },
     ui: {
-      resolve: () => 元素表,
+      resolve: (e) => {
+        const rid = typeof (e as { requestId?: unknown })?.requestId === 'string' ? String((e as { requestId: string }).requestId) : ''
+        清回调(rid)
+        const 绑 = (kind: 'press' | 'submit' | 'select', 构造: (p?: Record<string, unknown>) => ModTreeNode, 字段: string) => (p: Record<string, unknown> = {}) => {
+          const fn = p[字段]
+          const key = typeof p.key === 'string' ? p.key : ''
+          if (typeof fn === 'function' && key !== '') {
+            const 层 = 回调s.get(rid) ?? (new Map())
+            回调s.set(rid, 层)
+            const 种 = 层.get(kind) ?? new Map()
+            层.set(kind, 种)
+            种.set(key, fn as (v?: string) => unknown)
+          }
+          return 构造(p)
+        }
+        return {
+          ...元素表,
+          Button: 绑('press', 元素表.Button, 'onPress'),
+          Input: 绑('submit', 元素表.Input, 'onSubmit'),
+          Select: 绑('select', 元素表.Select, 'onSelect'),
+        }
+      },
       open: async (o) => {
         const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
         const pid = typeof r.id === 'string' ? r.id : ''
@@ -292,12 +317,19 @@ export async function 启动CcMod(input: {
 
   派发事件 = async (名, e) => await 跑链(选中(名, e), 0, e)
 
+  const 清回调 = (rid: string): void => { if (rid !== '') 回调s.delete(rid) }
+
   return {
     get 缺口() { return [...缺口] },
     注册s,
     派发: async (名, e) => await 跑链(选中(名, e), 0, e),
     打开s: () => [...面板s.values()],
     命令s: () => [...命令表.entries()].map(([name, v]) => ({ name, description: v.description })),
+    交互: async (requestId, kind, key, value) => {
+      const fn = 回调s.get(requestId)?.get(kind)?.get(key)
+      if (fn === undefined) return undefined
+      return await fn(value)
+    },
     运行命令: async (name, args) => {
       const e = { command: name, args: args ?? '', presentation: { isFullscreen: false, columns: 120, rows: 30 } }
       const r = await 跑链(选中('command.run', e), 0, e)
@@ -308,6 +340,7 @@ export async function 启动CcMod(input: {
       return {}
     },
     渲染: async (e) => {
+      if (e.component === 'Pane' && typeof e.requestId === 'string') 清回调(e.requestId)
       const tree = await 跑链(选中('ui.render', e), 0, e)
       if (tree === null || typeof tree !== 'object' || !('type' in tree)) return undefined
       const requestId = typeof e.requestId === 'string' ? e.requestId : ''

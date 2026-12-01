@@ -204,12 +204,18 @@ async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | '
       const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 视口.columns, hasSurvey: false, maxRows: 视口.rows } })
       结果.商店.设(id, tree)
       const 开 = rt.打开s()
-      if (开.length === 0) {
-        结果.商店.设面板(id, undefined)
-      } else {
-        const p = 开[0]!
+      const 多 = 开.length > 1
+      const 期望 = new Set<string>()
+      for (const p of 开) {
+        const key = 多 ? `${id}#${p.id}` : id
+        期望.add(key)
         const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 视口.columns, bodyRows: 视口.rows, maxRows: 视口.rows, placement: 'right', scroll: { bodyColumns: 视口.columns, bodyRows: 视口.rows } } })
-        结果.商店.设面板(id, 面板树)
+        结果.商店.设面板(key, 面板树)
+        结果.商店.设打开(key, { focus: p.focus === true })
+      }
+      // 单/多切换或 pane 关闭后，清掉本轮不存在的旧 key
+      for (const k of [...结果.商店.面板s().keys()]) {
+        if ((k === id || k.startsWith(`${id}#`)) && !期望.has(k)) 结果.商店.设面板(k, undefined)
       }
     } catch (e) {
       日志('warn', `CC mod ${id} 渲染失败：${e instanceof Error ? e.message : String(e)}`)
@@ -507,6 +513,16 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     事件: (id, kind, key, value) => {
+      const 井 = id.indexOf('#')
+      const 基 = 井 === -1 ? id : id.slice(0, 井)
+      const cc = 结果.ccs.get(基)
+      if (cc !== undefined) {
+        const paneId = 井 === -1 ? (cc.打开s()[0]?.id ?? id) : id.slice(井 + 1)
+        return cc.交互(paneId, kind, key, typeof value === 'string' ? value : undefined).then((r) => {
+          void cc重绘(结果, 日志, 视口())
+          return (typeof r === 'object' && r !== null ? r : {}) as 调用结果
+        }).catch((e: unknown) => ({ 错误: e instanceof Error ? e.message : String(e) })) as unknown as 调用结果
+      }
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       const r = 实例.调用(kind, key, value)

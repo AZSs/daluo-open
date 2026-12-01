@@ -396,7 +396,8 @@ export function 加载mods(input: {
           const 名 = typeof s.name === 'string' ? s.name : ''
           if (名 !== '') { 命令表[名] = { description: typeof s.description === 'string' ? s.description : '' }; 商店.设命令s(id, { ...命令表 }) }
         },
-        onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
+        // open 请求由 manager 按单/多 pane 决定 key（避免复合 id 与单 pane 冲突）
+        onOpen: () => { input.cc请求重绘?.(id) },
         onBlit: () => { input.cc请求重绘?.(id) },
         env: {
           get: (k: string) => 环境.get(k),
@@ -446,7 +447,7 @@ export function 加载mods(input: {
             })
           },
         },
-        onClose: () => { 商店.设面板(id, undefined) },
+        onClose: (paneId: string) => { 商店.设面板(id, undefined); if (paneId !== '') 商店.设面板(`${id}#${paneId}`, undefined); input.cc请求重绘?.(id) },
       }
       // 社区入口先编译成自包含 ESM（无扩展名 import / TS），再交给运行时
       const 源码 = 编译Cc入口(文件, pkg.dir)
