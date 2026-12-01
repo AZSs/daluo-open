@@ -107,6 +107,16 @@ describe('mod 树渲染', () => {
     expect(html.indexOf('带')).toBeLessThan(html.indexOf('进度 1/3'))
   })
 
+  it('[AC-18] ★ toast 画在 status 之前', () => {
+    const frame: ModsFrame = {
+      revision: 1, items: [], panes: [],
+      status: ['常驻状态'], toasts: ['保存了'], failed: [],
+    }
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(html).toContain('保存了')
+    expect(html.indexOf('保存了')).toBeLessThan(html.indexOf('常驻状态'))
+  })
+
   it('[AC-13] ★ Input / Select 画成真控件', () => {
     const html = renderToStaticMarkup(
       createElement(ModPaneView, {

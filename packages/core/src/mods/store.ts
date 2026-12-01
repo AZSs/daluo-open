@@ -18,6 +18,8 @@ export interface ModBandState {
   树s: Map<string, ModTreeNode>
   /** 每个 mod 的**一行常驻状态**（`$.ui.status`）。 */
   状态s: Map<string, string>
+  /** 每个 mod 的**短暂提示**（`$.ui.toast`），带过期时刻。 */
+  提示s: Map<string, { text: string; expires: number }>
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
   面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
@@ -31,7 +33,8 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 坏的: new Map() }
+const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
   let 快照行: readonly string[] = []
   /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */
@@ -129,6 +132,35 @@ export function createModBandStore() {
       else 新.set(id, 文本)
       状态 = { ...状态, 状态s: 新 }
       通知()
+    },
+    /** 一次性短提示（`$.ui.toast`）；TTL 默认 3s，夹在 200ms..10s。 */
+    设提示: (id: string, 文本: string, ttlMs?: number): void => {
+      const ttl = Math.min(10_000, Math.max(200, ttlMs === undefined ? 3000 : ttlMs))
+      const 旧 = 提示定时器s.get(id)
+      if (旧 !== undefined) clearTimeout(旧)
+      const 新 = new Map(状态.提示s)
+      新.set(id, { text: 文本.slice(0, 500), expires: Date.now() + ttl })
+      状态 = { ...状态, 提示s: 新 }
+      通知()
+      const t = setTimeout(() => {
+        const 当前 = 状态.提示s.get(id)
+        if (当前 === undefined || 当前.expires > Date.now()) return
+        const 再 = new Map(状态.提示s)
+        再.delete(id)
+        状态 = { ...状态, 提示s: 再 }
+        提示定时器s.delete(id)
+        通知()
+      }, ttl)
+      t.unref?.()
+      提示定时器s.set(id, t)
+    },
+    /** 当前未过期的提示（按 id 排序）。 */
+    提示s: (): readonly string[] => {
+      const now = Date.now()
+      return [...状态.提示s.entries()]
+        .filter(([, v]) => v.expires > now)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([, v]) => v.text)
     },
     /** `$.ui.invalidate()`：树没变，但版本 +1、通知 surface 重拉。 */
     失效: (): void => {

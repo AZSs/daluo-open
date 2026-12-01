@@ -104,15 +104,17 @@ describe('TUI 面板（AC-10）', () => {
     const view = frameView({
       表头: 'H', body: [], menu: [], prompt: [], inputRows: [h(Text, { key: 'i' }, 'INPUT区')],
       status: 'S', 队列行: null, busy: false, 内容宽: 40, 主题: DARK,
-      modBand: ['BAND行'], modStatus: ['STATUS行'],
+      modBand: ['BAND行'], modStatus: ['STATUS行'], modToast: ['TOAST行'],
     } as never)
     const s = JSON.stringify(view)
     const 带 = s.indexOf('BAND行')
     const 状 = s.indexOf('STATUS行')
+    const 提示 = s.indexOf('TOAST行')
     const 输入 = s.indexOf('INPUT区')
     expect(带).toBeGreaterThanOrEqual(0)
     expect(带).toBeLessThan(状)
-    expect(状).toBeLessThan(输入)
+    expect(状).toBeLessThan(提示)
+    expect(提示).toBeLessThan(输入)
   })
 
   it('★ app.ts 的高度预算里含 面板行s（源码级，防装配处漏传）', async () => {

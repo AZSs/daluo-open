@@ -49,6 +49,8 @@ export interface ModManager {
   面板树s(): readonly { id: string; tree: ModTreeNode }[]
   /** 状态行的快照（按 id 排序；同一版本同一引用）。 */
   状态行s(): readonly string[]
+  /** 未过期短提示的快照（同一版本同一引用）。 */
+  提示s(): readonly string[]
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
@@ -112,6 +114,16 @@ export function createModManager(input: ModManagerOptions): ModManager {
         const 值 = [...结果.商店.面板s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))
+        缓存 = { 版本, 值 }
+        return 值
+      }
+    })(),
+    提示s: (() => {
+      let 缓存: { 版本: number; 值: readonly string[] } | undefined
+      return () => {
+        const 版本 = 结果.商店.版本()
+        if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
+        const 值 = 结果.商店.提示s()
         缓存 = { 版本, 值 }
         return 值
       }
