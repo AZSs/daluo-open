@@ -276,6 +276,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   终端按 rows/columns 切行，桌面回退成等宽文本；`blit` 直接成为面板。
 - AC-24：假设 mod 有 workspace，当调 `$.fs.read/list/stat/write`，则只允许工作区内相对路径（越界/绝对路径拒绝）；
   读/写 ≤262144；`list` 最多 200 项；没有 workspace 时 `$.fs` 报“不可用”。
+- AC-25：假设一轮 /chat 结束（成功或失败），则 `turn.complete` 每轮派发一次，payload 带 `session/cwd/ok`；
+  钩子抛错不影响收尾。
 
 
 ## 不做（明确否决）
