@@ -274,6 +274,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   `close()` 后该请求被清掉；`rows` 夹在 1..20。
 - AC-23：假设 mod 用 `Raster` / `$.ui.blit` 报矩阵，则 cells 长度必须等于 columns×rows（越界/超限拒绝）；
   终端按 rows/columns 切行，桌面回退成等宽文本；`blit` 直接成为面板。
+- AC-24：假设 mod 有 workspace，当调 `$.fs.read/list/stat/write`，则只允许工作区内相对路径（越界/绝对路径拒绝）；
+  读/写 ≤262144；`list` 最多 200 项；没有 workspace 时 `$.fs` 报“不可用”。
 
 
 ## 不做（明确否决）

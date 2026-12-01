@@ -101,8 +101,32 @@ globalThis.exports = globalThis.module.exports
   } catch (e) {}
   return st
 })()
+var __fsHostRef = globalThis.__fsHost
+delete globalThis.__fsHost
 var $ = {
   mod: { id: __modId },
+  fs: {
+    exists: function (p) {
+      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+      return __fsHostRef('exists', String(p))
+    },
+    list: function (p) {
+      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+      return JSON.parse(__fsHostRef('list', String(p)))
+    },
+    read: function (p) {
+      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+      return __fsHostRef('read', String(p))
+    },
+    stat: function (p) {
+      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+      return JSON.parse(__fsHostRef('stat', String(p)))
+    },
+    write: function (p, text) {
+      if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
+      return __fsHostRef('write', String(p), String(text))
+    }
+  },
   store: {
     get: function (k) {
       var key = String(k)
@@ -406,7 +430,7 @@ export const MOD_HOOK_TIMEOUT_MS = 5000
 /** 收尾 JSON 的字符上限：再大就丢弃（避免宿主在 timeout 外解析一个巨型字符串）。 */
 export const MOD_MAX_RESULT_CHARS = 2_000_000
 
-export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初始store = '{}'): 跑mod的结果 {
+export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初始store = '{}', fsHost?: (op: string, path: string, text?: string) => string): 跑mod的结果 {
   let 错误: string | undefined
   // **context 里只有一个空对象**：没有任何宿主函数/对象能从这里爬到宿主 realm
   const context = createContext({}, { codeGeneration: { strings: false, wasm: false } })
@@ -448,6 +472,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
     // ① 引导（把所有能力面造在 context 内）
     ;(context as { __modId?: unknown }).__modId = 文件名
     ;(context as { __initStore?: unknown }).__initStore = 初始store
+    ;(context as { __fsHost?: unknown }).__fsHost = fsHost
     runInContext(引导, context, 选项)
     // ② 模块体（**必须**走 runInContext：超时只在这一层生效）
     runInContext(源码, context, 选项)

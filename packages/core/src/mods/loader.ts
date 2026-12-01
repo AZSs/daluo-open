@@ -9,7 +9,8 @@
  * 三条纪律不变：只有 register 的才算 mod；坏一个不拖垮别人；没有包 ⇒ 空（常态）。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
 
 import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
 import { 发现插件包s, 读插件包, type PluginPackage } from './packages.ts'
@@ -47,6 +48,8 @@ function 包内源码s(dir: string): string[] {
 
 export function 加载mods(input: {
   dir: string
+  /** mod 的 `$.fs` 基点（工作区根）；缺省 = `$.fs` 不可用。 */
+  workspace?: string
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
 }): 加载结果 {
   const 商店 = createModBandStore()
@@ -55,6 +58,44 @@ export function 加载mods(input: {
   const 坏掉: { 文件: string; 原因: string }[] = []
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
   const store根 = join(input.dir, '.daluo-store')
+  const 工作区 = input.workspace
+  const 在区内 = (p: string): string => {
+    if (工作区 === undefined || 工作区 === '') throw new Error('mods 没有工作区，$.fs 不可用')
+    if (typeof p !== 'string' || p === '' || isAbsolute(p)) throw new Error('$.fs 路径必须是工作区相对路径')
+    const abs = resolve(工作区, p)
+    const 相对 = relative(工作区, abs)
+    if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+    return abs
+  }
+  const fsHost = (op: string, p: string, text?: string): string => {
+    const abs = 在区内(p)
+    if (op === 'exists') return existsSync(abs) ? '1' : ''
+    if (op === 'list') {
+      const real = realpathSync(abs)
+      const 相对 = relative(realpathSync(工作区!), real)
+      if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+      return JSON.stringify(readdirSync(real).sort().slice(0, 200))
+    }
+    if (op === 'read') {
+      const real = realpathSync(abs)
+      const 相对 = relative(realpathSync(工作区!), real)
+      if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+      const buf = readFileSync(real)
+      if (buf.length > 262_144) throw new Error('$.fs 读文件超过 262144 字节')
+      return buf.toString('utf8')
+    }
+    if (op === 'stat') {
+      const st = statSync(abs)
+      return JSON.stringify({ size: st.size, isFile: st.isFile(), isDirectory: st.isDirectory() })
+    }
+    if (op === 'write') {
+      const body = text ?? ''
+      if (body.length > 262_144) throw new Error('$.fs 写文件超过 262144 字符')
+      writeFileSync(abs, body, 'utf8')
+      return ''
+    }
+    throw new Error(`$.fs 不认识的操作：${op}`)
+  }
 
   const 包s: PluginPackage[] = []
   try {
@@ -148,7 +189,7 @@ export function 加载mods(input: {
         }
       },
       日志,
-    }, id, 初始store)
+    }, id, 初始store, fsHost)
     if (r.错误 !== undefined) {
       const 原因 = 单行原因(r.错误)
       坏掉.push({ 文件: id, 原因 })

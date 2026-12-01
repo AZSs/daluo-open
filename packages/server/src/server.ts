@@ -341,7 +341,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
   /** mods 服务（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
-  const modsBridge = createLazyModsService(configDir)
+  const modsBridge = createLazyModsService(configDir, () => activeRoot)
   const modsServiceOf = () => modsBridge.get()
   const modsOf = () => modsServiceOf().manager
   /**

@@ -89,7 +89,7 @@ describe('桌面端 mods 装配（AC-3）', () => {
     dirs.push(家)
     await mkdir(join(家, 'plugins'), { recursive: true })
     await writeFile(join(家, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
-    const bridge = createLazyModsService(() => 家)
+    const bridge = createLazyModsService(() => 家, () => 家)
     const svc = bridge.get()
     const 工具 = createToolAssembly({
       opts: {} as never,
@@ -134,7 +134,7 @@ describe('桌面端 mods 装配（AC-3）', () => {
         $.ui.设面板(<Box><Button key="t" label="T" onPress={function () { $.ui.toast("x", { ttlMs: 10000 }) }} /></Box>)
       }
     `, 'utf8')
-    const bridge = createLazyModsService(() => 家)
+    const bridge = createLazyModsService(() => 家, () => 家)
     const svc = bridge.get()
     expect(bridge.get().manager).toBe(svc.manager)
     expect(svc.manager.事件('t.tsx', 'press', 't').错误).toBeUndefined()
