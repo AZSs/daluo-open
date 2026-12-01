@@ -38,3 +38,46 @@ export function 筛选命令(条目s: readonly 命令项[], query: string): 命�
 export function 格式化命令项(c: 命令项): string {
   return `${c.id} · ${c.name}${c.argumentHint === undefined ? '' : ` ${c.argumentHint}`}${c.description === '' ? '' : ` — ${c.description}`}`
 }
+
+/** 执行命令的请求体（与 `POST /mods/event` 的校验形状一致）。 */
+export interface 命令请求体形状 {
+  readonly id: string
+  readonly kind: 'command'
+  readonly key: string
+  readonly value?: string
+}
+
+export function 命令请求体(id: string, name: string, args?: string): 命令请求体形状 {
+  return { id, kind: 'command', key: name, ...(args === undefined ? {} : { value: args }) }
+}
+
+/** 投稿函数：由调用方接真实 `请求('/mods/event', JSON_POST(体))`（测试注入假的）。 */
+export type 命令投稿 = (path: string, body: unknown) => Promise<{ ok: boolean; error?: string }>
+
+/**
+ * 执行一条命令并归一化结果：**失败必须带原话**（参数超限、命令不存在、run 抛错/超时都走这里），
+ * UI 据此就地显示，不再只 `console.warn`（对抗验收 P1-2）。
+ */
+export async function 执行命令请求(投稿: 命令投稿, id: string, name: string, args?: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const r = await 投稿('/mods/event', 命令请求体(id, name, args))
+    return r.ok ? { ok: true } : { ok: false, error: r.error ?? '命令执行失败（服务端未给原因）' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** 执行 + **无论成败都广播**（命令可能改了命令面/store）；返回结果供 UI 显示。 */
+export async function 跑命令动作(
+  投稿: 命令投稿,
+  广播: () => void,
+  id: string,
+  name: string,
+  args?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    return await 执行命令请求(投稿, id, name, args)
+  } finally {
+    广播()
+  }
+}

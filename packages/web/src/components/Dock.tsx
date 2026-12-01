@@ -76,7 +76,7 @@ function 读取页签s(): 页签[] {
       if (typeof item !== 'object' || item === null) continue
       const 记 = item as Record<string, unknown>
       if (typeof 记.id !== 'string') continue
-      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff' && 记.type !== 'rewind' && 记.type !== 'mod') continue
+      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff' && 记.type !== 'rewind' && 记.type !== 'mod' && 记.type !== 'cmd') continue
       出.push({ id: 记.id, type: 记.type })
     }
     return 出.length === 0 ? [...缺省页签s] : 出
@@ -130,6 +130,14 @@ function TabIcon({ tab }: { readonly tab: 页签类型 }) {
       <svg className="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <path d="M14 2v6h6" />
+      </svg>
+    )
+  }
+  if (tab === 'cmd') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="m4 7 5 5-5 5" />
+        <path d="M12 17h8" />
       </svg>
     )
   }

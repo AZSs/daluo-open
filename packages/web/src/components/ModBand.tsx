@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { 请求, JSON_POST } from '../apiHttp.ts'
+import { 跑命令动作 } from '../modCommands.ts'
 
 export interface ModTextNode {
   type: 'Text'
@@ -376,7 +377,7 @@ export function 下次重拉毫秒(过期s: readonly number[], now: number): num
 export function useModsFrame(opts: { prompt?: boolean } = {}): {
   frame: ModsFrame | null
   事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
-  跑命令: (id: string, name: string, args?: string) => void
+  跑命令: (id: string, name: string, args?: string) => Promise<{ ok: boolean; error?: string }>
 } {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
   // 只有一处（状态带）带 `?prompt=1`：请求是读后即清的一次性资源，两处抢会丢
@@ -384,7 +385,7 @@ export function useModsFrame(opts: { prompt?: boolean } = {}): {
   const 拉 = useCallback((): Promise<ModsFrame> => 请求<ModsFrame>(路径), [路径])
   useEffect(() => {
     let 活的 = true
-    const 刷新 = (): void => { void 拉().then((f) => { if (活的) setFrame(f) }).catch(() => {}) }
+    const 刷新 = (): void => { void 拉().then((f) => { if (活的) setFrame((prev) => (prev !== null && f.revision < prev.revision ? prev : f)) }).catch(() => {}) }
     刷新()
     window.addEventListener('daluo:mods-changed', 刷新)
     return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
@@ -416,12 +417,20 @@ export function useModsFrame(opts: { prompt?: boolean } = {}): {
       .catch((e: unknown) => { console.warn(`mod 交互请求失败：${e instanceof Error ? e.message : String(e)}`) })
       .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
   }, [])
-  /** 命令面（AC-32/35）：`kind=command`；执行完广播 changed，命令页签与状态带都会重拉。 */
-  const 跑命令 = useCallback((id: string, name: string, args?: string): void => {
-    void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind: 'command', key: name, ...(args === undefined ? {} : { value: args }) }))
-      .then((r) => { if (!r.ok) console.warn(`mod 命令失败：${r.error ?? '未知原因'}`) })
-      .catch((e: unknown) => { console.warn(`mod 命令请求失败：${e instanceof Error ? e.message : String(e)}`) })
-      .finally(() => { window.dispatchEvent(new Event('daluo:mods-changed')) })
+  /**
+   * 命令面（AC-32/35）：`kind=command`。失败**带原话返回**（UI 就地显示，不再只 console.warn）；
+   * 执行完无论成败都广播 changed，命令页签与状态带都会重拉。
+   */
+  const 跑命令 = useCallback(async (id: string, name: string, args?: string): Promise<{ ok: boolean; error?: string }> => {
+    const 投稿 = async (path: string, body: unknown): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const r = await 请求<{ ok: boolean; revision: number; error?: string }>(path, JSON_POST(body))
+        return r.ok ? { ok: true } : { ok: false, ...(r.error === undefined ? {} : { error: r.error }) }
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      }
+    }
+    return 跑命令动作(投稿, () => { window.dispatchEvent(new Event('daluo:mods-changed')) }, id, name, args)
   }, [])
   return { frame, 事件, 跑命令 }
 }

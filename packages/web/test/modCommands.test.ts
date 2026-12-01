@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 列命令, 格式化命令项, 筛选命令 } from '../src/modCommands.ts'
+import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作 } from '../src/modCommands.ts'
 
 const 组s = [
   { id: 'pane.js', commands: { advance: { description: '推进' } } },
@@ -37,5 +37,33 @@ describe('Dock 命令页签（AC-30/35）', () => {
     expect(格式化命令项({ id: 'pkg', name: 'plan', description: '做计划', argumentHint: '<目标>' })).toBe('pkg · plan <目标> — 做计划')
     expect(格式化命令项({ id: 'pkg', name: 'run', description: '' })).toBe('pkg · run')
     expect(列命令(undefined)).toEqual([])
+  })
+})
+
+describe('命令执行链路（AC-36）', () => {
+  it('[AC-36] ★ 请求体：kind=command、参数缺省时省略 value', () => {
+    expect(命令请求体('pkg', 'plan')).toEqual({ id: 'pkg', kind: 'command', key: 'plan' })
+    expect(命令请求体('pkg', 'plan', 'a b')).toEqual({ id: 'pkg', kind: 'command', key: 'plan', value: 'a b' })
+  })
+
+  it('[AC-36] ★ 执行：成功/服务端 ok:false/网络抛错都归一化为带原话的结果', async () => {
+    const 收到: { path: string; body: unknown }[] = []
+    const ok = await 执行命令请求(async (path, body) => { 收到.push({ path, body }); return { ok: true } }, 'pkg', 'plan', 'x')
+    expect(ok).toEqual({ ok: true })
+    expect(收到[0]?.path).toBe('/mods/event')
+    expect(收到[0]?.body).toMatchObject({ kind: 'command', id: 'pkg', key: 'plan', value: 'x' })
+
+    const 拒 = await 执行命令请求(async () => ({ ok: false, error: '没有这条命令：x' }), 'pkg', 'x')
+    expect(拒).toEqual({ ok: false, error: '没有这条命令：x' })
+
+    const 断 = await 执行命令请求(async () => { throw new Error('HTTP 413') }, 'pkg', 'plan')
+    expect(断).toEqual({ ok: false, error: 'HTTP 413' })
+  })
+
+  it('[AC-36] ★ 成败都广播 changed（命令可能改了命令面/store）', async () => {
+    let 次 = 0
+    await 跑命令动作(async () => ({ ok: true }), () => { 次 += 1 }, 'pkg', 'plan')
+    await 跑命令动作(async () => ({ ok: false, error: 'boom' }), () => { 次 += 1 }, 'pkg', 'plan')
+    expect(次).toBe(2)
   })
 })
