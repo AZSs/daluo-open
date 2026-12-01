@@ -77,6 +77,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     //（2026-11-30 加载器下沉 core 后拆开；只绑 CLI 会让 AC-1/2/3/5 变成「没有测试引用」）。
     测试: [
       'packages/core/test/mods.test.ts',
+      'packages/core/test/mods-packages.test.ts',
       'packages/core/test/agent/mods-tool-call.test.ts',
       'packages/cli/test/mods.test.ts',
       'packages/cli/test/mod-pane.test.ts',
