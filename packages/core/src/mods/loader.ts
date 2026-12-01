@@ -29,6 +29,8 @@ export interface 加载结果 {
   实例s: Map<string, ModInstance>
   装上: string[]
   坏掉: { 文件: string; 原因: string }[]
+  /** 清掉所有宿主定时器（manager.dispose 用）。 */
+  清定时器?: () => void
 }
 
 /** 包根目录下、直接属于该包的源码文件（不递归）。 */
@@ -55,6 +57,7 @@ export function 加载mods(input: {
   const 商店 = createModBandStore()
   const 实例s = new Map<string, ModInstance>()
   const 装上: string[] = []
+  const 定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 坏掉: { 文件: string; 原因: string }[] = []
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
   const store根 = join(input.dir, '.daluo-store')
@@ -126,7 +129,8 @@ export function 加载mods(input: {
     商店.记坏(basename(input.dir), 原因)
     日志('warn', 原因)
   }
-  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉 }
+  const 清定时器 = (): void => { for (const t of 定时器s.values()) clearTimeout(t); 定时器s.clear() }
+  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 清定时器 }
 
   const 已用id = new Set<string>()
   const 装一个 = (pkg: PluginPackage, 文件: string): void => {
@@ -199,6 +203,16 @@ export function 加载mods(input: {
     }
     if (!r.注册了) return
     if (r.实例 !== undefined) 实例s.set(id, r.实例)
+    if (r.实例 !== undefined && r.after !== undefined) {
+      for (const [键, spec] of Object.entries(r.after)) {
+        const t = setTimeout(() => {
+          定时器s.delete(`${id}:${键}`)
+          try { r.实例?.触发定时器(键) } catch { /* 失败只进诊断面 */ }
+        }, spec.ms)
+        t.unref?.()
+        定时器s.set(`${id}:${键}`, t)
+      }
+    }
     装上.push(id)
   }
 
@@ -206,5 +220,5 @@ export function 加载mods(input: {
     const 模块s = pkg.mods.length > 0 ? pkg.mods : 包内源码s(pkg.dir)
     for (const 文件 of 模块s) 装一个(pkg, 文件)
   }
-  return { 商店, 实例s, 装上, 坏掉 }
+  return { 商店, 实例s, 装上, 坏掉, 清定时器 }
 }
