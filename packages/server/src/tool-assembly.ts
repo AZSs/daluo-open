@@ -32,7 +32,7 @@ import {
   type Tool,
   type ToolAssembly,
 } from '@daluo/core'
-import { MODS_SERVICE, type ModManager } from '@daluo/core/internal'
+import { MODS_SERVICE, type ModsService } from '@daluo/core/internal'
 import {
   activeProvider,
   globalSettingsFile,
@@ -81,7 +81,7 @@ export interface ToolBridgeDeps {
    */
   readonly singleActiveChannel: () => AskChannel | undefined
   /** 插件 mods（`X-03`）：装配进 decision ctx，tool-dispatch 才能派发 `tool.call`。 */
-  readonly mods?: () => ModManager
+  readonly mods?: () => ModsService
 }
 
 export interface ToolBridge {

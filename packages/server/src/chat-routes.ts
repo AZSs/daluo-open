@@ -47,7 +47,7 @@ import {
   type Tool,
   type 遥测,
 } from '@daluo/core'
-import type { ModManager } from '@daluo/core/internal'
+import type { ModsService } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
 import {
   createAskChannel,
@@ -131,7 +131,7 @@ export interface ChatRoutesDeps {
   readonly newLogFile: (root: string, ts: number) => string
   /** 子运行的按模型预算（`G5-57`）：角色/成员/席位换了模型时窗口要跟着换。 */
   /** 插件 mods（`X-03`）：派发 `session.start` / `turn.start`。 */
-  readonly mods: () => ModManager
+  readonly mods: () => ModsService
   readonly compactForModelResolver: (
     provider: Parameters<typeof compactBudgetForModel>[0],
     compact: Parameters<typeof compactBudgetForModel>[2],
@@ -147,7 +147,7 @@ const 已派发会话 = new Set<string>()
  * **失败不影响会话**：钩子是扩展面，不能把一次 /chat 拖死。
  */
 export function 派发mod钩子(
-  mods: Pick<ModManager, '钩子'>,
+  mods: Pick<ModsService, '钩子'>,
   logFile: string,
   cwd: string,
   已派发: Set<string> = 已派发会话,

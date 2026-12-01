@@ -341,7 +341,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
   /** mods 服务（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
-  const modsServiceOf = createLazyModsService(configDir)
+  const modsBridge = createLazyModsService(configDir)
+  const modsServiceOf = () => modsBridge.get()
   const modsOf = () => modsServiceOf().manager
   /**
    * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
@@ -423,7 +424,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // **唯一活动会话的通道**（issue #70）：工具装配按根缓存、不认会话；并发时给 undefined 让
     // Guardian 的 review 确认 fail-safe 偏拒，而不是落到「最后开跑的那个」通道上串台。
     singleActiveChannel: () => (channels.size === 1 ? [...channels.values()][0] : undefined),
-    mods: modsOf,
+    mods: modsServiceOf,
   })
   const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, serveStatic } = 工具
 
@@ -515,7 +516,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       activeProviderCfg,
       compact,
       newLogFile,
-      mods: modsOf,
+      mods: modsServiceOf,
       compactForModelResolver,
     }),
     // 页面外壳与插件 UI 面板三条（拆 `server.ts` 第 20 刀）：`GET /` 与 `GET|POST /plugin-ui`。
@@ -670,6 +671,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // `.daluo/index/*.sqlite`；插件 `ctx.effect` 里可能 spawn 子进程/开监听/挂 watcher。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
       await 工具.close()
+      // mods 服务是私有 Context 的进程内资源：关闭时清 toast 定时器并 dispose（幂等）
+      modsBridge.dispose()
       // 后台任务同样是进程内运行态；**只停自己的**（`D-18`：不加归属会杀掉别的窗口的活，实测过）。
       backgroundRegistry().shutdown({ owner: hostOwner })
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；

@@ -34,6 +34,9 @@ export interface ModsPluginConfig {
  * `modsPlugin` 只是它的 cordis 包装（CLI 走异步插件路径）。
  */
 export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
+  // 幂等：同一 ctx 重复 apply 不应创建第二个 manager（否则第二个无人持有）
+  const 已有 = ctx.get(MODS_SERVICE) as ModsService | undefined
+  if (已有 !== undefined) return 已有
   const manager = createModManager(config.日志 === undefined ? { dir: config.dir } : { dir: config.dir, 日志: config.日志 })
   let 已关 = false
   const 服务: ModsService = {

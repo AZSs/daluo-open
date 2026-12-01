@@ -105,7 +105,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - 插件 `ctx.provide(MODS_SERVICE, 服务)`，服务 = `{ manager, dir, 钩子, dispose }`；`ctx.effect` 负责 dispose
   （清 toast 定时器等进程内资源）。
 - **具体 mod 不是 cordis 插件**：它们是服务加载的沙箱模块（vm + 声明式树），与进程内受信任插件不同层。
-- CLI 在 `s.decision` 上 `applyMods`；server 在私有 `Context` 上惰性 `applyMods`，`handle.mods` 仍取 `service.manager`。
+- CLI 在 `s.decision` 上 `applyMods`；server 在私有 `Context` 上惰性 `applyMods`，**decision ctx 提供 service**
+  （不是裸 manager）；`handle.close` 会 dispose 该服务（清 toast 定时器）。`applyMods` 幂等：同一 ctx 重复调返回同一个服务。
 - **插件包**（manifest + commands/hooks/mods 能力声明）是下一步；`<configHome>/mods` 最终退化为无 manifest 的兼容 provider。
 
 ### 决策 5′：加载器在 **core**，TUI 与桌面端的 server 共用同一份实现（2026-11-30）
@@ -250,7 +251,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-19：假设 mod 在 `register` 里 `$.store.set('n', 1)`，当 manager 重新加载同目录，则 `get('n')` 仍是 1（文件持久）；
   单值 >8192 / 总量 >65536 被拒；`delete` 后 `get` 返回 undefined。
 - AC-20：假设载体 `applyMods(ctx, { dir })`，则 `ctx.get(MODS_SERVICE)` 返回服务（含 manager/钩子/dispose）；
-  连续 `dispose()` 幂等；CLI/server 源码里不再出现 `createModManager(` 调用。
+  同一 ctx 重复 `applyMods` 返回同一个服务；`dispose()` 幂等且清掉 toast 定时器；server 的 `handle.close`
+  会 dispose；CLI/server 源码里不再出现 `createModManager(` 调用，decision ctx 上不再塞裸 manager。
 
 ## 不做（明确否决）
 

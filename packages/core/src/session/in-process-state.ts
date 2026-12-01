@@ -39,12 +39,6 @@ export interface InProcessStateEntry {
  */
 export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
   {
-    file: 'packages/core/src/mods/store.ts',
-    symbol: '提示定时器s',
-    kind: 'registry',
-    why: 'mod 的 toast TTL 定时器：进程内调度用，进程死即灭；不参与会话真相。',
-  },
-  {
     file: 'packages/core/src/agent/file-gate.ts',
     symbol: '会话文件态表',
     kind: 'registry',
