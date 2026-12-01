@@ -15,7 +15,7 @@ import {
 } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import {
-  BASH, applyMods, ensureSession, type ModsService, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
+  BASH, applyMods, createIsolatedModManager, ensureSession, type ModsService, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -730,17 +730,26 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * 加载器在 **core**（mods 插件提供的 `ctx.mods` 服务），与桌面端进程内的 server 共用同一份实现；
    * 这里只在 TUI 启动时持有一个实例。它**永不抛**（坏目录按没有 mod，第一轮审查 P1-3）。
    */
+  /**
+   * **隔离开关**（spec/mods-isolation.md）：`DALUO_MODS_ISOLATE=1` 时执行搬到子进程，
+   * TUI 只读镜像（press/run 走异步回执）。不设 = 进程内。
+   */
+  const 隔离管理器 = process.env.DALUO_MODS_ISOLATE === '1'
+    ? createIsolatedModManager({ dir: join(userConfigDir(), 'plugins'), workspace: cwd })
+    : undefined
   const modsService: ModsService = (() => {
     try {
-      return applyMods(s.decision, {
-        dir: join(userConfigDir(), 'plugins'),
-        workspace: cwd,
-        日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
-        // `$.turn.abort`（AC-34）：TUI 是单轮进程，任意 mod 回调都收得到当前轮
-        收当前轮: (reason) => { interrupt.abort(reason) },
-        // 热重载（AC-42）：改 plugins/ 下的文件，TUI 自己重载
-        watch: true,
-      })
+      return applyMods(s.decision, 隔离管理器 === undefined
+        ? {
+            dir: join(userConfigDir(), 'plugins'),
+            workspace: cwd,
+            日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
+            // `$.turn.abort`（AC-34）：TUI 是单轮进程，任意 mod 回调都收得到当前轮
+            收当前轮: (reason) => { interrupt.abort(reason) },
+            // 热重载（AC-42）：改 plugins/ 下的文件，TUI 自己重载
+            watch: true,
+          }
+        : { dir: join(userConfigDir(), 'plugins'), workspace: cwd, manager: 隔离管理器 })
     } catch (e) {
       // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动；
       // 但**不许静默**（对抗复核 P2）：真实配置错误要留一行，不能让人以为「本来就没装」。
@@ -748,6 +757,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       return applyMods(s.decision, { dir: '', 日志: () => {} })
     }
   })()
+  if (隔离管理器 !== undefined) await 隔离管理器.就绪
   const mods = modsService.manager
   /**
    * **生命周期钩子**（spec 决策 9）：TUI 进程里在会话起来后派发一次 `session.start`。
@@ -756,7 +766,9 @@ export async function tuiChat(argv: string[]): Promise<void> {
   // **放到首帧之后**：handler 最多 5 秒/条，不能阻塞 TUI 画出来（spec 决策 9 的复核 P1）
   setTimeout(() => {
     try {
-      mods.钩子('session.start', { session: 当前.sessionId, cwd })
+      void Promise.resolve(mods.钩子('session.start', { session: 当前.sessionId, cwd })).catch((e: unknown) => {
+        process.stderr.write(`mods session.start 失败：${e instanceof Error ? e.message : String(e)}\n`)
+      })
     } catch (e) {
       // 独立 macrotask 里没有调用栈接异常：这里必须兜住，否则 unhandled 会崩 TUI
       process.stderr.write(`mods session.start 失败：${e instanceof Error ? e.message : String(e)}\n`)
@@ -771,19 +783,19 @@ export async function tuiChat(argv: string[]): Promise<void> {
       modPane: {
         subscribe: mods.订阅,
         getSnapshot: mods.面板树s,
-        press: (id, kind, key, value) => mods.事件(id, kind, key, value) as { 错误?: string },
+        press: (id, kind, key, value) => mods.事件(id, kind, key, value),
       },
       // `/mods`（AC-32）：命令面与执行面都在 manager，TUI 只做解析与回执
       modCommands: {
         list: mods.命令s,
         ids: () => mods.命令ids(),
-        run: (id, name, args) => mods.运行命令(id, name, args) as { 错误?: string },
+        run: (id, name, args) => mods.运行命令(id, name, args),
       },
       // `/mods`（AC-33）：`$.prompt.fill/submit` 的一次性请求，壳按序消费
       modPrompt: {
         subscribe: mods.订阅,
         getSnapshot: mods.prompt请求s,
-        take: (seq) => { mods.取走prompt请求(seq) },
+        take: (seq) => { void Promise.resolve(mods.取走prompt请求(seq)) },
       },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：

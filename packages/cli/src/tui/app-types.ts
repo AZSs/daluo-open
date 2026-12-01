@@ -136,7 +136,7 @@ export interface TuiAppProps {
     subscribe: (f: () => void) => () => void
     getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
     /** 触发按钮（`Ctrl+P` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
-    press?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => { readonly 错误?: string } | void
+    press?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => { readonly 错误?: string } | void | Promise<{ readonly 错误?: string }>
   }
   /**
    * **mod 命令面**（`spec/mods.md` AC-32）：`/mods` 的列表与执行。
@@ -146,7 +146,7 @@ export interface TuiAppProps {
     list: () => readonly { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[]
     /** 已装载的 mod id（含零命令的 mod）。 */
     ids?: () => readonly string[]
-    run: (id: string, name: string, args?: string) => { readonly 错误?: string }
+    run: (id: string, name: string, args?: string) => { readonly 错误?: string } | Promise<{ readonly 错误?: string }>
   }
   /**
    * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill/submit` 的一次性请求。

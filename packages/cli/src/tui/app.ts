@@ -869,6 +869,14 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         if (键 !== undefined && pane !== undefined) {
           const 触发 = (kind: 'press' | 'submit' | 'select', value?: string): void => {
             const 结果 = props.modPane?.press?.(pane.id, kind, 键, value)
+            // 隔离宿主是异步的：先清错，结果到了再设（store 订阅负责重绘）
+            if (结果 instanceof Promise) {
+              setModError(null)
+              void 结果.then((r) => { setModError(r.错误 === undefined ? null : r.错误) }).catch((e: unknown) => {
+                setModError(e instanceof Error ? e.message : String(e))
+              })
+              return
+            }
             setModError(结果 !== undefined && '错误' in 结果 && 结果.错误 !== undefined ? 结果.错误 : null)
           }
           if (选中行.控件 === 'submit' && 选中行.节点?.type === 'Input') {
