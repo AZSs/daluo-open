@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { createModManager } from '@daluo/core/internal'
 import { createDaluoFetch, type DaluoFetchHandle } from '../src/server.ts'
+import { createLazyModsService } from '../src/mods.ts'
 
 /**
  * **桌面端的 mods 装配**（`X-03` 演进，spec/mods.md）：桌面端跑的是 Electron 进程内的 server，
@@ -76,8 +77,28 @@ describe('桌面端 mods 装配（AC-3）', () => {
 
   it('[AC-20] ★ server 经 applyMods 提供 ctx.mods，不再手工 createModManager', async () => {
     const src = await readFile(new URL('../src/mods.ts', import.meta.url), 'utf8')
-    expect(src).toContain('applyMods(new Context()')
+    expect(src).toContain('applyMods(ctx,')
     expect(src).not.toContain('createModManager(')
+  })
+
+  it('[AC-20] ★ 惰性服务 dispose 真清 toast 定时器且幂等', async () => {
+    const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-lazy-'))
+    dirs.push(家)
+    await mkdir(join(家, 'mods'), { recursive: true })
+    await writeFile(join(家, 'mods', 't.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="t" label="T" onPress={function () { $.ui.toast("x", { ttlMs: 10000 }) }} /></Box>)
+      }
+    `, 'utf8')
+    const bridge = createLazyModsService(() => 家)
+    const svc = bridge.get()
+    expect(bridge.get().manager).toBe(svc.manager)
+    expect(svc.manager.事件('t.tsx', 'press', 't').错误).toBeUndefined()
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    bridge.dispose()
+    expect(clearSpy, 'dispose 必须清掉 toast 定时器').toHaveBeenCalled()
+    expect(() => bridge.dispose()).not.toThrow()
+    clearSpy.mockRestore()
   })
 
   it('★ 惰性：不访问 `handle.mods` 就不读盘；访问后才出现诊断', async () => {

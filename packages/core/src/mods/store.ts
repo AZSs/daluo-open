@@ -34,7 +34,8 @@ export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
   let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 坏的: new Map() }
-const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
+  /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
+  const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
   let 快照行: readonly string[] = []
   /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */

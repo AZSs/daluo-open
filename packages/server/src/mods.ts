@@ -1,24 +1,37 @@
 /**
  * **桌面端的 mods 接线**（`X-03` 演进，spec/mods.md 决策 5″）。
  *
- * **破坏性重构（2026-12-01）**：不再手工 `createModManager`；mods 子系统是 cordis 插件，
- * 由 `applyMods` 在私有 Context 上提供 `ctx.mods` 服务，本文件只留惰性 getter。
- *
- * **惰性**：没访问就不读盘；测试不注入 `configHome` 时也不会碰用户真实目录。
+ * **破坏性重构（2026-12-01）**：mods 子系统是 cordis 插件；本文件在私有 Context 上惰性
+ * `applyMods`，并把 **service**（不是裸 manager）交给装配面与 tool-dispatch。
  */
 import { join } from 'node:path'
 
 import { Context } from '@daluo/cordis'
 import { applyMods, type ModsService } from '@daluo/core/internal'
 
-/**
- * 返回惰性 getter：首次调用才装配服务，之后复用。
- * `configDir` 传函数：首次创建时读一次，之后复用同一个服务。
- */
-export function createLazyModsService(configDir: () => string): () => ModsService {
+export interface LazyModsService {
+  /** 首次调用才读盘；之后复用同一个服务。 */
+  get(): ModsService
+  /** 关闭时释放服务（清 toast 定时器）并 dispose 私有 Context。幂等。 */
+  dispose(): void
+}
+
+export function createLazyModsService(configDir: () => string): LazyModsService {
+  let ctx: Context | undefined
   let service: ModsService | undefined
-  return () => {
-    service ??= applyMods(new Context(), { dir: join(configDir(), 'mods') })
-    return service
+  return {
+    get: () => {
+      if (service === undefined) {
+        ctx = new Context()
+        service = applyMods(ctx, { dir: join(configDir(), 'mods') })
+      }
+      return service
+    },
+    dispose: () => {
+      service?.dispose()
+      void ctx?.fiber.dispose()
+      service = undefined
+      ctx = undefined
+    },
   }
 }
