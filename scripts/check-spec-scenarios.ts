@@ -30,6 +30,16 @@ import { join, relative } from 'node:path'
  * 满足它——「引用」就成了自污染的假绿。绑到「这份 spec 的测试」之后，引用才真的指向它自己的验收。
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
+  { spec: 'spec/mods-cc.md', 测试: ['packages/core/test/mods-cc.test.ts'] },
+  {
+    spec: 'spec/mods-isolation.md',
+    测试: [
+      'packages/core/test/mods-isolated.test.ts',
+      'packages/server/test/mods-isolated.test.ts',
+      'packages/cli/test/chat-mods-command.test.ts',
+      'packages/cli/test/tui-mods-command.test.ts',
+    ],
+  },
   { spec: 'spec/channel.md', 测试: ['packages/channel/test/channel.test.ts', 'packages/plugin-popo-channel/test/channel-adapter.test.ts'] },
   {
     spec: 'spec/remote-client.md',

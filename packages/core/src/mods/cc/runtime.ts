@@ -1,0 +1,178 @@
+/**
+ * **CC mods 运行时桥**（吸收层，spec/mods-cc.md）：
+ * 把社区 `register(on, options)` + `($, e, next)` 链跑起来，并把能诚实服务的 `$` 成员接到宿主。
+ *
+ * **不做的**：不复制 CC 的宿主；`$.process`/`$.http`/`$.env`/`$.tool`/noun 未服务时**点名报错**，
+ * 不静默降级。`$.ui.open` 先回 `{ isPlaced: false }`（band-only），mod 自己降级到状态带。
+ */
+import { pathToFileURL } from 'node:url'
+
+import type { ModTreeNode } from '../tree.ts'
+import { 元素表 } from './elements.ts'
+
+type Handler = ($: CcDollar, e: Record<string, unknown>, next: CcNext) => unknown
+interface 注册 { 名: string; matcher?: Record<string, unknown>; handler: Handler }
+
+export interface CcNext {
+  (e?: Record<string, unknown>): Promise<unknown>
+  readonly signal: AbortSignal
+}
+
+export interface CcDollar {
+  plugin: { name: string; root: string }
+  session: {
+    id: string
+    cwd: () => Promise<string>
+    usage: () => Promise<{ context?: { tokens?: number; window?: number; percent?: number } }>
+  }
+  state: { get: (k: { plugin: string; key: string }) => Promise<{ value?: unknown }>; set: (k: { plugin: string; key: string }, v: unknown) => Promise<void> }
+  ui: {
+    resolve: (e: unknown) => typeof 元素表
+    open: (o: unknown) => Promise<{ isPlaced: boolean; reason?: string }>
+    close: (o: unknown) => Promise<void>
+    panes: () => Promise<readonly unknown[]>
+    invalidate: () => void
+    status: (t: string) => void
+    toast: (t: string, ms?: number) => void
+    log: (t: string) => void
+  }
+  command: { register: (spec: unknown) => void }
+  prompt: { submit: (input: unknown) => Promise<void> }
+  clock: { now: () => number; sleep: (ms: number) => Promise<void>; after: (ms: number, f: () => void) => { cancel: () => void }; every: (ms: number, f: () => void) => { cancel: () => void } }
+  store: { get: (k: string) => Promise<unknown>; set: (k: string, v: unknown) => Promise<void>; delete: (k: string) => Promise<void>; keys: () => Promise<string[]> }
+}
+
+export interface CcFacts {
+  sessionId: string
+  cwd: string
+  usage?: CcDollar['session']['usage']
+  promptSubmit?: (input: unknown) => Promise<void>
+  commandRegister?: (spec: unknown) => void
+  onInvalidate?: () => void
+  onStatus?: (text: string) => void
+  onToast?: (text: string, ms?: number) => void
+  onLog?: (text: string) => void
+  /** `$.store` 的宿主实现（缺省用进程内 Map，便于测试）。 */
+  store?: { get: (k: string) => unknown; set: (k: string, v: unknown) => void; delete: (k: string) => void; keys: () => string[] }
+}
+
+export interface CcRuntime {
+  readonly 缺口: readonly string[]
+  readonly 注册s: readonly 注册[]
+  派发: (名: string, e: Record<string, unknown>) => Promise<unknown>
+  渲染: (e: Record<string, unknown>) => Promise<ModTreeNode | undefined>
+  释放: () => void
+}
+
+const 钩子超时毫秒 = 5000
+
+export async function 启动CcMod(input: {
+  modId: string
+  modulePath: string
+  options?: Readonly<Record<string, unknown>>
+  facts: CcFacts
+  日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+}): Promise<CcRuntime> {
+  const 注册s: 注册[] = []
+  const 缺口 = new Set<string>()
+  const 状态 = new Map<string, unknown>()
+  const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
+  const 中止 = new AbortController()
+  const 日志 = input.日志 ?? (() => {})
+
+  const on = (名: string, a?: unknown, b?: unknown): void => {
+    const handler = (typeof a === 'function' ? a : b) as Handler | undefined
+    if (typeof handler !== 'function') throw new Error(`on(${名}) 缺 handler`)
+    const matcher = typeof a === 'object' && a !== null ? (a as Record<string, unknown>) : undefined
+    注册s.push({ 名, ...(matcher === undefined ? {} : { matcher }), handler })
+  }
+
+  const 键 = (k: { plugin?: unknown; key?: unknown }): string => `${String(k.plugin ?? input.modId)}:${String(k.key ?? '')}`
+  const store内存 = new Map<string, unknown>()
+
+  const $: CcDollar = {
+    plugin: { name: input.modId, root: input.modulePath.replace(/[/\\][^/\\]+$/, '') },
+    session: {
+      id: input.facts.sessionId,
+      cwd: async () => input.facts.cwd,
+      usage: input.facts.usage ?? (async () => ({ context: {} })),
+    },
+    state: {
+      get: async (k) => ({ value: 状态.get(键(k)) }),
+      set: async (k, v) => { 状态.set(键(k), v) },
+    },
+    ui: {
+      resolve: () => 元素表,
+      open: async () => ({ isPlaced: false, reason: '阶段 1 只画状态带：没有可放置的 pane（spec/mods-cc.md）' }),
+      close: async () => {},
+      panes: async () => [],
+      invalidate: () => input.facts.onInvalidate?.(),
+      status: (t) => input.facts.onStatus?.(t),
+      toast: (t, ms) => input.facts.onToast?.(t, ms),
+      log: (t) => input.facts.onLog?.(t),
+    },
+    command: { register: (spec) => { if (input.facts.commandRegister === undefined) throw new Error('no implementation for command.register'); input.facts.commandRegister(spec) } },
+    prompt: { submit: async (v) => { if (input.facts.promptSubmit === undefined) throw new Error('no implementation for prompt.submit'); await input.facts.promptSubmit(v) } },
+    clock: {
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((r, j) => { const t = setTimeout(r, ms); 定时器s.add(t); 中止.signal.addEventListener('abort', () => { clearTimeout(t); j(new Error('aborted')) }, { once: true }) }),
+      after: (ms, f) => { const t = setTimeout(f, ms); 定时器s.add(t); return { cancel: () => clearTimeout(t) } },
+      every: (ms, f) => { const t = setInterval(f, ms); 定时器s.add(t); return { cancel: () => clearInterval(t) } },
+    },
+    store: {
+      get: async (k) => input.facts.store === undefined ? store内存.get(k) : input.facts.store.get(k),
+      set: async (k, v) => { if (input.facts.store === undefined) store内存.set(k, v); else input.facts.store.set(k, v) },
+      delete: async (k) => { if (input.facts.store === undefined) store内存.delete(k); else input.facts.store.delete(k) },
+      keys: async () => input.facts.store === undefined ? [...store内存.keys()] : input.facts.store.keys(),
+    },
+  }
+
+  // 未服务的命名空间：调用即点名（不静默返回 undefined）
+  for (const 名 of ['process', 'http', 'env', 'tool', 'noun']) {
+    Object.defineProperty($, 名, { get: () => new Proxy({}, { get: (_t, method) => () => { const gap = `${名}.${String(method)}`; 缺口.add(gap); throw new Error(`no implementation for ${gap}`) } }) })
+  }
+
+  缺口.add('ui.blit'); 缺口.add('ui.panes-mounted')
+  const 模块 = await import(pathToFileURL(input.modulePath).href) as { register?: (on: unknown, options?: unknown) => unknown }
+  if (typeof 模块.register !== 'function') throw new Error(`mod ${input.modId} 没有导出 register`)
+  await 模块.register(on, input.options ?? {})
+
+  const 选中 = (名: string, e: Record<string, unknown>): 注册[] =>
+     注册s.filter((r) => r.名 === 名 && (r.matcher === undefined || Object.entries(r.matcher).every(([k, v]) => e[k] === v)))
+
+  const 跑链 = async (hs: 注册[], i: number, e: Record<string, unknown>): Promise<unknown> => {
+    if (i >= hs.length) return undefined
+    let 调过 = false
+    let 下层: Promise<unknown> | undefined
+    const next = ((e2?: Record<string, unknown>) => {
+      if (调过) return 下层 ?? Promise.resolve(undefined)
+      调过 = true
+      下层 = 跑链(hs, i + 1, e2 ?? e)
+      return 下层
+    }) as CcNext
+    Object.defineProperty(next, 'signal', { value: 中止.signal })
+    const 本层 = Promise.resolve(hs[i]!.handler($, e, next))
+    const 结果 = await Promise.race([
+      本层,
+      new Promise((_, j) => {
+        const t = setTimeout(() => j(new Error('hook 超时')), 钩子超时毫秒)
+        定时器s.add(t)
+        // then(清, 清)：两个分支都接住，避免制造未处理拒绝
+        本层.then(() => { clearTimeout(t); 定时器s.delete(t) }, () => { clearTimeout(t); 定时器s.delete(t) })
+      }),
+    ]).catch((err: unknown) => { 日志('warn', `mod ${input.modId} 的 ${hs[i]!.名} 失败：${err instanceof Error ? err.message : String(err)}`); return 调过 ? 下层 : undefined })
+    // 调过 next 时，本层返回 undefined 则用下层结果（与 CC 链一致）
+    return 结果 === undefined && 调过 ? 下层 : 结果
+  }
+
+  return {
+    get 缺口() { return [...缺口] },
+    注册s,
+    派发: async (名, e) => await 跑链(选中(名, e), 0, e),
+    渲染: async (e) => {
+      const tree = await 跑链(选中('ui.render', e), 0, e)
+      return tree !== null && typeof tree === 'object' && 'type' in tree ? tree as ModTreeNode : undefined
+    },
+    释放: () => { 中止.abort(); for (const t of 定时器s) { clearTimeout(t); clearInterval(t) } 定时器s.clear() },
+  }
+}
