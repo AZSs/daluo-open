@@ -7,7 +7,7 @@
  *
  * 与提交分离（同 `npm run test:smoke` 的理由）：要 GUI，非 CI 确定性环境。
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -47,6 +47,8 @@ interface 冒烟结果 {
   接口状态: Record<string, number>
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
+  /** `AC-45`：mods 真窗口证据（`--mods` 时非 null）。 */
+  mods: { 面板: boolean; 命令页签: boolean; 命令数: number; 诊断?: unknown } | null
   /** `D-24`：`--shot` 时的截图路径（UI 改动的前后证据）。 */
   截图: string
   /** `--shot-run`：运行中那一张（收尾那张在 `截图`）。 */
@@ -148,6 +150,8 @@ async function 准备桩模型(): Promise<{ home: string; workspace: string; clo
 }
 
 async function main(): Promise<void> {
+  // 前端产物是桌面端读的那一份；不先重建会跑到旧 UI（P2-1 实测：Dock 新页签没进 dist）
+  execFileSync('npm', ['run', 'build', '--workspace=@daluo/web'], { cwd: 仓根, stdio: 'inherit' })
   await buildDesktop()
 
   const 可执行 = join(仓根, 'node_modules', '.bin', 'electron')
@@ -172,7 +176,35 @@ async function main(): Promise<void> {
     mkdirSync(干净工作区, { recursive: true })
   }
   let 桩: Awaited<ReturnType<typeof 准备桩模型>> | null = null
-  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace')
+  /**
+   * **mods 夹具通道（AC-45）**：`--mods` 时把 XDG_CONFIG_HOME 指到临时目录并写一个插件包，
+   * 真窗口里断言「面板自动进 Dock + 命令页签列得出命令」；不碰用户 `~/.config/daluo`。
+   */
+  const 要冒烟mods = process.argv.includes('--mods')
+  let 临时配置根: string | null = null
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace' && a !== '--mods')
+  if (要冒烟mods) {
+    const 根 = mkdtempSync(join(tmpdir(), 'daluo-smoke-xdg-'))
+    临时配置根 = 根
+    env.XDG_CONFIG_HOME = join(根, 'config')
+    const 配置 = join(根, 'config', 'daluo')
+    mkdirSync(配置, { recursive: true })
+    // 最小 provider：冒烟不调模型，但宿主要求有配置；指向本地死端口，真发也只会立刻失败
+    writeFileSync(join(配置, 'config.json'), JSON.stringify({
+      providers: [{ id: 'smoke', name: 'Smoke', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', model: 'smoke-model', models: [{ name: 'smoke-model', contextWindowTokens: 128000 }] }],
+      activeProviderId: 'smoke',
+    }), 'utf8')
+    const 包 = join(配置, 'plugins', 'smoke')
+    mkdirSync(join(包, 'commands'), { recursive: true })
+    writeFileSync(join(包, 'plugin.json'), JSON.stringify({ name: 'smoke', mods: ['pane.js'] }), 'utf8')
+    writeFileSync(join(包, 'pane.js'), `module.exports.register = function ($) {
+  $.ui.设面板({ type: 'Text', text: 'SMOKE-PANE' })
+  $.ui.status("smoke-status")
+}
+`, 'utf8')
+    writeFileSync(join(包, 'commands', 'plan.md'), '---\ndescription: 冒烟命令\nargument-hint: <目标>\n---\n按 $ARGUMENTS 做计划\n', 'utf8')
+    透传.push('--desktop-smoke-mods')
+  }
   if (要运行截图) {
     桩 = await 准备桩模型()
     env.HOME = 桩.home
@@ -204,6 +236,7 @@ async function main(): Promise<void> {
   clearTimeout(超时)
   await 桩?.close()
   if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
+  if (临时配置根 !== null) rmSync(临时配置根, { recursive: true, force: true })
   const 尾部 = 输出.trim().split('\n').slice(-30).join('\n')
   if (要运行截图) {
     const 删了 = 清理测试会话()
@@ -225,7 +258,13 @@ async function main(): Promise<void> {
    * 于是「坏了」和「一切正常」看起来一样）。这里把 D-08/D-09/D-10 的真机证据全部升成断言。
    */
   const 接口们 = Object.entries(结果.接口状态 ?? {})
+  const mods断言: readonly (readonly [boolean, string])[] = 结果.mods === null ? [] : [
+    [结果.mods.面板, 'mods：mod 面板没有自动出现在 Dock'],
+    [结果.mods.命令页签, 'mods：Dock「命令」页签没有列出「冒烟命令」'],
+    [结果.mods.命令数 >= 1, `mods：GET /mods 应至少 1 条命令，实际 ${String(结果.mods.命令数)}`],
+  ]
   const 断言: readonly (readonly [boolean, string])[] = [
+    ...mods断言,
     [结果.origin === 'app://daluo', `origin 应为 app://daluo，实际 ${String(结果.origin)}`],
     [结果.挂载节点 > 0, `React 没挂载（#root 子节点数 ${String(结果.挂载节点)}）`],
     [结果.健康 === 200, `/health 应 200，实际 ${String(结果.健康)}`],

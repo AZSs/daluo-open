@@ -349,6 +349,10 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   **口径**：这道门只约束桌面 UI（服务端不区分视图，直接 `POST /mods/event` 仍会排队）；只识别 CC 提示词命令
   （普通 mod 命令的 `run` 里自行产生 `$.prompt` 请求不受此门约束）；提示词命令只投**主会话**输入框（侧聊/团队聊不建模）。
 
+- AC-45：假设跑 `npm run desktop:smoke:mods`（真 Electron 窗口 + 临时 XDG 配置 + 注入夹具插件），则窗口挂载后
+  mod 面板自动出现在 Dock、切到「命令」页签能看到 `commands/*.md` 的命令、`GET /mods` 至少 1 条命令；
+  该冒烟不碰用户 `~/.config/daluo`，且先重建 `packages/web/dist`（避免跑到旧 UI）。
+
 
 ## 不做（明确否决）
 
