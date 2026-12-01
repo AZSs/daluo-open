@@ -9,6 +9,7 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, ($, e, next) => {
     if (e.requestId !== 'pane-1') return next(e)
     const { Box, Text, Raster, Button } = $.ui.resolve(e)
+    $.ui.status('cols:' + String(e.props.bodyColumns))
     return Box({
       flexDirection: 'column',
       children: [

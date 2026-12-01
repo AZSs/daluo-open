@@ -124,4 +124,16 @@ export function register(on) {
       m.关闭()
     }
   }, 15_000)
+
+  it('[AC-10] ★ 真实视口：manager 的 ccViewport 传进 e.props（列数/行数）', async () => {
+    const dir = await 夹具('cc-pane')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir }, ccViewport: () => ({ columns: 200, rows: 40 }) })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      expect(m.状态行s()).toContain('cols:200')
+    } finally {
+      m.关闭()
+    }
+  })
 })

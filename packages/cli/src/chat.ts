@@ -68,6 +68,8 @@ export interface ChatLoopOptions {
     keepMessages?: number
     enableLlmSummary?: boolean
   }
+  /** mods/CC 桥的钩子面（chat 也派发轮次钩子，spec/mods-cc.md AC-11）。 */
+  modHooks?: { 钩子: (名: string, payload?: unknown) => unknown }
   /** 装配 subagent 工具（spec/a3-subagent.md）：chat 是主会话，可派子代理；缺省 true。 */
   enableSubagent?: boolean
   /** 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排；缺省 true。 */
@@ -203,6 +205,11 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         continue
       }
       const signal = interrupt.beginTurn() // 该 turn 专用 signal
+      const turnCwd = opts.env?.cwd ?? process.cwd()
+      const turnSession = opts.sessionId ?? opts.logFile
+      void Promise.resolve(opts.modHooks?.钩子('turn.start', { session: turnSession, cwd: turnCwd })).catch(() => undefined)
+      void Promise.resolve(opts.modHooks?.钩子('prompt.submit', { session: turnSession, cwd: turnCwd, text: prompt })).catch(() => undefined)
+      let 本轮ok = false
       try {
         const result = await runner.run({
           prompt,
@@ -257,6 +264,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.projectDocs ? { projectDocs: opts.projectDocs } : {}), // 项目规范（静态 system）
           ...(opts.projectDocsDisabled !== undefined ? { projectDocsDisabled: opts.projectDocsDisabled } : {}),
         })
+        本轮ok = true
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
         if (opts.stream) write('\n\n')
         else write(`\n${result.reply}\n\n`)
@@ -274,6 +282,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           if (r.title !== undefined) writeDebug(`标题：${r.title}（要改：daluo session rename <文件> <名字>）\n`)
         }
       } finally {
+        void Promise.resolve(opts.modHooks?.钩子('turn.complete', { session: turnSession, cwd: turnCwd, ok: 本轮ok })).catch(() => undefined)
         interrupt.endTurn() // 回空闲态（此后 Ctrl-C 直接退出）
       }
     }
@@ -589,6 +598,7 @@ export async function chatMain(argv: string[]): Promise<void> {
             projectDocs: s.projectDocs !== undefined,
           }),
       }),
+      modHooks: { 钩子: (名, payload) => modsService.manager.钩子(名, payload) },
       llm,
       decision,
       tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）

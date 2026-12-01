@@ -76,4 +76,15 @@ describe('chat /mods（AC-43）', () => {
     expect(src).toContain('await 隔离管理器.就绪')
     expect(src).toContain('await 隔离管理器.关闭()')
   })
+
+  it('[AC-11] ★ chat 轮次钩子与 TUI 真实视口接线', async () => {
+    const 根 = new URL('../../../', import.meta.url)
+    const chat = await readFile(new URL('packages/cli/src/chat.ts', 根), 'utf8')
+    expect(chat).toContain("modHooks?.钩子('turn.start'")
+    expect(chat).toContain("modHooks?.钩子('prompt.submit'")
+    expect(chat).toContain("modHooks?.钩子('turn.complete'")
+    const tui = await readFile(new URL('packages/cli/src/tui/tui.ts', 根), 'utf8')
+    expect(tui).toContain('ccViewport')
+    expect(tui).toContain('process.stdout.columns')
+  })
 })

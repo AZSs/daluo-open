@@ -54,6 +54,8 @@ export interface ModsPluginConfig {
   readonly 收当前轮?: (reason: string) => void
   /** `$.fs` 写权限档（AC-41）：缺省可写；`deny` = 只读。 */
   readonly fsWrite?: 'workspace' | 'deny'
+  /** CC 渲染视口（TUI 传终端尺寸）。 */
+  readonly ccViewport?: () => { columns?: number; rows?: number }
   /** 热重载（AC-42）：watch 插件目录。 */
   readonly watch?: boolean
   /** 注入替代实现（P2-2：隔离宿主）。缺省 = 进程内 manager。 */
@@ -90,6 +92,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     ...(config.收当前轮 === undefined ? {} : { 收当前轮: config.收当前轮 }),
     ...(config.fsWrite === undefined ? {} : { fsWrite: config.fsWrite }),
     ...(config.watch === undefined ? {} : { watch: config.watch }),
+    ...(config.ccViewport === undefined ? {} : { ccViewport: config.ccViewport }),
   })
   let 已关 = false
   const 服务: ModsService = {

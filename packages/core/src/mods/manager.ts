@@ -38,6 +38,8 @@ export interface ModManagerOptions {
   watch?: boolean
   /** CC 桥需要的事实（session/usage）。 */
   ccFacts?: CcFacts
+  /** CC 渲染用的真实视口（TUI 给终端尺寸；桌面缺省 120×30）。 */
+  ccViewport?: () => { columns?: number; rows?: number }
   /** noun 事件出口（隔离宿主镜像用；进程内不传）。 */
   名词出口?: (事件: { 发件: string; 名: string; payload: unknown }) => void
   /**
@@ -131,17 +133,17 @@ function cc事件体(名: string, payload?: unknown): Record<string, unknown> {
 }
 
 /** 让 CC mod 重画 band（AbovePrompt）并发布到状态带；失败只进诊断。 */
-async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void): Promise<void> {
+async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void, 视口: { columns: number; rows: number }): Promise<void> {
   for (const [id, rt] of 结果.ccs) {
     try {
-      const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 120, hasSurvey: false, maxRows: 10 } })
+      const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 视口.columns, hasSurvey: false, maxRows: 视口.rows } })
       结果.商店.设(id, tree)
       const 开 = rt.打开s()
       if (开.length === 0) {
         结果.商店.设面板(id, undefined)
       } else {
         const p = 开[0]!
-        const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 120, bodyRows: 10, maxRows: 10, placement: 'right', scroll: { bodyColumns: 120, bodyRows: 10 } } })
+        const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 视口.columns, bodyRows: 视口.rows, maxRows: 视口.rows, placement: 'right', scroll: { bodyColumns: 视口.columns, bodyRows: 视口.rows } } })
         结果.商店.设面板(id, 面板树)
       }
     } catch (e) {
@@ -286,6 +288,13 @@ export function createModManager(input: ModManagerOptions): ModManager {
       日志('warn', `mods 热重载失败（保留旧实例）：${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  const 视口 = (): { columns: number; rows: number } => {
+    let v: { columns?: number; rows?: number } = {}
+    try { v = input.ccViewport?.() ?? {} } catch { v = {} }
+    const columns = Number.isFinite(v.columns) ? Math.max(20, Math.min(400, Math.trunc(v.columns!))) : 120
+    const rows = Number.isFinite(v.rows) ? Math.max(5, Math.min(200, Math.trunc(v.rows!))) : 30
+    return { columns, rows }
+  }
   const 停止监听 = (): void => {
     if (重载计时 !== undefined) { clearTimeout(重载计时); 重载计时 = undefined }
     try { 监听?.close() } catch { /* 已关 */ }
@@ -405,7 +414,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const r = 实例.调用(kind, key, value)
       if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
       按实例剪枝(结果)
-      void cc重绘(结果, 日志)
+      void cc重绘(结果, 日志, 视口())
       return r
     },
     运行命令: (id, name, args) => {
@@ -429,7 +438,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       if (cc !== undefined) {
         // CC 的 command.run：异步；返回 {文本} 或 {错误}；命令可能开/关 pane，跑完重绘
         return cc.运行命令(name, args).then((r) => {
-          void cc重绘(结果, 日志)
+          void cc重绘(结果, 日志, 视口())
           return r
         }) as unknown as 调用结果
       }
@@ -439,7 +448,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
-        void cc重绘(结果, 日志)
+        void cc重绘(结果, 日志, 视口())
         return r
       }
       const ids = 命令ids(结果)
@@ -495,7 +504,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
             日志('warn', `CC mod ${ccId} 处理 ${名} 失败：${e instanceof Error ? e.message : String(e)}`)
           }
         }
-        await cc重绘(结果, 日志)
+        await cc重绘(结果, 日志, 视口())
         return 出
       })()) as unknown as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
       } finally {
