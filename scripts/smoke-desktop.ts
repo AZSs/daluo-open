@@ -48,7 +48,7 @@ interface 冒烟结果 {
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
   /** `AC-45`：mods 真窗口证据（`--mods` 时非 null）。 */
-  mods: { 面板: boolean; 命令页签: boolean; 命令数: number; 诊断?: unknown } | null
+  mods: { 面板: boolean; 命令页签: boolean; 命令数: number; 有冒烟命令?: boolean; 诊断?: unknown } | null
   /** `D-24`：`--shot` 时的截图路径（UI 改动的前后证据）。 */
   截图: string
   /** `--shot-run`：运行中那一张（收尾那张在 `截图`）。 */
@@ -181,6 +181,9 @@ async function main(): Promise<void> {
    * 真窗口里断言「面板自动进 Dock + 命令页签列得出命令」；不碰用户 `~/.config/daluo`。
    */
   const 要冒烟mods = process.argv.includes('--mods')
+  if (要冒烟mods && process.argv.includes('--shot-run')) {
+    throw new Error('--mods 与 --shot-run 不能同时用：前者用 XDG 夹具、后者用临时 HOME，配置根会互相覆盖')
+  }
   let 临时配置根: string | null = null
   const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace' && a !== '--mods')
   if (要冒烟mods) {
@@ -190,6 +193,10 @@ async function main(): Promise<void> {
     const 配置 = join(根, 'config', 'daluo')
     mkdirSync(配置, { recursive: true })
     // 最小 provider：冒烟不调模型，但宿主要求有配置；指向本地死端口，真发也只会立刻失败
+    // 环境里的 DALUO_LLM_* 优先于配置；不删掉夹具 provider 就被旁路
+    delete env.DALUO_LLM_BASE_URL
+    delete env.DALUO_LLM_API_KEY
+    delete env.DALUO_LLM_MODEL
     writeFileSync(join(配置, 'config.json'), JSON.stringify({
       providers: [{ id: 'smoke', name: 'Smoke', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', model: 'smoke-model', models: [{ name: 'smoke-model', contextWindowTokens: 128000 }] }],
       activeProviderId: 'smoke',
@@ -214,29 +221,42 @@ async function main(): Promise<void> {
   }
   // **工作区**：会话落在 `<cwd>/.daluo/sessions`。`--clean-workspace` 走「从零建 .daluo」的启动路径；
   // 其余用仓根（截图/冒烟需要稳定环境）。`detached` = 自成进程组，超时时整组收掉（只杀主进程会留 GPU/渲染 helper）。
-  const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
-    env,
-    cwd: 要干净工作区 ? 干净工作区 : 仓根,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
-  })
+  let 子进程: ReturnType<typeof spawn> | undefined
   let 输出 = ''
-  子进程.stdout.setEncoding('utf8')
-  子进程.stderr.setEncoding('utf8')
-  子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
-  子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
-
   let 超时了 = false
-  const 超时 = setTimeout(() => {
-    超时了 = true
-    // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
-    try { process.kill(-子进程.pid!, 'SIGKILL') } catch { 子进程.kill('SIGKILL') }
-  }, 90_000)
-  const 退出码 = await new Promise<number | null>((resolve退出) => { 子进程.on('exit', resolve退出) })
-  clearTimeout(超时)
-  await 桩?.close()
-  if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
-  if (临时配置根 !== null) rmSync(临时配置根, { recursive: true, force: true })
+  let 退出码: number | null = null
+  try {
+    子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
+      env,
+      cwd: 要干净工作区 ? 干净工作区 : 仓根,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    })
+    子进程.stdout.setEncoding('utf8')
+    子进程.stderr.setEncoding('utf8')
+    子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
+    子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
+
+    const 超时 = setTimeout(() => {
+      超时了 = true
+      // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
+      try { process.kill(-子进程!.pid!, 'SIGKILL') } catch { 子进程!.kill('SIGKILL') }
+    }, 90_000)
+    退出码 = await new Promise<number | null>((resolve退出) => {
+      子进程!.once('exit', (码) => { resolve退出(码) })
+      // spawn 失败（不可执行等）不保证发 exit；不接会挂住并漏临时目录
+      子进程!.once('error', (e) => { 输出 += `\nspawn 失败：${e instanceof Error ? e.message : String(e)}\n`; resolve退出(null) })
+    })
+    clearTimeout(超时)
+    await 桩?.close()
+  } finally {
+    // 所有退出路径都清：临时 XDG（夹具/配置）、干净工作区、Electron 的临时 userData
+    if (子进程?.pid !== undefined) {
+      try { rmSync(join(tmpdir(), `daluo-desktop-smoke-${String(子进程.pid)}`), { recursive: true, force: true }) } catch { /* 已清 */ }
+    }
+    if (临时配置根 !== null) rmSync(临时配置根, { recursive: true, force: true })
+    if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
+  }
   const 尾部 = 输出.trim().split('\n').slice(-30).join('\n')
   if (要运行截图) {
     const 删了 = 清理测试会话()
@@ -252,6 +272,10 @@ async function main(): Promise<void> {
     )
   }
   const 结果 = JSON.parse(结果行.slice('DESKTOP_SMOKE '.length)) as 冒烟结果
+  // **传了 --mods 就必须真有探针结果**：否则断言被清空、静默判绿（正是「不断言=没闸」）
+  if (要冒烟mods && 结果.mods === null) {
+    throw new Error('传了 --mods 但主进程没跑 mods 探针（--desktop-smoke-mods 没生效 / 桌面产物是旧的）')
+  }
 
   /**
    * **断言而不是打印**（`U-32` 审查指出的问题：原来 `托盘`/`接口状态`/`现场样本` 只打印，
@@ -261,7 +285,7 @@ async function main(): Promise<void> {
   const mods断言: readonly (readonly [boolean, string])[] = 结果.mods === null ? [] : [
     [结果.mods.面板, 'mods：mod 面板没有自动出现在 Dock'],
     [结果.mods.命令页签, 'mods：Dock「命令」页签没有列出「冒烟命令」'],
-    [结果.mods.命令数 >= 1, `mods：GET /mods 应至少 1 条命令，实际 ${String(结果.mods.命令数)}`],
+    [结果.mods.有冒烟命令 === true, 'mods：GET /mods 里没有 smoke/plan（commands/*.md 没进命令面）'],
   ]
   const 断言: readonly (readonly [boolean, string])[] = [
     ...mods断言,

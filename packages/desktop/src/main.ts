@@ -890,22 +890,24 @@ async function 启动(): Promise<void> {
         const 面板 = await 等(() => {
           const el = document.querySelector('.dock-body.mod')
           return el && el.textContent && el.textContent.includes('SMOKE-PANE') ? el.textContent : null
-        })
+        }, 10000)
         // 切到「命令」页签：＋ 菜单 → 命令
         document.querySelector('[aria-label="新增页签"]')?.click()
-        const 命令项 = await 等(() => [...document.querySelectorAll('.dock-add-item')].find((b) => (b.textContent ?? '').trim() === '命令'))
+        // 只找「新增页签」菜单里的项（命令行共用 .dock-add-item，不能全页 find）
+        const 命令项 = await 等(() => [...document.querySelectorAll('.dock-add-menu .dock-add-item')].find((b) => (b.textContent ?? '').trim() === '命令'), 10000)
         命令项?.click()
         const 命令文本 = await 等(() => {
           const el = document.querySelector('.dock-body.mod')
           return el && el.textContent && el.textContent.includes('冒烟命令') ? el.textContent : null
-        })
-        const 命令数 = await fetch('/mods').then((r) => r.json())
-          .then((j) => (j.commands ?? []).reduce((n, c) => n + Object.keys(c.commands ?? {}).length, 0))
-          .catch(() => 0)
+        }, 10000)
+        const 命令s = await fetch('/mods').then((r) => r.json()).then((j) => j.commands ?? []).catch(() => [])
+        const 命令数 = 命令s.reduce((n, c) => n + Object.keys(c.commands ?? {}).length, 0)
+        const 有冒烟命令 = 命令s.some((c) => c.id === 'smoke' && c.commands && c.commands.plan !== undefined)
         return {
           面板: 面板 !== null,
           命令页签: 命令文本 !== null,
           命令数,
+          有冒烟命令,
           诊断: {
             新增按钮: document.querySelector('[aria-label="新增页签"]') !== null,
             菜单项s: [...document.querySelectorAll('.dock-add-item')].map((b) => b.textContent),

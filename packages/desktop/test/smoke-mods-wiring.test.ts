@@ -14,6 +14,9 @@ describe('desktop mods 冒烟接线（AC-45）', () => {
     expect(冒烟).toContain('XDG_CONFIG_HOME')
     expect(冒烟).toContain('desktop-smoke-mods')
     expect(冒烟).toContain('SMOKE-PANE')
+    // 关键判定行（只查字符串挡不住「闸失效」型漂移）
+    expect(冒烟).toContain('结果.mods === null')
+    expect(冒烟).toContain('delete env.DALUO_LLM_BASE_URL')
     const 主进程 = await readFile(new URL('packages/desktop/src/main.ts', 根), 'utf8')
     expect(主进程).toContain('--desktop-smoke-mods')
     expect(主进程).toContain('SMOKE-PANE')
