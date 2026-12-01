@@ -547,6 +547,21 @@ describe('Svg / Markdown（AC-14）', () => {
   })
 })
 
+describe('$.clock（AC-26）', () => {
+  it('[AC-26] ★ now() 返回毫秒时间戳（上下文内 Date，不经宿主）', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        var t = $.clock.now()
+        $.ui.status(typeof t + ":" + (t > 1700000000000 ? "ok" : "bad"))
+      }
+    `
+    const 状态: string[] = []
+    const r = 跑mod(编译mod(源码, 'clock.tsx'), { ...宿主(), 设状态行: (t) => { 状态.push(t ?? '') } })
+    expect(r.错误).toBeUndefined()
+    expect(状态[0]).toMatch(/^number:ok$/)
+  })
+})
+
 describe('$.fs（AC-24）', () => {
   it('[AC-24] ★ 工作区内 read/list/stat/write；越界与无工作区报错', async () => {
     const dir = await 临时目录()
