@@ -2405,7 +2405,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P1-3** | ✅ readline `chat` mod 面（AC-43） | 装配同一份 loader；`/mods` 列表/`status`/执行；启动打印状态行；退出 dispose；不渲染树/面板 |
 | **P1-4** | ✅ 提示词命令视图门（AC-44） | 桌面非会话视图禁用并提示「需切回会话」；命令面带 prompt 标记；不排队不假成功 |
 | **P2-1** | ✅ 真 Electron 窗口 e2e（AC-45） | `desktop:smoke:mods`：临时 XDG + 夹具插件，真窗口断言 mod 面板/命令页签/命令数（24 条断言通过） |
-| **P2-2** | 命令执行异步化/子进程隔离 | 解除 5s 同步阻塞；也是真正安全边界的前提（大工程） |
+| **P2-2** | 🚧 异步化/子进程隔离（`spec/mods-isolation.md` 设计已落） | 每 manager 一个常驻子进程 + JSONL RPC；API 分阶段异步（命令→交互→钩子→定时器）；实现待推进 |
 | **P3-1** | IDE 端（VS Code / JetBrains） | **推翻 2026-11-30「不做 IDE」定稿**；需确认后单独立项 |
 | **P3-2** | `$.process.spawn` | **推翻「不做进程」**；与 P2-2 同批才有意义 |
 | **P3-3** | Markdown 语法渲染 / TUI Input 光标编辑 | 目前纯文本、TUI 只能末尾追加；渲染层增强 |
