@@ -141,6 +141,43 @@ globalThis.__storeRollback = function () {
   }
   delete globalThis.__out.__store0
 }
+/**
+ * **整帧快照**（AC-38 验收 P1-2）：丢弃帧不能只回滚 store——命令/钩子/noun 监听也是
+ * 这一帧里写进去的，留下就是「幽灵监听 / 幽灵命令」。快照在帧首做，成功帧 commit，失败帧 rollback。
+ */
+globalThis.__frameSnapshot = function () {
+  var o = globalThis.__out
+  var 复制映射数组 = function (m) { var r = Object.create(null); for (var k in m) r[k] = m[k].slice(); return r }
+  var 复制命令 = function (m) { var r = Object.create(null); for (var k in m) r[k] = { description: m[k].description, fn: m[k].fn }; return r }
+  var 复制定时 = function (m) { var r = Object.create(null); for (var k in m) r[k] = m[k]; return r }
+  o.__snap = {
+    band: o.band, pane: o.pane, status: o.status, toast: o.toast, open: o.open,
+    prompt: o.prompt, turnAbort: o.turnAbort, closed: o.closed, invalidated: o.invalidated,
+    commandsDirty: o.commandsDirty,
+    hooks: 复制映射数组(o.hooks), nounHooks: 复制映射数组(o.nounHooks), commands: 复制命令(o.commands),
+    hookCount: o.hookCount, nounCount: o.nounCount, after: 复制定时(o.after), afterSeq: o.afterSeq
+  }
+  __storeSnapshot()
+}
+globalThis.__frameRollback = function () {
+  var o = globalThis.__out
+  var s = o.__snap
+  if (s) {
+    o.band = s.band; o.pane = s.pane; o.status = s.status; o.toast = s.toast; o.open = s.open
+    o.prompt = s.prompt; o.turnAbort = s.turnAbort; o.closed = s.closed; o.invalidated = s.invalidated
+    o.commandsDirty = s.commandsDirty
+    o.hooks = s.hooks; o.nounHooks = s.nounHooks; o.commands = s.commands
+    o.hookCount = s.hookCount; o.nounCount = s.nounCount; o.after = s.after; o.afterSeq = s.afterSeq
+    delete o.__snap
+  }
+  o.prompt = null; o.turnAbort = null; o.open = null; o.noun出 = []
+  o.staged = Object.create(null); o.stagedKinds = Object.create(null); o.logs = []
+  __storeRollback()
+}
+globalThis.__frameCommit = function () {
+  delete globalThis.__out.__snap
+  __storeCommit()
+}
 var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 /**
@@ -208,15 +245,23 @@ var $ = {
     },
     event: function (name, payload) {
       var k = String(name)
-      var hs = globalThis.__out.nounHooks[k] || []
+      var 载荷 = payload === undefined ? null : payload
+      // 先校验再派发：非法 payload 不该先产生本地副作用（AC-38 验收 P2）
+      var 文本
+      try {
+        文本 = JSON.stringify(载荷, function (key, v) {
+          if (typeof v === 'function' || typeof v === 'symbol') throw new Error('不能 JSON 化')
+          return v
+        })
+      } catch (e) { throw new Error('$.noun.event 的 payload 不能 JSON 化') }
+      if (typeof 文本 !== "string") throw new Error('$.noun.event 的 payload 不能 JSON 化')
+      if (文本.length > 65536) throw new Error('$.noun.event 的 payload 超过 65536 字符')
+      // 复制一份再派发：监听里退订/新增不会让这次遍历跳项
+      var hs = (globalThis.__out.nounHooks[k] || []).slice()
       for (var i = 0; i < hs.length; i++) {
-        try { hs[i](payload) } catch (e) {}
+        try { hs[i](载荷) } catch (e) {}
       }
       // 跨 mod 广播（AC-38）：本 mod 的监听已同步跑过；把事件记进帧，宿主在这些帧应用后转发给其它 mod。
-      var 载荷 = payload === undefined ? null : payload
-      var 文本
-      try { 文本 = JSON.stringify(载荷) } catch (e) { throw new Error('$.noun.event 的 payload 不能 JSON 化') }
-      if (typeof 文本 !== "string") throw new Error('$.noun.event 的 payload 不能 JSON 化')
       globalThis.__out.noun出.push({ 名: k, payload: 载荷 })
     }
   },
@@ -556,13 +601,9 @@ function 读名词事件s(数据: { noun出?: unknown }): 名词事件[] {
  * **失败帧的 store 回滚**：超时/产出被丢弃的跨入可能已经写过 `$.store`。
  * 不回滚的话，下一次成功帧会把这些「没执行完的副作用」一起交给宿主落盘。
  */
-function 回滚store(context: ReturnType<typeof createContext>): void {
-  try { runInContext('__storeRollback()', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
-}
-
 /** 成功帧的 store 提交（丢掉快照，保留本帧写入）。 */
 function 提交store(context: ReturnType<typeof createContext>): void {
-  try { runInContext('__storeCommit()', context, { timeout: 100 }) } catch { /* 同上 */ }
+  try { runInContext('__frameCommit()', context, { timeout: 100 }) } catch { /* 同上 */ }
 }
 
 /**
@@ -571,10 +612,10 @@ function 提交store(context: ReturnType<typeof createContext>): void {
  * 无条件带回并应用，半截帧留下的值会在下一次任意帧里「复活」到屏上。
  */
 function 丢弃帧(context: ReturnType<typeof createContext>): void {
+  // 整帧回滚：UI 状态、命令/钩子/noun 监听、定时器与 store 一起回到帧首
   try {
-    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.open = null; __out.noun出 = []; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
+    runInContext('__frameRollback()', context, { timeout: 100 })
   } catch { /* 实例已坏就让它坏 */ }
-  回滚store(context)
 }
 
 /** 宿主定时器到点：在 context 内执行并应用（单次 5s 预算）。 */
@@ -591,7 +632,7 @@ function 触发定时回调(
       if (!h.repeat) delete __out.after[id]
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       __out.closed = false; __out.invalidated = false
-      __storeSnapshot()
+      __frameSnapshot()
       var err = ""
       try { h.fn() } catch (e) { err = String(e && e.message ? e.message : e) }
       return JSON.stringify({
@@ -617,7 +658,7 @@ function 触发定时回调(
     host.日志('warn', `mod ${选项.filename} 的定时回调失败：${一句话(e)}`)
     return {}
   }
-  if (typeof 字符串 !== 'string') {
+  if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
     丢弃帧(context)
     return {}
   }
@@ -835,7 +876,7 @@ function 调用mod(
     (function (参数文本) {
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       __out.closed = false; __out.invalidated = false
-      __storeSnapshot()
+      __frameSnapshot()
       var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.key]
       var err = ""
@@ -934,7 +975,7 @@ function 运行命令mod(
     (function (参数文本) {
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       __out.closed = false; __out.invalidated = false
-      __storeSnapshot()
+      __frameSnapshot()
       var a = JSON.parse(参数文本)
       var c = __out.commands[a.name]
       var err = ""
@@ -1048,7 +1089,7 @@ function 触发钩子(
     const 脚本 = `
       (function (事件名, 载荷文本, 序号) {
         __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
-        __storeSnapshot()
+        __frameSnapshot()
         var hs = __out.hooks[事件名] || []
         var h = hs[序号]
         if (typeof h !== "function") return JSON.stringify({ missing: true })
@@ -1159,8 +1200,8 @@ function 触发名词回调(
     (function (事件名, 载荷文本) {
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       __out.closed = false; __out.invalidated = false
-      __storeSnapshot()
-      var hs = __out.nounHooks[事件名] || []
+      __frameSnapshot()
+      var hs = (__out.nounHooks[事件名] || []).slice()
       var 载荷 = JSON.parse(载荷文本)
       var err = ""
       for (var i = 0; i < hs.length; i++) {

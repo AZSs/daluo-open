@@ -244,8 +244,11 @@ export function 加载mods(input: {
         const 触发 = (): void => {
           try {
             const 帧 = r.实例?.触发定时器(键)
+            if (帧?.错误 !== undefined) 日志('warn', `mod ${id} 的定时回调出错：${帧.错误}`)
             if (帧?.名词事件s !== undefined && 帧.名词事件s.length > 0) input.广播名词?.(id, 帧.名词事件s)
-          } catch { /* 失败只进诊断面 */ }
+          } catch (e) {
+            日志('warn', `mod ${id} 的定时回调失败：${e instanceof Error ? e.message : String(e)}`)
+          }
         }
         if (spec.repeat === true) {
           const t = setInterval(触发, spec.ms)

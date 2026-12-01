@@ -1121,25 +1121,101 @@ describe('跨 mod $.noun 广播（AC-38）', () => {
     expect(m.状态行s()).toEqual(['C:b'])
   })
 
-  it('[AC-38] ★ 互踢死循环被上限截断（不卡死），进诊断面', async () => {
+  it('[AC-38] ★ 同 mod 自递归有界，链式跨 mod 仍收到（不再指望栈溢出）', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'a.tsx'), `
       module.exports.register = function ($) {
-        $.noun.on("loop", function () { $.noun.event("loop", {}) })
-        $.command.register("go", { run: function () { $.noun.event("loop", {}) } })
+        $.noun.on("x", function (v) {
+          if (v.n < 3) $.noun.event("x", { n: v.n + 1 })
+        })
+        $.command.register("go", { run: function () { $.noun.event("x", { n: 0 }) } })
       }
     `, 'utf8')
     await writeFile(join(dir, 'b.tsx'), `
       module.exports.register = function ($) {
-        $.noun.on("loop", function () { $.noun.event("loop", {}) })
+        var 次 = 0
+        $.noun.on("x", function () { $.ui.status("B:" + (++次)) })
       }
     `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('a.tsx', 'go').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['B:4'])
+  })
+
+  it('[AC-38] ★ 链式深度上限 8：第 10 个 mod 收不到，诊断面有记录', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'm1.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("go", { run: function () { $.noun.event("e1", {}) } })
+      }
+    `, 'utf8')
+    for (let i = 2; i <= 12; i += 1) {
+      await writeFile(join(dir, `m${i}.tsx`), `
+        module.exports.register = function ($) {
+          $.noun.on("e${i - 1}", function () { $.noun.event("e${i}", {}); $.ui.status("hit-${i}") })
+        }
+      `, 'utf8')
+    }
+    const 日志: string[] = []
+    const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    expect(m.运行命令('m1.tsx', 'go').错误).toBeUndefined()
+    expect(日志.join('\n')).toContain('深度超过上限')
+    expect(m.状态行s().length).toBe(8)
+    expect(m.状态行s()).not.toContain('hit-10')
+  })
+
+  it('[AC-38] ★ 钩子路径的 noun 总派发共用计数（不按 mod 各给 64）', async () => {
+    const dir = await 临时目录()
+    for (const 名 of ['a', 'b']) {
+      await writeFile(join(dir, `${名}.tsx`), `
+        module.exports.register = function ($, on) {
+          on("session.start", function () {
+            for (var i = 0; i < 40; i++) $.noun.event("z", { i: i })
+          })
+        }
+      `, 'utf8')
+    }
     const 日志: string[] = []
     const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
     const 起 = Date.now()
-    expect(m.运行命令('a.tsx', 'go').错误).toBeUndefined()
+    m.钩子('session.start', {})
     expect(Date.now() - 起).toBeLessThan(3000)
-    expect(日志.join('\n')).toContain('超过上限')
+    expect(日志.join('\n')).toContain('总量超过上限')
+  })
+
+  it('[AC-38] ★ 超时帧整帧回滚：这一刻注册的命令/noun 监听不会成为幽灵', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'ghost.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("spin", { run: function () {
+          $.noun.on("x", function () { $.ui.status("ghost-listen") })
+          $.command.register("ghost", { run: function () { $.ui.status("ghost-cmd") } })
+          while (true) {}
+        } })
+        $.command.register("peek", { run: function () { $.noun.event("x", {}) } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('ghost.tsx', 'spin').错误).toBeTruthy()
+    expect(m.命令s()[0]?.commands.ghost).toBeUndefined()
+    expect(m.运行命令('ghost.tsx', 'ghost').错误).toContain('没有这条命令')
+    expect(m.运行命令('ghost.tsx', 'peek').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual([])
+  }, 12_000)
+
+  it('[AC-38] ★ 嵌套函数/Symbol/超大 payload 都报错（不只顶层）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'bad.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("fn", { run: function () { $.noun.event("x", { f: function () {} }) } })
+        $.command.register("sym", { run: function () { $.noun.event("x", { s: Symbol("a") }) } })
+        $.command.register("big", { run: function () { $.noun.event("x", { s: "x".repeat(70000) }) } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('bad.tsx', 'fn').错误).toContain('不能 JSON 化')
+    expect(m.运行命令('bad.tsx', 'sym').错误).toContain('不能 JSON 化')
+    expect(m.运行命令('bad.tsx', 'big').错误).toContain('65536')
   })
 
   it('[AC-38] ★ 定时回调里发的事件也广播；payload 不能 JSON 化时报错', async () => {

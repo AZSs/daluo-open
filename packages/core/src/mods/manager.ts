@@ -111,18 +111,32 @@ function 广播名词事件s(
   事件s: readonly 名词事件[],
   日志: (level: 'log' | 'warn' | 'error', 文本: string) => void,
   深度 = 0,
-  /** **全链共用**的派发计数：只按深度封顶的话，分支会把派发量指数放大。 */
-  计数: { n: number } = { n: 0 },
+  /**
+   * **全链共用**的派发计数：按「(事件, 接收 mod)」每投递一次 +1（而不是事件条数）——
+   * 否则 M 个接收方会把上限放大 M 倍；钩子路径也必须整批共用一个计数（AC-38 验收 P1-1）。
+   */
+  计数: { n: number; 告警?: boolean } = { n: 0 },
 ): void {
   if (事件s.length === 0) return
-  if (深度 >= NOUN_DEPTH_MAX || 计数.n + 事件s.length > NOUN_TOTAL_MAX) {
-    日志('warn', `mod noun 广播超过上限（深度 ${String(深度)}/${String(NOUN_DEPTH_MAX)}，数量 ${String(计数.n)}/${String(NOUN_TOTAL_MAX)}），已截断`)
+  if (深度 >= NOUN_DEPTH_MAX) {
+    if (计数.告警 !== true) {
+      计数.告警 = true
+      日志('warn', `mod noun 广播深度超过上限（${String(NOUN_DEPTH_MAX)}），已截断`)
+    }
     return
   }
-  计数.n += 事件s.length
+  const 接收方s = [...结果.实例s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   for (const 事件 of 事件s) {
-    for (const [id, 实例] of [...结果.实例s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    for (const [id, 实例] of 接收方s) {
       if (id === 发送者) continue
+      if (计数.n >= NOUN_TOTAL_MAX) {
+        if (计数.告警 !== true) {
+          计数.告警 = true
+          日志('warn', `mod noun 广播总量超过上限（${String(NOUN_TOTAL_MAX)} 次投递），已截断`)
+        }
+        return
+      }
+      计数.n += 1
       let r
       try {
         r = 实例.名词事件(事件.名, 事件.payload)
@@ -182,7 +196,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   }
   let 结果: 加载结果
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志) } })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) } })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
@@ -305,6 +319,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
     命令ids: () => 命令ids(结果),
     钩子: (名, payload, opts) => {
       const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
+      /** 一次钩子派发里所有 mod 产生的 noun 共用同一个计数（不能每个 mod 重置 64）。 */
+      const 名词计数 = { n: 0, 告警: false }
       const 前 = 覆盖收轮
       覆盖收轮 = opts?.收当前轮
       try {
@@ -322,7 +338,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
           continue
         }
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
-        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
+        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, 名词计数)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
