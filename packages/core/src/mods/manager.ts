@@ -11,6 +11,7 @@
 
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
+import { spawn } from 'node:child_process'
 import { watch, type FSWatcher } from 'node:fs'
 import type { CcFacts } from './cc/runtime.ts'
 import { 展开命令模板 } from './command-md.ts'
@@ -110,6 +111,69 @@ export interface ModManager {
    * `opts.收当前轮` 只在这一批钩子期间覆盖默认收轮目标（server：本 run 的 abort）。
    */
   钩子(名: string, payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
+}
+
+/** classic shell hooks 的事件映射（我们的事件名 → CC 的 hooks.json 键）。 */
+const SHELL事件: Record<string, string> = {
+  'session.start': 'SessionStart',
+  'prompt.submit': 'UserPromptSubmit',
+  'turn.complete': 'Stop',
+  'tool.call': 'PreToolUse',
+}
+
+/** 跑一条 classic shell hook：stdin JSON、超时、CLAUDE_PLUGIN_ROOT；输出里的 deny 转成 host 结果。 */
+async function 跑shell钩子s(
+  结果: 加载结果,
+  名: string,
+  payload: unknown,
+  workspace: string | undefined,
+  日志: (level: 'log' | 'warn' | 'error', 文本: string) => void,
+): Promise<{ id: string; 结果s: readonly unknown[] }[]> {
+  const 事件 = SHELL事件[名]
+  if (事件 === undefined) return []
+  const p = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
+  const cwd = workspace ?? process.cwd()
+  const 基础 = { session_id: p.session ?? p.sessionId ?? '', cwd, hook_event_name: 事件, transcript_path: '' }
+  let 输入 = 基础 as Record<string, unknown>
+  if (名 === 'tool.call') 输入 = { ...基础, tool_name: CC_TOOL_ALIASES[String(p.toolName ?? '')] ?? String(p.toolName ?? ''), tool_input: p.input ?? {} }
+  else if (名 === 'prompt.submit') 输入 = { ...基础, prompt: String(p.text ?? '') }
+  const 文本 = JSON.stringify(输入)
+  const 出: { id: string; 结果s: readonly unknown[] }[] = []
+  await Promise.all(结果.shell钩子s.filter((h) => h.事件 === 事件).map(async (h) => {
+    const 超时 = (h.超时秒 ?? 10) * 1000
+    const 输出 = await new Promise<string>((resolve) => {
+      let 累积 = ''
+      let 已解析 = false
+      const 子 = spawn('sh', ['-c', h.命令], {
+        cwd,
+        env: {
+          ...Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]!])),
+          CLAUDE_PLUGIN_ROOT: h.包根,
+          CLAUDE_PROJECT_DIR: cwd,
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      子.stdin.end(文本)
+      子.stdout.on('data', (b: Buffer) => { if (累积.length < 262_144) 累积 += b.toString('utf8').slice(0, 262_144 - 累积.length) })
+      子.stderr.on('data', () => { /* 诊断面：忽略，避免撑爆 */ })
+      const 计时 = setTimeout(() => { try { 子.kill('SIGKILL') } catch { /* 已退 */ } }, 超时)
+      const 完成 = (): void => { if (已解析) return; 已解析 = true; clearTimeout(计时); resolve(累积) }
+      子.once('error', (e) => { 日志('warn', `shell hook 启动失败：${e.message}`); 完成() })
+      子.once('close', 完成)
+    })
+    const 原文 = 输出.trim()
+    if (原文 === '') return
+    try {
+      const o = JSON.parse(原文) as Record<string, unknown>
+      const 拒绝 = o.decision === 'block'
+        ? String(o.reason ?? 'shell hook blocked')
+        : ((o.hookSpecificOutput as Record<string, unknown> | undefined)?.permissionDecision === 'deny'
+          ? String(((o.hookSpecificOutput as Record<string, unknown>).permissionDecisionReason) ?? 'shell hook denied')
+          : undefined)
+      if (拒绝 !== undefined) 出.push({ id: `shell:${h.命令.slice(0, 32)}`, 结果s: [{ deny: 拒绝 }] })
+    } catch { /* 非 JSON 输出按无决策处理 */ }
+  }))
+  return 出
 }
 
 /** CC 工具名映射（e.tool 用 CC 的名字；认不出就保留宿主名）。 */
@@ -339,7 +403,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
-    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 本次ids: [], ccs: new Map(), cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器: () => {} }
+    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 本次ids: [], ccs: new Map(), shell钩子s: [], cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器: () => {} }
   }
   if (input.watch === true) {
     const 触发 = (文件名: string | Buffer | null): void => {
@@ -526,10 +590,17 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
       按实例剪枝(结果)
-      if (结果.ccs.size === 0 && 结果.cc待启数() === 0) return 出
+      if (结果.ccs.size === 0 && 结果.cc待启数() === 0 && 结果.shell钩子s.length === 0) return 出
       // CC 社区 mods 是异步的：等就绪、派发、重绘 band 后再返回（tool.call 的 deny 也在其中）
       return ((async () => {
         await 结果.cc就绪
+        if (结果.shell钩子s.length > 0) {
+          try {
+            for (const r of await 跑shell钩子s(结果, 名, payload, input.workspace, 日志)) 出.push(r)
+          } catch (e) {
+            日志('warn', `shell hooks 处理 ${名} 失败：${e instanceof Error ? e.message : String(e)}`)
+          }
+        }
         for (const [ccId, rt] of 结果.ccs) {
           try {
             const r = await rt.派发(名, cc事件体(名, payload))

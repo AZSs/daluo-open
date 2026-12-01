@@ -37,6 +37,8 @@ export interface 加载结果 {
   本次ids: string[]
   /** CC 社区 modules 的运行时（hooks.json 的 modules；不走自有 vm 沙箱）。 */
   ccs: Map<string, CcRuntime>
+  /** classic shell hooks（hooks.json 的 hooks，type=command）。 */
+  shell钩子s: readonly { 事件: string; 命令: string; 超时秒?: number; asyncRewake?: boolean; 包根: string }[]
   /** 等所有 CC 运行时启动完成（失败记进坏掉）。 */
   cc就绪: Promise<void>
   /** 还在启动的 CC 数（>0 时事件派发要等）。 */
@@ -170,7 +172,7 @@ export function 加载mods(input: {
     if (existsSync(input.dir)) {
       日志('warn', `mods 目录读不了（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     }
-    return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs: new Map(), cc就绪: Promise.resolve(), cc待启数: () => 0 }
+    return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs: new Map(), shell钩子s: [], cc就绪: Promise.resolve(), cc待启数: () => 0 }
   }
   const 收扫描 = (scan: ReturnType<typeof 发现插件包s>): void => {
     for (const b of scan.bad) {
@@ -198,10 +200,11 @@ export function 加载mods(input: {
     try { 收扫描(发现插件包s(input.dir)) } catch { /* 子包扫描自己也坏就到此为止 */ }
   }
   const 清定时器 = (): void => { for (const t of 定时器s.values()) clearTimeout(t); 定时器s.clear() }
+  const shell钩子s: { 事件: string; 命令: string; 超时秒?: number; asyncRewake?: boolean; 包根: string }[] = []
   const ccs = new Map<string, CcRuntime>()
   const cc计数 = { n: 0 }
   const cc任务s: Promise<void>[] = []
-  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs, cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器 }
+  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs, shell钩子s, cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器 }
 
   const 已用id = new Set<string>()
   /** 包名 → 命令面 id：两个包同名时**保留第一个**并告警（不许后一个静默覆盖） */
@@ -443,10 +446,11 @@ export function 加载mods(input: {
   }
   for (const pkg of 包s) {
     for (const 文件 of pkg.community) 装Cc(pkg, 文件)
+    for (const h of pkg.shellHooks) shell钩子s.push({ ...h, 包根: pkg.dir })
   }
 
   return {
-    商店, 实例s, 装上, 坏掉, 本次ids, ccs,
+    商店, 实例s, 装上, 坏掉, 本次ids, ccs, shell钩子s,
     cc就绪: Promise.all(cc任务s).then(() => undefined),
     cc待启数: () => cc计数.n,
     清定时器: () => { 清定时器(); for (const rt of ccs.values()) rt.释放(); ccs.clear() },

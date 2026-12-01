@@ -20,6 +20,8 @@ export interface PluginPackage {
   readonly mods: readonly string[]
   /** CC 社区写法：`hooks/hooks.json` 的 `modules`（走 CC 桥，不走自有 vm 沙箱）。 */
   readonly community: readonly string[]
+  /** classic shell hooks（hooks.json 的 `hooks`，type=command）。 */
+  readonly shellHooks: readonly { 事件: string; 命令: string; 超时秒?: number; asyncRewake?: boolean }[]
   /** 声明的命令 md（绝对路径；本版不加载，只登记）。 */
   readonly commands: readonly string[]
   /**
@@ -88,14 +90,34 @@ export function 读插件包(dir: string): PluginPackage | undefined {
   }
   let declared = Object.prototype.hasOwnProperty.call(m, 'mods')
   if (Array.isArray(m.mods)) for (const x of m.mods) 收(x)
-  // CC 形状：hooks/hooks.json 的 modules
+  // CC 形状：hooks/hooks.json 的 modules + classic shell hooks
+  const shellHooks: { 事件: string; 命令: string; 超时秒?: number; asyncRewake?: boolean }[] = []
   const hooksPath = join(dir, 'hooks', 'hooks.json')
   if (existsSync(hooksPath)) {
     try {
-      const hooks = JSON.parse(readFileSync(hooksPath, 'utf8')) as { modules?: unknown }
+      const hooks = JSON.parse(readFileSync(hooksPath, 'utf8')) as { modules?: unknown; hooks?: unknown }
       if (Array.isArray(hooks.modules)) {
         declared = true
         for (const x of hooks.modules) 收(x, community, join(dir, 'hooks'))
+      }
+      if (typeof hooks.hooks === 'object' && hooks.hooks !== null && !Array.isArray(hooks.hooks)) {
+        for (const [事件, 条s] of Object.entries(hooks.hooks as Record<string, unknown>)) {
+          if (!Array.isArray(条s)) continue
+          for (const 组 of 条s) {
+            const 内 = (组 as { hooks?: unknown }).hooks
+            if (!Array.isArray(内)) continue
+            for (const h of 内) {
+              const r = (h ?? {}) as Record<string, unknown>
+              if (r.type !== 'command' || typeof r.command !== 'string' || r.command.trim() === '' || r.command.length > 8192) continue
+              shellHooks.push({
+                事件,
+                命令: r.command,
+                ...(typeof r.timeout === 'number' && Number.isFinite(r.timeout) ? { 超时秒: Math.max(1, Math.min(120, r.timeout)) } : {}),
+                ...(r.asyncRewake === true ? { asyncRewake: true } : {}),
+              })
+            }
+          }
+        }
       }
     } catch (e) {
       warnings.push(`hooks.json 读不了：${e instanceof Error ? e.message : String(e)}`)
@@ -127,6 +149,7 @@ export function 读插件包(dir: string): PluginPackage | undefined {
     dir,
     mods,
     community,
+    shellHooks,
     commands,
     declared,
     warnings,
