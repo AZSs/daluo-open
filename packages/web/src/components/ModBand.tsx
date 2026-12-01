@@ -94,6 +94,8 @@ export interface ModsFrame {
   panes: { id: string; tree: ModTreeNode }[]
   /** `$.ui.status` 的常驻状态行（每个 mod 一行）。 */
   status?: string[]
+  /** `$.ui.toast` 的未过期提示。 */
+  toasts?: string[]
   failed: { id: string; reason: string }[]
 }
 
@@ -289,7 +291,8 @@ export function ModBandView({
   const items = frame.items ?? []
   const failed = frame.failed ?? []
   const status = frame.status ?? []
-  if (items.length === 0 && failed.length === 0 && status.length === 0) return null
+  const toasts = frame.toasts ?? []
+  if (items.length === 0 && failed.length === 0 && status.length === 0 && toasts.length === 0) return null
   /** 与 TUI 的 2 行封顶对齐：`⚠` 优先，最多 2 行，其余如实折叠。 */
   const 条目 = [
     ...failed.map((bad) => ({ id: `bad:${bad.id}`, 是坏: true, 坏: bad, 项: undefined as undefined | { id: string; tree: ModTreeNode } })),
@@ -302,6 +305,11 @@ export function ModBandView({
         ? <div key={e.id} style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)', maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>⚠ mod {e.坏?.id} 坏了：{e.坏?.reason}</div>
         : <div key={e.id} style={{ fontSize: 12, maxHeight: '1.5em', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{e.项 === undefined ? null : 渲染mod树(e.项.tree, e.项.id, (kind, key) => onEvent?.(e.项!.id, kind, key))}</div>)}
       {条目.length > 2 ? <div style={{ fontSize: 12, opacity: 0.7 }}>…另有 {条目.length - 2} 条状态带未显示</div> : null}
+      {toasts.slice(0, 1).map((line, i) => (
+        <div key={`ts${String(i)}`} style={{ fontSize: 12, color: 'var(--cc-color-accent, #1971c2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {line}
+        </div>
+      ))}
       {status.slice(0, 1).map((line, i) => (
         <div key={`st${String(i)}`} style={{ fontSize: 12, opacity: 0.85, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {line}

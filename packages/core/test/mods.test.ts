@@ -615,6 +615,22 @@ describe('$.ui 状态面（AC-17）', () => {
     expect(日志).toContain('从 ui.log 来')
   })
 
+  it('[AC-18] ★ toast 先显示、TTL 到点后自动消失', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'toast.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="t" label="T" onPress={function () {
+          $.ui.toast("保存了", { ttlMs: 200 })
+        }} /></Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.事件('toast.tsx', 'press', 't').错误).toBeUndefined()
+    expect(m.提示s()).toEqual(['保存了'])
+    await new Promise((r) => setTimeout(r, 260))
+    expect(m.提示s()).toEqual([])
+  }, 3000)
+
   it('[AC-17] ★ close 收起面板、invalidate 只涨版本、status(null) 清状态行', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'ui.tsx'), `

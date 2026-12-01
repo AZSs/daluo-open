@@ -32,6 +32,8 @@ export interface ModHost {
   设面板?: (tree: ModTreeNode | undefined) => void
   /** 一行常驻状态（`$.ui.status`；undefined = 清掉）。 */
   设状态行?: (文本: string | undefined) => void
+  /** 一次性短提示（`$.ui.toast`）；宿主负责 TTL 与展示。 */
+  提示?: (文本: string, ttlMs?: number) => void
   /** mod 说「我变了，重新拉一次」——一期宿主只在加载时拉一次，故这是 no-op（spec 决策 4′）。 */
   失效: () => void
   /** mod 的日志（写宿主的诊断面；不进模型上下文）。 */
@@ -81,7 +83,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, closed: false, invalidated: false, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, closed: false, invalidated: false, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
@@ -96,7 +98,16 @@ var $ = {
     失效: function () { globalThis.__out.invalidated = true },
     invalidate: function () { globalThis.__out.invalidated = true },
     日志: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
-    log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) }
+    log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
+    /** 短暂提示：一次性（读走就清），宿主负责 TTL。 */
+    提示: function (t, opts) {
+      var o = opts && typeof opts === 'object' ? opts : {}
+      globalThis.__out.toast = { text: String(t), ...(typeof o.ttlMs === 'number' ? { ttlMs: o.ttlMs } : {}) }
+    },
+    toast: function (t, opts) {
+      var o = opts && typeof opts === 'object' ? opts : {}
+      globalThis.__out.toast = { text: String(t), ...(typeof o.ttlMs === 'number' ? { ttlMs: o.ttlMs } : {}) }
+    }
   },
   log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
   warn: function () { globalThis.__out.logs.push({ level: 'warn', text: Array.prototype.join.call(arguments, ' ') }) }
@@ -265,7 +276,11 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; closed?: unknown; invalidated?: unknown }): void {
+  if (typeof 数据.toast === 'object' && 数据.toast !== null) {
+    const t = 数据.toast as { text?: unknown; ttlMs?: unknown }
+    if (typeof t.text === 'string') host.提示?.(t.text, typeof t.ttlMs === 'number' ? t.ttlMs : undefined)
+  }
   if (数据.status === null || typeof 数据.status === 'string') {
     host.设状态行?.(数据.status === null ? undefined : 数据.status)
   }
@@ -349,7 +364,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -461,6 +476,7 @@ function 调用mod(
           band: __out.band === undefined ? null : __out.band,
           pane: __out.pane === undefined ? null : __out.pane,
           status: __out.status,
+          toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           closed: __out.closed,
           invalidated: __out.invalidated,
           logs: __out.logs.splice(0, __out.logs.length),
@@ -565,6 +581,7 @@ function 触发钩子(
             band: __out.band === undefined ? null : __out.band,
             pane: __out.pane === undefined ? null : __out.pane,
             status: __out.status,
+            toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
             closed: __out.closed,
             invalidated: __out.invalidated,
             logs: __out.logs.splice(0, __out.logs.length)

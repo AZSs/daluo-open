@@ -131,6 +131,7 @@ export interface TuiAppProps {
    * 焦点/Enter 交互下一刀。快照按 id 排序，**同版本同引用**（`useSyncExternalStore` 要求）。
    */
   modStatus?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+  modToast?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
   modPane?: {
     subscribe: (f: () => void) => () => void
     getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
