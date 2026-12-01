@@ -137,7 +137,7 @@ describe('桌面端 mods 装配（AC-3）', () => {
     const bridge = createLazyModsService(() => 家, () => 家)
     const svc = bridge.get()
     expect(bridge.get().manager).toBe(svc.manager)
-    expect(svc.manager.事件('t.tsx', 'press', 't').错误).toBeUndefined()
+    expect((await svc.manager.事件('t.tsx', 'press', 't')).错误).toBeUndefined()
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
     bridge.dispose()
     expect(clearSpy, 'dispose 必须清掉 toast 定时器').toHaveBeenCalled()

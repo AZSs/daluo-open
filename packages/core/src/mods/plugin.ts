@@ -13,8 +13,25 @@ import { MODS_SERVICE } from './service.ts'
 
 export { MODS_SERVICE }
 
+/** 同步结果或异步结果（隔离宿主是异步的；进程内是同步的）。 */
+export type 可能异步<T> = T | Promise<T>
+
+/**
+ * **服务层可见的 manager 面**（P2-2 阶段 2）：读操作同步（渲染态镜像），
+ * 动作（事件/命令/钩子/关闭）允许异步——隔离宿主与进程内实现共用这个类型。
+ */
+export type ModsActionManager = Omit<ModManager, '事件' | '运行命令' | '钩子' | '关闭' | '重载'> & {
+  事件: (...args: Parameters<ModManager['事件']>) => 可能异步<ReturnType<ModManager['事件']>>
+  运行命令: (...args: Parameters<ModManager['运行命令']>) => 可能异步<ReturnType<ModManager['运行命令']>>
+  钩子: (...args: Parameters<ModManager['钩子']>) => 可能异步<ReturnType<ModManager['钩子']>>
+  重载?: () => void
+  关闭: () => 可能异步<void>
+  /** 隔离子进程第一次加载完成（进程内实现可缺省）。 */
+  就绪?: Promise<void>
+}
+
 export interface ModsService {
-  readonly manager: ModManager
+  readonly manager: ModsActionManager
   /** 目录（由载体算好传进来；core 不猜 `<configHome>` 约定）。 */
   readonly dir: string
   /** 装配时的实际配置（幂等冲突时用来比对，AC-41）。 */
@@ -22,7 +39,7 @@ export interface ModsService {
   readonly fsWrite?: 'workspace' | 'deny'
   readonly watch?: boolean
   /** `tool-dispatch` 通过 ctx 调它派发 `tool.call`。 */
-  钩子: ModManager['钩子']
+  钩子: ModsActionManager['钩子']
   dispose(): void
 }
 
@@ -38,6 +55,8 @@ export interface ModsPluginConfig {
   readonly fsWrite?: 'workspace' | 'deny'
   /** 热重载（AC-42）：watch 插件目录。 */
   readonly watch?: boolean
+  /** 注入替代实现（P2-2：隔离宿主）。缺省 = 进程内 manager。 */
+  readonly manager?: ModsActionManager
 }
 
 /**
@@ -63,7 +82,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     }
     return 已有
   }
-  const manager = createModManager({
+  const manager: ModsActionManager = config.manager ?? createModManager({
     dir: config.dir,
     ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
     ...(config.日志 === undefined ? {} : { 日志: config.日志 }),

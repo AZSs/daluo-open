@@ -69,6 +69,8 @@
 - `isolated/client.ts`：`createIsolatedModManager` —— 异步 `事件/运行命令/钩子`、父进程 store 镜像、崩溃感知与 pending 拒绝、关闭幂等。
 - 测试：`packages/core/test/mods-isolated.test.ts` AC-1..5（死循环不阻塞父进程需 ≥10 次事件循环 tick 且 5s 超时；崩溃拒绝；超时不留半帧；非隔离模式行为不变）。
 - **已完成**：toast/open/prompt 请求的镜像与 `取走prompt请求` 回传（AC-6）；提示词命令在隔离模式恢复可用。
+- **服务层已改造（阶段 2 前置）**：`ModsActionManager`（读同步、动作允许异步）已进 `ModsService`；
+  `applyMods({ manager })` 可注入隔离宿主；`tool.call` 钩子已 `await`（deny 不会因 Promise 失效）。
 - **仍不做（阶段 2 剩余）**：noun 事件的跨进程镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
 - **阶段 1 的语义边界**：`钩子` 尚不传 `收当前轮`（隔离模式下 `$.turn.abort` 为 no-op）；提示词命令显式返回
   「不支持」并消费掉请求（不静默成功）；父侧 30s 超时视为**宿主失联**（SIGKILL 子进程），不是「请求失败继续跑」。

@@ -307,7 +307,7 @@ export function createChatCommandRegistry(opts: {
   mods?: {
     命令清单: () => string
     状态行: () => string
-    运行: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 提示?: string }
+    运行: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 提示?: string } | Promise<{ readonly 错误?: string; readonly 提示?: string }>
   }
 } = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
@@ -363,7 +363,7 @@ export function createChatCommandRegistry(opts: {
         const 匹配 = /^(\S+)\s+(\S+)(?:\s+([\s\S]*))?$/.exec(原文)
         if (匹配 === null) return '用法：/mods [list|status|<id> <命令> [参数…]]'
         const [, id, 名, 参数] = 匹配
-        const r = m.运行(id!, 名!, 参数)
+        const r = await m.运行(id!, 名!, 参数)
         if (r.提示 !== undefined) return r.提示
         return r.错误 === undefined ? `已执行 ${id} · ${名}` : `命令执行失败：${r.错误}`
       },
@@ -496,13 +496,13 @@ export async function chatMain(argv: string[]): Promise<void> {
       const 行 = modsService.manager.状态行s()
       return 行.length === 0 ? '（没有 mod 状态行）' : 行.join('\n')
     },
-    运行: (id: string, 名: string, 参数?: string) => {
+    运行: async (id: string, 名: string, 参数?: string) => {
       const 前 = modsService.manager.prompt请求s().length
-      const r = modsService.manager.运行命令(id, 名, 参数)
+      const r = await modsService.manager.运行命令(id, 名, 参数)
       const 后 = modsService.manager.prompt请求s()
       if (r.错误 === undefined && 后.length > 前) {
         // 提示词命令（CC commands/*.md）要填输入框再提交；readline 没有输入框，不能回执「已执行」
-        for (const req of 后.slice(前)) modsService.manager.取走prompt请求(req.seq)
+        for (const req of 后.slice(前)) await Promise.resolve(modsService.manager.取走prompt请求(req.seq))
         return { 提示: '这是提示词命令：readline 面没有输入框可填充，请用 TUI 或桌面执行' }
       }
       return r

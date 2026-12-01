@@ -8,13 +8,13 @@
  * 为什么树不进事件流：mod 的面是**进程内运行态**（原则 1 豁免），不是会话真相；
  * 把它写进 append-only 日志等于给「画什么」造第二份真相。
  */
-import type { ModManager } from '@daluo/core/internal'
+import type { ModsActionManager } from '@daluo/core/internal'
 
 import type { RouteDef } from './routes.ts'
 
 export interface ModsRoutesDeps {
   /** 惰性拿 manager（`server/src/mods.ts` 的 getter；没访问不读盘）。 */
-  readonly mods: () => ModManager
+  readonly mods: () => ModsActionManager
 }
 
 const 最大事件体 = 64 * 1024
@@ -95,9 +95,9 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
           return json(400, { error: 'command 的 value 必须是字符串（命令参数）' })
         }
         const m = deps.mods()
-        const 结果 = 种类 === 'command'
+        const 结果 = await (种类 === 'command'
           ? m.运行命令(记录.id, 记录.key, typeof 记录.value === 'string' ? 记录.value : undefined)
-          : m.事件(记录.id, 种类, 记录.key, 记录.value)
+          : m.事件(记录.id, 种类, 记录.key, 记录.value))
         return json(200, {
           ok: 结果.错误 === undefined,
           ...(结果.错误 === undefined ? {} : { error: 结果.错误 }),
