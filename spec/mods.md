@@ -304,6 +304,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-33：假设 mod 调 `$.prompt.fill('x')`，则用户输入框被填成 `x`（TUI 的 editor / 桌面输入框）；调
   `$.prompt.submit()` 提交当前输入；同一帧先 fill 后 submit 合并为「直接提交 x」（不依赖渲染时序），
   文本 0..100000 字符（空串 = 清空输入框）、非字符串报错；每条请求只被消费一次（消费后不重放）；提交空文本是 no-op。
+- AC-34：假设 mod 调 `$.turn.abort('原因')`，当宿主有进行中的轮，则当前轮被中断、原因进诊断面
+  （TUI 的任意 mod 回调；桌面仅 `session.start` / `turn.start` / `prompt.submit` 钩子内）；没有进行中的轮
+  或重复调用都是 no-op（幂等）；原因截 200 字符；桌面按钮/命令事件没有会话上下文，不提供收轮（边界）。
 
 
 ## 不做（明确否决）
@@ -311,7 +314,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - **不做多文件相对 import**（决策 3）：入口 `import './lib.js'` 本期不递归编译、沙箱也没有 CJS `require` 解析器；
   单文件够状态带用，import 图是下一刀。
 - **不做「mod 能改会话」的动作**：`tool.call` 只能 deny，不能改 input/替策略放行；`prompt.submit` 只观察，
-  `$.prompt.fill/submit` 只操作用户输入框（不改已提交的那一轮）。
+  `$.prompt.fill/submit` 只操作用户输入框；`$.turn.abort` 只能收当前轮（不能改历史、不能替策略放行）。
 - **不做 Input 的光标编辑**：TUI 只在末尾追加/退格（无左右光标）；桌面输入框是原生控件。
 - **Markdown 不做语法解析**：当前纯文本（先保证不注入），格式渲染留后续。
 - **不做后台自刷新**（决策 4′ 余下的部分）：没有异步 I/O（`Promise`/定时器之外的异步都拿掉），
@@ -327,6 +330,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   超长直接拒（`MOD_MAX_TEXT`）。
 - **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager；
   `GET /mods` 已带 `revision`（每次树变化 +1），surface 可据此丢弃旧帧。
+- **`$.turn.abort` 的桌面口子只在钩子内**：按钮/命令事件没有会话上下文，server 不提供收轮目标（TUI 单轮，任意回调都能收）。
 - **命令发现面只在 TUI**：桌面 `GET /mods` 已返回 `commands`，`POST /mods/event` 也接受
   `kind=command`，但 web 渲染层还没有命令列表/执行入口（协议在，界面未做）。
 - **命令执行是同步的**：一次 `runInContext` 最长 5s，期间 TUI 与 server 都被阻塞（Ctrl+C 也要等它回来）；

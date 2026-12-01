@@ -825,6 +825,60 @@ describe('插件包加载边界（AC-21）', () => {
   })
 })
 
+describe('$.turn.abort（AC-34）', () => {
+  it('[AC-34] ★ 默认收轮目标收到原因（钩子/命令/按钮都行）；没有目标时 no-op', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'abort.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function () { $.turn.abort("太久了") })
+        $.command.register("go", { run: function () { $.turn.abort() } })
+        $.ui.设面板(<Box><Button key="b" label="B" onPress={function () { $.turn.abort("按钮") }} /></Box>)
+      }
+    `, 'utf8')
+    const 收: string[] = []
+    const m = createModManager({ dir, 日志: () => {}, 收当前轮: (r) => { 收.push(r) } })
+    m.钩子('turn.start', {})
+    expect(收).toEqual(['太久了'])
+    m.运行命令('abort.tsx', 'go')
+    expect(收).toEqual(['太久了', 'mod-abort'])
+    m.事件('abort.tsx', 'press', 'b')
+    expect(收).toEqual(['太久了', 'mod-abort', '按钮'])
+    // 没有收轮目标：no-op，不抛
+    const 无 = createModManager({ dir, 日志: () => {} })
+    expect(() => 无.钩子('turn.start', {})).not.toThrow()
+  })
+
+  it('[AC-34] ★ 钩子内的收轮覆盖默认目标（server 的本 run）；结束后恢复默认', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'abort2.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function () { $.turn.abort("本run") })
+      }
+    `, 'utf8')
+    const 默认: string[] = []
+    const 覆盖: string[] = []
+    const m = createModManager({ dir, 日志: () => {}, 收当前轮: (r) => { 默认.push(r) } })
+    m.钩子('turn.start', {}, { 收当前轮: (r) => { 覆盖.push(r) } })
+    expect(覆盖).toEqual(['本run'])
+    expect(默认).toEqual([])
+    m.钩子('turn.start', {})
+    expect(默认).toEqual(['本run'])
+  })
+
+  it('[AC-34] ★ 原因截 200 字符', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'abort3.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function () { $.turn.abort("x".repeat(300)) })
+      }
+    `, 'utf8')
+    const 收: string[] = []
+    const m = createModManager({ dir, 日志: () => {}, 收当前轮: (r) => { 收.push(r) } })
+    m.钩子('turn.start', {})
+    expect(收[0]?.length).toBe(200)
+  })
+})
+
 describe('CC 对抗验收回归（2026-12-01）', () => {
   it('[AC-1] ★ 宿主异常也不能成为逃逸通道（e.constructor.constructor）', async () => {
     const dir = await 临时目录()

@@ -63,6 +63,18 @@ export class InterruptController {
   }
 
   /**
+   * **扩展触发的中断**（`$.turn.abort`，spec/mods.md AC-34）：只收**进行中**的轮，不退出进程。
+   * 空闲时返回 false（no-op）；同一轮已中断过返回 false（幂等，不会重复 abort / 重复 onInterrupt）。
+   */
+  abort(reason: string = 'mod-abort'): boolean {
+    if (!this.current || this.interrupted) return false
+    this.interrupted = true
+    this.current.abort(reason)
+    this.opts.onInterrupt?.()
+    return true
+  }
+
+  /**
    * 注册到进程信号（SIGINT/SIGTERM）。返回解绑函数（测试/清理用）。
    * 用 `on` 而非 `once`——需要多次响应用户按键（第一次中断、第二次退出）。
    */

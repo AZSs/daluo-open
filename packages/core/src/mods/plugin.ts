@@ -28,6 +28,8 @@ export interface ModsPluginConfig {
   /** `$.fs` 的工作区根；缺省 = 没有工作区（fs 不可用）。 */
   readonly workspace?: string
   readonly 日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+  /** `$.turn.abort` 的默认目标（TUI 传 interrupt.abort；server 靠钩子覆盖）。 */
+  readonly 收当前轮?: (reason: string) => void
 }
 
 /**
@@ -47,12 +49,13 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     dir: config.dir,
     ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
     ...(config.日志 === undefined ? {} : { 日志: config.日志 }),
+    ...(config.收当前轮 === undefined ? {} : { 收当前轮: config.收当前轮 }),
   })
   let 已关 = false
   const 服务: ModsService = {
     manager,
     dir: config.dir,
-    钩子: (名, payload) => manager.钩子(名, payload),
+    钩子: (名, payload, opts) => manager.钩子(名, payload, opts),
     dispose: () => {
       if (已关) return
       已关 = true
