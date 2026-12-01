@@ -59,6 +59,14 @@ export interface CcFacts {
   onClose?: (id: string) => void
   /** blit 之后请求宿主重绘（loader/manager 提供）。 */
   onBlit?: () => void
+  /** 会话级环境映射（不碰进程 env）。 */
+  env?: { get: (k: string) => string | undefined; set: (k: string, v: string) => void }
+  /** HTTP 抓取（loader 限 http(s)/超时/大小）。 */
+  http?: { fetch: (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; text: string }> }
+  /** 转发 noun 事件到宿主的广播面。 */
+  nounEvent?: (名: string, payload: unknown) => void
+  /** 本地工具表（register/list；call 走 tool.call 链）。 */
+  tool?: { register: (spec: unknown) => void; list: () => readonly unknown[] }
   /** 白名单子进程（loader 注入；argv-only）。 */
   process?: { run: (argv: readonly string[], opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }) => Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean }> }
   /** 受工作区门约束的文件面（loader 注入）；缺省时 `$ .fs` 调用点名缺服务。 */
@@ -114,6 +122,7 @@ export async function 启动CcMod(input: {
   const 状态 = new Map<string, unknown>()
   const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
   const 中止 = new AbortController()
+  let 派发事件: (名: string, e: Record<string, unknown>) => Promise<unknown> = async () => undefined
   const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
   const blit状态 = new Map<string, Map<string, { cells: string; columns: number; rows: number }>>()
   const 命令表 = new Map<string, { description: string }>()
@@ -214,10 +223,32 @@ export async function 启动CcMod(input: {
     },
   })
 
-  // 未服务的命名空间：调用即点名（不静默返回 undefined）
-  for (const 名 of ['http', 'env', 'tool', 'noun']) {
-    Object.defineProperty($, 名, { get: () => new Proxy({}, { get: (_t, method) => () => { const gap = `${名}.${String(method)}`; 缺口.add(gap); throw new Error(`no implementation for ${gap}`) } }) })
-  }
+
+  Object.defineProperty($, 'http', {
+    get: () => input.facts.http ?? new Proxy({}, { get: (_t, method) => () => { 缺口.add(`http.${String(method)}`); throw new Error(`no implementation for http.${String(method)}`) } }),
+  })
+  Object.defineProperty($, 'env', {
+    get: () => input.facts.env ?? new Proxy({}, { get: (_t, method) => () => { 缺口.add(`env.${String(method)}`); throw new Error(`no implementation for env.${String(method)}`) } }),
+  })
+  const 工具表: unknown[] = []
+  Object.defineProperty($, 'tool', {
+    get: () => ({
+      register: async (spec: unknown) => { 工具表.push(spec); input.facts.tool?.register(spec) },
+      list: async () => input.facts.tool?.list() ?? 工具表,
+      call: async (req: unknown) => {
+        const r = (typeof req === 'object' && req !== null ? req : {}) as Record<string, unknown>
+        const 工具 = String(r.tool ?? r.name ?? '')
+        const { tool: _t, name: _n, input: 输入, ...其余 } = r
+        const e = { tool: 工具, ...((typeof 输入 === 'object' && 输入 !== null ? 输入 : 其余) as Record<string, unknown>) }
+        return await 派发事件('tool.call', e)
+      },
+    }),
+  })
+  Object.defineProperty($, 'noun', {
+    get: () => ({
+      event: async (名: string, payload: unknown) => { input.facts.nounEvent?.(名, payload) },
+    }),
+  })
 
   Object.defineProperty($, 'process', {
     get: () => input.facts.process ?? new Proxy({}, { get: (_t, method) => () => { 缺口.add(`process.${String(method)}`); throw new Error(`no implementation for process.${String(method)}`) } }),
@@ -258,6 +289,8 @@ export async function 启动CcMod(input: {
     // 调过 next 时，本层返回 undefined 则用下层结果（与 CC 链一致）
     return 结果 === undefined && 调过 ? 下层 : 结果
   }
+
+  派发事件 = async (名, e) => await 跑链(选中(名, e), 0, e)
 
   return {
     get 缺口() { return [...缺口] },

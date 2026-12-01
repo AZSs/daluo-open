@@ -11,17 +11,18 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import { buildSync } from 'esbuild'
 
 export function 编译Cc入口(文件: string, 包根: string): string {
-  const 根 = realpathSync(包根)
+  const 根 = realpathSync(resolve(包根))
+  const 入口 = isAbsolute(文件) ? 文件 : resolve(根, 文件)
   let 结果
   try {
     结果 = buildSync({
-      entryPoints: [文件],
+      entryPoints: [入口],
       bundle: true,
       format: 'esm',
       platform: 'node',
       target: 'node22',
       write: false,
-      absWorkingDir: 包根,
+      absWorkingDir: 根,
       metafile: true,
       logLevel: 'silent',
       outfile: 'cc-mod.mjs',
@@ -35,7 +36,7 @@ export function 编译Cc入口(文件: string, 包根: string): string {
     throw new Error(`CC 编译失败：${e instanceof Error ? e.message : String(e)}`)
   }
   for (const 输入 of Object.keys(结果.metafile?.inputs ?? {})) {
-    const 绝对 = isAbsolute(输入) ? 输入 : resolve(包根, 输入)
+    const 绝对 = isAbsolute(输入) ? 输入 : resolve(根, 输入)
     let 真: string
     try { 真 = realpathSync(绝对) } catch { continue }
     const 相对 = relative(根, 真)

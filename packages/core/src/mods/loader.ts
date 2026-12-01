@@ -373,6 +373,8 @@ export function 加载mods(input: {
     cc计数.n += 1
     const 任务 = (async () => {
       const 命令表: Record<string, { description: string }> = {}
+      const 环境 = new Map<string, string>()
+      const 工具表: unknown[] = []
       const 事实: CcFacts = {
         sessionId: input.ccFacts?.sessionId ?? '',
         cwd: input.ccFacts?.cwd ?? input.workspace ?? process.cwd(),
@@ -396,6 +398,23 @@ export function 加载mods(input: {
         },
         onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
         onBlit: () => { input.cc请求重绘?.(id) },
+        env: {
+          get: (k: string) => 环境.get(k),
+          set: (k: string, v: string) => { if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && v.length < 8192) 环境.set(k, v) },
+        },
+        http: {
+          fetch: async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+            let u: URL
+            try { u = new URL(url) } catch { throw new Error('$.http.fetch URL 不合法') }
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('$.http.fetch 只允许 http(s)')
+            const res = await fetch(u, { method: init?.method ?? 'GET', headers: init?.headers, body: init?.body, signal: AbortSignal.timeout(30_000) })
+            const 文本 = await res.text()
+            if (文本.length > 4_000_000) throw new Error('$.http.fetch 响应超过 4MB')
+            return { status: res.status, text: 文本 }
+          },
+        },
+        nounEvent: (名: string, payload: unknown) => { input.广播名词?.(id, [{ 名, payload }]) },
+        tool: { register: (spec: unknown) => { 工具表.push(spec) }, list: () => [...工具表] },
         process: {
           run: async (argv, opts) => {
             const 允许 = new Set(input.ccProcessAllow ?? ['git', 'du', 'find', 'sleep', 'node', 'sh', 'bash'])

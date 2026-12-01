@@ -199,4 +199,47 @@ export function register(on) {
       m.关闭()
     }
   }, 20_000)
+
+  it('[AC-15] ★ $.env / $.noun.event / $.tool.call 可用', async () => {
+    const dir = await 夹具('cc-extra')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const 行 = m.状态行s().join(' ')
+      expect(行).toContain('env:V')
+      expect(行).toContain('tool-no')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
+
+  it('[AC-15] ★ $.http.fetch 走真实 HTTP（本地 server）', async () => {
+    const { createServer } = await import('node:http')
+    const 服务器 = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('HTTP-OK') })
+    await new Promise<void>((r) => 服务器.listen(0, '127.0.0.1', r))
+    const 地址 = 服务器.address()
+    const 端口 = typeof 地址 === 'object' && 地址 !== null ? 地址.port : 0
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cc-http-'))
+    临时.push(dir)
+    await mkdir(join(dir, 'hooks'), { recursive: true })
+    await writeFile(join(dir, 'plugin.json'), JSON.stringify({ name: 'cc-http' }), 'utf8')
+    await writeFile(join(dir, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./h.mjs'] }), 'utf8')
+    await writeFile(join(dir, 'hooks', 'h.mjs'), `export function register(on) {
+  on('session.start', async ($) => {
+    const r = await $.http.fetch('http://127.0.0.1:${端口}/x')
+    await $.ui.status('http:' + String(r.status) + ':' + r.text)
+  })
+}
+`, 'utf8')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      expect(m.状态行s().join(' ')).toContain('http:200:HTTP-OK')
+    } finally {
+      m.关闭()
+      await new Promise<void>((r) => 服务器.close(() => r()))
+    }
+  }, 20_000)
 })
