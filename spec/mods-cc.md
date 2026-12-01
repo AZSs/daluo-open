@@ -64,3 +64,20 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-17：假设命令 md frontmatter 声明 `arguments: system`，则正文 `$system` 展开为第 1 个参数、`$ARGUMENTS` 仍为整段；未声明时 `$system` 原样保留。
 - AC-18：假设 CC mod 用 `$.fs.read(<cwd>/file)` 的绝对路径，则工作区内路径折成相对后照常读（区外仍拒绝）；官方 Pane 因此能读到 `analysis/`。
 - AC-19：假设 CC 的 `Raster.cells` 是 `columns*rows` 个 u32 三元组的 base64，则解码成纯文本码点矩阵（非该形状原样保留），面板不再显示 base64。
+
+## 真机翻新实战（2026-12-02）
+
+工作区 `/tmp/daluo-modernize/testplatform`，临时 XDG（复制真实 provider 配置 + 官方插件，不碰用户配置），
+`DALUO_RUN_MODS=1 daluo run` + `--permission-mode bypassPermissions` 无头跑官方工作流：
+
+- `modernize-preflight` → `analysis/testplatform/PREFLIGHT.md`（14 KB）
+- `modernize-assess` → `ASSESSMENT.md`（24 KB）、`ARCHITECTURE.mmd`、`SECRETS.local.md`；真跑 35 分钟/426 次工具调用。
+  结论：443 KSLOC Java 8 / Spring Boot 2.2.9，99.3% 为 CodeWave 生成代码、无测试、私有 Maven 依赖缺失、
+  明文凭据 / 生成器 SQL 路径 / 41 条未认证路由，建议 rearchitect。
+- `modernize-transform testplatform StringInTextLogicService`（人工计划门 `--resume` 批准）→
+  `modernized/testplatform/StringInTextLogicService/`：Java 21 / Spring Boot 3.5.16，86 条测试、
+  `EQUIVALENCE.json` 56/56、canary 变异 18 失败，判定 verified；`mvn test` 自跑 exit 0。
+- 真机证据：打包 app（`desktop:pack`）在临时 XDG 下读取真实 `analysis/`，面板显示阶段/模块状态并截屏。
+
+**边界**：这是 443 KSLOC 系统的「评估 + 一个垂直切片」；全量 rearchitect/transform 是多阶段工程，
+不在本会话内假装完成。`transform` 的计划门需要人批准（本轮用 `--resume` 明确批准了四个决策）。
