@@ -38,8 +38,9 @@ function 造服务(cwd: string, configHome: string): DaluoFetchHandle {
 }
 
 async function 装mod(configHome: string, 文件: string, 源码: string): Promise<void> {
-  await mkdir(join(configHome, 'mods'), { recursive: true })
-  await writeFile(join(configHome, 'mods', 文件), 源码, 'utf8')
+  await mkdir(join(configHome, 'plugins'), { recursive: true })
+  await writeFile(join(configHome, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
+  await writeFile(join(configHome, 'plugins', 文件), 源码, 'utf8')
 }
 
 describe('桌面端 mods 装配（AC-3）', () => {
@@ -57,7 +58,7 @@ describe('桌面端 mods 装配（AC-3）', () => {
       expect(handle.mods.快照()).toEqual(['桌面你好'])
       expect(handle.mods.mods()).toEqual(['hello.js'])
       // AC-5 的「两端一致」：CLI 用的是同一个 core 入口，这里拿它和 server 的惰性 manager 逐项比
-      const 直 = createModManager({ dir: join(configHome, 'mods'), 日志: () => {} })
+      const 直 = createModManager({ dir: join(configHome, 'plugins'), 日志: () => {} })
       expect(handle.mods.装上).toEqual(直.装上)
       expect(handle.mods.快照()).toEqual(直.快照())
     } finally {
@@ -86,7 +87,8 @@ describe('桌面端 mods 装配（AC-3）', () => {
   it('[AC-20] ★ decisionFor 的 ctx 上挂的是 service（不是裸 manager）', async () => {
     const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-decision-'))
     dirs.push(家)
-    await mkdir(join(家, 'mods'), { recursive: true })
+    await mkdir(join(家, 'plugins'), { recursive: true })
+    await writeFile(join(家, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
     const bridge = createLazyModsService(() => 家)
     const svc = bridge.get()
     const 工具 = createToolAssembly({
@@ -107,8 +109,9 @@ describe('桌面端 mods 装配（AC-3）', () => {
   it('[AC-20] ★ handle.close 清掉 toast 定时器（不是只 dispose bridge）', async () => {
     const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-close-'))
     dirs.push(家)
-    await mkdir(join(家, 'mods'), { recursive: true })
-    await writeFile(join(家, 'mods', 't.tsx'), `
+    await mkdir(join(家, 'plugins'), { recursive: true })
+    await writeFile(join(家, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
+    await writeFile(join(家, 'plugins', 't.tsx'), `
       module.exports.register = function ($) {
         $.ui.设面板(<Box><Button key="t" label="T" onPress={function () { $.ui.toast("x", { ttlMs: 10000 }) }} /></Box>)
       }
@@ -124,8 +127,9 @@ describe('桌面端 mods 装配（AC-3）', () => {
   it('[AC-20] ★ 惰性服务 dispose 真清 toast 定时器且幂等', async () => {
     const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-lazy-'))
     dirs.push(家)
-    await mkdir(join(家, 'mods'), { recursive: true })
-    await writeFile(join(家, 'mods', 't.tsx'), `
+    await mkdir(join(家, 'plugins'), { recursive: true })
+    await writeFile(join(家, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
+    await writeFile(join(家, 'plugins', 't.tsx'), `
       module.exports.register = function ($) {
         $.ui.设面板(<Box><Button key="t" label="T" onPress={function () { $.ui.toast("x", { ttlMs: 10000 }) }} /></Box>)
       }
@@ -146,7 +150,7 @@ describe('桌面端 mods 装配（AC-3）', () => {
     const configHome = join(dir, 'cfg')
     await mkdir(configHome, { recursive: true })
     // 把 `mods` 做成文件（不是目录）：一旦被读，loader 会说「目录读不了」——用它当读盘探针
-    await writeFile(join(configHome, 'mods'), 'not a dir', 'utf8')
+    await writeFile(join(configHome, 'plugins'), 'not a dir', 'utf8')
     const warns: string[] = []
     const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
       warns.push(args.map((a) => String(a)).join(' '))

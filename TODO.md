@@ -743,6 +743,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   | `Raster` / `$.ui.blit` | ❌ | 终端专有 |
 - **toast 复核 P1 已修**：桌面端按 `/mods.toastExpiresAt` 最近过期时间主动重拉（此前只在交互后消失）；
   NaN TTL 落默认 3s；换行压单行；超长截 500；两端统一只展示 1 条。store 定时器仍未在 manager 关闭时统一清（P2）。
+- **插件包加载（2026-12-01）**：loader 破坏性切到 `<configHome>/plugins`；root 自身可作一个包，或扫子包；
+  包内 `mods`/`hooks modules` 优先，否则发现根级源码文件；CLI/server 传 plugins 根；core/cli/server 夹具已迁移。
 - **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
   `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
   esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、

@@ -11,6 +11,7 @@ const dirs: string[] = []
 async function 临时目录(): Promise<string> {
   const d = await mkdtemp(join(tmpdir(), 'daluo-mods-plugin-'))
   dirs.push(d)
+  await writeFile(join(d, 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
   return d
 }
 afterEach(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))) })

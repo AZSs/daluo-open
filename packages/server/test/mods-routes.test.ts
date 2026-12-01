@@ -22,7 +22,7 @@ afterEach(async () => {
 interface Handle {
   readonly base: string
   readonly cookie: string
-  /** configHome = 这个临时目录；mods 落在 `<dir>/mods`。 */
+  /** configHome = 这个临时目录；插件包落在 `<dir>/plugins`。 */
   readonly dir: string
   readonly close: () => Promise<void>
 }
@@ -52,8 +52,9 @@ async function startServer(): Promise<Handle> {
 }
 
 async function 装mod(h: Handle, 文件: string, 源码: string): Promise<void> {
-  await mkdir(join(h.dir, 'mods'), { recursive: true })
-  await writeFile(join(h.dir, 'mods', 文件), 源码, 'utf8')
+  await mkdir(join(h.dir, 'plugins'), { recursive: true })
+  await writeFile(join(h.dir, 'plugins', 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
+  await writeFile(join(h.dir, 'plugins', 文件), 源码, 'utf8')
 }
 
 interface ModsBody {

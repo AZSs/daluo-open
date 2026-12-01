@@ -1,7 +1,7 @@
 # 插件 mods：声明式状态带（`X-03`）
 
 > 状态：**accepted（2026-11-30 完成核心契约：core 加载器 + TSX/ESM + 10 元素 + TUI/桌面渲染与交互 + 生命周期钩子）**。
-> 目录：`<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`，TSX/TS/ESM 逐文件编译成 CJS）。
+> 目录：`<configHome>/plugins/*` 里的**插件包**（每个包有 manifest；源码扩展名见 `MOD_SOURCE_EXTENSIONS`，逐文件编译成 CJS）。
 > 参考实现：`~/Documents/myproject/wave-agent/docs/specs/ecosystem/plugin-mods.md`（**只取最小子集**）。
 >
 > **范围（2026-11-30 用户定稿）**：渲染面只有 **TUI** 与 **桌面端**（Electron + 仓库内 webview），
@@ -91,10 +91,13 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 
 没装 mod ⇒ 空数组 ⇒ 一行都不画（**与改动前逐字一致**）。
 
-### 决策 5：独立目录，**不是**插件目录
+### 决策 5：插件包目录（2026-12-01 破坏性改口径）
 
-`<configHome>/mods`，与 cordis 插件分开。理由：两者生命周期不同（插件装配期装载、mod 要在会话整个期间被调用），
-而塞进插件目录会让「装一个插件」顺带获得 UI 能力——那不该是默认效果。**独立目录 = 独立开关**。
+安装/分发单位是**插件包**：`<configHome>/plugins/<name>/`，必须有 `.claude-plugin/plugin.json` 或 `plugin.json`。
+root 自身有 manifest 时也允许一个包（测试/单包场景）。包内 `mods` / `hooks.json modules` 声明优先；
+没声明就发现包根目录的源码文件。**散落在 `<configHome>/mods` 的文件不再加载**。
+
+理由：装一个插件应显式声明它贡献的 commands/hooks/mods，而不是「目录里有个文件就获得 UI」。
 
 ### 决策 5‴：插件包 manifest（第一刀：解析，2026-12-01）
 
