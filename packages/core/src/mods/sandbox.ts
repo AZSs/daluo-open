@@ -47,7 +47,7 @@ export interface ModHost {
 export interface 调用结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
-  after?: Record<string, { ms: number }>
+  after?: Record<string, { ms: number; repeat?: boolean }>
   错误?: string
 }
 
@@ -75,7 +75,7 @@ export interface ModInstance {
 export interface 跑mod的结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
-  after?: Record<string, { ms: number }>
+  after?: Record<string, { ms: number; repeat?: boolean }>
   /** mod 抛了没？抛了什么（入口据此记一条「这个 mod 坏了」，而不是让整个 TUI 崩）。 */
   错误?: string
   /** 有没有调用 `register`（只有调了的才算一个 mod，与 wave 同口径）。 */
@@ -117,6 +117,14 @@ var $ = {
       if (globalThis.__out.afterSeq >= 8) throw new Error('一个 mod 最多 8 个一次性定时器')
       var id = 'a' + (++globalThis.__out.afterSeq)
       globalThis.__out.after[id] = { ms: 等, fn: fn }
+      return id
+    },
+    every: function (ms, fn) {
+      if (typeof fn !== 'function') throw new Error('$.clock.every 需要函数')
+      var 等 = Math.min(3600000, Math.max(200, Math.round(Number(ms) || 0)))
+      if (globalThis.__out.afterSeq >= 8) throw new Error('一个 mod 最多 8 个定时器')
+      var id = 'a' + (++globalThis.__out.afterSeq)
+      globalThis.__out.after[id] = { ms: 等, fn: fn, repeat: true }
       return id
     }
   },
@@ -420,7 +428,7 @@ function 触发定时回调(
     (function (id) {
       var h = __out.after[id]
       if (!h) return "{}"
-      delete __out.after[id]
+      if (!h.repeat) delete __out.after[id]
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       var err = ""
       try { h.fn() } catch (e) { err = String(e && e.message ? e.message : e) }
@@ -528,7 +536,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -603,7 +611,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
         销毁: () => {},
       }
     : undefined
-  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(数据.after === undefined ? {} : { after: 数据.after as Record<string, { ms: number }> }), ...(错误 === undefined ? {} : { 错误 }), 注册了, ...(实例 === undefined ? {} : { 实例 }) }
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(数据.after === undefined ? {} : { after: 数据.after as Record<string, { ms: number; repeat?: boolean }> }), ...(错误 === undefined ? {} : { 错误 }), 注册了, ...(实例 === undefined ? {} : { 实例 }) }
 }
 
 /**

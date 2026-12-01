@@ -562,6 +562,21 @@ describe('$.clock.after（AC-27）', () => {
   }, 3000)
 })
 
+describe('$.clock.every（AC-28）', () => {
+  it('[AC-28] ★ 到点重复触发，日志累积', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'tick.tsx'), `
+      module.exports.register = function ($) {
+        $.clock.every(200, function () { $.ui.log("tick") })
+      }
+    `, 'utf8')
+    const 日志: string[] = []
+    createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    await new Promise((r) => setTimeout(r, 520))
+    expect(日志.filter((t) => t === 'tick').length).toBeGreaterThanOrEqual(2)
+  }, 3000)
+})
+
 describe('$.clock（AC-26）', () => {
   it('[AC-26] ★ now() 返回毫秒时间戳（上下文内 Date，不经宿主）', () => {
     const 源码 = `

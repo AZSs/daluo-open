@@ -281,6 +281,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-26：假设 mod 调 `$.clock.now()`，则返回毫秒时间戳（上下文内 Date）；`every/after` 的宿主定时器下一刀实现。
 - AC-27：假设 mod 在 register 里 `$.clock.after(ms, fn)`，则宿主在 ms 后把回调送进 `runInContext` 执行，
   回调里的 status/树/store 被应用；ms 夹在 200..3600000，每 mod 最多 8 个；dispose 清掉未触发的定时器。
+- AC-28：假设 mod 调 `$.clock.every(ms, fn)`，则宿主按 ms 重复把回调送进 `runInContext`；ms 夹 200..3600000，
+  与 after 合计每 mod ≤8 个；dispose 清掉 interval。
 
 
 ## 不做（明确否决）
