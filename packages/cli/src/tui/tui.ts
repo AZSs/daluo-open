@@ -738,6 +738,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
         日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
         // `$.turn.abort`（AC-34）：TUI 是单轮进程，任意 mod 回调都收得到当前轮
         收当前轮: (reason) => { interrupt.abort(reason) },
+        // 热重载（AC-42）：改 plugins/ 下的文件，TUI 自己重载
+        watch: true,
       })
     } catch (e) {
       // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动；

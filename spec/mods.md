@@ -336,6 +336,10 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   非法档值按只读处理并告警（fail-closed）；缺省（不传）= 可写工作区（向后兼容）；`$.store` 的持久化不走这条门。
   该档目前只有**库能力**（CLI/server 载体尚未接开关）。
 
+- AC-42：假设启用 watch（TUI/server 缺省开），当插件目录新增/修改/删除文件，则防抖 200ms 后原子重载：
+  **复用同一个 store**（订阅者与快照引用不换）、旧定时器清掉；`.daluo-store` 的落盘不触发；重载失败保留旧实例；
+  关闭后停止监听。
+
 
 ## 不做（明确否决）
 
@@ -367,7 +371,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   真异步执行要等子进程隔离。
 - **`$.clock` 只能在 `register` 里注册**：命令/交互/钩子里注册会明确报错（宿主只在加载期排定时器），
   不会静默吞掉配额。
-- **没有热重载**：改 mod 要重启 CLI 或 server。
+- **热重载**：watch 插件目录、防抖 200ms 重建；`.daluo-store` 落盘不触发；失败保留旧实例；关闭后停止监听（AC-42）。
 - **Svg 外链不保证被拦**：`<image href=…>` 会被编码进 data URL，靠 `img` 的 secure static 行为；
   编码后 data URL 最大可到 ~1.18MB（131072 字符 × 3），这是性能边界。
 - **单字段上限**：`Text.text` / `Progress.label` / `Code.source` / `Link.label` ≤ 100k 字符，

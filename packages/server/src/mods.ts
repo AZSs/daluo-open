@@ -25,7 +25,7 @@ export function createLazyModsService(configDir: () => string, workspace: () => 
       if (closed) throw new Error('mods 服务已关闭')
       if (service === undefined) {
         ctx = new Context()
-        service = applyMods(ctx, { dir: join(configDir(), 'plugins'), workspace: workspace() })
+        service = applyMods(ctx, { dir: join(configDir(), 'plugins'), workspace: workspace(), watch: true })
       }
       return service
     },

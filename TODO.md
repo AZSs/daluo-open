@@ -2401,7 +2401,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P0-3** | ✅ 多文件相对 `import`（AC-39） | 入口 esbuild bundle 内联相对 import；`packages:external` 裸模块保持外部引用；metafile+realpath 校验包内；helper 不算 mod |
 | **P0-4** | ✅ `next()` 链式改值（AC-40） | 同一 mod 内逐 handler、跨 mod 按 id 顺序传递改写后的载荷；只影响观察，不改宿主行为 |
 | **P1-1** | ✅ `$.fs` 写权限档（AC-41） | deny 报只读、写不跟 symlink、非法档 fail-closed；缺省仍可写；**目前只有库能力，CLI/server 未接开关** |
-| **P1-2** | 热重载 | 改 mod 要重启；watch `plugins/` 并原子重载 manager |
+| **P1-2** | ✅ 热重载（AC-42） | watch `plugins/`、防抖 200ms、复用同一 store 重建；`.daluo-store` 不触发；关闭停监听 |
 | **P1-3** | readline `chat` 入口 mod 面 | 只有 TUI/桌面有；至少 `/mods` 命令 + 状态行文本输出 |
 | **P1-4** | 提示词命令非会话视图交付 | empty/settings 执行 CC 命令会滞留到回会话；给明确提示或上提消费 |
 | **P2-1** | 真 Electron 窗口 e2e | 桌面只有人工 CDP 截图；补自动化冒烟（启动/面板/命令页签） |

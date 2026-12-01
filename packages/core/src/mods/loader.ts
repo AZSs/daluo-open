@@ -58,10 +58,12 @@ export function 加载mods(input: {
   收当前轮?: (reason: string) => void
   /** `$.fs` 写权限档（AC-41）：缺省可写工作区；`deny` = 只读。 */
   fsWrite?: 'workspace' | 'deny'
+  /** 复用既有 store（热重载用：订阅者与快照缓存不能换对象）。 */
+  商店?: ModBandStore
   /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
   广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
-  const 商店 = createModBandStore()
+  const 商店 = input.商店 ?? createModBandStore()
   const 实例s = new Map<string, ModInstance>()
   const 装上: string[] = []
   const 定时器s = new Map<string, ReturnType<typeof setTimeout>>()

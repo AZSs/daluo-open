@@ -11,6 +11,7 @@
 
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
+import { watch, type FSWatcher } from 'node:fs'
 import { 展开命令模板 } from './command-md.ts'
 import type { 名词事件 } from './sandbox.ts'
 import { MODS_SERVICE } from './service.ts'
@@ -32,6 +33,8 @@ export interface ModManagerOptions {
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
   /** `$.fs` 写权限档（AC-41）：缺省 `workspace`（可写工作区）；`deny` = 只读。 */
   fsWrite?: 'workspace' | 'deny'
+  /** 热重载（AC-42）：watch 插件目录，防抖 200ms 后原子重建（缺省关）。 */
+  watch?: boolean
   /**
    * `$.turn.abort` 的默认目标（AC-34）：TUI 传 `interrupt.abort`（单轮，任意回调都收得到）；
    * server 不传——它按「这次钩子属于哪个 run」在 `钩子(..., {收当前轮})` 里临时覆盖。
@@ -78,7 +81,9 @@ export interface ModManager {
   prompt请求s(): readonly ModPromptRequest[]
   /** surface 消费：给 seq 删一条，不给就全清。 */
   取走prompt请求(seq?: number): readonly ModPromptRequest[]
-  /** 关闭（dispose）：清 toast 定时器等进程内资源；幂等。 */
+  /** 手动重载（热重载同一入口；失败保留旧实例）。 */
+  重载(): void
+  /** 关闭（dispose）：清 watcher / 定时器等进程内资源；幂等。 */
   关闭(): void
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
@@ -197,6 +202,34 @@ export function createModManager(input: ModManagerOptions): ModManager {
     try { (覆盖收轮 ?? input.收当前轮)?.(reason) } catch { /* 收轮失败不影响 mod */ }
   }
   let 结果: 加载结果
+  /** 热重载监听与防抖计时（AC-42）。 */
+  let 监听: FSWatcher | undefined
+  let 重载计时: ReturnType<typeof setTimeout> | undefined
+  /** 用**同一个 store** 重建：已订阅的 surface 与快照缓存不能换对象。 */
+  const 重载 = (): void => {
+    const 旧 = 结果
+    try {
+      旧.清定时器?.()
+      旧.商店.关闭()
+      结果 = 加载mods({
+        dir: input.dir,
+        ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
+        ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }),
+        日志,
+        收当前轮: 收轮,
+        广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) },
+        商店: 旧.商店,
+      })
+      日志('log', `mods 已重载：装 ${String(结果.装上.length)} 个、坏 ${String(结果.坏掉.length)} 个`)
+    } catch (e) {
+      日志('warn', `mods 热重载失败（保留旧实例）：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  const 停止监听 = (): void => {
+    if (重载计时 !== undefined) { clearTimeout(重载计时); 重载计时 = undefined }
+    try { 监听?.close() } catch { /* 已关 */ }
+    监听 = undefined
+  }
   try {
     结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) } })
   } catch (e) {
@@ -204,10 +237,33 @@ export function createModManager(input: ModManagerOptions): ModManager {
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
     结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 清定时器: () => {} }
   }
+  if (input.watch === true) {
+    const 触发 = (文件名: string | Buffer | null): void => {
+      const 名 = 文件名 === null ? '' : String(文件名)
+      // store 落盘就在插件目录里：不排除会自触发成死循环
+      if (名.includes('.daluo-store')) return
+      if (重载计时 !== undefined) clearTimeout(重载计时)
+      重载计时 = setTimeout(() => { 重载计时 = undefined; 重载() }, 200)
+      重载计时.unref?.()
+    }
+    try {
+      try {
+        监听 = watch(input.dir, { recursive: true }, (_e, f) => 触发(f))
+      } catch {
+        // 平台不支持 recursive 时退回只监听根目录（新增文件仍能触发）
+        监听 = watch(input.dir, (_e, f) => 触发(f))
+      }
+      监听.on('error', (e) => 日志('warn', `mods 目录监听失败：${e instanceof Error ? e.message : String(e)}`))
+    } catch (e) {
+      日志('warn', `mods 热重载不可用（按不监听继续）：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
   return {
     dir: input.dir,
-    装上: 结果.装上,
-    坏掉: 结果.坏掉,
+    重载,
+    // getter：热重载会换 结果，调用方捕获的 manager 必须看到新清单
+    get 装上() { return 结果.装上 },
+    get 坏掉() { return 结果.坏掉 },
     快照: 结果.商店.快照,
     订阅: 结果.商店.订阅,
     mods: 结果.商店.mods,
@@ -258,7 +314,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     提示详情s: () => 结果.商店.提示详情s(),
-    关闭: () => { 结果.清定时器?.(); 结果.商店.关闭() },
+    关闭: () => { 停止监听(); 结果.清定时器?.(); 结果.商店.关闭() },
     提示s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined
       return () => {

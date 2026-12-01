@@ -290,11 +290,13 @@ export function createModBandStore() {
       版本 += 1
       for (const f of 订阅者) f()
     },
-    /** 关闭：清掉所有 toast 定时器（dispose 用；幂等）。 */
+    /** 关闭：清掉所有 toast 定时器（dispose / 热重载前清空用；幂等）。 */
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
       状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 提示命令s: new Map(), prompt请求s: [], 坏的: new Map() }
+      // 清空也是一次真实变化：surface 要重拉（热重载靠这条把旧树撤掉）
+      通知()
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
