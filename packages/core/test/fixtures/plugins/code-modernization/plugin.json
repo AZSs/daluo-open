@@ -1,0 +1,7 @@
+{
+  "name": "code-modernization",
+  "version": "0.1.0",
+  "mods": [
+    "pane.js"
+  ]
+}
