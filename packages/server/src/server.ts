@@ -670,9 +670,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 三份进程级资源（工具/CUA/插件装配）：派生索引的 sqlite 句柄在 Windows 上会锁住
       // `.daluo/index/*.sqlite`；插件 `ctx.effect` 里可能 spawn 子进程/开监听/挂 watcher。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
-      await 工具.close()
-      // mods 服务是私有 Context 的进程内资源：关闭时清 toast 定时器并 dispose（幂等）
-      modsBridge.dispose()
+      // mods 服务是私有 Context 的进程内资源：即使工具装配 close 抛错也要收
+      try {
+        await 工具.close()
+      } finally {
+        modsBridge.dispose()
+      }
       // 后台任务同样是进程内运行态；**只停自己的**（`D-18`：不加归属会杀掉别的窗口的活，实测过）。
       backgroundRegistry().shutdown({ owner: hostOwner })
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；

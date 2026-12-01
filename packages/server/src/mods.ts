@@ -19,8 +19,10 @@ export interface LazyModsService {
 export function createLazyModsService(configDir: () => string): LazyModsService {
   let ctx: Context | undefined
   let service: ModsService | undefined
+  let closed = false
   return {
     get: () => {
+      if (closed) throw new Error('mods 服务已关闭')
       if (service === undefined) {
         ctx = new Context()
         service = applyMods(ctx, { dir: join(configDir(), 'mods') })
@@ -28,6 +30,8 @@ export function createLazyModsService(configDir: () => string): LazyModsService 
       return service
     },
     dispose: () => {
+      if (closed) return
+      closed = true
       service?.dispose()
       void ctx?.fiber.dispose()
       service = undefined
