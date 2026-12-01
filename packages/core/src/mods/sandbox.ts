@@ -70,6 +70,8 @@ export interface 钩子结果 {
   结果s: readonly unknown[]
   /** 这批 handler 里发出的 noun 事件（AC-38，宿主据此跨 mod 广播）。 */
   名词事件s?: readonly 名词事件[]
+  /** 这批 handler 链结束后要交给**下一个 mod** 的载荷（AC-40；没有写回就是原载荷）。 */
+  最终载荷?: unknown
   错误?: string
 }
 
@@ -1088,10 +1090,14 @@ function 触发钩子(
   const 结果s: unknown[] = []
   const 错s: string[] = []
   const 事件s: 名词事件[] = []
+  // 链式载荷：next({...}) 改写的值对**后续** handler 可见（AC-40）
+  let 载荷文本 = 参数
   for (let i = 0; i < 数量; i += 1) {
+    const 本次载荷 = 载荷文本
     const 脚本 = `
       (function (事件名, 载荷文本, 序号) {
         __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+        __out.nextSet = false; __out.nextValue = null
         __frameSnapshot()
         var hs = __out.hooks[事件名] || []
         var h = hs[序号]
@@ -1099,7 +1105,15 @@ function 触发钩子(
         var 载荷 = JSON.parse(载荷文本)
         var out
         try {
-          var r = h(载荷, function next() { return {} })
+          var r = h(载荷, function next(v) {
+            var 值 = v === undefined ? {} : v
+            var 文本
+            try { 文本 = JSON.stringify(值) } catch (e) { throw new Error('next 的值不能 JSON 化') }
+            if (typeof 文本 !== "string") throw new Error('next 的值不能 JSON 化')
+            globalThis.__out.nextValue = 值
+            globalThis.__out.nextSet = true
+            return {}
+          })
           var v = null
           try { v = r === undefined ? null : JSON.parse(JSON.stringify(r)) } catch (e) { v = null }
           out = { ok: true, value: v }
@@ -1111,6 +1125,8 @@ function 触发钩子(
         return JSON.stringify(
           {
             out: out,
+            nextSet: __out.nextSet === true,
+            next: __out.nextValue,
             band: __out.band === undefined ? null : __out.band,
             pane: __out.pane === undefined ? null : __out.pane,
             status: __out.status,
@@ -1125,7 +1141,7 @@ function 触发钩子(
           },
           function (k, v) { return typeof v === "function" ? undefined : v }
         )
-      })(${JSON.stringify(名)}, ${JSON.stringify(参数)}, ${String(i)})
+      })(${JSON.stringify(名)}, ${JSON.stringify(本次载荷)}, ${String(i)})
     `
     let 字符串: unknown
     try {
@@ -1141,7 +1157,7 @@ function 触发钩子(
       丢弃帧(context)
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; nextSet?: unknown; next?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; noun出?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
@@ -1152,6 +1168,14 @@ function 触发钩子(
     const 单条 = (typeof 数据.out === 'object' && 数据.out !== null ? 数据.out : {}) as { ok?: unknown; value?: unknown; error?: unknown }
     if (单条.ok === true) 结果s.push(单条.value)
     else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
+    // next 改写只影响后续 handler 看到的载荷；宿主行为不看它（tool.call 仍只按 deny）
+    if (数据.nextSet === true) {
+      try {
+        载荷文本 = JSON.stringify(数据.next ?? null)
+      } catch {
+        // next 值已在 context 内校验过；这里兜底不改载荷
+      }
+    }
 
     应用ui状态(host, 数据)
     for (const e of 读名词事件s(数据)) 事件s.push(e)
@@ -1179,7 +1203,9 @@ function 触发钩子(
       if (树 !== undefined || 面板 !== undefined) 提交回调(context, 选项, 键s)
     }
   }
-  return { 结果s, ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }
+  let 最终载荷: unknown
+  try { 最终载荷 = JSON.parse(载荷文本) } catch { 最终载荷 = undefined }
+  return { 结果s, 最终载荷, ...(事件s.length === 0 ? {} : { 名词事件s: 事件s }), ...(错s.length === 0 ? {} : { 错误: 错s.join('; ') }) }
 }
 
 /**

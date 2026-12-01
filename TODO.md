@@ -2399,7 +2399,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P0-1** | ✅ `$.ui.open` 一次性消费（AC-37） | 帧里读清 + store 单调 seq + web 两处拉取器共用「已见 seq」去重；面板收起仍清掉 |
 | **P0-2** | ✅ 跨 mod `$.noun` 广播（AC-38） | 发送方同步先收到，宿主帧后转发；深度 8/总量 64；定时回调也走同一通道 |
 | **P0-3** | ✅ 多文件相对 `import`（AC-39） | 入口 esbuild bundle 内联相对 import；`packages:external` 裸模块保持外部引用；metafile+realpath 校验包内；helper 不算 mod |
-| **P0-4** | `next()` 链式改值 | 钩子目前只能观察/deny；`next({...})` 让后续 handler 看到改写后的值 |
+| **P0-4** | ✅ `next()` 链式改值（AC-40） | 同一 mod 内逐 handler、跨 mod 按 id 顺序传递改写后的载荷；只影响观察，不改宿主行为 |
 | **P1-1** | `$.fs` 写权限档 | 目前只有工作区相对路径门；补只读/可写档（配置 + mod 可见错误） |
 | **P1-2** | 热重载 | 改 mod 要重启；watch `plugins/` 并原子重载 manager |
 | **P1-3** | readline `chat` 入口 mod 面 | 只有 TUI/桌面有；至少 `/mods` 命令 + 状态行文本输出 |
