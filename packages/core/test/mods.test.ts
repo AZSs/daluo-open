@@ -953,7 +953,7 @@ describe('$.ui.open 一次性（AC-37）', () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'open2.tsx'), `
       module.exports.register = function ($) {
-        $.ui.设面板(<Box><Button key="b" label="B" onPress={function () {}} /></Box>)
+        $.ui.设面板(<Box><Button key="n" label="N" onPress={function () {}} /><Button key="b" label="B" onPress={function () { $.ui.open({ rows: 5 }) }} /></Box>)
         $.ui.open({ focus: true })
       }
     `, 'utf8')
@@ -961,13 +961,16 @@ describe('$.ui.open 一次性（AC-37）', () => {
     const 首 = m.打开s()
     expect(首).toHaveLength(1)
     const v0 = m.版本()
-    m.事件('open2.tsx', 'press', 'b')
+    m.事件('open2.tsx', 'press', 'n')
     // 帧里 open 已读清：不重新设、不会把版本顶起来
     expect(m.版本()).toBe(v0)
     expect(m.打开s()[0]?.seq).toBe(首[0]?.seq)
-    // 新的 open 才有新 seq
-    m.钩子('session.start', {})
-    expect(m.打开s()[0]?.seq).toBe(首[0]?.seq)
+    // 新的 open 才有新 seq（且同一 store 代际不变）
+    const 前 = m.打开s()[0]!
+    m.事件('open2.tsx', 'press', 'b')
+    const 后 = m.打开s()[0]!
+    expect(后.seq).toBeGreaterThan(前.seq)
+    expect(后.epoch).toBe(前.epoch)
   })
 })
 

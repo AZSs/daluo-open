@@ -314,8 +314,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-36：假设桌面端 Dock 有「命令」页签，当打开，则列出 `GET /mods` 的 `commands`（`id · name <hint> — description`）、
   可按 id/名称/说明筛选；选中命令并填参数后「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉；
   失败原话就地显示、执行中不能重复点；没有命令时如实显示空态。
-- AC-37：假设 mod 调 `$.ui.open`，则请求带单调 `seq`：surface 只对没见过的 seq 触发动作（重复拉取不重放），
-  帧里该请求读到即清（没有新 open 的帧不重设、不涨 revision）；面板收起后请求被清掉。
+- AC-37：假设 mod 调 `$.ui.open`，则请求带单调 `seq` 与 store 代际 `epoch`：surface 只对没见过的 seq 触发动作
+  （同批多条按 seq 升序**都触发**；重复拉取不重放；epoch 变化时重置已见，进程重启不吞新请求）；帧里该请求读到即清
+  （没有新 open 的帧不重设、不涨 revision）；同帧 `close()` 胜过 open；面板收起后请求被清掉。
 - AC-38：假设 mod A 调 `$.noun.event('x', payload)`，则 A 自己的监听同步先收到；宿主在帧应用后把事件转给
   同进程其它 mod（按 id 排序、发送方跳过）；链式广播深度 ≤8、单次交互总派发 ≤64，超限截断并进诊断面；
   payload 必须 JSON 可序列化（函数/循环引用报错）。

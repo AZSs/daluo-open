@@ -69,17 +69,24 @@ describe('命令执行链路（AC-36）', () => {
 })
 
 describe('$.ui.open 去重（AC-37）', () => {
-  it('[AC-37] ★ 同一 seq 只派发一次；新 seq 才派发；多条时取最早、已见取最大', () => {
-    expect(取新open([{ id: 'a', focus: true, seq: 3 }], 3)).toEqual({ 已见: 3 })
-    expect(取新open(undefined, 0)).toEqual({ 已见: 0 })
-    const 一 = 取新open([{ id: 'a', focus: true, seq: 4 }], 3)
-    expect(一.请求?.seq).toBe(4)
-    expect(一.已见).toBe(4)
-    const 多 = 取新open([
-      { id: 'a', focus: true, seq: 4 },
-      { id: 'b', focus: false, seq: 6 },
-    ], 4)
-    expect(多.请求?.id).toBe('b')
+  const 请求 = (id: string, seq: number, epoch = 'e1') => ({ id, focus: true, seq, epoch })
+
+  it('[AC-37] ★ 同一 seq 不重放；多条新请求按 seq 升序全部派发（不只一条）', () => {
+    expect(取新open([请求('a', 3)], 3, 'e1')).toEqual({ 请求s: [], 已见: 3, epoch: 'e1' })
+    expect(取新open(undefined, 0)).toEqual({ 请求s: [], 已见: 0 })
+    const 多 = 取新open([请求('a', 4), 请求('b', 6)], 0, 'e1')
+    expect(多.请求s.map((r) => r.seq)).toEqual([4, 6])
     expect(多.已见).toBe(6)
+    // 只追平到 4：6 留给下一次
+    const 半 = 取新open([请求('a', 4), 请求('b', 6)], 4, 'e1')
+    expect(半.请求s.map((r) => r.seq)).toEqual([6])
+    expect(半.已见).toBe(6)
+  })
+
+  it('[AC-37] ★ store 代际变化（server 重启）⇒ 已见归零，新请求不被永久吞掉', () => {
+    const 重启 = 取新open([请求('a', 1, 'e2')], 9, 'e1')
+    expect(重启.请求s.map((r) => r.seq)).toEqual([1])
+    expect(重启.已见).toBe(1)
+    expect(重启.epoch).toBe('e2')
   })
 })
