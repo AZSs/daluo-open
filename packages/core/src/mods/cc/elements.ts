@@ -13,8 +13,16 @@ const 扁平 = (x: unknown): unknown[] => Array.isArray(x) ? x.flat(Infinity) : 
 const 子s = (p: Props): ModTreeNode[] =>
   p.children === undefined ? [] : (扁平(p.children).filter((v) => v !== null && v !== undefined && v !== false && v !== true) as ModTreeNode[])
 
+const 取文本 = (v: unknown): string => {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number') return String(v)
+  // CC 允许 Text 套 Text；我们声明式树是叶子：递归取内层文本（样式合并留给后续）
+  if (typeof v === 'object' && v !== null && (v as { type?: unknown }).type === 'Text') return String((v as { text?: unknown }).text ?? '')
+  return ''
+}
+
 const 文本s = (p: Props): string =>
-  p.children === undefined ? '' : 扁平(p.children).filter((v) => v !== null && v !== undefined && v !== false && v !== true).map(String).join('')
+  p.children === undefined ? '' : 扁平(p.children).filter((v) => v !== null && v !== undefined && v !== false && v !== true).map(取文本).join('')
 
 export function Box(p: Props = {}): ModTreeNode {
   const 方向 = p.flexDirection === 'column' || p.flexDirection === 'column-reverse' ? 'column' : 'row'
@@ -76,6 +84,20 @@ export function Progress(p: Props = {}): ModTreeNode {
   return { type: 'Progress', label: String(p.label ?? ''), value, max }
 }
 
+export function Link(p: Props = {}): ModTreeNode {
+  return { type: 'Link', href: String(p.href ?? ''), label: String(p.label ?? p.children ?? '') }
+}
+
+export function Svg(p: Props = {}): ModTreeNode {
+  return {
+    type: 'Svg',
+    source: String(p.source ?? ''),
+    alt: String(p.alt ?? ''),
+    ...(typeof p.width === 'number' ? { width: p.width } : {}),
+    ...(typeof p.height === 'number' ? { height: p.height } : {}),
+  }
+}
+
 export function Raster(p: Props = {}): ModTreeNode {
   return {
     type: 'Raster',
@@ -91,5 +113,5 @@ export function Markdown(p: Props = {}): ModTreeNode {
 }
 
 /** `$.ui.resolve(e)` 返回的元素表（按端分表是后续；当前两端共用这一份）。 */
-export const 元素表 = { Box, Text, Button, Input, Select, Code, Progress, Markdown, Raster } as const
+export const 元素表 = { Box, Text, Button, Input, Select, Link, Svg, Code, Progress, Markdown, Raster } as const
 export type 元素表 = typeof 元素表
