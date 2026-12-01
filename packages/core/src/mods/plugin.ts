@@ -25,6 +25,8 @@ export interface ModsService {
 export interface ModsPluginConfig {
   /** mods 目录；由载体算好（core 不猜用户目录）。 */
   readonly dir: string
+  /** `$.fs` 的工作区根；缺省 = 没有工作区（fs 不可用）。 */
+  readonly workspace?: string
   readonly 日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
 }
 
@@ -37,7 +39,11 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
   // 幂等：同一 ctx 重复 apply 不应创建第二个 manager（否则第二个无人持有）
   const 已有 = ctx.get(MODS_SERVICE) as ModsService | undefined
   if (已有 !== undefined) return 已有
-  const manager = createModManager(config.日志 === undefined ? { dir: config.dir } : { dir: config.dir, 日志: config.日志 })
+  const manager = createModManager({
+    dir: config.dir,
+    ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
+    ...(config.日志 === undefined ? {} : { 日志: config.日志 }),
+  })
   let 已关 = false
   const 服务: ModsService = {
     manager,

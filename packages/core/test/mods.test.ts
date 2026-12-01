@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -544,6 +544,36 @@ describe('Svg / Markdown（AC-14）', () => {
   it('[AC-14] ★ 终端回退：Svg 给可读文本，Markdown 原样按行', () => {
     expect(树文本行(校验树({ type: 'Svg', source: '<svg/>', alt: '架构图' }))).toEqual(['[图：架构图]'])
     expect(树文本行(校验树({ type: 'Markdown', text: 'a\nb' }))).toEqual(['a', 'b'])
+  })
+})
+
+describe('$.fs（AC-24）', () => {
+  it('[AC-24] ★ 工作区内 read/list/stat/write；越界与无工作区报错', async () => {
+    const dir = await 临时目录()
+    const ws = join(dir, 'ws')
+    await mkdir(ws, { recursive: true })
+    await writeFile(join(ws, 'a.txt'), 'hello', 'utf8')
+    await writeFile(join(dir, 'fs.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="r" label="R" onPress={function () { $.ui.status($.fs.read("a.txt")) }} />
+          <Button key="l" label="L" onPress={function () { $.ui.status($.fs.list(".").join(",")) }} />
+          <Button key="s" label="S" onPress={function () { $.ui.status(String($.fs.stat("a.txt").size)) }} />
+          <Button key="w" label="W" onPress={function () { $.fs.write("b.txt", "hi"); $.ui.status($.fs.read("b.txt")) }} />
+          <Button key="bad" label="B" onPress={function () { $.fs.read("../x") }} />
+        </Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, workspace: ws, 日志: () => {} })
+    expect(m.事件('fs.tsx', 'press', 'r').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['hello'])
+    expect(m.事件('fs.tsx', 'press', 's').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['5'])
+    expect(m.事件('fs.tsx', 'press', 'w').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['hi'])
+    expect(m.事件('fs.tsx', 'press', 'bad').错误).toContain('越界')
+    expect(m.事件('fs.tsx', 'press', 'l').错误).toBeUndefined()
+    expect(m.状态行s()[0]).toContain('a.txt')
   })
 })
 

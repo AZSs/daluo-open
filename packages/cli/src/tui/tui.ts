@@ -734,6 +734,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     try {
       return applyMods(s.decision, {
         dir: join(userConfigDir(), 'plugins'),
+        workspace: cwd,
         日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
       })
     } catch (e) {

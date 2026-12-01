@@ -16,7 +16,7 @@ export interface LazyModsService {
   dispose(): void
 }
 
-export function createLazyModsService(configDir: () => string): LazyModsService {
+export function createLazyModsService(configDir: () => string, workspace: () => string): LazyModsService {
   let ctx: Context | undefined
   let service: ModsService | undefined
   let closed = false
@@ -25,7 +25,7 @@ export function createLazyModsService(configDir: () => string): LazyModsService 
       if (closed) throw new Error('mods 服务已关闭')
       if (service === undefined) {
         ctx = new Context()
-        service = applyMods(ctx, { dir: join(configDir(), 'plugins') })
+        service = applyMods(ctx, { dir: join(configDir(), 'plugins'), workspace: workspace() })
       }
       return service
     },
