@@ -182,7 +182,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 ### 决策 9：生命周期钩子（`on(name, handler)`，2026-11-30）
 
 - `register($, on)` 的 `on(name, handler)` 把 handler 存进 context 的 `__out.hooks[name]`（**每 mod 合计最多 32 条**，表用无原型对象）；
-  handler 签名 `(e, next)`，`next()` 对观察型事件返回 `{}`（与 wave 同语义）。
+  handler 签名 `(e, next)`：`next()` 返回 `{}`；`next(v)` 把 `v` 作为**后续 mod handler** 的载荷（AC-40）。
 - 宿主经 `ModManager.钩子(name, payload)` 派发；**每条 handler 独立 try/catch**，一个抛错不影响别人。
 - **每条 handler 独立一次 `runInContext` / 独立 5 秒预算**：一条死循环只失败它自己，前后的结果与树保留；
   超时帧的树与日志会被清掉（不残留到下一次派发）。错误进诊断面（`warn`），不拖垮会话。
@@ -190,7 +190,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - 集成：TUI 在**首帧之后**派发一次 `session.start`；桌面端（server）在 `/chat` 真正开跑前派发
   ——`session.start` 每会话一次（去重键含 root）、`turn.start` 每轮一次；两段各自兜错，
   `session.start` 抛错不跳过这一轮的 `turn.start`，也不影响这次 /chat。
-- **边界**：`tool.call` 只做观察 + `deny`（决策 10）；`prompt.submit` 事件只观察，`next()` 的链式改值未做。
+- **边界**：`tool.call` 只做观察 + `deny`（决策 10）；`next(v)` 只改后续 mod 的观察载荷，不改变宿主行为。
 
 ### 决策 8：交互回传（`Button` → `POST /mods/event`，2026-11-30）
 
@@ -326,6 +326,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-39：假设 mod 入口用相对 `import`/`require` 引用包内其它源码，则编译期打包内联（嵌套、TS/TSX/JS 混用都行），
   入口仍以 `module.exports.register` 装载、helper 不算 mod；包外相对路径（含包内 symlink 指向包外）编译失败并报
   「越出插件包」；裸模块名保持外部引用，运行到 `require` 时报「没有 require」。
+- AC-40：假设 mod A 的 handler 调 `next({...})`，则同一事件**后续** mod 的 handler 收到改写后的 payload（不调 next 则沿用当前值；
+  `next()` 无参 = `{}`）；next 值必须 JSON 可序列化（否则该 handler 报错、链继续用原值）；改写只影响后续观察载荷，
+  不改变宿主行为（`tool.call` 仍只按 deny 拒绝）。
 
 
 ## 不做（明确否决）

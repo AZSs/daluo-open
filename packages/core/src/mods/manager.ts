@@ -321,6 +321,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
       /** 一次钩子派发里所有 mod 产生的 noun 共用同一个计数（不能每个 mod 重置 64）。 */
       const 名词计数 = { n: 0, 告警: false }
+      /** next(v) 链式载荷：按 id 顺序依次传给下一个 mod（AC-40）。 */
+      let 当前载荷 = payload
       const 前 = 覆盖收轮
       覆盖收轮 = opts?.收当前轮
       try {
@@ -330,7 +332,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         // 宿主面（设状态带/日志）自己抛也不能冒出去：TUI 的首帧后派发没有上层 catch
         let r
         try {
-          r = 实例.事件(名, payload)
+          r = 实例.事件(名, 当前载荷)
         } catch (e) {
           const 原因 = e instanceof Error ? e.message : String(e)
           日志('warn', `mod ${id} 处理 ${名} 失败：${原因}`)
@@ -338,6 +340,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
           continue
         }
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
+        if (r.最终载荷 !== undefined) 当前载荷 = r.最终载荷
         if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, 名词计数)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }

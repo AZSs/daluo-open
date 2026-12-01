@@ -1238,6 +1238,73 @@ describe('跨 mod $.noun 广播（AC-38）', () => {
   }, 3000)
 })
 
+describe('next() 链式改值（AC-40）', () => {
+  it('[AC-40] ★ A 的 next({...}) 对后续 B 可见；不调 next 则沿用原值', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e, next) { next({ n: 2, from: "a" }) })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("B:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('turn.start', { n: 1 })
+    expect(m.状态行s()).toEqual(['B:{"n":2,"from":"a"}'])
+  })
+
+  it('[AC-40] ★ 不调 next 时后续仍是原值；next() 无参 ⇒ {}', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) { on("turn.start", function () {}) }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("B:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    m.钩子('turn.start', { n: 1 })
+    expect(m.状态行s()).toEqual(['B:{"n":1}'])
+
+    const dir2 = await 临时目录()
+    await writeFile(join(dir2, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e, next) { next() })
+      }
+    `, 'utf8')
+    await writeFile(join(dir2, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("B:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m2 = createModManager({ dir: dir2, 日志: () => {} })
+    m2.钩子('turn.start', { n: 1 })
+    expect(m2.状态行s()).toEqual(['B:{}'])
+  })
+
+  it('[AC-40] ★ next 值不能 JSON 化 ⇒ 该 handler 报错、链继续用原值', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'a.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e, next) { next(function () {}) })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'b.tsx'), `
+      module.exports.register = function ($, on) {
+        on("turn.start", function (e) { $.ui.status("B:" + JSON.stringify(e)) })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const 结果 = m.钩子('turn.start', { n: 1 })
+    expect(结果.find((r) => r.id === 'a.tsx')?.错误).toContain('不能 JSON 化')
+    expect(m.状态行s()).toEqual(['B:{"n":1}'])
+  })
+})
+
 describe('$.prompt.fill/submit（AC-33）', () => {
   it('[AC-33] ★ fill 落成一次性请求；take 后不重放；submit 单独来是 submit', async () => {
     const dir = await 临时目录()
