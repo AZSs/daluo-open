@@ -375,6 +375,14 @@ export function 加载mods(input: {
       const 命令表: Record<string, { description: string }> = {}
       const 环境 = new Map<string, string>()
       const 工具表: unknown[] = []
+      const cc相对路径 = (p: string): string => {
+        if (!isAbsolute(p)) return p
+        const 区 = 工作区
+        if (区 === undefined || 区 === '') throw new Error('mods 没有工作区，$.fs 不可用')
+        const 相对 = relative(区, p)
+        if (相对 === '..' || 相对.startsWith(`..${sep}`) || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+        return 相对
+      }
       const 事实: CcFacts = {
         sessionId: input.ccFacts?.sessionId ?? '',
         cwd: input.ccFacts?.cwd ?? input.workspace ?? process.cwd(),
@@ -385,11 +393,13 @@ export function 加载mods(input: {
         onToast: (文本, ms) => { 商店.设提示(id, 文本, ms) },
         onLog: (文本) => { 日志('log', `[cc:${id}] ${文本}`) },
         fs: {
-          read: async (p) => fsHost('read', p),
-          write: async (p, t) => { fsHost('write', p, t) },
-          list: async (p) => JSON.parse(fsHost('list', p)) as readonly string[],
-          exists: async (p) => fsHost('exists', p) === '1',
-          stat: async (p) => JSON.parse(fsHost('stat', p)) as { size: number },
+          // CC 的 `$.fs` 收**绝对路径**（它的 host 用 rootedAt(cwd, path)）；我们的 fsHost 只收工作区相对路径。
+          // 这里把工作区内的绝对路径折成相对；区外仍由 fsHost 的 realpath 复核拒绝。
+          read: async (p) => fsHost('read', cc相对路径(p)),
+          write: async (p, t) => { fsHost('write', cc相对路径(p), t) },
+          list: async (p) => JSON.parse(fsHost('list', cc相对路径(p))) as readonly string[],
+          exists: async (p) => fsHost('exists', cc相对路径(p)) === '1',
+          stat: async (p) => JSON.parse(fsHost('stat', cc相对路径(p))) as { size: number },
         },
         commandRegister: (spec) => {
           const s = (typeof spec === 'object' && spec !== null ? spec : {}) as Record<string, unknown>
