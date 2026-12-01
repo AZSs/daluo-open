@@ -17,6 +17,8 @@ const manager = createModManager({
   ...(配置.fsWrite === undefined ? {} : { fsWrite: 配置.fsWrite }),
   // 诊断全部进 stderr（stdout 只跑协议）；log 也保留，否则 mod 的 console.log 会被静默吞掉
   日志: (level, 文本) => { process.stderr.write(`[mods-host:${level}] ${文本}\n`) },
+  // noun 事件也镜像回父进程（诊断/测试可读；子进程内广播照旧）
+  名词出口: (e) => 发({ type: 'noun', ...e }),
 })
 
 const 发 = (帧: 子到父): void => { process.stdout.write(`${JSON.stringify(帧)}\n`) }

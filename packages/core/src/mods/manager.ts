@@ -35,6 +35,8 @@ export interface ModManagerOptions {
   fsWrite?: 'workspace' | 'deny'
   /** 热重载（AC-42）：watch 插件目录，防抖 200ms 后原子重建（缺省关）。 */
   watch?: boolean
+  /** noun 事件出口（隔离宿主镜像用；进程内不传）。 */
+  名词出口?: (事件: { 发件: string; 名: string; payload: unknown }) => void
   /**
    * `$.turn.abort` 的默认目标（AC-34）：TUI 传 `interrupt.abort`（单轮，任意回调都收得到）；
    * server 不传——它按「这次钩子属于哪个 run」在 `钩子(..., {收当前轮})` 里临时覆盖。
@@ -127,6 +129,7 @@ function 广播名词事件s(
    * 否则 M 个接收方会把上限放大 M 倍；钩子路径也必须整批共用一个计数（AC-38 验收 P1-1）。
    */
   计数: { n: number; 告警?: boolean } = { n: 0 },
+  出口?: (事件: { 发件: string; 名: string; payload: unknown }) => void,
 ): void {
   if (事件s.length === 0) return
   if (深度 >= NOUN_DEPTH_MAX) {
@@ -138,6 +141,8 @@ function 广播名词事件s(
   }
   const 接收方s = [...结果.实例s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   for (const 事件 of 事件s) {
+    // 隔离宿主镜像：每个广播事件记一次（与接收方无关）
+    出口?.({ 发件: 发送者, 名: 事件.名, payload: 事件.payload })
     for (const [id, 实例] of 接收方s) {
       if (id === 发送者) continue
       if (计数.n >= NOUN_TOTAL_MAX) {
@@ -157,7 +162,7 @@ function 广播名词事件s(
       }
       if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 noun ${事件.名} 失败：${r.错误}`)
       if (r.名词事件s !== undefined && r.名词事件s.length > 0) {
-        广播名词事件s(结果, id, r.名词事件s, 日志, 深度 + 1, 计数)
+        广播名词事件s(结果, id, r.名词事件s, 日志, 深度 + 1, 计数, 出口)
       }
     }
   }
@@ -222,7 +227,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }),
         日志,
         收当前轮: 收轮,
-        广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) },
+        广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) },
         商店: 旧.商店,
       })
       // 已不存在的 mod：树/状态/命令/坏的都清掉（否则无主条目一直留在面上）
@@ -242,7 +247,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
     监听 = undefined
   }
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志); 按实例剪枝(结果) } })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) } })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
@@ -352,7 +357,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       const r = 实例.调用(kind, key, value)
-      if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
+      if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
       按实例剪枝(结果)
       return r
     },
@@ -376,7 +381,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 !== undefined) {
         const r = 实例.运行命令(name, args)
-        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志)
+        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
         return r
@@ -417,7 +422,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         }
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
         if (可链 && r.最终载荷 !== undefined) 当前载荷 = r.最终载荷
-        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, 名词计数)
+        if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, 名词计数, input.名词出口)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
