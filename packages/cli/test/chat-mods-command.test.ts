@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -30,6 +30,7 @@ const 假面 = {
   状态行: () => '迁移进度 3/12',
   运行: (id: string, name: string, args?: string) => {
     if (id === 'demo' && name === 'plan' && args === '重构') return {}
+    if (name === 'prompt') return { 提示: '这是提示词命令：readline 面没有输入框可填充，请用 TUI 或桌面执行' }
     return { 错误: `没有这条命令：${name}` }
   },
 }
@@ -44,6 +45,21 @@ describe('chat /mods（AC-43）', () => {
     expect(await registry.execute(log, '/mods demo plan 重构')).toBe('已执行 demo · plan')
     expect(await registry.execute(log, '/mods demo nope')).toContain('命令执行失败：没有这条命令：nope')
     expect(await registry.execute(log, '/mods onlyid')).toContain('用法')
+    // 提示词命令：不能回执「已执行」，要如实说没有输入框
+    expect(await registry.execute(log, '/mods demo prompt x')).toContain('没有输入框')
+  })
+
+  it('[AC-43] ★ chatMain 的装配：applyMods / session.start 先于状态行 / 退出 dispose / 提示词请求被消费', async () => {
+    const src = await readFile(new URL('../src/chat.ts', import.meta.url), 'utf8')
+    expect(src).toContain('applyMods(decision')
+    expect(src).toContain("modsService.manager.钩子('session.start'")
+    expect(src).toContain('[mod] ')
+    expect(src).toContain('modsService.dispose()')
+    // 启动状态行必须在 session.start 之后采样（否则 handler 里设的状态行看不到）
+    expect(src.indexOf("钩子('session.start'")).toBeLessThan(src.indexOf('const 启动状态行'))
+    // 提示词命令在 readline 面：消费请求并明确说明，不能滞留/假成功
+    expect(src).toContain('取走prompt请求')
+    expect(src).toContain('没有输入框')
   })
 
   it('[AC-43] ★ 没有 mod 面时不注册 /mods（不出现点了就报错的命令）', async () => {
