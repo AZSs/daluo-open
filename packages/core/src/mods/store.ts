@@ -24,6 +24,8 @@ export interface ModBandState {
   打开s: Map<string, { focus: boolean; rows?: number }>
   /** `$.command.register` 的声明（每 mod 一份）。 */
   命令s: Map<string, Record<string, { description: string }>>
+  /** CC `commands/*.md` 解析出的提示词命令（每包一份；执行时走 `$.prompt`）。 */
+  提示命令s: Map<string, Record<string, 提示命令>>
   /** `$.prompt.fill/submit` 的一次性请求（surface 消费后即删，不重放）。 */
   prompt请求s: readonly ModPromptRequest[]
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
@@ -36,6 +38,13 @@ export interface ModBandState {
  * `$.prompt.*` 的请求（AC-33）：`fill` 只填输入框；`submit` 提交。
  * 同一帧先 fill 后 submit 会在 store 里合并成一条 `submit`（带 text）——surface 不必赌渲染时序。
  */
+/** 一条 CC 命令（markdown）的存储形态；`prompt` 只在宿主执行时读，不进 `命令s()` 快照。 */
+export interface 提示命令 {
+  readonly description: string
+  readonly argumentHint?: string
+  readonly prompt: string
+}
+
 export type ModPromptRequest =
   | { readonly id: string; readonly seq: number; readonly kind: 'fill'; readonly text: string }
   | { readonly id: string; readonly seq: number; readonly kind: 'submit'; readonly text?: string }
@@ -47,7 +56,7 @@ export type ModPromptRequest =
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), prompt请求s: [], 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 提示命令s: new Map(), prompt请求s: [], 坏的: new Map() }
   /** prompt 请求的序号（单调；surface 按它消费，避免误删新请求）。 */
   let promptSeq = 0
   /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
@@ -176,9 +185,27 @@ export function createModBandStore() {
       状态 = { ...状态, 命令s: 新 }
       通知()
     },
-    /** 当前命令声明（按 id 排序）。 */
-    命令s: (): readonly { id: string; commands: Record<string, { description: string }> }[] =>
-      [...状态.命令s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, commands]) => ({ id, commands })),
+    /** CC `commands/*.md` 的整份声明（空对象 = 清掉）。 */
+    设提示命令s: (id: string, cmds: Record<string, 提示命令>): void => {
+      const 新 = new Map(状态.提示命令s)
+      if (Object.keys(cmds).length === 0) 新.delete(id)
+      else 新.set(id, cmds)
+      状态 = { ...状态, 提示命令s: 新 }
+      通知()
+    },
+    /** 取一条提示词命令的模板（执行面用；不进快照）。 */
+    提示命令: (id: string, name: string): 提示命令 | undefined => 状态.提示命令s.get(id)?.[name],
+    /** 当前命令声明（mod 命令 + CC 提示词命令，按 id 排序；模板不进快照）。 */
+    命令s: (): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[] => {
+      const ids = new Set([...状态.命令s.keys(), ...状态.提示命令s.keys()])
+      return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((id) => {
+        const commands: Record<string, { description: string; argumentHint?: string }> = { ...(状态.命令s.get(id) ?? {}) }
+        for (const [名, c] of Object.entries(状态.提示命令s.get(id) ?? {})) {
+          commands[名] = { description: c.description, ...(c.argumentHint === undefined ? {} : { argumentHint: c.argumentHint }) }
+        }
+        return { id, commands }
+      })
+    },
     /**
      * `$.prompt.*` 请求（AC-33）。**同帧 fill → submit 合并**成一条带 text 的 submit：
      * 否则 surface 得赌「设完 editor 再提交」的渲染时序（TUI 与桌面各有一套，赌不起）。
@@ -260,7 +287,7 @@ export function createModBandStore() {
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
-      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), prompt请求s: [], 坏的: new Map() }
+      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 提示命令s: new Map(), prompt请求s: [], 坏的: new Map() }
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),

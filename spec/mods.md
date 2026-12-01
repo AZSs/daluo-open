@@ -113,7 +113,7 @@ root 自身有 manifest 时也允许一个包（测试/单包场景）。包内 
 
 - `.claude-plugin/plugin.json`（优先）或 `plugin.json`；必须有 `name`（版本可选）。
 - 能力声明：`mods: string[]`（相对路径）与 `hooks/hooks.json` 的 `modules`（CC 形状），合并去重。
-- `commands/*.md` 只登记（本刀不加载）。
+- `commands/*.md` 解析为**提示词命令**（AC-35；执行走 `$.prompt.fill+submit`，不偷偷发给模型）。
 - 相对路径必须留在包内（`..`/绝对路径只告警、不加载）；缺文件/坏 manifest 逐包隔离。
 - **本刀只做解析**：loader 仍按旧目录加载；下一刀把 CLI/server 的根切到插件包并迁移测试。
 
@@ -307,6 +307,10 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-34：假设 mod 调 `$.turn.abort('原因')`，当宿主有进行中的轮，则当前轮被中断、原因进诊断面
   （TUI 的任意 mod 回调；桌面仅 `session.start` / `turn.start` / `prompt.submit` 钩子内）；没有进行中的轮
   或重复调用都是 no-op（幂等）；原因截 200 字符；桌面按钮/命令事件没有会话上下文，不提供收轮（边界）。
+- AC-35：假设插件包的 `commands/*.md` 有 frontmatter（`description` / `argument-hint`）与正文模板，当加载，则命令面
+  可见（id = 包名），且 `manager.运行命令(包名, 命令名, 参数)` 把 `$ARGUMENTS`/`$1..$9` 展开后经 `$.prompt` 的
+  fill+submit 一次性交付输入框（桌面即 `GET /mods?prompt=1`）；无占位符而给了参数则追加；坏 frontmatter / 空正文 /
+  非法文件名 / 重名只告警不加载；展开后超过 100000 字符拒绝。
 
 
 ## 不做（明确否决）

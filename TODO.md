@@ -2369,9 +2369,15 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 - 桌面：`派发mod钩子`/`派发prompt提交` 带上本 run 的 `abort` 作为钩子期覆盖（`manager.钩子(..., {收当前轮})`，嵌套派发恢复上一层）；按钮/命令事件没有会话上下文，不提供收轮（边界）。
 - 判据：core `[AC-34]` 3 条（默认目标/钩子覆盖/原因截 200）、interrupt 1 条、server 1 条；`npm run typecheck` 0 错误。
 
+**CC `commands/*.md` → 提示词命令（2026-12-01，AC-35）**：
+- 解析 `commands/<name>.md` 的 frontmatter（`description` / `argument-hint`）+ 正文模板；命令面 id = 包名。
+- 执行 `manager.运行命令(包名, 命令, 参数)`：展开 `$ARGUMENTS`（整段）/`$1..$9`（按空白切词），无占位符而给参数则追加；展开结果经 `$.prompt.fill+submit` 一次性交付输入框（桌面 `GET /mods?prompt=1` 消费），不偷偷发给模型。
+- 坏 frontmatter/空正文/非法文件名/重名只告警不加载；展开后 >100000 字符拒绝。
+- 判据：`packages/core/test/mods-command-md.test.ts` 6 条（解析/展开/转义）、core 集成 3 条、server 端到端 1 条、TUI 列表 1 条；typecheck 0 错误。
+
 下一步（按顺序）：
-1. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
-2. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+1. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+2. 桌面命令发现/执行入口（协议已有，web 界面未做）。
 3. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
 
 已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；

@@ -11,6 +11,7 @@
 
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
+import { 展开命令模板 } from './command-md.ts'
 import { MODS_SERVICE } from './service.ts'
 import { 交互键s, type ModTreeNode } from './tree.ts'
 import type { 调用结果 } from './sandbox.ts'
@@ -67,7 +68,9 @@ export interface ModManager {
   /** `$.ui.open` 请求的快照（同一版本同一引用）。 */
   打开s(): readonly { id: string; focus: boolean; rows?: number }[]
   /** `$.command.register` 声明（同一版本同一引用）。 */
-  命令s(): readonly { id: string; commands: Record<string, { description: string }> }[]
+  命令s(): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
+  /** 命令面能接受的 id：装上的 mod + CC 提示词命令的包名（`/mods <id>` 用）。 */
+  命令ids(): readonly string[]
   /** `$.prompt.*` 的未消费请求（同一版本同一引用）。 */
   prompt请求s(): readonly ModPromptRequest[]
   /** surface 消费：给 seq 删一条，不给就全清。 */
@@ -86,6 +89,11 @@ export interface ModManager {
    * `opts.收当前轮` 只在这一批钩子期间覆盖默认收轮目标（server：本 run 的 abort）。
    */
   钩子(名: string, payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
+}
+
+/** 命令面能接受的 id：装上的 mod + CC 提示词命令（包名）。 */
+function 命令ids(结果: 加载结果): string[] {
+  return [...new Set([...结果.装上, ...结果.商店.命令s().map((c) => c.id)])].sort()
 }
 
 /**
@@ -161,7 +169,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     命令s: (() => {
-      let 缓存: { 版本: number; 值: readonly { id: string; commands: Record<string, { description: string }> }[] } | undefined
+      let 缓存: { 版本: number; 值: readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[] } | undefined
       return () => {
         const 版本 = 结果.商店.版本()
         if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
@@ -221,19 +229,35 @@ export function createModManager(input: ModManagerOptions): ModManager {
       return r
     },
     运行命令: (id, name, args) => {
-      const 实例 = 结果.实例s.get(id)
-      if (实例 === undefined) {
-        const 已装 = 结果.装上.length === 0 ? '（没有装上的 mod）' : `（已装：${结果.装上.join('、')}）`
-        return { 错误: `没有这个 mod：${id}${已装}` }
-      }
       if (args !== undefined && args.length > MOD_ARGS_MAX) {
         return { 错误: `命令参数超过 ${String(MOD_ARGS_MAX)} 字符` }
       }
-      const r = 实例.运行命令(name, args)
-      // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
-      按实例剪枝(结果)
-      return r
+      const 实例 = 结果.实例s.get(id)
+      if (实例 !== undefined) {
+        const r = 实例.运行命令(name, args)
+        // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
+        按实例剪枝(结果)
+        return r
+      }
+      /**
+       * **CC 提示词命令**（AC-35，id = 包名）：没有 `run` handler，做法是把正文模板展开成
+       * 一段输入填进输入框并提交（AC-33）——用户看得见将要发出去的东西，不偷偷发。
+       */
+      const 模板 = 结果.商店.提示命令(id, name)
+      if (模板 !== undefined) {
+        const 文本 = 展开命令模板(模板.prompt, args ?? '')
+        if (文本.length > 100000) return { 错误: '命令模板展开后超过 100000 字符' }
+        结果.商店.设prompt(id, { kind: 'fill', text: 文本 })
+        结果.商店.设prompt(id, { kind: 'submit' })
+        return {}
+      }
+      const ids = 命令ids(结果)
+      // id 本身有命令面（比如只有 commands/*.md 的包）⇒ 是「命令名不存在」，不是「没有这个 mod」
+      if (ids.includes(id)) return { 错误: `没有这条命令：${name}（用 /mods ${id} 看可用的）` }
+      const 已装 = ids.length === 0 ? '（没有装上的 mod）' : `（已装：${ids.join('、')}）`
+      return { 错误: `没有这个 mod：${id}${已装}` }
     },
+    命令ids: () => 命令ids(结果),
     钩子: (名, payload, opts) => {
       const 出: { id: string; 结果s: readonly unknown[]; 错误?: string }[] = []
       const 前 = 覆盖收轮

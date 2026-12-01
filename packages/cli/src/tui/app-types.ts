@@ -143,7 +143,7 @@ export interface TuiAppProps {
    * 没有 mod 面的入口不传——`/mods` 会如实说没有命令面。
    */
   modCommands?: {
-    list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+    list: () => readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
     /** 已装载的 mod id（含零命令的 mod）。 */
     ids?: () => readonly string[]
     run: (id: string, name: string, args?: string) => { readonly 错误?: string }

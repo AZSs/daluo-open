@@ -18,7 +18,7 @@ import type { PanelActions } from './panels.ts'
 /** mod 命令面（`spec/mods.md` AC-32）：CLI 命令表与沙箱执行面之间的薄接线。 */
 export interface DispatchMods {
   /** 当前命令声明（按 mod id 排序；不含 handler）。 */
-  list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+  list: () => readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
   /** 已装载的 mod id（含**零命令**的 mod：`/mods <id>` 要能说「它没有注册命令」而不是「没这个 mod」）。 */
   ids?: () => readonly string[]
   /** 执行一条命令；返回 manager/沙箱的判定（`错误` 是给用户看的原话）。 */
@@ -29,11 +29,11 @@ export interface DispatchMods {
 const MODS用法 = '用法：/mods <mod> <命令> [参数…]（不带参数列出全部）'
 
 /** 一组命令声明 → 给用户看的行（列表与「只看一个 mod」共用）。 */
-function 命令行s(声明: readonly { id: string; commands: Record<string, { description: string }> }[]): string[] {
+function 命令行s(声明: readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]): string[] {
   const 行: string[] = []
   for (const m of 声明) {
     for (const [名, meta] of Object.entries(m.commands)) {
-      行.push(`  ${m.id} · ${名}${meta.description === '' ? '' : ` — ${meta.description}`}`)
+      行.push(`  ${m.id} · ${名}${meta.argumentHint === undefined ? '' : ` ${meta.argumentHint}`}${meta.description === '' ? '' : ` — ${meta.description}`}`)
     }
   }
   return 行

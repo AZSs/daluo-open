@@ -774,7 +774,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // `/mods`（AC-32）：命令面与执行面都在 manager，TUI 只做解析与回执
       modCommands: {
         list: mods.命令s,
-        ids: () => mods.装上,
+        ids: () => mods.命令ids(),
         run: (id, name, args) => mods.运行命令(id, name, args),
       },
       // `/mods`（AC-33）：`$.prompt.fill/submit` 的一次性请求，壳按序消费

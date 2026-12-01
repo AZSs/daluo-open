@@ -825,6 +825,48 @@ describe('插件包加载边界（AC-21）', () => {
   })
 })
 
+describe('CC commands/*.md → 提示词命令（AC-35）', () => {
+  it('[AC-35] ★ 加载后命令面可见（id=包名）；执行展开模板并交给 $.prompt', async () => {
+    const dir = await 临时目录()
+    await mkdir(join(dir, 'commands'), { recursive: true })
+    await writeFile(join(dir, 'commands', 'migrate.md'), `---
+description: 迁一代
+argument-hint: <路径>
+---
+迁移 $1，参数：$ARGUMENTS
+`, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.命令s()).toEqual([{ id: 'test', commands: { migrate: { description: '迁一代', argumentHint: '<路径>' } } }])
+    expect(m.命令ids()).toContain('test')
+    expect(m.运行命令('test', 'migrate', 'a b').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ id: 'test', kind: 'submit', text: '迁移 a，参数：a b' }])
+  })
+
+  it('[AC-35] ★ 坏命令只告警不加载；重名保留第一个', async () => {
+    const dir = await 临时目录()
+    await mkdir(join(dir, 'commands'), { recursive: true })
+    await writeFile(join(dir, 'commands', 'good.md'), '好的', 'utf8')
+    await writeFile(join(dir, 'commands', 'bad.md'), '---\ndescription: 没闭合', 'utf8')
+    await writeFile(join(dir, 'commands', 'empty.md'), '---\ndescription: x\n---\n', 'utf8')
+    const 日志: string[] = []
+    const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    expect(m.命令s()).toEqual([{ id: 'test', commands: { good: { description: '' } } }])
+    expect(日志.join('\n')).toContain('解析失败')
+  })
+
+  it('[AC-35] ★ 没有对应 mod 的命令 id 也能执行提示词命令；未知命令报错', async () => {
+    const dir = await 临时目录()
+    await mkdir(join(dir, 'commands'), { recursive: true })
+    await writeFile(join(dir, 'commands', 'plan.md'), '按 $ARGUMENTS 做计划', 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    // 这个包里没有任何源码 mod，只有命令 md
+    expect(m.装上).toEqual([])
+    expect(m.运行命令('test', 'plan', '重构').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ kind: 'submit', text: '按 重构 做计划' }])
+    expect(m.运行命令('test', 'nope').错误).toContain('没有这条命令')
+  })
+})
+
 describe('$.turn.abort（AC-34）', () => {
   it('[AC-34] ★ 默认收轮目标收到原因（钩子/命令/按钮都行）；没有目标时 no-op', async () => {
     const dir = await 临时目录()
