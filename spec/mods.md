@@ -106,6 +106,17 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - **永不抛**：目录不存在 / 不存在但读不了 / 加载器之外的失败，都退化成「没有 mod」，绝不让 TUI 或 server 起不来；
 - server 侧**惰性创建**（首次访问 `handle.mods` 才读盘）：没装 mod、也没访问的进程，行为与加这个功能之前逐字相同。
 
+### 决策 11：`$.ui` 状态面第一刀（status / close / invalidate / log，2026-12-01）
+
+兼容 code-modernization 真正用到的 `$.ui` 子集，先落**最不依赖异步**的四件：
+
+- `$.ui.status(text)` / `$.ui.status(null)`：每个 mod 一行常驻状态；空串/null 清掉。中文别名 `设状态行`。
+- `$.ui.close()`：收起自己的面板（等价 `设面板(null)`，但语义明确）；中文别名 `关闭`。
+- `$.ui.invalidate()`：树没变，但 `revision` +1、通知 surface 重拉；不伪造内容变化。中文别名 `失效`。
+- `$.ui.log(...)`：进诊断面（与 `$.log` 同一条通道）；中文别名 `日志`。
+- 分端：桌面 `/mods` 增 `status`，画在状态带之后；TUI 的 status 行排在带之后、输入区之前，并计入高度预算。
+- **未做**（后续刀）：`toast` / `open` / `blit` / `Raster`；`clock` 依赖异步调度。
+
 ### 决策 10：`tool.call` 观察 + 可选 `deny`（2026-11-30）
 
 - 载体把 `ModManager` provide 到 decision ctx 的 `MODS_SERVICE`（CLI：`s.decision`；server：决策点装配完成后）。
@@ -207,6 +218,9 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
   **树一更新或 Esc 退出即丢弃**（下一次以 mod 的树为准）；Select 提交前校验值仍在 options。
 - AC-16：假设 mod 注册了 `tool.call` handler，当工具要执行，则 handler 收到 `toolName/input`；
   返回 `{ deny: string }` 时工具**不执行**、结果带拒绝原话；没有 deny 时行为与未接该钩子一致。
+- AC-17：假设 mod 调 `$.ui.status('x')`，则 `/mods.status` 与 TUI 状态行都出现 `x`（带之后、输入之前）；
+  `$.ui.status(null)` 清掉；`$.ui.close()` 后面板为空；`$.ui.invalidate()` 只涨 revision、不改树；
+  `$.ui.log` 进诊断面。
 
 ## 不做（明确否决）
 

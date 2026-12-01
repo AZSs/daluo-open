@@ -130,6 +130,7 @@ export interface TuiAppProps {
    * **mod 面板**（`X-03`，spec/mods.md）：桌面端已经能画面板；TUI 先只读显示第一块，
    * 焦点/Enter 交互下一刀。快照按 id 排序，**同版本同引用**（`useSyncExternalStore` 要求）。
    */
+  modStatus?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
   modPane?: {
     subscribe: (f: () => void) => () => void
     getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]

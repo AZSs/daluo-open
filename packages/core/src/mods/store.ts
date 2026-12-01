@@ -16,6 +16,8 @@ import { ModTreeError, 渲染树, type ModTreeNode } from './tree.ts'
 export interface ModBandState {
   /** 每个 mod 当前报的**状态带**树（按 mod id 排序输出，顺序稳定 ⇒ 快照可比较）。 */
   树s: Map<string, ModTreeNode>
+  /** 每个 mod 的**一行常驻状态**（`$.ui.status`）。 */
+  状态s: Map<string, string>
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
   面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
@@ -29,7 +31,7 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 坏的: new Map() }
   const 订阅者 = new Set<() => void>()
   let 快照行: readonly string[] = []
   /** 树的版本号：每次状态变化 +1。surface 用它丢弃比已显示版本更旧的回复（拉取式协议）。 */
@@ -119,6 +121,22 @@ export function createModBandStore() {
       状态 = { ...状态, 面板s: 新 }
       通知()
     },
+    /** 某个 mod 报出常驻状态行（`undefined` = 清掉）。 */
+    设状态: (id: string, 文本: string | undefined): void => {
+      if (状态.状态s.get(id) === 文本) return
+      const 新 = new Map(状态.状态s)
+      if (文本 === undefined) 新.delete(id)
+      else 新.set(id, 文本)
+      状态 = { ...状态, 状态s: 新 }
+      通知()
+    },
+    /** `$.ui.invalidate()`：树没变，但版本 +1、通知 surface 重拉。 */
+    失效: (): void => {
+      版本 += 1
+      for (const f of 订阅者) f()
+    },
+    /** 当前各 mod 的状态行（按 id 排序）。 */
+    状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
     /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */
     树s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.树s),
     /** 当前各 mod 报的面板树。 */

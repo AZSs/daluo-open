@@ -231,6 +231,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     props.modPane?.getSnapshot ?? 空面板快照,
     props.modPane?.getSnapshot ?? 空面板快照,
   )
+  const modStatus = useSyncExternalStore(
+    props.modStatus?.subscribe ?? 常量订阅,
+    props.modStatus?.getSnapshot ?? 空快照,
+    props.modStatus?.getSnapshot ?? 空快照,
+  )
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
   /**
@@ -397,7 +402,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * store 侧还有总行数封顶（`MOD_BAND_MAX_LINES`），两处一起才闭合。
    */
   const 状态带行数 = modBand.length
-  const 面板总行 = 面板显示行s.length + (modError === null ? 0 : 1)
+  const 面板总行 = 面板显示行s.length + (modError === null ? 0 : 1) + modStatus.length
   const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数 + 面板总行) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
@@ -1060,6 +1065,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         ...(面板显示行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         ...(modError === null ? [] : [h(Text, { key: 'mp-err', color: 主题.色.工具失败 }, 裁到宽(`⚠ ${modError}`, 内容宽))]),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        ...(modStatus).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
         ...(队列行 === null ? [] : [h(Text, { key: 'queue', color: 主题.色.次要 }, 队列行)]),
@@ -1072,6 +1078,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   return frameView({
     表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand,
     modPane: modError === null ? 面板显示行s : [...面板显示行s, `⚠ ${modError}`],
+    modStatus,
   })
 }
 

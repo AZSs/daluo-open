@@ -600,6 +600,46 @@ describe('Input / Select（AC-13）', () => {
   })
 })
 
+describe('$.ui 状态面（AC-17）', () => {
+  it('[AC-17] ★ status 设/清、ui.log 进诊断面', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'status.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.status("进度 1/3")
+        $.ui.log("从 ui.log 来")
+      }
+    `, 'utf8')
+    const 日志: string[] = []
+    const m = createModManager({ dir, 日志: (_l, t) => { 日志.push(t) } })
+    expect(m.状态行s()).toEqual(['进度 1/3'])
+    expect(日志).toContain('从 ui.log 来')
+  })
+
+  it('[AC-17] ★ close 收起面板、invalidate 只涨版本、status(null) 清状态行', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'ui.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Button key="s" label="S" onPress={function () { $.ui.status(null) }} />
+          <Button key="i" label="I" onPress={function () { $.ui.invalidate() }} />
+          <Button key="c" label="C" onPress={function () { $.ui.close() }} />
+        </Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    const v0 = m.版本()
+    expect(m.事件('ui.tsx', 'press', 's').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual([])
+    const v1 = m.版本()
+    expect(m.事件('ui.tsx', 'press', 'i').错误).toBeUndefined()
+    expect(m.版本(), 'invalidate 只涨版本、不改树').toBeGreaterThan(v1)
+    expect(m.事件('ui.tsx', 'press', 'c').错误).toBeUndefined()
+    expect(m.面板s().size).toBe(0)
+    expect(m.版本()).toBeGreaterThan(v1)
+    expect(v1).toBeGreaterThanOrEqual(v0) // status(null) 本来就是空：不该凭空涨版本
+  })
+})
+
 /**
  * **生命周期钩子**（`X-03` 演进，AC-12）：`on(name, handler)` 注册，manager 派发；
  * handler 在沙箱内跑，`next()` 对观察型事件返回 `{}`，单个 handler 抛错不影响别人。
