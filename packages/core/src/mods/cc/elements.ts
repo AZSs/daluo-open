@@ -8,12 +8,13 @@ import type { ModTreeNode } from '../tree.ts'
 
 type Props = Record<string, unknown>
 
-const 子s = (p: Props): ModTreeNode[] => {
-  if (p.children === undefined) return []
-  return (Array.isArray(p.children) ? p.children : [p.children]) as ModTreeNode[]
-}
+const 扁平 = (x: unknown): unknown[] => Array.isArray(x) ? x.flat(Infinity) : [x]
 
-const 文本s = (p: Props): string => (typeof p.children === 'string' ? p.children : String(p.children ?? ''))
+const 子s = (p: Props): ModTreeNode[] =>
+  p.children === undefined ? [] : (扁平(p.children).filter((v) => v !== null && v !== undefined && v !== false && v !== true) as ModTreeNode[])
+
+const 文本s = (p: Props): string =>
+  p.children === undefined ? '' : 扁平(p.children).filter((v) => v !== null && v !== undefined && v !== false && v !== true).map(String).join('')
 
 export function Box(p: Props = {}): ModTreeNode {
   const 方向 = p.flexDirection === 'column' || p.flexDirection === 'column-reverse' ? 'column' : 'row'

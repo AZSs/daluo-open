@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 
+import { 编译Cc入口 } from './cc/compile.ts'
 import { 启动CcMod, type CcFacts, type CcRuntime } from './cc/runtime.ts'
 import { MOD_SOURCE_EXTENSIONS, 编译mod入口 } from './compile.ts'
 import { 发现插件包s, 读插件包, type PluginPackage } from './packages.ts'
@@ -363,6 +364,7 @@ export function 加载mods(input: {
     商店.设命令s(id, {})
     cc计数.n += 1
     const 任务 = (async () => {
+      const 命令表: Record<string, { description: string }> = {}
       const 事实: CcFacts = {
         sessionId: input.ccFacts?.sessionId ?? '',
         cwd: input.ccFacts?.cwd ?? input.workspace ?? process.cwd(),
@@ -372,10 +374,24 @@ export function 加载mods(input: {
         onStatus: (文本: string) => { 商店.设状态(id, 文本) },
         onToast: (文本, ms) => { 商店.设提示(id, 文本, ms) },
         onLog: (文本) => { 日志('log', `[cc:${id}] ${文本}`) },
+        fs: {
+          read: async (p) => fsHost('read', p),
+          write: async (p, t) => { fsHost('write', p, t) },
+          list: async (p) => JSON.parse(fsHost('list', p)) as readonly string[],
+          exists: async (p) => fsHost('exists', p) === '1',
+          stat: async (p) => JSON.parse(fsHost('stat', p)) as { size: number },
+        },
+        commandRegister: (spec) => {
+          const s = (typeof spec === 'object' && spec !== null ? spec : {}) as Record<string, unknown>
+          const 名 = typeof s.name === 'string' ? s.name : ''
+          if (名 !== '') { 命令表[名] = { description: typeof s.description === 'string' ? s.description : '' }; 商店.设命令s(id, { ...命令表 }) }
+        },
         onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
         onClose: () => { 商店.设面板(id, undefined) },
       }
-      const rt = await 启动CcMod({ modId: id, modulePath: 文件, facts: 事实, 日志 })
+      // 社区入口先编译成自包含 ESM（无扩展名 import / TS），再交给运行时
+      const 源码 = 编译Cc入口(文件, pkg.dir)
+      const rt = await 启动CcMod({ modId: id, modulePath: 文件, moduleSource: 源码, facts: 事实, 日志 })
       ccs.set(id, rt)
       装上.push(id)
       本次ids.push(id)

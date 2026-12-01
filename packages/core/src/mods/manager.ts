@@ -141,7 +141,7 @@ async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | '
         结果.商店.设面板(id, undefined)
       } else {
         const p = 开[0]!
-        const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 120, bodyRows: 10, maxRows: 10 } })
+        const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 120, bodyRows: 10, maxRows: 10, placement: 'right', scroll: { bodyColumns: 120, bodyRows: 10 } } })
         结果.商店.设面板(id, 面板树)
       }
     } catch (e) {
@@ -424,6 +424,14 @@ export function createModManager(input: ModManagerOptions): ModManager {
         结果.商店.设prompt(id, { kind: 'fill', text: 文本 })
         结果.商店.设prompt(id, { kind: 'submit' })
         return {}
+      }
+      const cc = 结果.ccs.get(id)
+      if (cc !== undefined) {
+        // CC 的 command.run：异步；返回 {文本} 或 {错误}；命令可能开/关 pane，跑完重绘
+        return cc.运行命令(name, args).then((r) => {
+          void cc重绘(结果, 日志)
+          return r
+        }) as unknown as 调用结果
       }
       const 实例 = 结果.实例s.get(id)
       if (实例 !== undefined) {

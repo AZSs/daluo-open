@@ -55,6 +55,8 @@ export interface 调用结果 {
   面板?: ModTreeNode
   /** 这一帧里 `$.noun.event` 发出的事件（宿主据此跨 mod 广播，AC-38）。 */
   名词事件s?: readonly 名词事件[]
+  /** CC command.run 的回执文本（自有 mods 不用）。 */
+  文本?: string
   错误?: string
 }
 

@@ -36,7 +36,8 @@ export interface CcDollar {
     toast: (t: string, ms?: number) => void
     log: (t: string) => void
   }
-  command: { register: (spec: unknown) => void }
+  command: { register: (spec: unknown) => Promise<void> }
+  fs?: CcFacts['fs']
   prompt: { submit: (input: unknown) => Promise<void> }
   clock: { now: () => number; sleep: (ms: number) => Promise<void>; after: (ms: number, f: () => void) => { cancel: () => void }; every: (ms: number, f: () => void) => { cancel: () => void } }
   store: { get: (k: string) => Promise<unknown>; set: (k: string, v: unknown) => Promise<void>; delete: (k: string) => Promise<void>; keys: () => Promise<string[]> }
@@ -55,6 +56,14 @@ export interface CcFacts {
   /** 打开/关闭面板（pane id）；宿主据此登记到自己的面板面。 */
   onOpen?: (o: { id: string; title?: string; focus?: boolean }) => void
   onClose?: (id: string) => void
+  /** 受工作区门约束的文件面（loader 注入）；缺省时 `$ .fs` 调用点名缺服务。 */
+  fs?: {
+    read: (path: string) => Promise<string>
+    write: (path: string, text: string) => Promise<void>
+    list: (path: string) => Promise<readonly string[]>
+    exists: (path: string) => Promise<boolean>
+    stat: (path: string) => Promise<{ size: number }>
+  }
   /** `$.store` 的宿主实现（缺省用进程内 Map，便于测试）。 */
   store?: { get: (k: string) => unknown; set: (k: string, v: unknown) => void; delete: (k: string) => void; keys: () => string[] }
 }
@@ -66,6 +75,8 @@ export interface CcRuntime {
   渲染: (e: Record<string, unknown>) => Promise<ModTreeNode | undefined>
   /** 当前打开的 pane（CC 的 `$.ui.open`）。 */
   打开s: () => readonly { id: string; title?: string; focus?: boolean }[]
+  命令s: () => readonly { name: string; description: string }[]
+  运行命令: (name: string, args?: string) => Promise<{ 文本?: string; 错误?: string }>
   释放: () => void
 }
 
@@ -73,7 +84,8 @@ const 钩子超时毫秒 = 5000
 
 export async function 启动CcMod(input: {
   modId: string
-  modulePath: string
+  modulePath?: string
+  moduleSource?: string
   options?: Readonly<Record<string, unknown>>
   facts: CcFacts
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
@@ -84,6 +96,7 @@ export async function 启动CcMod(input: {
   const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
   const 中止 = new AbortController()
   const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
+  const 命令表 = new Map<string, { description: string }>()
   const 日志 = input.日志 ?? (() => {})
 
   const on = (名: string, a?: unknown, b?: unknown): void => {
@@ -97,7 +110,7 @@ export async function 启动CcMod(input: {
   const store内存 = new Map<string, unknown>()
 
   const $: CcDollar = {
-    plugin: { name: input.modId, root: input.modulePath.replace(/[/\\][^/\\]+$/, '') },
+    plugin: { name: input.modId, root: (input.modulePath ?? '').replace(/[/\\][^/\\]+$/, '') },
     session: {
       id: input.facts.sessionId,
       cwd: async () => input.facts.cwd,
@@ -129,7 +142,15 @@ export async function 启动CcMod(input: {
       toast: (t, ms) => input.facts.onToast?.(t, ms),
       log: (t) => input.facts.onLog?.(t),
     },
-    command: { register: (spec) => { if (input.facts.commandRegister === undefined) throw new Error('no implementation for command.register'); input.facts.commandRegister(spec) } },
+    command: {
+      register: async (spec) => {
+        const s = (typeof spec === 'object' && spec !== null ? spec : {}) as Record<string, unknown>
+        const 名 = typeof s.name === 'string' ? s.name : ''
+        if (名 === '') throw new Error('command.register 需要 name')
+        命令表.set(名, { description: typeof s.description === 'string' ? s.description : '' })
+        input.facts.commandRegister?.(spec)
+      },
+    },
     prompt: { submit: async (v) => { if (input.facts.promptSubmit === undefined) throw new Error('no implementation for prompt.submit'); await input.facts.promptSubmit(v) } },
     clock: {
       now: () => Date.now(),
@@ -145,18 +166,31 @@ export async function 启动CcMod(input: {
     },
   }
 
+  // `$.fs`：由宿主注入；没注入时调用即点名（不静默）
+  Object.defineProperty($, 'fs', {
+    get: () => {
+      if (input.facts.fs === undefined) {
+        return new Proxy({}, { get: (_t, method) => () => { const gap = `fs.${String(method)}`; 缺口.add(gap); throw new Error(`no implementation for ${gap}`) } })
+      }
+      return input.facts.fs
+    },
+  })
+
   // 未服务的命名空间：调用即点名（不静默返回 undefined）
   for (const 名 of ['process', 'http', 'env', 'tool', 'noun']) {
     Object.defineProperty($, 名, { get: () => new Proxy({}, { get: (_t, method) => () => { const gap = `${名}.${String(method)}`; 缺口.add(gap); throw new Error(`no implementation for ${gap}`) } }) })
   }
 
   缺口.add('ui.blit'); 缺口.add('ui.panes-mounted')
-  const 模块 = await import(pathToFileURL(input.modulePath).href) as { register?: (on: unknown, options?: unknown) => unknown }
+  const 模块 = input.moduleSource !== undefined
+    ? await import(`data:text/javascript;base64,${Buffer.from(input.moduleSource, 'utf8').toString('base64')}`) as { register?: (on: unknown, options?: unknown) => unknown }
+    : await import(pathToFileURL(input.modulePath ?? '').href) as { register?: (on: unknown, options?: unknown) => unknown }
   if (typeof 模块.register !== 'function') throw new Error(`mod ${input.modId} 没有导出 register`)
   await 模块.register(on, input.options ?? {})
 
   const 选中 = (名: string, e: Record<string, unknown>): 注册[] =>
-     注册s.filter((r) => r.名 === 名 && (r.matcher === undefined || Object.entries(r.matcher).every(([k, v]) => e[k] === v)))
+    注册s.filter((r) => r.名 === 名 && (r.matcher === undefined || Object.entries(r.matcher).every(([k, v]) =>
+      Array.isArray(v) ? v.includes(e[k]) : e[k] === v)))
 
   const 跑链 = async (hs: 注册[], i: number, e: Record<string, unknown>): Promise<unknown> => {
     if (i >= hs.length) return undefined
@@ -178,7 +212,7 @@ export async function 启动CcMod(input: {
         // then(清, 清)：两个分支都接住，避免制造未处理拒绝
         本层.then(() => { clearTimeout(t); 定时器s.delete(t) }, () => { clearTimeout(t); 定时器s.delete(t) })
       }),
-    ]).catch((err: unknown) => { 日志('warn', `mod ${input.modId} 的 ${hs[i]!.名} 失败：${err instanceof Error ? err.message : String(err)}`); return 调过 ? 下层 : undefined })
+    ]).catch((err: unknown) => { 日志('warn', `mod ${input.modId} 的 ${hs[i]!.名} 失败：${err instanceof Error ? ((err.stack ?? err.message).split('\n').slice(0,5).join(' | ')) : String(err)}`); return 调过 ? 下层 : undefined })
     // 调过 next 时，本层返回 undefined 则用下层结果（与 CC 链一致）
     return 结果 === undefined && 调过 ? 下层 : 结果
   }
@@ -188,6 +222,16 @@ export async function 启动CcMod(input: {
     注册s,
     派发: async (名, e) => await 跑链(选中(名, e), 0, e),
     打开s: () => [...面板s.values()],
+    命令s: () => [...命令表.entries()].map(([name, v]) => ({ name, description: v.description })),
+    运行命令: async (name, args) => {
+      const e = { command: name, args: args ?? '', presentation: { isFullscreen: false, columns: 120, rows: 30 } }
+      const r = await 跑链(选中('command.run', e), 0, e)
+      if (typeof r === 'object' && r !== null) {
+        const o = r as Record<string, unknown>
+        return { ...(typeof o.text === 'string' ? { 文本: o.text } : {}), ...(typeof o.deny === 'string' ? { 错误: o.deny } : {}) }
+      }
+      return {}
+    },
     渲染: async (e) => {
       const tree = await 跑链(选中('ui.render', e), 0, e)
       return tree !== null && typeof tree === 'object' && 'type' in tree ? tree as ModTreeNode : undefined

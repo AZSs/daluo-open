@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -76,6 +76,50 @@ describe('CC mods 接 manager（AC-4）', () => {
       expect(文本).toContain('PANE-OK')
       expect(文本).toContain('"type":"Raster"')
       expect(文本).toContain('"key":"go"')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
+
+  it('[AC-7] ★ CC command.register + command.run：/mods 可执行并回执 {text}', async () => {
+    const dir = await 夹具('cc-pane')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const 组 = m.命令s().find((c) => c.id === 'pane.mjs')
+      expect(组?.commands.go).toBeTruthy()
+      const r = await m.运行命令('pane.mjs', 'go') as { 文本?: string; 错误?: string }
+      expect(r.错误).toBeUndefined()
+      expect(r.文本).toBe('RAN')
+    } finally {
+      m.关闭()
+    }
+  })
+
+  it('[AC-8] ★ 社区 TSX（@jsx h）+ 无扩展名相对 import：编译后能加载并渲染', async () => {
+    // 运行时生成：.tsx 不进仓库（否则 tsc 会按无 jsx 选项扫到它）
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-cc-tsx-'))
+    临时.push(dir)
+    await mkdir(join(dir, 'hooks'), { recursive: true })
+    await writeFile(join(dir, 'plugin.json'), JSON.stringify({ name: 'cc-tsx' }), 'utf8')
+    await writeFile(join(dir, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./main.tsx'] }), 'utf8')
+    await writeFile(join(dir, 'hooks', 'lib.ts'), "export const msg = 'TSX-OK'\n", 'utf8')
+    await writeFile(join(dir, 'hooks', 'main.tsx'), `/* @jsx h */
+import { msg } from './lib'
+export function register(on) {
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    return <Box flexDirection="column"><Text>{msg}</Text></Box>
+  })
+}
+`, 'utf8')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      expect(m.装上).toContain('main.tsx')
+      await m.钩子('session.start', {})
+      expect(JSON.stringify(m.树s().get('main.tsx'))).toContain('TSX-OK')
     } finally {
       m.关闭()
     }
