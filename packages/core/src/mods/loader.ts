@@ -114,6 +114,7 @@ export function 加载mods(input: {
       设面板: (tree) => 商店.设面板(名, tree),
       设状态行: (文本) => 商店.设状态(名, 文本),
       提示: (文本, ttlMs) => 商店.设提示(名, 文本, ttlMs),
+      设打开: (opts) => 商店.设打开(名, opts),
       失效: () => 商店.失效(),
       存store: (store) => {
         try {

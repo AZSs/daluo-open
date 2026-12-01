@@ -53,6 +53,8 @@ export interface ModManager {
   提示s(): readonly string[]
   /** 未过期提示的详情（text + expiresAt）。 */
   提示详情s(): readonly { text: string; expiresAt: number }[]
+  /** `$.ui.open` 请求的快照（同一版本同一引用）。 */
+  打开s(): readonly { id: string; focus: boolean; rows?: number }[]
   /** 关闭（dispose）：清 toast 定时器等进程内资源；幂等。 */
   关闭(): void
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
@@ -118,6 +120,16 @@ export function createModManager(input: ModManagerOptions): ModManager {
         const 值 = [...结果.商店.面板s().entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([id, tree]) => ({ id, tree }))
+        缓存 = { 版本, 值 }
+        return 值
+      }
+    })(),
+    打开s: (() => {
+      let 缓存: { 版本: number; 值: readonly { id: string; focus: boolean; rows?: number }[] } | undefined
+      return () => {
+        const 版本 = 结果.商店.版本()
+        if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
+        const 值 = 结果.商店.打开s()
         缓存 = { 版本, 值 }
         return 值
       }

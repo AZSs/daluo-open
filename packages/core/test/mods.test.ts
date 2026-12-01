@@ -670,6 +670,23 @@ describe('$.ui 状态面（AC-17）', () => {
     expect(m.提示s()).toEqual([])
   }, 3000)
 
+  it('[AC-22] ★ open 记录 focus/rows；close 后清掉', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'open.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box>
+          <Text>p</Text>
+          <Button key="c" label="C" onPress={function () { $.ui.close() }} />
+        </Box>)
+        $.ui.open({ focus: true, rows: 8 })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.打开s()).toEqual([{ id: 'open.tsx', focus: true, rows: 8 }])
+    expect(m.事件('open.tsx', 'press', 'c').错误).toBeUndefined()
+    expect(m.打开s()).toEqual([])
+  })
+
   it('[AC-17] ★ close 收起面板、invalidate 只涨版本、status(null) 清状态行', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'ui.tsx'), `

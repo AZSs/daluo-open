@@ -20,6 +20,8 @@ export interface ModBandState {
   状态s: Map<string, string>
   /** 每个 mod 的**短暂提示**（`$.ui.toast`），带过期时刻。 */
   提示s: Map<string, { text: string; expires: number }>
+  /** `$.ui.open` 的请求：surface 据此切/聚焦面板。 */
+  打开s: Map<string, { focus: boolean; rows?: number }>
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
   面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
@@ -33,7 +35,7 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 坏的: new Map() }
   /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
   const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
@@ -122,7 +124,13 @@ export function createModBandStore() {
       const 新 = new Map(状态.面板s)
       if (tree === undefined) 新.delete(id)
       else 新.set(id, tree)
-      状态 = { ...状态, 面板s: 新 }
+      if (tree === undefined) {
+        const 开 = new Map(状态.打开s)
+        开.delete(id)
+        状态 = { ...状态, 面板s: 新, 打开s: 开 }
+      } else {
+        状态 = { ...状态, 面板s: 新 }
+      }
       通知()
     },
     /** 某个 mod 报出常驻状态行（`undefined` = 清掉）。 */
@@ -134,6 +142,16 @@ export function createModBandStore() {
       状态 = { ...状态, 状态s: 新 }
       通知()
     },
+    /** `$.ui.open` 请求（surface 切/聚焦面板）。 */
+    设打开: (id: string, opts: { focus: boolean; rows?: number }): void => {
+      const 新 = new Map(状态.打开s)
+      新.set(id, opts)
+      状态 = { ...状态, 打开s: 新 }
+      通知()
+    },
+    /** 当前 open 请求（按 id 排序）。 */
+    打开s: (): readonly { id: string; focus: boolean; rows?: number }[] =>
+      [...状态.打开s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, o]) => ({ id, ...o })),
     /** 一次性短提示（`$.ui.toast`）；TTL 默认 3s，夹在 200ms..10s。 */
     设提示: (id: string, 文本: string, ttlMs?: number): void => {
       const 规范 = 文本.replace(/\n/g, ' ').slice(0, 500)
@@ -182,7 +200,7 @@ export function createModBandStore() {
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
-      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 坏的: new Map() }
+      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 坏的: new Map() }
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
