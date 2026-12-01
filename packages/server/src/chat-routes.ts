@@ -170,6 +170,15 @@ export function 派发mod钩子(
   }
 }
 
+/** 一轮结束：`turn.complete` 每轮一次；失败不影响收尾。 */
+export function 派发turn完成(mods: Pick<ModsService, '钩子'>, logFile: string, cwd: string, ok: boolean): void {
+  try {
+    mods.钩子('turn.complete', { session: logFile, cwd, ok })
+  } catch {
+    // 钩子面坏了不该影响收尾
+  }
+}
+
 export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
   return [
     {
@@ -625,6 +634,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
+          派发turn完成(deps.mods(), chatLogFile, deps.root(), true)
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
           // 被中断时**如实说**（探针可证：abort 不会抛，`runner.run` 正常返回、reply 为空——
@@ -643,6 +653,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(无通道拒绝数 > 0 ? { deniedWithoutChannel: 无通道拒绝数 } : {}),
           })
         } catch (error) {
+          if (chatLogFile !== undefined) 派发turn完成(deps.mods(), chatLogFile, deps.root(), false)
           // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
           // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里
           // 那条 `cancelled` 也救不回来）。所以先看信号，再按错误收尾。
