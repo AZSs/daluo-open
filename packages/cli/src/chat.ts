@@ -307,7 +307,7 @@ export function createChatCommandRegistry(opts: {
   mods?: {
     命令清单: () => string
     状态行: () => string
-    运行: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 提示?: string } | Promise<{ readonly 错误?: string; readonly 提示?: string }>
+    运行: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 提示?: string; readonly 文本?: string } | Promise<{ readonly 错误?: string; readonly 提示?: string; readonly 文本?: string }>
   }
 } = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
@@ -365,6 +365,7 @@ export function createChatCommandRegistry(opts: {
         const [, id, 名, 参数] = 匹配
         const r = await m.运行(id!, 名!, 参数)
         if (r.提示 !== undefined) return r.提示
+        if (r.文本 !== undefined) return r.文本
         return r.错误 === undefined ? `已执行 ${id} · ${名}` : `命令执行失败：${r.错误}`
       },
     })

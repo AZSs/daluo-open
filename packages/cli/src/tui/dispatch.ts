@@ -22,7 +22,7 @@ export interface DispatchMods {
   /** 已装载的 mod id（含**零命令**的 mod：`/mods <id>` 要能说「它没有注册命令」而不是「没这个 mod」）。 */
   ids?: () => readonly string[]
   /** 执行一条命令；返回 manager/沙箱的判定（`错误` 是给用户看的原话）。 */
-  run: (id: string, name: string, args?: string) => { readonly 错误?: string } | Promise<{ readonly 错误?: string }>
+  run: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 文本?: string } | Promise<{ readonly 错误?: string; readonly 文本?: string }>
 }
 
 /** 一条 mod 命令的用法（与 `/mods` 的回执同源，不抄第二份）。 */
@@ -91,7 +91,7 @@ async function 处理mods(args: string, d: DispatchDeps): Promise<void> {
     d.回执(`命令执行失败：${r.错误}`)
     return
   }
-  d.回执(`已执行 ${id} · ${名}`)
+  d.回执(r.文本 !== undefined ? r.文本 : `已执行 ${id} · ${名}`)
 }
 
 export interface DispatchDeps {

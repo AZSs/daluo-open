@@ -1,9 +1,11 @@
 // 测试夹具：CC Pane + Raster + Button 的最小形态。
 export function register(on) {
   on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'go', description: 'Go' })
     await $.ui.open({ id: 'pane-1', title: 'Pane', focus: true })
     return next(e)
   })
+  on('command.run', { command: 'go' }, () => ({ text: 'RAN' }))
   on('ui.render', { component: 'Pane' }, ($, e, next) => {
     if (e.requestId !== 'pane-1') return next(e)
     const { Box, Text, Raster, Button } = $.ui.resolve(e)

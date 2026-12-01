@@ -146,7 +146,7 @@ export interface TuiAppProps {
     list: () => readonly { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[]
     /** 已装载的 mod id（含零命令的 mod）。 */
     ids?: () => readonly string[]
-    run: (id: string, name: string, args?: string) => { readonly 错误?: string } | Promise<{ readonly 错误?: string }>
+    run: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 文本?: string } | Promise<{ readonly 错误?: string; readonly 文本?: string }>
   }
   /**
    * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill/submit` 的一次性请求。
