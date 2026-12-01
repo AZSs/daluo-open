@@ -105,6 +105,7 @@ var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 var $ = {
   mod: { id: __modId },
+  clock: { now: function () { return Date.now() } },
   fs: {
     exists: function (p) {
       if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')

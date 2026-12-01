@@ -278,6 +278,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   读/写 ≤262144；`list` 最多 200 项；没有 workspace 时 `$.fs` 报“不可用”。
 - AC-25：假设一轮 /chat 结束（成功或失败），则 `turn.complete` 每轮派发一次，payload 带 `session/cwd/ok`；
   钩子抛错不影响收尾。
+- AC-26：假设 mod 调 `$.clock.now()`，则返回毫秒时间戳（上下文内 Date）；`every/after` 的宿主定时器下一刀实现。
 
 
 ## 不做（明确否决）
