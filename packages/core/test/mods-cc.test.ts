@@ -48,7 +48,8 @@ describe('CC mods 吸收层（AC-1..）', () => {
     })
     try {
       expect(await m.派发('tool.call', { tool: 'Bash', command: 'rm -rf /tmp/x' })).toEqual({ deny: 'guard: rm -rf blocked' })
-      expect(await m.派发('tool.call', { tool: 'Bash', command: 'ls' })).toBeUndefined()
+      // 链底给 `{}`（CC 的 tool.call handler 会读 next() 的工具结果对象）
+      expect(await m.派发('tool.call', { tool: 'Bash', command: 'ls' })).toEqual({})
       expect(await m.派发('prompt.submit', { text: 'hi' })).toEqual({ text: 'hi [cc]' })
       const tree = await m.渲染({ component: 'AbovePrompt', props: {} })
       expect(JSON.stringify(tree)).toContain('GUARD')
@@ -74,6 +75,6 @@ describe('CC mods 吸收层（AC-1..）', () => {
 
   it('[AC-8] ★ 嵌套 Text 扁平化成可读文本（CC 允许 Text 套 Text）', () => {
     const inner = Text({ children: 'world', bold: true })
-    expect(Text({ children: ['hello ', inner, '!'] }).text).toBe('hello world!')
+    expect((Text({ children: ['hello ', inner, '!'] }) as { text?: string }).text).toBe('hello world!')
   })
 })

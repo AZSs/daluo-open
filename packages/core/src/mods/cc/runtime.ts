@@ -290,14 +290,15 @@ export async function 启动CcMod(input: {
     注册s.filter((r) => r.名 === 名 && (r.matcher === undefined || Object.entries(r.matcher).every(([k, v]) =>
       Array.isArray(v) ? v.includes(e[k]) : e[k] === v)))
 
-  const 跑链 = async (hs: 注册[], i: number, e: Record<string, unknown>): Promise<unknown> => {
-    if (i >= hs.length) return undefined
+  const 跑链 = async (hs: 注册[], i: number, e: Record<string, unknown>, 名 = ''): Promise<unknown> => {
+    // CC 的 tool.call handler 会读 next() 的结果（工具结果对象）；链底给 `{}`，不给 undefined
+    if (i >= hs.length) return 名 === 'tool.call' ? {} : undefined
     let 调过 = false
     let 下层: Promise<unknown> | undefined
     const next = ((e2?: Record<string, unknown>) => {
       if (调过) return 下层 ?? Promise.resolve(undefined)
       调过 = true
-      下层 = 跑链(hs, i + 1, e2 ?? e)
+      下层 = 跑链(hs, i + 1, e2 ?? e, 名)
       return 下层
     }) as CcNext
     Object.defineProperty(next, 'signal', { value: 中止.signal })
@@ -310,19 +311,19 @@ export async function 启动CcMod(input: {
         // then(清, 清)：两个分支都接住，避免制造未处理拒绝
         本层.then(() => { clearTimeout(t); 定时器s.delete(t) }, () => { clearTimeout(t); 定时器s.delete(t) })
       }),
-    ]).catch((err: unknown) => { 日志('warn', `mod ${input.modId} 的 ${hs[i]!.名} 失败：${err instanceof Error ? ((err.stack ?? err.message).split('\n').slice(0,5).join(' | ')) : String(err)}`); return 调过 ? 下层 : undefined })
+    ]).catch((err: unknown) => { 日志('warn', `mod ${input.modId} 的 ${hs[i]!.名} 失败：${err instanceof Error ? err.message : String(err)}`); return 调过 ? 下层 : undefined })
     // 调过 next 时，本层返回 undefined 则用下层结果（与 CC 链一致）
     return 结果 === undefined && 调过 ? 下层 : 结果
   }
 
-  派发事件 = async (名, e) => await 跑链(选中(名, e), 0, e)
+  派发事件 = async (名, e) => await 跑链(选中(名, e), 0, e, 名)
 
   const 清回调 = (rid: string): void => { if (rid !== '') 回调s.delete(rid) }
 
   return {
     get 缺口() { return [...缺口] },
     注册s,
-    派发: async (名, e) => await 跑链(选中(名, e), 0, e),
+    派发: async (名, e) => await 跑链(选中(名, e), 0, e, 名),
     打开s: () => [...面板s.values()],
     命令s: () => [...命令表.entries()].map(([name, v]) => ({ name, description: v.description })),
     交互: async (requestId, kind, key, value) => {
@@ -332,7 +333,7 @@ export async function 启动CcMod(input: {
     },
     运行命令: async (name, args) => {
       const e = { command: name, args: args ?? '', presentation: { isFullscreen: false, columns: 120, rows: 30 } }
-      const r = await 跑链(选中('command.run', e), 0, e)
+      const r = await 跑链(选中('command.run', e), 0, e, 'command.run')
       if (typeof r === 'object' && r !== null) {
         const o = r as Record<string, unknown>
         return { ...(typeof o.text === 'string' ? { 文本: o.text } : {}), ...(typeof o.deny === 'string' ? { 错误: o.deny } : {}) }
@@ -341,7 +342,7 @@ export async function 启动CcMod(input: {
     },
     渲染: async (e) => {
       if (e.component === 'Pane' && typeof e.requestId === 'string') 清回调(e.requestId)
-      const tree = await 跑链(选中('ui.render', e), 0, e)
+      const tree = await 跑链(选中('ui.render', e), 0, e, 'ui.render')
       if (tree === null || typeof tree !== 'object' || !('type' in tree)) return undefined
       const requestId = typeof e.requestId === 'string' ? e.requestId : ''
       return requestId === '' ? tree as ModTreeNode : 应用blit(tree as ModTreeNode, blit状态, requestId)
