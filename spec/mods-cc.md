@@ -1,7 +1,7 @@
 # CC mods 吸收层（claude-code-mods bridge）
 
-> 状态：**阶段 1（band-only）已落地（2026-12-01）**。`packages/core/src/mods/cc/` 提供 CC mods 运行时桥；
-> 尚未接入 loader/manager/surface（见「实施进度」）。
+> 状态：**阶段 1（band-only）已接 loader/manager（2026-12-01）**。`packages/core/src/mods/cc/` 提供 CC mods 运行时桥；
+> `hooks.json modules` 自动加载、事件派发、band 发布到状态带；Pane/富渲染与 surface 触发仍待做。
 
 ## 用户故事
 
@@ -47,5 +47,5 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 
 - AC-1：假设加载 token-weather 的发布模块原样（只注入 `usage`），则派发 `session.start`/`turn.complete` 后请求 `ui.render AbovePrompt` 返回含 `Clear` 与 `20% of context` 的 band 树；`props.hasSurvey` 时 `next` 让位返回 undefined。
 - AC-2：假设一个守卫 mod 注册 `tool.call {tool:'Bash'}`/`prompt.submit`/`ui.render`，则命中危险命令返回 `{deny}`、安全命令走 `next` 得 undefined、prompt 链能改写文本、元素表能构造 `GUARD` 树。
-- AC-3：假设 mod 调用未服务的 `$.process.run`，当派发事件，则调用点抛 `no implementation for process.run`，
-  运行时的「缺口」列表包含该项（不静默降级）。
+- AC-3：假设 mod 调用未服务的 `$.process.run`，则派发事件时调用点抛 `no implementation for process.run`、运行时的「缺口」列表包含该项（不静默降级）。
+- AC-4：假设插件包的 `hooks/hooks.json` 声明 `modules`，则 manager 加载后 `装上` 含该模块、派发 `session.start`/`turn.complete` 后 token-weather 的 `ui.render` 树发布到状态带；`tool.call` 的 CC `{deny}` 出现在钩子结果里。

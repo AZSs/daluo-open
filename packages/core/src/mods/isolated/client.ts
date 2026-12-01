@@ -28,6 +28,8 @@ export interface IsolatedModManager {
   readonly dir: string
   readonly pid: number | undefined
   readonly 就绪: Promise<void>
+  /** 没有 CC mod 的宿主：立即完成。 */
+  readonly cc就绪: Promise<void>
   /** 子进程异常退出的原因（undefined = 还活着/正常关闭）。 */
   readonly 退出原因: string | undefined
   readonly 装上: readonly string[]
@@ -230,6 +232,7 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     get pid() { return 子?.pid },
     get 退出原因() { return 退出原因 },
     get 就绪() { return 就绪 },
+    get cc就绪() { return Promise.resolve() },
     get 装上() { return 装上 },
     get 坏掉() { return 坏掉 },
     启动: () => 就绪,
