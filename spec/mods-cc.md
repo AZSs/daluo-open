@@ -59,3 +59,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-12：假设 mod 调 `ui.blit({requestId,key,cells,columns,rows})`，则渲染该 pane 时对应 `Raster` 节点的 cells/columns/rows 被覆盖（blit 后动画帧可见）。
 - AC-13：假设 mod 调 `$.process.run(argv)`，则白名单内的命令以 argv（无 shell）、工作区 cwd、超时、最小 env 执行并返回 stdout/code；白名单外（如 `rm`）点名拒绝。
 - AC-14：假设 `hooks/hooks.json` 有 classic `type:"command"` hooks，则 `SessionStart` 以 stdin JSON/超时/`CLAUDE_PLUGIN_ROOT` 执行（副作用可见），`PreToolUse` 输出 `{"decision":"block"}` 时进入钩子结果（可拦工具）。
+- AC-15：假设 mod 用 `$.env.get/set`、`$.noun.event`、`$.tool.call`、`$.http.fetch`，则会话级 env 可读写、noun 事件进广播面、tool.call 走工具链、http 只允许 http(s) 且带超时/4MB 上限。
