@@ -22,6 +22,8 @@ export interface 命令md {
   readonly description: string
   /** 用法占位（`argument-hint`）；只用于命令面展示。 */
   readonly argumentHint?: string
+  /** 命名参数（frontmatter `arguments: system size`）；正文用 `$system` 引用。 */
+  readonly arguments?: readonly string[]
   /** 正文模板（未展开）。 */
   readonly prompt: string
 }
@@ -40,6 +42,7 @@ export function 解析命令md(源码: string, name: string): 命令md | undefin
   let 正文起 = 0
   let description = ''
   let argumentHint: string | undefined
+  let 参数名s: string[] = []
   if (行s[0]?.trim() === '---') {
     const 结束 = 行s.findIndex((行, i) => i > 0 && 行.trim() === '---')
     if (结束 < 0) return undefined // 未闭合的 frontmatter：当作坏命令，不猜
@@ -50,12 +53,13 @@ export function 解析命令md(源码: string, name: string): 命令md | undefin
       const 值 = m[2]!.trim().replace(/^["']|["']$/g, '')
       if (键 === 'description') description = 值.slice(0, 200)
       else if (键 === 'argument-hint') argumentHint = 值.slice(0, 200)
+      else if (键 === 'arguments') 参数名s = 值.split(/[,\s]+/u).filter((x) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(x)).slice(0, 9)
     }
     正文起 = 结束 + 1
   }
   const 正文 = 行s.slice(正文起).join('\n').trim()
   if (正文 === '') return undefined
-  return { name, description, ...(argumentHint === undefined || argumentHint === '' ? {} : { argumentHint }), prompt: 正文 }
+  return { name, description, ...(argumentHint === undefined || argumentHint === '' ? {} : { argumentHint }), ...(参数名s.length === 0 ? {} : { arguments: 参数名s }), prompt: 正文 }
 }
 
 /** 从路径读一个命令（文件名即命令名）。 */
@@ -68,17 +72,19 @@ export function 读命令md(文件: string, 源码: string): 命令md | undefine
  * 模板里没有任何占位符而用户给了参数时**追加**在末尾（CC 的行为：参数总是送达）。
  * 替换用函数形式，避免参数里的 `$&` / `$'` 被当成替换语法。
  */
-export function 展开命令模板(模板: string, args: string): string {
+export function 展开命令模板(模板: string, args: string, 参数名s: readonly string[] = []): string {
   const 词s = args.trim() === '' ? [] : args.trim().split(/\s+/)
   let 用了占位 = false
   /**
    * **单趟替换**：绝不能先插 `$ARGUMENTS` 再对结果扫 `$1..$9`——那样参数原文里的
    * `$1`/`$2` 会被二次替换（静默改写用户输入），甚至被吞成空串（对抗验收 P1-1）。
    */
-  const 出 = 模板.replace(/\$ARGUMENTS|\$([1-9])(?!\d)/g, (整段: string, 序号?: string) => {
+  const 出 = 模板.replace(/\$ARGUMENTS|\$([1-9])(?!\d)|\$([A-Za-z_][A-Za-z0-9_]*)/g, (整段: string, 序号?: string, 名?: string) => {
     用了占位 = true
     if (整段 === '$ARGUMENTS') return args
-    return 词s[Number(序号) - 1] ?? ''
+    if (序号 !== undefined) return 词s[Number(序号) - 1] ?? ''
+    const i = 参数名s.indexOf(名 ?? '')
+    return i === -1 ? 整段 : (词s[i] ?? '')
   })
   if (!用了占位 && args.trim() !== '') return `${出.trimEnd()}\n\n${args.trim()}`
   return 出

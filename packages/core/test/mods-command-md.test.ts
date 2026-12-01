@@ -59,4 +59,12 @@ describe('命令模板展开（AC-35）', () => {
     expect(展开命令模板('做这件事', '')).toBe('做这件事')
     expect(展开命令模板('替换：$ARGUMENTS', "a $& b $' c")).toBe("替换：a $& b $' c")
   })
+
+  it('[AC-17] ★ 命名参数：frontmatter `arguments: system` + `$system`/`$ARGUMENTS` 单趟展开', () => {
+    const 命令 = 解析命令md('---\ndescription: 迁移\narguments: system\n---\n迁移 $system，全部参数：$ARGUMENTS', 'modernize')
+    expect(命令?.arguments).toEqual(['system'])
+    expect(展开命令模板(命令!.prompt, 'testplatform --source /tmp/x', 命令!.arguments)).toBe('迁移 testplatform，全部参数：testplatform --source /tmp/x')
+    // 未声明命名参数时 $system 原样保留（不误吃）
+    expect(展开命令模板('do $system', 'x')).toBe('do $system')
+  })
 })

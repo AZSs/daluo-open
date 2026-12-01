@@ -42,6 +42,8 @@ export interface ModBandState {
 export interface 提示命令 {
   readonly description: string
   readonly argumentHint?: string
+  /** CC frontmatter `arguments:` 的命名参数（正文 `$name`）。 */
+  readonly arguments?: readonly string[]
   readonly prompt: string
 }
 

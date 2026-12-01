@@ -8,6 +8,7 @@
  */
 import type { Context } from '@daluo/cordis'
 
+import type { CcFacts } from './cc/runtime.ts'
 import { createModManager, type ModManager } from './manager.ts'
 import { MODS_SERVICE } from './service.ts'
 
@@ -54,6 +55,8 @@ export interface ModsPluginConfig {
   readonly 收当前轮?: (reason: string) => void
   /** `$.fs` 写权限档（AC-41）：缺省可写；`deny` = 只读。 */
   readonly fsWrite?: 'workspace' | 'deny'
+  /** CC 桥事实（session/usage）；headless run 也要传。 */
+  readonly ccFacts?: CcFacts
   /** CC 渲染视口（TUI 传终端尺寸）。 */
   readonly ccViewport?: () => { columns?: number; rows?: number }
   /** 热重载（AC-42）：watch 插件目录。 */
@@ -93,6 +96,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     ...(config.fsWrite === undefined ? {} : { fsWrite: config.fsWrite }),
     ...(config.watch === undefined ? {} : { watch: config.watch }),
     ...(config.ccViewport === undefined ? {} : { ccViewport: config.ccViewport }),
+    ...(config.ccFacts === undefined ? {} : { ccFacts: config.ccFacts }),
   })
   let 已关 = false
   const 服务: ModsService = {
