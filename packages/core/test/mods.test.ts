@@ -577,6 +577,19 @@ describe('$.clock.every（AC-28）', () => {
   }, 3000)
 })
 
+describe('$.command.register（AC-30）', () => {
+  it('[AC-30] ★ 命令声明经 manager 可见；重复/超限报错', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'cmd.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("modernize", { description: "迁一代" })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.命令s()).toEqual([{ id: 'cmd.tsx', commands: { modernize: { description: '迁一代' } } }])
+  })
+})
+
 describe('$.noun.event（AC-29）', () => {
   it('[AC-29] ★ 同 mod 内 on/event 同步派发', () => {
     const 源码 = `

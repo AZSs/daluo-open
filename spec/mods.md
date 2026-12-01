@@ -285,6 +285,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   与 after 合计每 mod ≤8 个；dispose 清掉 interval。
 - AC-29：假设 mod `$.noun.on('x', fn)` 后 `$.noun.event('x', payload)`，则同一 mod 的监听同步执行；
   每 mod 最多 16 个监听；跨 mod 广播未做（明确边界）。
+- AC-30：假设 mod 调 `$.command.register(name, { description })`，则声明经 manager 可见；名字 1..64、每 mod ≤32、
+  重名报错；`command.run` 执行面未做。
 
 
 ## 不做（明确否决）
