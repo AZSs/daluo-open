@@ -17,6 +17,15 @@ async function 临时目录(): Promise<string> {
 afterEach(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))) })
 
 describe('mods 作为 cordis 插件/服务（AC-20）', () => {
+  it('[AC-41] ★ applyMods 重复调用换 fsWrite ⇒ 出声并保留第一次的装配', () => {
+    const ctx = new Context()
+    const 日志: string[] = []
+    const a = applyMods(ctx, { dir: '', 日志: (_l, t) => { 日志.push(t) } })
+    const b = applyMods(ctx, { dir: '', fsWrite: 'deny', 日志: (_l, t) => { 日志.push(t) } })
+    expect(b).toBe(a)
+    expect(日志.join('\n')).toContain('fsWrite=deny')
+  })
+
   it('[AC-20] ★ applyMods 同步提供 ctx.mods；dispose 幂等', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'hello.tsx'), `

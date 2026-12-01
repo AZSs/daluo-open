@@ -17,6 +17,9 @@ export interface ModsService {
   readonly manager: ModManager
   /** 目录（由载体算好传进来；core 不猜 `<configHome>` 约定）。 */
   readonly dir: string
+  /** 装配时的实际配置（幂等冲突时用来比对，AC-41）。 */
+  readonly workspace?: string
+  readonly fsWrite?: 'workspace' | 'deny'
   /** `tool-dispatch` 通过 ctx 调它派发 `tool.call`。 */
   钩子: ModManager['钩子']
   dispose(): void
@@ -30,6 +33,8 @@ export interface ModsPluginConfig {
   readonly 日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
   /** `$.turn.abort` 的默认目标（TUI 传 interrupt.abort；server 靠钩子覆盖）。 */
   readonly 收当前轮?: (reason: string) => void
+  /** `$.fs` 写权限档（AC-41）：缺省可写；`deny` = 只读。 */
+  readonly fsWrite?: 'workspace' | 'deny'
 }
 
 /**
@@ -41,8 +46,17 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
   // 幂等：同一 ctx 重复 apply 不应创建第二个 manager（否则第二个无人持有）
   const 已有 = ctx.get(MODS_SERVICE) as ModsService | undefined
   if (已有 !== undefined) {
-    // 幂等只认第一次的目录：配置不一致时不静默（否则用户改了 dir 却没有任何地方说没生效）
-    if (已有.dir !== config.dir) config.日志?.('warn', `applyMods 已装配 ${已有.dir}，忽略新的 dir=${config.dir}`)
+    /**
+     * 幂等只认第一次的装配：`dir/workspace/fsWrite` 任一不一致都要出声——
+     * 静默忽略会让「我改了只读档」看起来生效了（AC-41 验收 P1）。
+     */
+    const 差异: string[] = []
+    if (已有.dir !== config.dir) 差异.push(`dir=${config.dir}`)
+    if (已有.workspace !== config.workspace) 差异.push(`workspace=${String(config.workspace)}`)
+    if (已有.fsWrite !== config.fsWrite) 差异.push(`fsWrite=${String(config.fsWrite)}`)
+    if (差异.length > 0) {
+      try { config.日志?.('warn', `applyMods 已装配（${已有.dir}），忽略新配置：${差异.join('、')}`) } catch { /* 诊断面自己抛也不能冒出去 */ }
+    }
     return 已有
   }
   const manager = createModManager({
@@ -50,11 +64,14 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     ...(config.workspace === undefined ? {} : { workspace: config.workspace }),
     ...(config.日志 === undefined ? {} : { 日志: config.日志 }),
     ...(config.收当前轮 === undefined ? {} : { 收当前轮: config.收当前轮 }),
+    ...(config.fsWrite === undefined ? {} : { fsWrite: config.fsWrite }),
   })
   let 已关 = false
   const 服务: ModsService = {
     manager,
     dir: config.dir,
+    workspace: config.workspace,
+    fsWrite: config.fsWrite,
     钩子: (名, payload, opts) => manager.钩子(名, payload, opts),
     dispose: () => {
       if (已关) return

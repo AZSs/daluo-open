@@ -2400,7 +2400,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P0-2** | ✅ 跨 mod `$.noun` 广播（AC-38） | 发送方同步先收到，宿主帧后转发；深度 8/总量 64；定时回调也走同一通道 |
 | **P0-3** | ✅ 多文件相对 `import`（AC-39） | 入口 esbuild bundle 内联相对 import；`packages:external` 裸模块保持外部引用；metafile+realpath 校验包内；helper 不算 mod |
 | **P0-4** | ✅ `next()` 链式改值（AC-40） | 同一 mod 内逐 handler、跨 mod 按 id 顺序传递改写后的载荷；只影响观察，不改宿主行为 |
-| **P1-1** | `$.fs` 写权限档 | 目前只有工作区相对路径门；补只读/可写档（配置 + mod 可见错误） |
+| **P1-1** | ✅ `$.fs` 写权限档（AC-41） | deny 报只读、写不跟 symlink、非法档 fail-closed；缺省仍可写；**目前只有库能力，CLI/server 未接开关** |
 | **P1-2** | 热重载 | 改 mod 要重启；watch `plugins/` 并原子重载 manager |
 | **P1-3** | readline `chat` 入口 mod 面 | 只有 TUI/桌面有；至少 `/mods` 命令 + 状态行文本输出 |
 | **P1-4** | 提示词命令非会话视图交付 | empty/settings 执行 CC 命令会滞留到回会话；给明确提示或上提消费 |

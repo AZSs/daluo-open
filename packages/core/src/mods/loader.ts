@@ -10,7 +10,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 
 import { MOD_SOURCE_EXTENSIONS, 编译mod入口 } from './compile.ts'
 import { 发现插件包s, 读插件包, type PluginPackage } from './packages.ts'
@@ -56,6 +56,8 @@ export function 加载mods(input: {
   日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
   /** `$.turn.abort` 的宿主动作（manager 逐帧传入）。 */
   收当前轮?: (reason: string) => void
+  /** `$.fs` 写权限档（AC-41）：缺省可写工作区；`deny` = 只读。 */
+  fsWrite?: 'workspace' | 'deny'
   /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
   广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
@@ -67,6 +69,13 @@ export function 加载mods(input: {
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
   const store根 = join(input.dir, '.daluo-store')
   const 工作区 = input.workspace
+  /** 写权限档（AC-41）：非法值 **fail-closed** 当只读，并出声（不静默变成可写）。 */
+  const 写档 = ((): 'workspace' | 'deny' => {
+    if (input.fsWrite === undefined || input.fsWrite === 'workspace') return 'workspace'
+    if (input.fsWrite === 'deny') return 'deny'
+    日志('warn', `未知的 fsWrite 档：${String(input.fsWrite)}，按只读处理`)
+    return 'deny'
+  })()
   const 越界相对 = (相对: string): boolean => 相对 === '..' || 相对.startsWith(`..${sep}`) || isAbsolute(相对)
   const 在区内 = (p: string): string => {
     if (工作区 === undefined || 工作区 === '') throw new Error('mods 没有工作区，$.fs 不可用')
@@ -115,6 +124,14 @@ export function 加载mods(input: {
       return JSON.stringify({ size: st.size, isFile: st.isFile(), isDirectory: st.isDirectory() })
     }
     if (op === 'write') {
+      if (写档 === 'deny') throw new Error('工作区写权限已关闭（只读档）')
+      // **写路径永不跟随符号链接**：末段悬空 symlink 会在区外创建文件（AC-41 验收 P1）
+      try {
+        if (lstatSync(abs).isSymbolicLink()) throw new Error('$.fs 不跟随符号链接写入')
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('不跟随符号链接')) throw e
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      }
       const body = text ?? ''
       // 读按字节、写也按字节（按字符会把 262144 个 CJK 写成 ~786KB，读不回来）
       const 字节 = Buffer.byteLength(body, 'utf8')
