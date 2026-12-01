@@ -86,6 +86,15 @@ module.exports.register = function ($) { $.ui.status(String(x)) }
     expect(m.坏掉[0]?.原因).toContain('越出插件包')
   })
 
+  it('[AC-39] ★ 打包路径下 `export default function register` 仍被拒（只支持具名 register）', async () => {
+    const 根 = await 包({
+      'entry.ts': 'export default function register($) { $.ui.status("x") }\n',
+    }, { name: 'default', mods: ['entry.ts'] })
+    const m = createModManager({ dir: 根, 日志: () => {} })
+    expect(m.装上).toEqual([])
+    expect(m.坏掉[0]?.原因).toContain('只支持具名 register')
+  })
+
   it('[AC-39] ★ 裸模块名保持外部引用：运行到 require 报「没有 require」', async () => {
     const 根 = await 包({
       'entry.ts': `import fs from 'node:fs'
