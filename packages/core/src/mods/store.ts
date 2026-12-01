@@ -324,6 +324,9 @@ export function createModBandStore() {
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
+    /** 状态行详情（id → 文本）：隔离宿主把渲染态镜像回父进程时用。 */
+    状态详情s: (): readonly { id: string; 文本: string }[] =>
+      [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, 文本]) => ({ id, 文本 })),
     /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */
     树s: (): ReadonlyMap<string, ModTreeNode> => new Map(状态.树s),
     /** 当前各 mod 报的面板树。 */

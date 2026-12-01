@@ -67,6 +67,8 @@ export interface ModManager {
   面板树s(): readonly { id: string; tree: ModTreeNode }[]
   /** 状态行的快照（按 id 排序；同一版本同一引用）。 */
   状态行s(): readonly string[]
+  /** 状态行详情（隔离宿主镜像用）。 */
+  状态行详情s(): readonly { id: string; 文本: string }[]
   /** 未过期短提示的快照（同一版本同一引用）。 */
   提示s(): readonly string[]
   /** 未过期提示的详情（text + expiresAt）。 */
@@ -332,6 +334,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         return 值
       }
     })(),
+    状态行详情s: () => 结果.商店.状态详情s(),
     状态行s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined
       return () => {

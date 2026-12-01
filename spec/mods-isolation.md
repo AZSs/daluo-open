@@ -1,6 +1,7 @@
 # mods 执行隔离与异步化（P2-2）
 
-> 状态：**proposed（2026-12-01）**。本文只定架构与验收，不含实现；实现按阶段落，每阶段同 commit 同步本文。
+> 状态：**phase-1 已落地（2026-12-01）**。`createIsolatedModManager`（`packages/core/src/mods/isolated/`）
+> 已实现「子进程宿主 + 父进程异步客户端 + 渲染态镜像」，AC-1..5 有测试；**surface 尚未切换**（CLI/server 仍用进程内 manager）。
 
 ## 用户故事
 
@@ -54,3 +55,11 @@
 
 - 子进程隔离**降低**故障半径，不承诺对抗恶意 mod 的完全安全。
 - 异步 API 是破坏性改动：过渡期允许同步兼容层，但**不得**在兼容层里假装异步完成（必须 await）。
+
+## 实施进度（2026-12-01，阶段 1）
+
+- `isolated/protocol.ts`：stdin/stdout 各一行 JSON；`ready/frame/响应/fatal` 四类。
+- `packages/core/scripts/mods-host.ts`：子进程内用**现有 loader/sandbox**（不重写）；每次请求回全量渲染帧；定时器/交互的版本变化异步推 `frame`。
+- `isolated/client.ts`：`createIsolatedModManager` —— 异步 `事件/运行命令/钩子`、父进程 store 镜像、崩溃感知与 pending 拒绝、关闭幂等。
+- 测试：`packages/core/test/mods-isolated.test.ts` AC-1..5（死循环不阻塞父进程需 ≥10 次事件循环 tick 且 5s 超时；崩溃拒绝；超时不留半帧；非隔离模式行为不变）。
+- **阶段 1 明确不做**：toast/open/prompt/noun 的镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
