@@ -96,6 +96,16 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 `<configHome>/mods`，与 cordis 插件分开。理由：两者生命周期不同（插件装配期装载、mod 要在会话整个期间被调用），
 而塞进插件目录会让「装一个插件」顺带获得 UI 能力——那不该是默认效果。**独立目录 = 独立开关**。
 
+### 决策 5‴：插件包 manifest（第一刀：解析，2026-12-01）
+
+插件是安装/分发单位，mod 是包内能力。首版认两种 manifest，优先 CC 形状：
+
+- `.claude-plugin/plugin.json`（优先）或 `plugin.json`；必须有 `name`（版本可选）。
+- 能力声明：`mods: string[]`（相对路径）与 `hooks/hooks.json` 的 `modules`（CC 形状），合并去重。
+- `commands/*.md` 只登记（本刀不加载）。
+- 相对路径必须留在包内（`..`/绝对路径只告警、不加载）；缺文件/坏 manifest 逐包隔离。
+- **本刀只做解析**：loader 仍按旧目录加载；下一刀把 CLI/server 的根切到插件包并迁移测试。
+
 ### 决策 5″：mods 子系统是 **cordis 插件**，具体 mod 是它的子集（2026-12-01）
 
 **破坏性重构**：载体不再 `createModManager`，也不再往 decision ctx 塞裸 manager。
@@ -253,6 +263,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - AC-20：假设载体 `applyMods(ctx, { dir })`，则 `ctx.get(MODS_SERVICE)` 返回服务（含 manager/钩子/dispose）；
   同一 ctx 重复 `applyMods` 返回同一个服务；`dispose()` 幂等且清掉 toast 定时器；server 的 `handle.close`
   会 dispose；CLI/server 源码里不再出现 `createModManager(` 调用，decision ctx 上不再塞裸 manager。
+- AC-21：假设插件包目录有 `.claude-plugin/plugin.json` + `hooks/hooks.json modules`，当解析，则包名/版本/modules/
+  commands 被正确登记；越界路径只进 warnings、不加载；坏 manifest 不拖垮同目录其它包。
+
 
 ## 不做（明确否决）
 
