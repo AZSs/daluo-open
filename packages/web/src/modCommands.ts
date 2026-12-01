@@ -43,6 +43,18 @@ export function 命令执行哨兵(c: 命令项, 会话视图: boolean): string 
   return undefined
 }
 
+/** 执行按钮的显示态（AC-44）：禁用/标签/说明全部由这一个判据派生，避免三处内联漂移。 */
+export function 命令按钮态(
+  c: 命令项,
+  会话视图: boolean,
+  执行中: boolean,
+): { 禁用: boolean; 标签: string; 提示?: string } {
+  const 拒绝 = 命令执行哨兵(c, 会话视图)
+  if (执行中) return { 禁用: true, 标签: '执行中…' }
+  if (拒绝 !== undefined) return { 禁用: true, 标签: '需会话视图', 提示: 拒绝 }
+  return { 禁用: false, 标签: '执行' }
+}
+
 /** 一行展示：`id · name <hint> — description`（与 TUI `/mods` 同形状）。 */
 export function 格式化命令项(c: 命令项): string {
   return `${c.id} · ${c.name}${c.argumentHint === undefined ? '' : ` ${c.argumentHint}`}${c.description === '' ? '' : ` — ${c.description}`}`

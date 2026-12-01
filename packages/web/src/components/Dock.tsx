@@ -245,7 +245,7 @@ function DockStart({
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot, inConversation = true }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot, inConversation = false }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -562,7 +562,7 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
     if (which === 'cmd') {
       return (
         <div className="dock-body mod">
-          <ModCommandsView frame={modsFrame} onRun={跑命令} 会话视图={inConversation ?? true} />
+          <ModCommandsView frame={modsFrame} onRun={跑命令} 会话视图={inConversation ?? false} />
         </div>
       )
     }

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作, 取新open, 命令执行哨兵 } from '../src/modCommands.ts'
+import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作, 取新open, 命令执行哨兵, 命令按钮态 } from '../src/modCommands.ts'
 
 const 组s = [
   { id: 'pane.js', commands: { advance: { description: '推进' } } },
   {
     id: 'code-modernization',
     commands: {
-      plan: { description: '做计划', argumentHint: '<阶段数>' },
+      plan: { description: '做计划', argumentHint: '<阶段数>', prompt: true },
       scan: { description: '扫描' },
     },
   },
@@ -21,7 +21,7 @@ describe('Dock 命令页签（AC-30/35）', () => {
       'code-modernization/scan',
       'pane.js/advance',
     ])
-    expect(条目[0]).toEqual({ id: 'code-modernization', name: 'plan', description: '做计划', argumentHint: '<阶段数>' })
+    expect(条目[0]).toEqual({ id: 'code-modernization', name: 'plan', description: '做计划', argumentHint: '<阶段数>', prompt: true })
   })
 
   it('[AC-36] ★ 筛选大小写不敏感，命中 id / name / description', () => {
@@ -98,6 +98,18 @@ describe('提示词命令的视图门（AC-44）', () => {
     expect(命令执行哨兵(提示词, false)).toContain('会话视图')
     expect(命令执行哨兵(提示词, true)).toBeUndefined()
     expect(命令执行哨兵(普通, false)).toBeUndefined()
+  })
+
+  it('[AC-44] ★ 按钮态由哨兵派生：禁用/标签/提示一处出，执行中优先', () => {
+    const 提示词 = { id: 'pkg', name: 'plan', description: '做计划', prompt: true }
+    const 普通 = { id: 'pane.js', name: 'advance', description: '推进' }
+    const 非会话 = 命令按钮态(提示词, false, false)
+    expect(非会话.禁用).toBe(true)
+    expect(非会话.标签).toBe('需会话视图')
+    expect(非会话.提示).toContain('会话视图')
+    expect(命令按钮态(提示词, true, false)).toEqual({ 禁用: false, 标签: '执行' })
+    expect(命令按钮态(普通, false, false)).toEqual({ 禁用: false, 标签: '执行' })
+    expect(命令按钮态(普通, false, true)).toEqual({ 禁用: true, 标签: '执行中…' })
   })
 
   it('[AC-44] ★ 列命令保留 prompt 标记（UI 据此显示与禁用）', () => {
