@@ -41,16 +41,17 @@ export interface IsolatedModManager {
   关闭(): Promise<void>
 }
 
-const 请求超时毫秒 = 15_000
+const 请求超时毫秒 = 30_000
 
 export function createIsolatedModManager(opts: IsolatedModManagerOptions): IsolatedModManager {
   const 商店 = createModBandStore()
   let 子: ChildProcessWithoutNullStreams | undefined
   let 退出原因: string | undefined
+  let 已关闭 = false
   let 序号 = 0
   let 装上: readonly string[] = []
   let 坏掉: readonly { 文件: string; 原因: string }[] = []
-  const 待回 = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  const 待回 = new Map<number, { resolve: (v: { value: unknown; unsupportedPrompt?: boolean }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   let 就绪resolve: (() => void) | undefined
   let 就绪reject: ((e: Error) => void) | undefined
   const 就绪 = new Promise<void>((resolve, reject) => { 就绪resolve = resolve; 就绪reject = reject })
@@ -81,11 +82,30 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     ...(opts.workspace === undefined ? {} : { workspace: opts.workspace }),
     ...(opts.fsWrite === undefined ? {} : { fsWrite: opts.fsWrite }),
   }
-  子 = spawn(process.execPath, [host, JSON.stringify(配置)], { stdio: ['pipe', 'pipe', 'pipe'] })
-  子.stderr.setEncoding('utf8')
-  子.stderr.on('data', (块: string) => { process.stderr.write(块) })
+  /**
+   * 最小 env（只留路径/临时目录/语言）：不把父进程的 token 等环境变量继承给子进程。
+   * `--max-old-space-size` = spec 决策 3 的资源上限。
+   */
+  const 子环境: NodeJS.ProcessEnv = {}
+  for (const k of ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL']) {
+    const v = process.env[k]
+    if (v !== undefined) 子环境[k] = v
+  }
+  子 = spawn(process.execPath, ['--max-old-space-size=256', host, JSON.stringify(配置)], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: 子环境,
+  })
+  const 进程 = 子!
+  进程.stdin.on('error', (e) => {
+    // 子进程死后写 pipe 会 EPIPE：不接会以未捕获异常崩掉**父进程**
+    const 错 = new Error(`隔离宿主 stdin 失败：${e.message}`)
+    退出原因 ??= 错.message
+    拒绝所有(错)
+  })
+  进程.stderr.setEncoding('utf8')
+  进程.stderr.on('data', (块: string) => { process.stderr.write(块) })
 
-  const 行 = createInterface({ input: 子.stdout })
+  const 行 = createInterface({ input: 进程.stdout })
   行.on('line', (文本) => {
     let 帧: 子到父
     try {
@@ -94,7 +114,11 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
       return
     }
     if ('type' in 帧 && 帧.type === 'ready') {
-      应用帧(帧.frame)
+      try { 应用帧(帧.frame) } catch (e) {
+        退出原因 ??= `隔离帧不合法：${e instanceof Error ? e.message : String(e)}`
+        就绪reject?.(new Error(退出原因))
+        return
+      }
       就绪resolve?.()
       return
     }
@@ -115,39 +139,52 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
       待回.delete(帧.id)
       if (帧.ok) {
         应用帧(帧.frame)
-        p.resolve(帧.result)
+        p.resolve({ value: 帧.result, ...(帧.未支持提示词 === true ? { unsupportedPrompt: true } : {}) })
       } else {
         p.reject(new Error(帧.error))
       }
     }
   })
 
-  子.once('exit', (码) => {
-    退出原因 ??= `隔离宿主退出（code=${String(码)}）`
+  进程.once('exit', (码) => {
+    if (!已关闭) 退出原因 ??= `隔离宿主退出（code=${String(码)}）`
     const e = new Error(退出原因)
     就绪reject?.(e)
     拒绝所有(e)
   })
-  子.once('error', (e) => {
+  进程.once('error', (e) => {
     退出原因 ??= `隔离宿主启动失败：${e.message}`
     就绪reject?.(new Error(退出原因))
     拒绝所有(new Error(退出原因))
   })
 
-  const 请求 = async (体: Record<string, unknown>): Promise<unknown> => {
-    await 就绪
-    // 被信号杀死时 exitCode 是 null、signalCode 才非空——用「退出原因」判活
-    if (子 === undefined || 退出原因 !== undefined) throw new Error(退出原因 ?? '隔离宿主已退出')
-    序号 += 1
-    const id = 序号
-    return await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        待回.delete(id)
-        reject(new Error('隔离宿主请求超时（父进程侧 15s 保护）'))
-      }, 请求超时毫秒)
-      待回.set(id, { resolve, reject, timer })
-      子!.stdin.write(`${JSON.stringify({ id, ...体 })}\n`)
+  /**
+   * **显式串行**：子进程逐行同步处理，父侧排队让「并发 1」成为契约（不是偶然），
+   * 也避免多个请求各自计时互相抢预算。
+   */
+  let 队列: Promise<unknown> = Promise.resolve()
+  const 请求 = (体: Record<string, unknown>): Promise<{ value: unknown; unsupportedPrompt?: boolean }> => {
+    const 任务 = 队列.then(async () => {
+      await 就绪
+      // 被信号杀死时 exitCode 是 null、signalCode 才非空——用「退出原因」判活
+      if (子 === undefined || 退出原因 !== undefined) throw new Error(退出原因 ?? '隔离宿主已退出')
+      if (!子.stdin.writable) throw new Error('隔离宿主 stdin 已关闭')
+      序号 += 1
+      const id = 序号
+      return await new Promise<{ value: unknown; unsupportedPrompt?: boolean }>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          待回.delete(id)
+          // **超时 = 宿主失联**：杀掉子进程，别让已判超时的调用继续改父状态
+          退出原因 ??= '隔离宿主请求超时（父进程侧 30s 保护）'
+          try { 子!.kill('SIGKILL') } catch { /* 已退 */ }
+          拒绝所有(new Error(退出原因))
+        }, 请求超时毫秒)
+        待回.set(id, { resolve, reject, timer })
+        子!.stdin.write(`${JSON.stringify({ id, ...体 })}\n`)
+      })
     })
+    队列 = 任务.then(() => undefined, () => undefined)
+    return 任务
   }
 
   return {
@@ -163,10 +200,15 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     面板s: 商店.面板s,
     状态行s: 商店.状态行s,
     命令s: 商店.命令s,
-    事件: async (id, kind, key, value) => await 请求({ op: '事件', 名: id, kind, key, ...(value === undefined ? {} : { value }) }) as 调用结果,
-    运行命令: async (id, name, args) => await 请求({ op: '运行命令', modId: id, name, ...(args === undefined ? {} : { args }) }) as 调用结果,
-    钩子: async (名, payload) => await 请求({ op: '钩子', 名, ...(payload === undefined ? {} : { payload }) }) as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[],
+    事件: async (id, kind, key, value) => (await 请求({ op: '事件', 名: id, kind, key, ...(value === undefined ? {} : { value }) })).value as 调用结果,
+    运行命令: async (id, name, args) => {
+      const 回 = await 请求({ op: '运行命令', modId: id, name, ...(args === undefined ? {} : { args }) })
+      if (回.unsupportedPrompt === true) return { 错误: '提示词命令在隔离子进程阶段 1 不支持（需要 prompt 镜像；请用非隔离模式）' }
+      return 回.value as 调用结果
+    },
+    钩子: async (名, payload) => (await 请求({ op: '钩子', 名, ...(payload === undefined ? {} : { payload }) })).value as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[],
     关闭: async () => {
+      已关闭 = true
       if (子 !== undefined && 退出原因 === undefined) {
         try {
           await Promise.race([

@@ -69,7 +69,6 @@ describe('隔离子进程（AC-1..3）', () => {
       clearInterval(表)
       expect(跳, '父进程事件循环必须还活着').toBeGreaterThanOrEqual(10)
       const r = await 等结果
-      expect(await 等结果.catch(() => ({ 错误: 'rejected' }))).toBe(r) // 不抛，返回错误结果
       expect(r.错误).toBeTruthy()
       expect(Date.now() - 起).toBeLessThan(12_000)
     } finally {
@@ -112,6 +111,10 @@ describe('隔离子进程（AC-1..3）', () => {
     const dir = await 包({
       'half.tsx': `module.exports.register = function ($) {
         $.ui.status("before")
+        $.command.register("ok", { run: function () {
+          $.ui.status("ok")
+          $.ui.设状态带({ type: 'Text', text: "OK" })
+        } })
         $.command.register("half", { run: function () {
           $.ui.status("half")
           $.ui.设状态带({ type: 'Text', text: "HALF" })
@@ -123,12 +126,65 @@ describe('隔离子进程（AC-1..3）', () => {
     try {
       await m.启动()
       expect(m.状态行s()).toEqual(['before'])
+      // 先成功提交一次，再让超时帧带改动：必须回到**上次成功态**，而不是初始态
+      expect((await m.运行命令('half.tsx', 'ok')).错误).toBeUndefined()
+      expect(m.状态行s()).toEqual(['ok'])
+      expect(m.树s().get('half.tsx')).toMatchObject({ type: 'Text', text: 'OK' })
       const r = await m.运行命令('half.tsx', 'half')
       expect(r.错误).toBeTruthy()
-      expect(m.状态行s()).toEqual(['before'])
-      expect(m.树s().get('half.tsx')).toBeUndefined()
+      expect(m.状态行s()).toEqual(['ok'])
+      expect(m.树s().get('half.tsx')).toMatchObject({ type: 'Text', text: 'OK' })
     } finally {
       await m.关闭()
     }
   }, 20_000)
+
+  it('[AC-3] ★ 并发两命令串行且各自对应；事件/钩子通道可用', async () => {
+    const dir = await 包({
+      'a.tsx': `module.exports.register = function ($, on) {
+        $.ui.设面板(<Box><Button key="go" label="G" onPress={function () { $.ui.status("pressed") }} /></Box>)
+        on("session.start", function () { $.ui.status("hooked") })
+        $.command.register("setA", { run: function (args) { $.ui.status("A:" + String(args)) } })
+      }`,
+      'b.tsx': `module.exports.register = function ($) {
+        $.command.register("setB", { run: function (args) { $.ui.status("B:" + String(args)) } })
+      }`,
+    })
+    const m = 管理(dir)
+    try {
+      await m.启动()
+      // 并发两命令：两个都成功，最终状态是后执行的那个（串行契约）
+      const [ra, rb] = await Promise.all([m.运行命令('a.tsx', 'setA', '1'), m.运行命令('b.tsx', 'setB', '2')])
+      expect(ra.错误).toBeUndefined()
+      expect(rb.错误).toBeUndefined()
+      expect(m.状态行s()).toEqual(['A:1', 'B:2'])
+      // 事件通道：Button press
+      await m.事件('a.tsx', 'press', 'go')
+      expect(m.状态行s()).toContain('pressed')
+      // 钩子通道
+      const 钩 = await m.钩子('session.start', {})
+      expect(钩.some((r) => r.id === 'a.tsx')).toBe(true)
+      expect(m.状态行s()).toContain('hooked')
+    } finally {
+      await m.关闭()
+    }
+  }, 12_000)
+
+  it('[AC-1] ★ 提示词命令在隔离阶段 1 显式报不支持（不静默成功）', async () => {
+    const 根 = await mkdtemp(join(tmpdir(), 'daluo-iso-prompt-'))
+    dirs.push(根)
+    await writeFile(join(根, 'plugin.json'), JSON.stringify({ name: 'p', mods: [] }), 'utf8')
+    await mkdir(join(根, 'commands'), { recursive: true })
+    await writeFile(join(根, 'commands', 'plan.md'), '---\ndescription: 计划\n---\n按 $ARGUMENTS 做\n', 'utf8')
+    const m = createIsolatedModManager({ dir: 根 })
+    try {
+      await m.启动()
+      const r = await m.运行命令('p', 'plan', 'x')
+      expect(r.错误).toContain('不支持')
+      // 提示请求被消费：再执行一次不会累积
+      expect((await m.运行命令('p', 'plan', 'y')).错误).toContain('不支持')
+    } finally {
+      await m.关闭()
+    }
+  }, 10_000)
 })
