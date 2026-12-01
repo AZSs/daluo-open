@@ -347,6 +347,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   超长直接拒（`MOD_MAX_TEXT`）。
 - **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager；
   `GET /mods` 已带 `revision`（每次树变化 +1），surface 可据此丢弃旧帧。
+- **未声明 `mods` 的包**：包根目录的所有源码都会各自作为入口加载——多文件请声明 `mods`（helper 只被入口 import）
+  或把 helper 放进子目录，避免它被当成第二个 mod。
 - **加载期 `$.noun.event` 只在本 mod 内同步派发**：跨 mod 转发从加载完成后的帧开始（避免加载顺序依赖）。
 - **`$.turn.abort` 的桌面口子只在钩子内**：按钮/命令事件没有会话上下文，server 不提供收轮目标（TUI 单轮，任意回调都能收）。
 - **提示词命令的交付依赖会话视图**：`$.prompt.*` 请求只由挂载了状态带（ModBand）的会话视图消费；

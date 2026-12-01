@@ -115,7 +115,10 @@ globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 // 相对 import 已在打包期内联；裸模块名仍会 require(...) —— 这里给出可读错误（沙箱不开模块解析）
 globalThis.require = function (spec) {
-  throw new Error('没有 require：只支持相对 import（打包期已内联），不能用 ' + String(spec))
+  throw new Error('没有 require：相对 import 需是**字面量**（打包期才会内联）；裸模块不能用 ' + String(spec))
+}
+globalThis.require.resolve = function (spec) {
+  throw new Error('没有 require.resolve（沙箱不开模块解析）：' + String(spec))
 }
 ;globalThis.__out.store = (function () {
   var st = Object.create(null)

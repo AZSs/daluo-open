@@ -62,10 +62,12 @@ export function 编译mod(源码: string, 文件: string): string {
  * - `metafile.inputs` 逐条 realpath 校验：`../escape` 或包内 symlink 指向包外都算「越出插件包」。
  */
 export function 编译mod入口(文件: string, 包根: string): string {
+  const 入口 = resolve(文件)
+  const 根 = resolve(包根)
   let 结果: ReturnType<typeof buildSync>
   try {
     结果 = buildSync({
-      entryPoints: [文件],
+      entryPoints: [入口],
       bundle: true,
       write: false,
       format: 'cjs',
@@ -73,7 +75,7 @@ export function 编译mod入口(文件: string, 包根: string): string {
       // 裸模块名保持外部引用（不做 node_modules 解析）；相对 import 才内联
       packages: 'external',
       metafile: true,
-      absWorkingDir: 包根,
+      absWorkingDir: 根,
       target: 'node22',
       jsx: 'transform',
       jsxFactory: '__daluo.h',
@@ -84,12 +86,19 @@ export function 编译mod入口(文件: string, 包根: string): string {
   } catch (e) {
     const 错 = e as { errors?: { text?: string; location?: { file?: string; line?: number } }[] }
     const 首 = 错.errors?.[0]
+    // 解析失败也可能发生在包外（esbuild 先读文件）；这种情况下如实报「越出插件包」
+    const 出错文件 = 首?.location?.file
+    if (typeof 出错文件 === 'string') {
+      // esbuild 的 location 可能是相对路径（相对 absWorkingDir/包根），不能拿 cwd 去解
+      const 绝对 = isAbsolute(出错文件) ? 出错文件 : resolve(根, 出错文件)
+      if (!在包内(绝对, 根)) throw new Error(`import 越出插件包：${出错文件}`)
+    }
     const 位置 = 首?.location === undefined ? 文件 : `${首.location.file ?? 文件}:${String(首.location.line ?? 0)}`
     throw new Error(首?.text === undefined ? `编译失败：${e instanceof Error ? e.message : String(e)}` : `${位置} ${首.text}`)
   }
-  const 真包 = realpathSync(包根)
+  const 真包 = realpathSync(根)
   for (const 输入 of Object.keys(结果.metafile?.inputs ?? {})) {
-    const 绝对 = resolve(包根, 输入)
+    const 绝对 = resolve(根, 输入)
     let 真 = 绝对
     try {
       真 = realpathSync(绝对)
@@ -101,7 +110,25 @@ export function 编译mod入口(文件: string, 包根: string): string {
       throw new Error(`import 越出插件包：${输入}`)
     }
   }
-  const 输出 = 结果.outputFiles?.[0]?.text
-  if (typeof 输出 !== 'string' || 输出 === '') throw new Error('编译没有产出（esbuild 未返回入口代码）')
-  return 输出
+  // 只认 JS 产物：入口 import CSS/资源时 esbuild 会额外产出 CSS，不能把那份喂进 vm。
+  // `write:false` 下单产物路径是 `<stdout>`，所以先按「只有一个产物」放行，多产物才按扩展名挑。
+  const 产物s = 结果.outputFiles ?? []
+  const js = 产物s.find((f) => 字符串js(f.path)) ?? (产物s.length === 1 ? 产物s[0] : undefined)
+  if (js === undefined) throw new Error('编译没有产出 JS（入口 import 了不支持的资源类型？）')
+  if (js.text === '') throw new Error('编译产出了空 JS')
+  return js.text
+}
+
+/** realpath 复检：词法在包内但真实路径在包外（symlink）也算越界。 */
+function 在包内(文件: string, 根: string): boolean {
+  let 真 = resolve(文件)
+  try { 真 = realpathSync(真) } catch { /* 不存在：按词法判 */ }
+  let 真根 = resolve(根)
+  try { 真根 = realpathSync(真根) } catch { /* 同上 */ }
+  const 相对 = relative(真根, 真)
+  return 相对 !== '..' && !相对.startsWith(`..${sep}`) && !isAbsolute(相对)
+}
+
+function 字符串js(路径: string): boolean {
+  return 路径.endsWith('.js') || 路径.endsWith('.cjs')
 }
