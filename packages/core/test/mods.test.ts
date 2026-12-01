@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -45,6 +45,20 @@ describe('沙箱（AC-1）', () => {
     expect(r2.错误).toContain('require')
     const r3 = 跑mod('Buffer.from("x")', 宿主())
     expect(r3.错误).toContain('Buffer')
+  })
+
+  it('[AC-1] ★ 带 fsHost 时也不能经 `.constructor` 逃到宿主 process', () => {
+    const 状态: string[] = []
+    const 源码 = `
+      module.exports.register = function ($) {
+        var out
+        try { out = String(__fsHostRef.constructor('return typeof process')()) } catch (e) { out = 'blocked' }
+        $.ui.status(out)
+      }
+    `
+    const r = 跑mod(源码, { ...宿主(), 设状态行: (t) => { 状态.push(t ?? '') } }, 'fs.tsx', '{}', () => 'ok')
+    expect(r.错误).toBeUndefined()
+    expect(状态).toEqual(['blocked'])
   })
 
   it('[AC-1] ★ 死循环被 timeout 掐断（不是把宿主卡死）', () => {
@@ -589,6 +603,54 @@ describe('$.command.register（AC-30）', () => {
     expect(m.命令s()).toEqual([{ id: 'cmd.tsx', commands: { modernize: { description: '迁一代' } } }])
   })
 
+  it('[AC-30] ★ 重名报错；第 33 个报超限（坏 mod 的声明不进命令面）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'dup.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("x", { description: "一" })
+        $.command.register("x", { description: "二" })
+      }
+    `, 'utf8')
+    await writeFile(join(dir, 'many.tsx'), `
+      module.exports.register = function ($) {
+        for (var i = 0; i < 33; i++) $.command.register("c" + i, {})
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.坏掉.find((b) => b.文件 === 'dup.tsx')?.原因).toContain('命令重复')
+    expect(m.坏掉.find((b) => b.文件 === 'many.tsx')?.原因).toContain('最多 32')
+    expect(m.命令s()).toEqual([])
+  })
+
+  it('[AC-30] ★ 钩子帧里注册的命令也回流（不只 press/run）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'hook.tsx'), `
+      module.exports.register = function ($, on) {
+        on("session.start", function () {
+          $.command.register("late", { description: "钩子里加", run: function () { $.ui.status("late-ran") } })
+        })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.命令s()).toEqual([])
+    m.钩子('session.start', {})
+    expect(m.命令s()).toEqual([{ id: 'hook.tsx', commands: { late: { description: '钩子里加' } } }])
+    expect(m.运行命令('hook.tsx', 'late').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['late-ran'])
+  })
+
+  it('[AC-30] ★ __proto__ 作命令名是普通键：可注册、可执行', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'proto.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("__proto__", { run: function () { $.ui.status("proto-ran") } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('proto.tsx', '__proto__').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['proto-ran'])
+  })
+
   it('[AC-30] ★ 命令名不能含空白；run 给非函数报错（坏 mod 留在面上）', async () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'ws.tsx'), 'module.exports.register = function ($) { $.command.register("a b", {}) }\n', 'utf8')
@@ -653,6 +715,7 @@ describe('$.command.run 执行面（AC-32）', () => {
     const r = m.运行命令('bad.tsx', 'spin')
     expect(r.错误).toBeTruthy()
     expect(Date.now() - 起, '要在 5s 预算附近回来，而不是永远').toBeLessThan(8000)
+    expect(Date.now() - 起, '不是「立刻因别的原因失败」').toBeGreaterThan(4500)
   }, 12_000)
 
   it('[AC-32] ★ run 里新注册的命令立刻可运行（handler 留在 context 内）', async () => {
@@ -732,6 +795,193 @@ describe('$.command.run 执行面（AC-32）', () => {
     const m = createModManager({ dir, 日志: () => {} })
     expect(m.运行命令('clockcmd.tsx', 'timer').错误).toContain('只能在 register 里注册')
     expect(m.状态行s()).toEqual([])
+  })
+})
+
+describe('插件包加载边界（AC-21）', () => {
+  it('[AC-21] ★ manifest 声明过但全无效 ⇒ 不回退扫包根源码', async () => {
+    const 根 = await mkdtemp(join(tmpdir(), 'daluo-mods-decl-'))
+    dirs.push(根)
+    const 包 = join(根, 'p')
+    await mkdir(包, { recursive: true })
+    await writeFile(join(包, 'plugin.json'), JSON.stringify({ name: 'p', mods: ['missing.ts'] }), 'utf8')
+    await writeFile(join(包, 'stray.tsx'), 'module.exports.register = function ($) { $.ui.status("stray") }', 'utf8')
+    const m = createModManager({ dir: 根, 日志: () => {} })
+    expect(m.装上).toEqual([])
+    expect(m.状态行s()).toEqual([])
+  })
+
+  it('[AC-21] ★ 坏 root manifest 不拖垮子包目录', async () => {
+    const 根 = await mkdtemp(join(tmpdir(), 'daluo-mods-badroot-'))
+    dirs.push(根)
+    await writeFile(join(根, 'plugin.json'), '{not json', 'utf8')
+    const 子 = join(根, 'good')
+    await mkdir(子, { recursive: true })
+    await writeFile(join(子, 'plugin.json'), JSON.stringify({ name: 'good', mods: ['good.tsx'] }), 'utf8')
+    await writeFile(join(子, 'good.tsx'), 'module.exports.register = function ($) { $.ui.status("good") }', 'utf8')
+    const m = createModManager({ dir: 根, 日志: () => {} })
+    expect(m.装上).toContain('good.tsx')
+    expect(m.状态行s()).toEqual(['good'])
+  })
+})
+
+describe('CC 对抗验收回归（2026-12-01）', () => {
+  it('[AC-1] ★ 宿主异常也不能成为逃逸通道（e.constructor.constructor）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'err.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("probe", { run: function () {
+          try { $.fs.read("nope.txt") } catch (e) {
+            try { $.ui.status("esc:" + String(e.constructor.constructor("return typeof process")())) }
+            catch (e2) { $.ui.status("blocked") }
+          }
+        } })
+      }
+    `, 'utf8')
+    const 工作区 = await mkdtemp(join(tmpdir(), 'daluo-fs-ws-'))
+    dirs.push(工作区)
+    const m = createModManager({ dir, workspace: 工作区, 日志: () => {} })
+    expect(m.运行命令('err.tsx', 'probe').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['blocked'])
+  })
+
+  it('[AC-24] ★ 工作区里的 symlink 指向区外 ⇒ 写被拒、区外文件不变', async () => {
+    const 工作区 = await mkdtemp(join(tmpdir(), 'daluo-fs-ws-'))
+    const 外 = await mkdtemp(join(tmpdir(), 'daluo-fs-out-'))
+    dirs.push(工作区, 外)
+    await writeFile(join(外, 'victim.txt'), 'orig', 'utf8')
+    await symlink(外, join(工作区, 'link'))
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'fslink.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("go", { run: function () {
+          try { $.fs.write("link/victim.txt", "pwn"); $.ui.status("wrote") } catch (e) { $.ui.status("blocked") }
+        } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, workspace: 工作区, 日志: () => {} })
+    expect(m.运行命令('fslink.tsx', 'go').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['blocked'])
+    expect(await readFile(join(外, 'victim.txt'), 'utf8')).toBe('orig')
+  })
+
+  it('[AC-22] ★ 设面板(null) 等价 close：面板真的清掉', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'nullpane.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="x" label="X" onPress={function () { $.ui.设面板(null) }} /></Box>)
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.面板s().size).toBe(1)
+    expect(m.事件('nullpane.tsx', 'press', 'x').错误).toBeUndefined()
+    expect(m.面板s().size).toBe(0)
+  })
+
+  it('[AC-22] ★ 没有面板时 close() 也能清掉 open 请求', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'open.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.open({ focus: true })
+        $.command.register("close", { run: function () { $.ui.close() } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.打开s().length).toBe(1)
+    expect(m.运行命令('open.tsx', 'close').错误).toBeUndefined()
+    expect(m.打开s()).toEqual([])
+  })
+
+  it('[AC-29] ★ 退订真的移除监听（不是只减计数）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'unsub.tsx'), `
+      module.exports.register = function ($) {
+        var off = $.noun.on("x", function () { $.ui.status("hit") })
+        off()
+        $.noun.event("x")
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.状态行s()).toEqual([])
+  })
+
+  it('[AC-27] ★ 定时回调里新画的 Button 也能触发', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'timerbtn.tsx'), `
+      module.exports.register = function ($) {
+        $.clock.after(200, function () {
+          $.ui.设状态带(<Button key="later" label="L" onPress={function () { $.ui.status("pressed") }} />)
+        })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    await new Promise((r) => setTimeout(r, 320))
+    expect(m.事件('timerbtn.tsx', 'press', 'later').错误).toBeUndefined()
+    expect(m.状态行s()).toEqual(['pressed'])
+  }, 3000)
+
+  it('[AC-17] ★ status 超长截到 500（不让一条状态撑大 GET /mods）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'long.tsx'), `
+      module.exports.register = function ($) { $.ui.status("x".repeat(600)) }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.状态行s()[0]?.length).toBe(500)
+  })
+})
+
+describe('$.prompt.fill/submit（AC-33）', () => {
+  it('[AC-33] ★ fill 落成一次性请求；take 后不重放；submit 单独来是 submit', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'p.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("fill", { run: function () { $.prompt.fill("你好") } })
+        $.command.register("submit", { run: function () { $.prompt.submit() } })
+        $.command.register("clear", { run: function () { $.prompt.fill("") } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('p.tsx', 'fill').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ id: 'p.tsx', kind: 'fill', text: '你好' }])
+    // 消费后不重放（下一次任何帧都不该再带出来）
+    expect(m.取走prompt请求(1)).toMatchObject([{ kind: 'fill', text: '你好' }])
+    expect(m.prompt请求s()).toEqual([])
+    expect(m.运行命令('p.tsx', 'submit').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ id: 'p.tsx', kind: 'submit' }])
+    m.取走prompt请求()
+    expect(m.prompt请求s()).toEqual([])
+    // 空串是合法 fill（清空输入框）
+    expect(m.运行命令('p.tsx', 'clear').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ kind: 'fill', text: '' }])
+  })
+
+  it('[AC-33] ★ 同帧 fill+submit 合并成一条带文本的 submit（不赌渲染时序）', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'both.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("both", { run: function () { $.prompt.fill("直发"); $.prompt.submit() } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('both.tsx', 'both').错误).toBeUndefined()
+    expect(m.prompt请求s()).toMatchObject([{ id: 'both.tsx', kind: 'submit', text: '直发' }])
+  })
+
+  it('[AC-33] ★ 非字符串 / 超过 100000 字符报错，且不留下请求', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'bad.tsx'), `
+      module.exports.register = function ($) {
+        $.command.register("num", { run: function () { $.prompt.fill(1) } })
+        $.command.register("big", { run: function () { $.prompt.fill("x".repeat(100001)) } })
+        $.command.register("ok", { run: function () { $.prompt.fill("x".repeat(100000)) } })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.运行命令('bad.tsx', 'num').错误).toContain('需要字符串')
+    expect(m.运行命令('bad.tsx', 'big').错误).toContain('100000')
+    expect(m.prompt请求s()).toEqual([])
+    expect(m.运行命令('bad.tsx', 'ok').错误).toBeUndefined()
+    expect(m.prompt请求s()[0]?.kind).toBe('fill')
   })
 })
 
@@ -972,7 +1222,7 @@ describe('$.ui 状态面（AC-17）', () => {
     expect(m.事件('ui.tsx', 'press', 'c').错误).toBeUndefined()
     expect(m.面板s().size).toBe(0)
     expect(m.版本()).toBeGreaterThan(v1)
-    expect(v1).toBeGreaterThanOrEqual(v0) // status(null) 本来就是空：不该凭空涨版本
+    expect(v1).toBe(v0) // status(null) 本来就是空：不该凭空涨版本
   })
 })
 

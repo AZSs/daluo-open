@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -48,5 +48,19 @@ describe('插件包 manifest（AC-21）', () => {
     const scan = 发现插件包s(根)
     expect(scan.bad[0]?.dir).toContain('bad')
     expect(scan.packages.map((p) => p.name)).toEqual(['p'])
+  })
+
+  it('[AC-21] ★ symlink 指向包外 ⇒ 只告警不加载；`..foo` 是包内合法文件名', async () => {
+    const 根 = await 临时目录()
+    const 包 = join(根, 'p')
+    await mkdir(包, { recursive: true })
+    await writeFile(join(根, 'outside.ts'), 'module.exports.register = function () {}', 'utf8')
+    await writeFile(join(包, '..foo.ts'), 'module.exports.register = function () {}', 'utf8')
+    await symlink(join(根, 'outside.ts'), join(包, 'link.ts'))
+    await writeFile(join(包, 'plugin.json'), JSON.stringify({ name: 'p', mods: ['link.ts', '..foo.ts'] }), 'utf8')
+    const pkg = 读插件包(包)
+    expect(pkg?.mods.map((m) => m.split('/').pop())).toEqual(['..foo.ts'])
+    expect(pkg?.warnings.join(' ')).toContain('越界')
+    expect(pkg?.declared).toBe(true)
   })
 })

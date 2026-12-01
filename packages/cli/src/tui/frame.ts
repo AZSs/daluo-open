@@ -79,8 +79,9 @@ export function frameView(o: FrameInput): ReturnType<typeof h> {
      */
     ...(o.modPane ?? []).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
     ...(o.modBand ?? []).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
-    ...(o.modStatus ?? []).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
+    // AC-18：toast **在 status 之前**（先出现的短提示更靠近对话流）
     ...(o.modToast ?? []).map((line, i) => h(Text, { key: `mt${String(i)}`, color: 主题.色.强调 }, 裁到宽(line, o.内容宽))),
+    ...(o.modStatus ?? []).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, o.内容宽))),
     h(Box, { flexDirection: 'column' }, ...o.prompt),
     ...agentLines(o.代理活动 ?? [], Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
     ...(o.队列行 === null ? [] : [h(Text, { color: 主题.色.次要 }, o.队列行)]),

@@ -18,7 +18,7 @@ import type { 导出结果 } from './export.ts'
 import type { 复制请求 } from './copy.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
-import type { ModTreeNode } from '@daluo/core/internal'
+import type { ModPromptRequest, ModTreeNode } from '@daluo/core/internal'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { SessionCompactBudget } from '@daluo/core'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
@@ -144,7 +144,18 @@ export interface TuiAppProps {
    */
   modCommands?: {
     list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+    /** 已装载的 mod id（含零命令的 mod）。 */
+    ids?: () => readonly string[]
     run: (id: string, name: string, args?: string) => { readonly 错误?: string }
+  }
+  /**
+   * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill/submit` 的一次性请求。
+   * 壳按序消费（fill 设 editor；submit 提交当前输入），消费后调 `take(seq)`。
+   */
+  modPrompt?: {
+    subscribe: (f: () => void) => () => void
+    getSnapshot: () => readonly ModPromptRequest[]
+    take: (seq: number) => void
   }
 
   meta: TuiMeta

@@ -108,6 +108,8 @@ export interface ModsFrame {
   toastExpiresAt?: number[]
   /** `$.ui.open` 请求：surface 据此切/聚焦「面板」页签。 */
   open?: { id: string; focus: boolean; rows?: number }[]
+  /** `$.prompt.*`（AC-33）：一次性请求，只在 `?prompt=1` 的拉取里出现（读完即清）。 */
+  prompt?: { id: string; seq: number; kind: 'fill' | 'submit'; text?: string }[]
   failed: { id: string; reason: string }[]
 }
 
@@ -369,9 +371,11 @@ export function 下次重拉毫秒(过期s: readonly number[], now: number): num
  * `/mods` 的拉取器（状态带与 Dock 共用一份协议）。**不做全局单例**：两处各拉各的，
  * 但交互后广播 `daluo:mods-changed`，两边都会重拉，避免状态带停在旧帧。
  */
-export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void } {
+export function useModsFrame(opts: { prompt?: boolean } = {}): { frame: ModsFrame | null; 事件: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => void } {
   const [frame, setFrame] = useState<ModsFrame | null>(null)
-  const 拉 = useCallback((): Promise<ModsFrame> => 请求<ModsFrame>('/mods'), [])
+  // 只有一处（状态带）带 `?prompt=1`：请求是读后即清的一次性资源，两处抢会丢
+  const 路径 = opts.prompt === true ? '/mods?prompt=1' : '/mods'
+  const 拉 = useCallback((): Promise<ModsFrame> => 请求<ModsFrame>(路径), [路径])
   useEffect(() => {
     let 活的 = true
     const 刷新 = (): void => { void 拉().then((f) => { if (活的) setFrame(f) }).catch(() => {}) }
@@ -384,6 +388,10 @@ export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, 
     const 请求 = frame?.open ?? []
     if (请求.length === 0) return
     window.dispatchEvent(new CustomEvent('daluo:mods-open', { detail: 请求[0] }))
+  }, [frame])
+  // `$.prompt.*`（AC-33）：转成窗口事件，由持有输入框的组件（ConversationView）应用。
+  useEffect(() => {
+    for (const req of frame?.prompt ?? []) window.dispatchEvent(new CustomEvent('daluo:mods-prompt', { detail: req }))
   }, [frame])
   // toast 的 TTL 由服务端定时清；桌面端没有推送，必须按最早的 expiresAt 主动重拉一次。
   useEffect(() => {
@@ -407,6 +415,6 @@ export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, 
 
 /** 输入框上方的状态带容器。 */
 export function ModBand(): ReactNode {
-  const { frame, 事件 } = useModsFrame()
+  const { frame, 事件 } = useModsFrame({ prompt: true })
   return <ModBandView frame={frame} onEvent={事件} />
 }

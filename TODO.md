@@ -2353,13 +2353,23 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 - 桌面：`POST /mods/event` 增 `kind=command`（`key`=命令名、`value`=参数串，可省），走同一个 `运行命令`。
 - 判据：`packages/core/test/mods.test.ts` 的 `[AC-32]` 4 条（应用 status/树/store 且 store 跨重载持久、未知 id/name/缺 run、抛错原话与死循环 5s 预算、run 内动态注册立即可执行）；`packages/cli/test/tui-mods-command.test.ts` 3 条（列表/解析执行/错误与用法）；`packages/server/test/mods-routes.test.ts` 1 条（参数到位、状态带更新、未知命令 ok:false）。`npm run typecheck` 0 错误。
 
+**`$.prompt.fill/submit` 输入框面（2026-12-01，AC-33）**：
+- `$.prompt.fill(text)` 填 TUI 的 editor / 桌面 `draft`；`$.prompt.submit()` 提交当前输入；同帧 fill+submit 在沙箱与 store 两层合并为「直接提交这段文本」（不赌渲染时序）。
+- 请求一次性：store 存 `{id,seq,kind,text?}`，TUI 按 seq 消费；桌面只在 `GET /mods?prompt=1` 时读走并清（Dock 那路不带 flag，不会抢）。
+- 判据：core `[AC-33]` 3 条（fill/submit 一次性、同帧合并、非字符串与 100000 上限）+ 反例（空串合法=清空）；server `[AC-32]` 增 `value:null` 与 POST 401；`npm run typecheck` 0 错误。
+
+**CC 对抗验收（2026-12-01，通道恢复后补做）**：
+- 通道根因是 magpie 代理（`127.0.0.1:3425`）没起；起来后 CC 子 agent 可正常读写仓库。
+- 命令面验收（P1）：①超时/丢弃帧只回滚 store、status/toast/open 会泄漏到下一帧 → 抽 `丢弃帧()` 统一清整帧（超时/oversize/解析失败四路共用）；②AC-30「重复/超限」测试名不副实 → 补重名/第 33 条用例。P2 已修：`value:null` 视为无参、零命令 mod 的 `/mods <id>` 提示、超时下界断言、回滚预算改 100ms。
+- 加载面验收（P0/P1）：①**`__fsHostRef` 是宿主函数，可经 `.constructor` 逃到宿主 `process`** → 桥函数摘原型链（`Object.setPrototypeOf`）；②更深一层：**宿主 `Error` 跨 realm 抛进 mod**，`e.constructor.constructor` 同样能拿回宿主 `process` → 桥只返回 JSON 字符串（`{ok,value}`/`{ok:false,error}`）、context 自己抛 Error，补 `[AC-1]` 回归；③symlink 指向包外可加载 → `realpath` 二次判定；④manifest 声明全无效时回退扫包根源码 → 加 `declared` 标记。P2 已修：root manifest 坏不拖垮子包、包级 warning 只打一次、`..foo` 不误判越界、同 basename id 冲突加序号、`/configHome/mods`→`/plugins` 文档漂移。
+- 能力面验收（P1/P2）：AC-18 toast 在 TUI 被排在 status 之后（测试还把错序钉死）→ 两条渲染路径改为 toast 在前、测试断言同步；AC-22 `设面板(null)` 原来静默无效、无面板时 `close()` 清不掉 open → `设面板` 不再早退；AC-24 写侧跟 symlink 逃逸 + 写按字符/读按字节 → `realpath` 复检 + 统一按字节；AC-29 退订只减计数 → 真 splice；AC-27/28 定时回调新画的 Button 按不了 → 定时帧补 `提交回调`；另修：丢弃帧补清 `prompt`、status 截 500、剪枝按实例自己的树（不再用跨 mod 并集）、`deps.mods()` 也进 try。回归测试 7 条（`CC 对抗验收回归`）+ 既有 AC 用例，core mods 112 条。
+
 下一步（按顺序）：
-1. `$.prompt.fill/submit`：TUI 填 editor、桌面填输入框；`prompt.submit` 事件先观察（不加改写）。
-2. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
-3. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
-4. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
-5. 每项完成后尽力重试 Claude Code 验收；通道当前 `invalid-result`，不可用就内置代理代验并记录。
+1. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
+2. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
+3. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+4. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
 
 已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
-桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；
+桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；`$.prompt.*` 请求只有「有输入框的 surface」会消费（桌面需会话视图挂载 ModBand），无消费端时请求留在 store。
 readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既有缺陷：桌面会被反复抢焦点，不在本刀范围）。

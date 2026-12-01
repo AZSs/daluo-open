@@ -24,11 +24,21 @@ export interface ModBandState {
   打开s: Map<string, { focus: boolean; rows?: number }>
   /** `$.command.register` 的声明（每 mod 一份）。 */
   命令s: Map<string, Record<string, { description: string }>>
+  /** `$.prompt.fill/submit` 的一次性请求（surface 消费后即删，不重放）。 */
+  prompt请求s: readonly ModPromptRequest[]
   /** 每个 mod 当前报的**面板**树（桌面端画在侧边/输入框上方；带宽/高度另算）。 */
   面板s: Map<string, ModTreeNode>
   /** 坏掉的 mod（id → 一句话原因）：**留在面上**，不静默跳过。 */
   坏的: Map<string, string>
 }
+
+/**
+ * `$.prompt.*` 的请求（AC-33）：`fill` 只填输入框；`submit` 提交。
+ * 同一帧先 fill 后 submit 会在 store 里合并成一条 `submit`（带 text）——surface 不必赌渲染时序。
+ */
+export type ModPromptRequest =
+  | { readonly id: string; readonly seq: number; readonly kind: 'fill'; readonly text: string }
+  | { readonly id: string; readonly seq: number; readonly kind: 'submit'; readonly text?: string }
 
 /**
  * 状态带的**总行数上限**（`X-03` 第一轮审查 P0）：状态带挤掉消息区是「装个 mod 就版式坏掉」的形态，
@@ -37,7 +47,9 @@ export interface ModBandState {
 export const MOD_BAND_MAX_LINES = 2
 
 export function createModBandStore() {
-  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 坏的: new Map() }
+  let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), prompt请求s: [], 坏的: new Map() }
+  /** prompt 请求的序号（单调；surface 按它消费，避免误删新请求）。 */
+  let promptSeq = 0
   /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
   const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
@@ -122,17 +134,22 @@ export function createModBandStore() {
     版本: (): number => 版本,
     /** 某个 mod 报出面板树（`undefined` = 收起）。 */
     设面板: (id: string, tree: ModTreeNode | undefined): void => {
-      if (同树(状态.面板s.get(id), tree)) return
-      const 新 = new Map(状态.面板s)
-      if (tree === undefined) 新.delete(id)
-      else 新.set(id, tree)
       if (tree === undefined) {
+        // **先清 `打开s` 再判「树没变」**：没有面板时同一个 undefined 也早退，否则 open 请求永远清不掉
+        const 要清 = 状态.面板s.has(id) || 状态.打开s.has(id)
+        if (!要清) return
+        const 新 = new Map(状态.面板s)
+        新.delete(id)
         const 开 = new Map(状态.打开s)
         开.delete(id)
         状态 = { ...状态, 面板s: 新, 打开s: 开 }
-      } else {
-        状态 = { ...状态, 面板s: 新 }
+        通知()
+        return
       }
+      if (同树(状态.面板s.get(id), tree)) return
+      const 新 = new Map(状态.面板s)
+      新.set(id, tree)
+      状态 = { ...状态, 面板s: 新 }
       通知()
     },
     /** 某个 mod 报出常驻状态行（`undefined` = 清掉）。 */
@@ -162,6 +179,36 @@ export function createModBandStore() {
     /** 当前命令声明（按 id 排序）。 */
     命令s: (): readonly { id: string; commands: Record<string, { description: string }> }[] =>
       [...状态.命令s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, commands]) => ({ id, commands })),
+    /**
+     * `$.prompt.*` 请求（AC-33）。**同帧 fill → submit 合并**成一条带 text 的 submit：
+     * 否则 surface 得赌「设完 editor 再提交」的渲染时序（TUI 与桌面各有一套，赌不起）。
+     */
+    设prompt: (id: string, req: { kind: 'fill'; text: string } | { kind: 'submit'; text?: string }): void => {
+      const 当前 = 状态.prompt请求s
+      const 尾 = 当前[当前.length - 1]
+      promptSeq += 1
+      const 合并 = req.kind === 'submit' && 尾 !== undefined && 尾.id === id && 尾.kind === 'fill'
+      const 新项: ModPromptRequest = req.kind === 'fill'
+        ? { id, seq: promptSeq, kind: 'fill', text: req.text }
+        : 合并
+          ? { id, seq: promptSeq, kind: 'submit', text: 尾.text }
+          : { id, seq: promptSeq, kind: 'submit', ...(req.text === undefined ? {} : { text: req.text }) }
+      状态 = { ...状态, prompt请求s: 合并 ? [...当前.slice(0, -1), 新项] : [...当前, 新项] }
+      通知()
+    },
+    /** 未消费的 prompt 请求（顺序 = 产生顺序；surface 取走后必须调 `取走prompt请求`）。 */
+    prompt请求s: (): readonly ModPromptRequest[] => 状态.prompt请求s,
+    /** surface 消费请求：给 seq 删这一条；不给就全清。返回**被取走的**那些。 */
+    取走prompt请求: (seq?: number): readonly ModPromptRequest[] => {
+      const 当前 = 状态.prompt请求s
+      if (当前.length === 0) return 当前
+      const 取走 = seq === undefined ? 当前 : 当前.filter((r) => r.seq === seq)
+      if (取走.length === 0) return 取走
+      const 下一 = seq === undefined ? [] : 当前.filter((r) => r.seq !== seq)
+      状态 = { ...状态, prompt请求s: 下一 }
+      通知()
+      return 取走
+    },
     /** 当前 open 请求（按 id 排序）。 */
     打开s: (): readonly { id: string; focus: boolean; rows?: number }[] =>
       [...状态.打开s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, o]) => ({ id, ...o })),
@@ -213,7 +260,7 @@ export function createModBandStore() {
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
-      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 坏的: new Map() }
+      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), prompt请求s: [], 坏的: new Map() }
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),

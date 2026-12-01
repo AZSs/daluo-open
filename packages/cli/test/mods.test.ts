@@ -114,9 +114,9 @@ describe('TUI 面板（AC-10）', () => {
     const 提示 = s.indexOf('TOAST行')
     const 输入 = s.indexOf('INPUT区')
     expect(带).toBeGreaterThanOrEqual(0)
-    expect(带).toBeLessThan(状)
-    expect(状).toBeLessThan(提示)
-    expect(提示).toBeLessThan(输入)
+    expect(带).toBeLessThan(提示)
+    expect(提示).toBeLessThan(状)
+    expect(状).toBeLessThan(输入)
   })
 
   it('[AC-20] ★ CLI 走 ctx.mods 服务，不再手工 createModManager', async () => {

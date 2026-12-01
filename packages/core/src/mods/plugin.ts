@@ -15,7 +15,7 @@ export { MODS_SERVICE }
 
 export interface ModsService {
   readonly manager: ModManager
-  /** 目录（诊断/装配用；插件是唯一知道 `<configHome>/mods` 约定的人）。 */
+  /** 目录（由载体算好传进来；core 不猜 `<configHome>` 约定）。 */
   readonly dir: string
   /** `tool-dispatch` 通过 ctx 调它派发 `tool.call`。 */
   钩子: ModManager['钩子']
@@ -38,7 +38,11 @@ export interface ModsPluginConfig {
 export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
   // 幂等：同一 ctx 重复 apply 不应创建第二个 manager（否则第二个无人持有）
   const 已有 = ctx.get(MODS_SERVICE) as ModsService | undefined
-  if (已有 !== undefined) return 已有
+  if (已有 !== undefined) {
+    // 幂等只认第一次的目录：配置不一致时不静默（否则用户改了 dir 却没有任何地方说没生效）
+    if (已有.dir !== config.dir) config.日志?.('warn', `applyMods 已装配 ${已有.dir}，忽略新的 dir=${config.dir}`)
+    return 已有
+  }
   const manager = createModManager({
     dir: config.dir,
     ...(config.workspace === undefined ? {} : { workspace: config.workspace }),

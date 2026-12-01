@@ -10,12 +10,13 @@
  */
 
 import { 加载mods, type 加载结果 } from './loader.ts'
-import { createModBandStore } from './store.ts'
+import { createModBandStore, type ModPromptRequest } from './store.ts'
 import { MODS_SERVICE } from './service.ts'
 import { 交互键s, type ModTreeNode } from './tree.ts'
 import type { 调用结果 } from './sandbox.ts'
 
 export { MODS_SERVICE }
+export type { ModPromptRequest } from './store.ts'
 
 export interface ModManagerOptions {
   /** `$.fs` 的工作区根（缺省 = fs 不可用）。 */
@@ -62,6 +63,10 @@ export interface ModManager {
   打开s(): readonly { id: string; focus: boolean; rows?: number }[]
   /** `$.command.register` 声明（同一版本同一引用）。 */
   命令s(): readonly { id: string; commands: Record<string, { description: string }> }[]
+  /** `$.prompt.*` 的未消费请求（同一版本同一引用）。 */
+  prompt请求s(): readonly ModPromptRequest[]
+  /** surface 消费：给 seq 删一条，不给就全清。 */
+  取走prompt请求(seq?: number): readonly ModPromptRequest[]
   /** 关闭（dispose）：清 toast 定时器等进程内资源；幂等。 */
   关闭(): void
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
@@ -75,13 +80,19 @@ export interface ModManager {
   钩子(名: string, payload?: unknown): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
 }
 
-/** 当前 store 里 band + pane 的全部交互 key（并集：只更新一侧时不会误删另一侧）。 */
-function 当前交互键s(商店: 加载结果['商店']): string[] {
-  const 出: string[] = []
-  for (const tree of [...商店.树s().values(), ...商店.面板s().values()]) {
-    for (const k of 交互键s(tree)) if (!出.includes(k)) 出.push(k)
+/**
+ * **按实例**剪枝（band∪pane 是本 mod 自己的两张树）。用全局并集会让 A 移除的 key
+ * 被 B 的同名 key 保活——`POST /mods/event` 拿旧 key 仍能触发 A 的失效回调。
+ */
+function 按实例剪枝(结果: 加载结果): void {
+  for (const [id, 实例] of 结果.实例s) {
+    const 键 = new Set<string>()
+    const 树 = 结果.商店.树s().get(id)
+    if (树 !== undefined) for (const k of 交互键s(树)) 键.add(k)
+    const 面板 = 结果.商店.面板s().get(id)
+    if (面板 !== undefined) for (const k of 交互键s(面板)) 键.add(k)
+    实例.剪枝([...键])
   }
-  return 出
 }
 
 const 缺省日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
@@ -146,6 +157,17 @@ export function createModManager(input: ModManagerOptions): ModManager {
         return 值
       }
     })(),
+    prompt请求s: (() => {
+      let 缓存: { 版本: number; 值: readonly ModPromptRequest[] } | undefined
+      return () => {
+        const 版本 = 结果.商店.版本()
+        if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
+        const 值 = 结果.商店.prompt请求s()
+        缓存 = { 版本, 值 }
+        return 值
+      }
+    })(),
+    取走prompt请求: (seq) => 结果.商店.取走prompt请求(seq),
     打开s: (() => {
       let 缓存: { 版本: number; 值: readonly { id: string; focus: boolean; rows?: number }[] } | undefined
       return () => {
@@ -182,7 +204,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const 实例 = 结果.实例s.get(id)
       if (实例 === undefined) return { 错误: `没有这个 mod（或它没有回调）：${id}` }
       const r = 实例.调用(kind, key, value)
-      实例.剪枝(当前交互键s(结果.商店))
+      按实例剪枝(结果)
       return r
     },
     运行命令: (id, name, args) => {
@@ -195,8 +217,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
         return { 错误: `命令参数超过 ${String(MOD_ARGS_MAX)} 字符` }
       }
       const r = 实例.运行命令(name, args)
-      // 命令可能改了树/面板：按当前并集剪枝，旧控件不能继续触发
-      实例.剪枝(当前交互键s(结果.商店))
+      // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
+      按实例剪枝(结果)
       return r
     },
     钩子: (名, payload) => {
@@ -217,9 +239,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
         if (r.错误 !== undefined) 日志('warn', `mod ${id} 处理 ${名} 失败：${r.错误}`)
         出.push(r.错误 === undefined ? { id, 结果s: r.结果s } : { id, 结果s: r.结果s, 错误: r.错误 })
       }
-      // 钩子也可能改树：按**当前 band+pane 的并集**剪枝（只更新 band 时面板 key 仍在）
-      const 键s = 当前交互键s(结果.商店)
-      for (const 实例 of 结果.实例s.values()) 实例.剪枝(键s)
+      // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
+      按实例剪枝(结果)
       return 出
     },
   }

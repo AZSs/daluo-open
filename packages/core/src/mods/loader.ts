@@ -9,7 +9,7 @@
  * 三条纪律不变：只有 register 的才算 mod；坏一个不拖垮别人；没有包 ⇒ 空（常态）。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { realpathSync } from 'node:fs'
 
 import { MOD_SOURCE_EXTENSIONS, 编译mod } from './compile.ts'
@@ -62,39 +62,59 @@ export function 加载mods(input: {
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
   const store根 = join(input.dir, '.daluo-store')
   const 工作区 = input.workspace
+  const 越界相对 = (相对: string): boolean => 相对 === '..' || 相对.startsWith(`..${sep}`) || isAbsolute(相对)
   const 在区内 = (p: string): string => {
     if (工作区 === undefined || 工作区 === '') throw new Error('mods 没有工作区，$.fs 不可用')
     if (typeof p !== 'string' || p === '' || isAbsolute(p)) throw new Error('$.fs 路径必须是工作区相对路径')
     const abs = resolve(工作区, p)
-    const 相对 = relative(工作区, abs)
-    if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+    if (越界相对(relative(工作区, abs))) throw new Error('$.fs 路径越界')
     return abs
+  }
+  /** 真实路径复检：工作区里的 symlink 指向外面时，词法检查通过、写读会落到区外。 */
+  const 真路径 = (abs: string, 允许不存在 = false): string => {
+    const 区 = realpathSync(工作区!)
+    const 复检 = (real: string): string => {
+      if (越界相对(relative(区, real))) throw new Error('$.fs 路径越界')
+      return real
+    }
+    try {
+      return 复检(realpathSync(abs))
+    } catch (e) {
+      if (!允许不存在) throw e
+      const 父 = dirname(abs)
+      const 真父 = 父 === abs ? 父 : realpathSync(父)
+      return 复检(join(真父, basename(abs)))
+    }
   }
   const fsHost = (op: string, p: string, text?: string): string => {
     const abs = 在区内(p)
-    if (op === 'exists') return existsSync(abs) ? '1' : ''
+    if (op === 'exists') {
+      if (!existsSync(abs)) return ''
+      // 指向区外的 symlink 当「不存在」处理（查询不该把区外路径暴露成 true）
+      try { return 真路径(abs) === '' ? '' : '1' } catch { return '' }
+    }
     if (op === 'list') {
-      const real = realpathSync(abs)
-      const 相对 = relative(realpathSync(工作区!), real)
-      if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+      const real = 真路径(abs)
       return JSON.stringify(readdirSync(real).sort().slice(0, 200))
     }
     if (op === 'read') {
-      const real = realpathSync(abs)
-      const 相对 = relative(realpathSync(工作区!), real)
-      if (相对.startsWith('..') || isAbsolute(相对)) throw new Error('$.fs 路径越界')
+      const real = 真路径(abs)
+      // 先看大小再读：超大文件在拒绝前不该先吃满内存
+      if (statSync(real).size > 262_144) throw new Error('$.fs 读文件超过 262144 字节')
       const buf = readFileSync(real)
       if (buf.length > 262_144) throw new Error('$.fs 读文件超过 262144 字节')
       return buf.toString('utf8')
     }
     if (op === 'stat') {
-      const st = statSync(abs)
+      const st = statSync(真路径(abs))
       return JSON.stringify({ size: st.size, isFile: st.isFile(), isDirectory: st.isDirectory() })
     }
     if (op === 'write') {
       const body = text ?? ''
-      if (body.length > 262_144) throw new Error('$.fs 写文件超过 262144 字符')
-      writeFileSync(abs, body, 'utf8')
+      // 读按字节、写也按字节（按字符会把 262144 个 CJK 写成 ~786KB，读不回来）
+      const 字节 = Buffer.byteLength(body, 'utf8')
+      if (字节 > 262_144) throw new Error('$.fs 写文件超过 262144 字节')
+      writeFileSync(真路径(abs, true), body, 'utf8')
       return ''
     }
     throw new Error(`$.fs 不认识的操作：${op}`)
@@ -109,25 +129,30 @@ export function 加载mods(input: {
     }
     return { 商店, 实例s, 装上, 坏掉 }
   }
+  const 收扫描 = (scan: ReturnType<typeof 发现插件包s>): void => {
+    for (const b of scan.bad) {
+      const 原因 = 单行原因(`插件包坏了：${b.reason}`)
+      坏掉.push({ 文件: basename(b.dir), 原因 })
+      商店.记坏(basename(b.dir), 原因)
+      日志('warn', `插件包 ${b.dir} 加载失败：${原因}`)
+    }
+    包s.push(...scan.packages)
+  }
   try {
     const 根 = 读插件包(input.dir)
     if (根 !== undefined) {
       包s.push(根)
+      日志('log', `root 自身是插件包（${根.name}）：其子目录不再作为插件包扫描`)
     } else {
-      const scan = 发现插件包s(input.dir)
-      for (const b of scan.bad) {
-        const 原因 = 单行原因(`插件包坏了：${b.reason}`)
-        坏掉.push({ 文件: basename(b.dir), 原因 })
-        商店.记坏(basename(b.dir), 原因)
-        日志('warn', `插件包 ${b.dir} 加载失败：${原因}`)
-      }
-      包s.push(...scan.packages)
+      收扫描(发现插件包s(input.dir))
     }
   } catch (e) {
+    // **坏 root manifest 不能拖垮子包**（对抗验收 P2）：root 记坏，子目录照常发现
     const 原因 = 单行原因(`插件包扫描失败：${e instanceof Error ? e.message : String(e)}`)
     坏掉.push({ 文件: basename(input.dir), 原因 })
     商店.记坏(basename(input.dir), 原因)
     日志('warn', 原因)
+    try { 收扫描(发现插件包s(input.dir)) } catch { /* 子包扫描自己也坏就到此为止 */ }
   }
   const 清定时器 = (): void => { for (const t of 定时器s.values()) clearTimeout(t); 定时器s.clear() }
   if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 清定时器 }
@@ -136,8 +161,11 @@ export function 加载mods(input: {
   const 装一个 = (pkg: PluginPackage, 文件: string): void => {
     let id = basename(文件)
     if (已用id.has(id)) id = `${pkg.name}/${id}`
+    // 同名包 + 同 basename 仍可能撞：加序号直到唯一（否则后装的会覆盖前者的实例/树）
+    let n = 2
+    const 基 = id
+    while (已用id.has(id)) { id = `${基}~${String(n)}`; n += 1 }
     已用id.add(id)
-    for (const w of pkg.warnings) 日志('warn', `插件包 ${pkg.name}：${w}`)
 
     let 源码: string
     try {
@@ -179,6 +207,7 @@ export function 加载mods(input: {
       提示: (文本, ttlMs) => 商店.设提示(id, 文本, ttlMs),
       设打开: (opts) => 商店.设打开(id, opts),
       设命令s: (cmds) => 商店.设命令s(id, cmds),
+      设prompt: (req) => 商店.设prompt(id, req),
       失效: () => 商店.失效(),
       存store: (store) => {
         try {
@@ -197,6 +226,10 @@ export function 加载mods(input: {
     }, id, 初始store, fsHost)
     if (r.错误 !== undefined) {
       const 原因 = 单行原因(r.错误)
+      // 坏 mod 的声明不进命令面/状态带：它执行不了，列出来只会点出「没有这个 mod」
+      商店.设命令s(id, {})
+      商店.设(id, undefined)
+      商店.设面板(id, undefined)
       坏掉.push({ 文件: id, 原因 })
       商店.记坏(id, 原因)
       日志('warn', `mod ${id} 加载失败：${原因}`)
@@ -225,7 +258,13 @@ export function 加载mods(input: {
   }
 
   for (const pkg of 包s) {
-    const 模块s = pkg.mods.length > 0 ? pkg.mods : 包内源码s(pkg.dir)
+    // 包级 warning 只打一次（原来在每个文件里打，多文件时重复）
+    for (const w of pkg.warnings) 日志('warn', `插件包 ${pkg.name}：${w}`)
+    /**
+     * **显式声明优先**（对抗验收 P1）：manifest 声明过 mods/modules 但有效项为 0 时，
+     * 不能回退去扫包根全部源码——那会让「声明」形同虚设，也让越界声明变成「加载了别的东西」。
+     */
+    const 模块s = pkg.declared ? pkg.mods : 包内源码s(pkg.dir)
     for (const 文件 of 模块s) 装一个(pkg, 文件)
   }
   return { 商店, 实例s, 装上, 坏掉, 清定时器 }

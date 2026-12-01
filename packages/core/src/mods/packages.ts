@@ -8,8 +8,8 @@
  * 声明面：`mods`（相对路径数组）与 `hooks/hooks.json` 的 `modules`（CC 形状）。
  * 只解析**路径**，不加载代码；加载仍由 loader 的沙箱负责。
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export interface PluginPackage {
   /** 包名（manifest.name；也用作 mod id 前缀）。 */
@@ -20,6 +20,11 @@ export interface PluginPackage {
   readonly mods: readonly string[]
   /** 声明的命令 md（绝对路径；本版不加载，只登记）。 */
   readonly commands: readonly string[]
+  /**
+   * manifest 是否**真的声明过** mods/modules（哪怕全部无效）。
+   * 有声明但有效项为 0 时**不能**回退去扫包根全部源码——那等于「显式声明」形同虚设。
+   */
+  readonly declared: boolean
   /** 诊断：被跳过的声明（越界路径/缺文件等）。 */
   readonly warnings: readonly string[]
 }
@@ -29,11 +34,28 @@ export interface PackageScan {
   readonly bad: readonly { dir: string; reason: string }[]
 }
 
+function 越界(相对: string): boolean {
+  // `..foo` 是包内的合法文件名：只认 `..` 本身或 `../` 前缀
+  return 相对 === '..' || 相对.startsWith(`..${sep}`) || isAbsolute(相对)
+}
+
 function 在包内(dir: string, rel: string): string | undefined {
   if (isAbsolute(rel)) return undefined
   const abs = resolve(dir, rel)
-  const 相对 = relative(dir, abs)
-  if (相对.startsWith('..') || isAbsolute(相对)) return undefined
+  if (越界(relative(dir, abs))) return undefined
+  /**
+   * **symlink 逃逸**（对抗验收 P1）：词法上在包内不代表真实路径在包内——
+   * `mods/link.ts -> /etc/passwd` 词法通过、`statSync` 也通过，加载的就是包外文件。
+   * 存在就按 realpath 再判一次；不存在交给调用方报「文件不存在」。
+   */
+  if (!existsSync(abs)) return abs
+  try {
+    const 真包 = realpathSync(dir)
+    const 真 = realpathSync(abs)
+    if (越界(relative(真包, 真))) return undefined
+  } catch {
+    return undefined
+  }
   return abs
 }
 
@@ -60,13 +82,17 @@ export function 读插件包(dir: string): PluginPackage | undefined {
     if (!existsSync(abs) || !statSync(abs).isFile()) { warnings.push(`mod 文件不存在：${rel}`); return }
     if (!mods.includes(abs)) mods.push(abs)
   }
+  let declared = Object.prototype.hasOwnProperty.call(m, 'mods')
   if (Array.isArray(m.mods)) for (const x of m.mods) 收(x)
   // CC 形状：hooks/hooks.json 的 modules
   const hooksPath = join(dir, 'hooks', 'hooks.json')
   if (existsSync(hooksPath)) {
     try {
       const hooks = JSON.parse(readFileSync(hooksPath, 'utf8')) as { modules?: unknown }
-      if (Array.isArray(hooks.modules)) for (const x of hooks.modules) 收(x)
+      if (Array.isArray(hooks.modules)) {
+        declared = true
+        for (const x of hooks.modules) 收(x)
+      }
     } catch (e) {
       warnings.push(`hooks.json 读不了：${e instanceof Error ? e.message : String(e)}`)
     }
@@ -84,6 +110,7 @@ export function 读插件包(dir: string): PluginPackage | undefined {
     dir,
     mods,
     commands,
+    declared,
     warnings,
   }
 }

@@ -70,6 +70,15 @@ describe('/mods 命令（AC-32）', () => {
     expect(回执.at(-1)).toContain('没有 mod 命令')
   })
 
+  it('[AC-32] ★ 零命令的已装 mod：说「没有注册命令」，而不是「没这个 mod」', () => {
+    const 回执: string[] = []
+    dispatchCommand('mods', 'empty.tsx', 假deps({
+      回执,
+      mods: { list: () => [], ids: () => ['empty.tsx'], run: () => ({}) },
+    }))
+    expect(回执.at(-1)).toContain('没有注册命令')
+  })
+
   it('[AC-32] ★ mod id 含空格也能定位；只给 id 列出该 mod 的命令；参数保留连续空格', () => {
     const 回执: string[] = []
     const 调用: [string, string, string][] = []
