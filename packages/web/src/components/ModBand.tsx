@@ -96,6 +96,8 @@ export interface ModsFrame {
   status?: string[]
   /** `$.ui.toast` 的未过期提示。 */
   toasts?: string[]
+  /** 与 `toasts` 对齐的过期时刻（ms epoch）；web 据此自动重拉，否则 toast 会挂到下次交互。 */
+  toastExpiresAt?: number[]
   failed: { id: string; reason: string }[]
 }
 
@@ -343,6 +345,11 @@ export function ModPaneView({
   )
 }
 
+/** toast 过期后多久重拉：最近一个 expiresAt + 80ms 缓冲，最少 50ms。 */
+export function 下次重拉毫秒(过期s: readonly number[], now: number): number {
+  return Math.max(50, Math.min(...过期s) - now + 80)
+}
+
 /**
  * `/mods` 的拉取器（状态带与 Dock 共用一份协议）。**不做全局单例**：两处各拉各的，
  * 但交互后广播 `daluo:mods-changed`，两边都会重拉，避免状态带停在旧帧。
@@ -357,6 +364,17 @@ export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, 
     window.addEventListener('daluo:mods-changed', 刷新)
     return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
   }, [拉])
+  // toast 的 TTL 由服务端定时清；桌面端没有推送，必须按最早的 expiresAt 主动重拉一次。
+  useEffect(() => {
+    const 过期s = frame?.toastExpiresAt ?? []
+    if (过期s.length === 0) return
+    const 等到 = 下次重拉毫秒(过期s, Date.now())
+    let 活的 = true
+    const t = setTimeout(() => {
+      void 拉().then((f) => { if (活的) setFrame(f) }).catch(() => {})
+    }, 等到)
+    return () => { 活的 = false; clearTimeout(t) }
+  }, [frame, 拉])
   const 事件 = useCallback((id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string): void => {
     void 请求<{ ok: boolean; revision: number; error?: string }>('/mods/event', JSON_POST({ id, kind, key, ...(value === undefined ? {} : { value }) }))
       .then((r) => { if (!r.ok) console.warn(`mod 交互失败：${r.error ?? '未知原因'}`) })
