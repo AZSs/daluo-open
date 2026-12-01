@@ -49,3 +49,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-2：假设一个守卫 mod 注册 `tool.call {tool:'Bash'}`/`prompt.submit`/`ui.render`，则命中危险命令返回 `{deny}`、安全命令走 `next` 得 undefined、prompt 链能改写文本、元素表能构造 `GUARD` 树。
 - AC-3：假设 mod 调用未服务的 `$.process.run`，则派发事件时调用点抛 `no implementation for process.run`、运行时的「缺口」列表包含该项（不静默降级）。
 - AC-4：假设插件包的 `hooks/hooks.json` 声明 `modules`，则 manager 加载后 `装上` 含该模块、派发 `session.start`/`turn.complete` 后 token-weather 的 `ui.render` 树发布到状态带；`tool.call` 的 CC `{deny}` 出现在钩子结果里。
+- AC-5：假设 TUI 跑一轮，则 `turn.start`、`prompt.submit`、`turn.complete`（`ok` 反映成败）都会派发给 mods/CC 桥，失败只进诊断、不影响这一轮。
