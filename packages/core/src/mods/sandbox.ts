@@ -30,6 +30,8 @@ export interface ModHost {
   设状态带: (tree: ModTreeNode | undefined) => void
   /** mod 报出「我的面板应该是这棵树」（可选：只画状态带的宿主可以不接）。 */
   设面板?: (tree: ModTreeNode | undefined) => void
+  /** 一行常驻状态（`$.ui.status`；undefined = 清掉）。 */
+  设状态行?: (文本: string | undefined) => void
   /** mod 说「我变了，重新拉一次」——一期宿主只在加载时拉一次，故这是 no-op（spec 决策 4′）。 */
   失效: () => void
   /** mod 的日志（写宿主的诊断面；不进模型上下文）。 */
@@ -79,7 +81,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, closed: false, invalidated: false, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 var $ = {
@@ -87,7 +89,14 @@ var $ = {
   ui: {
     设状态带: function (t) { globalThis.__out.band = t },
     设面板: function (t) { globalThis.__out.pane = t },
-    失效: function () {}
+    /** 一行常驻状态（wave 的 $.ui.status）；传 null/空串 = 清掉。 */
+    status: function (t) { globalThis.__out.status = t === null || t === undefined ? null : String(t) },
+    关闭: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
+    close: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
+    失效: function () { globalThis.__out.invalidated = true },
+    invalidate: function () { globalThis.__out.invalidated = true },
+    日志: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
+    log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) }
   },
   log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
   warn: function () { globalThis.__out.logs.push({ level: 'warn', text: Array.prototype.join.call(arguments, ' ') }) }
@@ -255,6 +264,15 @@ delete globalThis.setInterval
 `
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
+/** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; closed?: unknown; invalidated?: unknown }): void {
+  if (数据.status === null || typeof 数据.status === 'string') {
+    host.设状态行?.(数据.status === null ? undefined : 数据.status)
+  }
+  if (数据.closed === true) host.设面板?.(undefined)
+  if (数据.invalidated === true) host.失效?.()
+}
+
 function 一句话(e: unknown): string {
   if (typeof e === 'object' && e !== null) {
     const m = (e as { message?: unknown }).message
@@ -331,7 +349,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -349,7 +367,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
     错误 = 一句话(e)
   }
   // ④ 宿主侧只解析**自己的**字符串/对象，不再碰 context
-  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; pane?: unknown; logs?: unknown; error?: unknown } = {}
+  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown } = {}
   if (typeof 结果字符串 === 'string') {
     if (结果字符串.length > MOD_MAX_RESULT_CHARS) {
       错误 ??= `mod 产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符），已丢弃`
@@ -393,6 +411,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js'): 跑
   if (面板 !== undefined) host.设面板?.(面板)
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
   if (!校验失败) 提交回调(context, 选项, 键s)
+  应用ui状态(host, 数据)
   const 实例: ModInstance | undefined = 注册了
     ? {
         文件名,
@@ -426,6 +445,7 @@ function 调用mod(
   const 脚本 = `
     (function (参数文本) {
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      __out.closed = false; __out.invalidated = false
       var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.key]
       var err = ""
@@ -440,6 +460,9 @@ function 调用mod(
         {
           band: __out.band === undefined ? null : __out.band,
           pane: __out.pane === undefined ? null : __out.pane,
+          status: __out.status,
+          closed: __out.closed,
+          invalidated: __out.invalidated,
           logs: __out.logs.splice(0, __out.logs.length),
           error: err
         },
@@ -456,7 +479,7 @@ function 调用mod(
   if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
     return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
-  let 数据: { band?: unknown; pane?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
@@ -481,6 +504,7 @@ function 调用mod(
   if (面板 !== undefined) host.设面板?.(面板)
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
   if (!校验失败) 提交回调(context, 选项, 键s)
+  应用ui状态(host, 数据)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
@@ -540,6 +564,9 @@ function 触发钩子(
             out: out,
             band: __out.band === undefined ? null : __out.band,
             pane: __out.pane === undefined ? null : __out.pane,
+            status: __out.status,
+            closed: __out.closed,
+            invalidated: __out.invalidated,
             logs: __out.logs.splice(0, __out.logs.length)
           },
           function (k, v) { return typeof v === "function" ? undefined : v }
@@ -559,7 +586,7 @@ function 触发钩子(
       错s.push('钩子产出过大或不是字符串')
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
@@ -570,6 +597,7 @@ function 触发钩子(
     if (单条.ok === true) 结果s.push(单条.value)
     else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
 
+    应用ui状态(host, 数据)
     const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
     for (const l of 日志s) {
       const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'

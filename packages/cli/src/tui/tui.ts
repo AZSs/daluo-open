@@ -762,6 +762,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',
       modBand: { subscribe: mods.订阅, getSnapshot: mods.快照 },
+      modStatus: { subscribe: mods.订阅, getSnapshot: mods.状态行s },
       modPane: {
         subscribe: mods.订阅,
         getSnapshot: mods.面板树s,

@@ -43,6 +43,7 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
           revision: m.版本(),
           items,
           panes,
+          status: m.状态行s(),
           failed: m.坏掉.map((b) => ({ id: b.文件, reason: b.原因 })),
         })
       },

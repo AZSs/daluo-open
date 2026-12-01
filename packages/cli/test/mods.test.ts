@@ -96,6 +96,25 @@ describe('TUI 面板（AC-10）', () => {
     expect(带, '状态带在输入区之前').toBeLessThan(输入)
   })
 
+  it('[AC-17] ★ 状态行在状态带之后、输入区之前', async () => {
+    const { frameView } = await import('../src/tui/frame.ts')
+    const { DARK } = await import('../src/tui/theme.ts')
+    const { createElement: h } = await import('react')
+    const { Text } = await import('ink')
+    const view = frameView({
+      表头: 'H', body: [], menu: [], prompt: [], inputRows: [h(Text, { key: 'i' }, 'INPUT区')],
+      status: 'S', 队列行: null, busy: false, 内容宽: 40, 主题: DARK,
+      modBand: ['BAND行'], modStatus: ['STATUS行'],
+    } as never)
+    const s = JSON.stringify(view)
+    const 带 = s.indexOf('BAND行')
+    const 状 = s.indexOf('STATUS行')
+    const 输入 = s.indexOf('INPUT区')
+    expect(带).toBeGreaterThanOrEqual(0)
+    expect(带).toBeLessThan(状)
+    expect(状).toBeLessThan(输入)
+  })
+
   it('★ app.ts 的高度预算里含 面板行s（源码级，防装配处漏传）', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/tui/app.ts', import.meta.url), 'utf8')

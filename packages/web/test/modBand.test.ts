@@ -94,6 +94,19 @@ describe('mod 树渲染', () => {
     expect(html).toContain('带')
   })
 
+  it('[AC-17] ★ 状态行画在状态带之后', () => {
+    const frame: ModsFrame = {
+      revision: 1,
+      items: [{ id: 'a.js', tree: { type: 'Text', text: '带' } }],
+      panes: [],
+      status: ['进度 1/3'],
+      failed: [],
+    }
+    const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
+    expect(html).toContain('进度 1/3')
+    expect(html.indexOf('带')).toBeLessThan(html.indexOf('进度 1/3'))
+  })
+
   it('[AC-13] ★ Input / Select 画成真控件', () => {
     const html = renderToStaticMarkup(
       createElement(ModPaneView, {
