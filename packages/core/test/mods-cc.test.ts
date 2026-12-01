@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { Text } from '../src/mods/cc/elements.ts'
+import { Raster, Text } from '../src/mods/cc/elements.ts'
 import { 启动CcMod } from '../src/mods/cc/runtime.ts'
 
 /**
@@ -76,5 +76,16 @@ describe('CC mods 吸收层（AC-1..）', () => {
   it('[AC-8] ★ 嵌套 Text 扁平化成可读文本（CC 允许 Text 套 Text）', () => {
     const inner = Text({ children: 'world', bold: true })
     expect((Text({ children: ['hello ', inner, '!'] }) as { text?: string }).text).toBe('hello world!')
+  })
+
+  it('[AC-19] ★ CC Raster 的 base64 cells 解码成纯文本矩阵', () => {
+    const 字节 = Buffer.alloc(24)
+    const 视 = new DataView(字节.buffer)
+    视.setUint32(0, 'A'.codePointAt(0)!, true)
+    视.setUint32(12, 'B'.codePointAt(0)!, true)
+    const 节点 = Raster({ cells: 字节.toString('base64'), columns: 2, rows: 1 }) as { cells?: string }
+    expect(节点.cells).toBe('AB')
+    // 非该形状的纯文本原样保留
+    expect((Raster({ cells: 'ab', columns: 2, rows: 1 }) as { cells?: string }).cells).toBe('ab')
   })
 })

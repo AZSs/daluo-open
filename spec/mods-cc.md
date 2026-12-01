@@ -63,3 +63,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-16：假设 mod 打开多个 pane，则面板/打开请求用 `mod#pane` 复合 id 并存；surface 发 `press` 时按 requestId 调渲染期登记的 `onPress` 回调（单 pane 仍用 mod id）。
 - AC-17：假设命令 md frontmatter 声明 `arguments: system`，则正文 `$system` 展开为第 1 个参数、`$ARGUMENTS` 仍为整段；未声明时 `$system` 原样保留。
 - AC-18：假设 CC mod 用 `$.fs.read(<cwd>/file)` 的绝对路径，则工作区内路径折成相对后照常读（区外仍拒绝）；官方 Pane 因此能读到 `analysis/`。
+- AC-19：假设 CC 的 `Raster.cells` 是 `columns*rows` 个 u32 三元组的 base64，则解码成纯文本码点矩阵（非该形状原样保留），面板不再显示 base64。

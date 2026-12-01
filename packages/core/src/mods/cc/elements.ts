@@ -98,13 +98,34 @@ export function Svg(p: Props = {}): ModTreeNode {
   }
 }
 
+/**
+ * CC 的 `Raster.cells` 是 **base64**：`columns*rows` 个 little-endian u32 三元组
+ * `[codePoint, fg, bg]`。我们的 Raster 是纯文本矩阵——解出码点（颜色先丢），
+ * 否则官方面板会画出一长串 base64。不是这个形状的（自有夹具/纯文本）按原样保留。
+ */
+function 解码CcCells(cells: string, columns: number, rows: number): string {
+  if (columns <= 0 || rows <= 0) return cells
+  let 字节: Uint8Array
+  try { 字节 = Uint8Array.from(Buffer.from(cells, 'base64')) } catch { return cells }
+  if (字节.byteLength !== columns * rows * 12) return cells
+  const 视 = new DataView(字节.buffer, 字节.byteOffset, 字节.byteLength)
+  let 出 = ''
+  for (let i = 0; i < columns * rows; i += 1) {
+    const cp = 视.getUint32(i * 12, true)
+    出 += cp >= 0x20 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' '
+  }
+  return 出
+}
+
 export function Raster(p: Props = {}): ModTreeNode {
+  const columns = typeof p.columns === 'number' ? p.columns : 0
+  const rows = typeof p.rows === 'number' ? p.rows : 0
   return {
     type: 'Raster',
     ...(typeof p.key === 'string' ? { key: p.key } : {}),
-    cells: String(p.cells ?? ''),
-    columns: typeof p.columns === 'number' ? p.columns : 0,
-    rows: typeof p.rows === 'number' ? p.rows : 0,
+    cells: 解码CcCells(String(p.cells ?? ''), columns, rows),
+    columns,
+    rows,
     ...(typeof p.alt === 'string' ? { alt: p.alt } : {}),
   }
 }
