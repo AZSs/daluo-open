@@ -20,8 +20,8 @@ export interface ModBandState {
   状态s: Map<string, string>
   /** 每个 mod 的**短暂提示**（`$.ui.toast`），带过期时刻。 */
   提示s: Map<string, { text: string; expires: number }>
-  /** `$.ui.open` 的请求：surface 据此切/聚焦面板。 */
-  打开s: Map<string, { focus: boolean; rows?: number }>
+  /** `$.ui.open` 的请求：surface 据此切/聚焦面板（`seq` 单调，surface 只处理新的）。 */
+  打开s: Map<string, { focus: boolean; rows?: number; seq: number }>
   /** `$.command.register` 的声明（每 mod 一份）。 */
   命令s: Map<string, Record<string, { description: string }>>
   /** CC `commands/*.md` 解析出的提示词命令（每包一份；执行时走 `$.prompt`）。 */
@@ -59,6 +59,8 @@ export function createModBandStore() {
   let 状态: ModBandState = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 打开s: new Map(), 命令s: new Map(), 提示命令s: new Map(), prompt请求s: [], 坏的: new Map() }
   /** prompt 请求的序号（单调；surface 按它消费，避免误删新请求）。 */
   let promptSeq = 0
+  /** open 请求的序号：web 两处拉取器共用去重，保证每个请求只触发一次。 */
+  let openSeq = 0
   /** 每个 store 一份：多 manager 同 id 不互相 clearTimeout（复核 P2）。 */
   const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 订阅者 = new Set<() => void>()
@@ -172,8 +174,9 @@ export function createModBandStore() {
     },
     /** `$.ui.open` 请求（surface 切/聚焦面板）。 */
     设打开: (id: string, opts: { focus: boolean; rows?: number }): void => {
+      openSeq += 1
       const 新 = new Map(状态.打开s)
-      新.set(id, opts)
+      新.set(id, { ...opts, seq: openSeq })
       状态 = { ...状态, 打开s: 新 }
       通知()
     },
@@ -239,7 +242,7 @@ export function createModBandStore() {
       return 取走
     },
     /** 当前 open 请求（按 id 排序）。 */
-    打开s: (): readonly { id: string; focus: boolean; rows?: number }[] =>
+    打开s: (): readonly { id: string; focus: boolean; rows?: number; seq: number }[] =>
       [...状态.打开s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([id, o]) => ({ id, ...o })),
     /** 一次性短提示（`$.ui.toast`）；TTL 默认 3s，夹在 200ms..10s。 */
     设提示: (id: string, 文本: string, ttlMs?: number): void => {

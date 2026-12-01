@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作 } from '../src/modCommands.ts'
+import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作, 取新open } from '../src/modCommands.ts'
 
 const 组s = [
   { id: 'pane.js', commands: { advance: { description: '推进' } } },
@@ -65,5 +65,21 @@ describe('命令执行链路（AC-36）', () => {
     await 跑命令动作(async () => ({ ok: true }), () => { 次 += 1 }, 'pkg', 'plan')
     await 跑命令动作(async () => ({ ok: false, error: 'boom' }), () => { 次 += 1 }, 'pkg', 'plan')
     expect(次).toBe(2)
+  })
+})
+
+describe('$.ui.open 去重（AC-37）', () => {
+  it('[AC-37] ★ 同一 seq 只派发一次；新 seq 才派发；多条时取最早、已见取最大', () => {
+    expect(取新open([{ id: 'a', focus: true, seq: 3 }], 3)).toEqual({ 已见: 3 })
+    expect(取新open(undefined, 0)).toEqual({ 已见: 0 })
+    const 一 = 取新open([{ id: 'a', focus: true, seq: 4 }], 3)
+    expect(一.请求?.seq).toBe(4)
+    expect(一.已见).toBe(4)
+    const 多 = 取新open([
+      { id: 'a', focus: true, seq: 4 },
+      { id: 'b', focus: false, seq: 6 },
+    ], 4)
+    expect(多.请求?.id).toBe('b')
+    expect(多.已见).toBe(6)
   })
 })

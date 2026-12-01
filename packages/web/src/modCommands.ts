@@ -81,3 +81,20 @@ export async function 跑命令动作(
     广播()
   }
 }
+
+/** `$.ui.open`（AC-37）：带 seq 的一次性动作；C 两处拉取器共用已见序号去重。 */
+export interface Open请求 {
+  readonly id: string
+  readonly focus: boolean
+  readonly rows?: number
+  readonly seq: number
+}
+
+export function 取新open(
+  请求s: readonly Open请求[] | undefined,
+  已见: number,
+): { 请求?: Open请求; 已见: number } {
+  const 新 = (请求s ?? []).filter((r) => r.seq > 已见)
+  if (新.length === 0) return { 已见 }
+  return { 请求: 新[0], 已见: Math.max(...新.map((r) => r.seq)) }
+}

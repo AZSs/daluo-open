@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { 请求, JSON_POST } from '../apiHttp.ts'
-import { 跑命令动作 } from '../modCommands.ts'
+import { 跑命令动作, 取新open } from '../modCommands.ts'
 
 export interface ModTextNode {
   type: 'Text'
@@ -108,7 +108,7 @@ export interface ModsFrame {
   /** 与 `toasts` 对齐的过期时刻（ms epoch）；web 据此自动重拉，否则 toast 会挂到下次交互。 */
   toastExpiresAt?: number[]
   /** `$.ui.open` 请求：surface 据此切/聚焦「面板」页签。 */
-  open?: { id: string; focus: boolean; rows?: number }[]
+  open?: { id: string; focus: boolean; rows?: number; seq: number }[]
   /** 命令面（AC-30/35）：mod 命令 + CC 命令 md；桌面 Dock 的「命令」页签用它。 */
   commands?: { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
   /** `$.prompt.*`（AC-33）：一次性请求，只在 `?prompt=1` 的拉取里出现（读完即清）。 */
@@ -126,6 +126,9 @@ const 颜色: Record<string, string> = {
 }
 
 export type ModEvent = (kind: 'press' | 'submit' | 'select', key: string, value?: string) => void
+
+/** 两个 `useModsFrame` 实例共用：open 请求按 seq 只处理一次。 */
+let 已见open序号 = 0
 
 export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent): ReactNode {
   if (tree.type === 'Text') {
@@ -390,11 +393,11 @@ export function useModsFrame(opts: { prompt?: boolean } = {}): {
     window.addEventListener('daluo:mods-changed', 刷新)
     return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
   }, [拉])
-  // `$.ui.open`：桌面端把请求转成窗口事件，Dock 负责切页签（浏览器没有服务端推送）。
+  // `$.ui.open`（AC-37）：带 seq 的一次性动作；状态带与 Dock **共用已见序号**，重复拉取不重放。
   useEffect(() => {
-    const 请求 = frame?.open ?? []
-    if (请求.length === 0) return
-    window.dispatchEvent(new CustomEvent('daluo:mods-open', { detail: 请求[0] }))
+    const { 请求, 已见 } = 取新open(frame?.open, 已见open序号)
+    已见open序号 = 已见
+    if (请求 !== undefined) window.dispatchEvent(new CustomEvent('daluo:mods-open', { detail: 请求 }))
   }, [frame])
   // `$.prompt.*`（AC-33）：转成窗口事件，由持有输入框的组件（ConversationView）应用。
   useEffect(() => {

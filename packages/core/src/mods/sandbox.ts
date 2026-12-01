@@ -537,7 +537,7 @@ function 提交store(context: ReturnType<typeof createContext>): void {
  */
 function 丢弃帧(context: ReturnType<typeof createContext>): void {
   try {
-    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
+    runInContext('__out.band = null; __out.pane = null; __out.status = null; __out.toast = null; __out.open = null; __out.closed = false; __out.invalidated = false; __out.commandsDirty = false; __out.prompt = null; __out.turnAbort = null; __out.open = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 })
   } catch { /* 实例已坏就让它坏 */ }
   回滚store(context)
 }
@@ -564,7 +564,7 @@ function 触发定时回调(
         pane: __out.pane === undefined ? null : __out.pane,
         status: __out.status,
         toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
-        open: __out.open,
+        open: (function () { var o = __out.open; __out.open = null; return o })(),
         prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
         store: __out.store,
         closed: __out.closed,
@@ -677,7 +677,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: (function () { var o = __out.open; __out.open = null; return o })(), prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(), store: __out.store, commands: __out.commands, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms, repeat: __out.after[k].repeat === true }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -815,7 +815,7 @@ function 调用mod(
           pane: __out.pane === undefined ? null : __out.pane,
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
-          open: __out.open,
+          open: (function () { var o = __out.open; __out.open = null; return o })(),
           prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
@@ -914,7 +914,7 @@ function 运行命令mod(
           pane: __out.pane === undefined ? null : __out.pane,
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
-          open: __out.open,
+          open: (function () { var o = __out.open; __out.open = null; return o })(),
           prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
           store: __out.store,
           commands: 命令变了 ? __out.commands : undefined,
@@ -1029,7 +1029,7 @@ function 触发钩子(
             pane: __out.pane === undefined ? null : __out.pane,
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
-            open: __out.open,
+            open: (function () { var o = __out.open; __out.open = null; return o })(),
             prompt: (function () { var p = __out.prompt; __out.prompt = null; return p })(), turnAbort: (function () { var r = __out.turnAbort; __out.turnAbort = null; return r })(),
             store: __out.store,
             commands: 命令变了 ? __out.commands : undefined,
