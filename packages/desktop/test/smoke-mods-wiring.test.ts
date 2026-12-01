@@ -10,9 +10,11 @@ describe('desktop mods 冒烟接线（AC-45）', () => {
     const 根 = new URL('../../../', import.meta.url)
     const pkg = JSON.parse(await readFile(new URL('package.json', 根), 'utf8')) as { scripts: Record<string, string> }
     expect(pkg.scripts['desktop:smoke:mods']).toContain('--mods')
+    expect(pkg.scripts['desktop:smoke:mods:isolate']).toContain('--isolate')
     const 冒烟 = await readFile(new URL('scripts/smoke-desktop.ts', 根), 'utf8')
     expect(冒烟).toContain('XDG_CONFIG_HOME')
     expect(冒烟).toContain('desktop-smoke-mods')
+    expect(冒烟).toContain("env.DALUO_MODS_ISOLATE = '1'")
     expect(冒烟).toContain('SMOKE-PANE')
     // 关键判定行（只查字符串挡不住「闸失效」型漂移）
     expect(冒烟).toContain('结果.mods === null')

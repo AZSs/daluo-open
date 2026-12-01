@@ -23,6 +23,7 @@
     "desktop:dev": "node scripts/build-desktop.ts --run",
     "desktop:smoke": "node scripts/smoke-desktop.ts",
     "desktop:smoke:mods": "node scripts/smoke-desktop.ts --mods",
+    "desktop:smoke:mods:isolate": "node scripts/smoke-desktop.ts --mods --isolate",
     "desktop:pack": "node scripts/build-desktop.ts --pack",
     "verify:install": "node scripts/verify-install.ts --smoke",
     "build:sdk": "node scripts/build-sdk.ts",
