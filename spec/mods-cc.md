@@ -60,3 +60,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-13：假设 mod 调 `$.process.run(argv)`，则白名单内的命令以 argv（无 shell）、工作区 cwd、超时、最小 env 执行并返回 stdout/code；白名单外（如 `rm`）点名拒绝。
 - AC-14：假设 `hooks/hooks.json` 有 classic `type:"command"` hooks，则 `SessionStart` 以 stdin JSON/超时/`CLAUDE_PLUGIN_ROOT` 执行（副作用可见），`PreToolUse` 输出 `{"decision":"block"}` 时进入钩子结果（可拦工具）。
 - AC-15：假设 mod 用 `$.env.get/set`、`$.noun.event`、`$.tool.call`、`$.http.fetch`，则会话级 env 可读写、noun 事件进广播面、tool.call 走工具链、http 只允许 http(s) 且带超时/4MB 上限。
+- AC-16：假设 mod 打开多个 pane，则面板/打开请求用 `mod#pane` 复合 id 并存；surface 发 `press` 时按 requestId 调渲染期登记的 `onPress` 回调（单 pane 仍用 mod id）。
