@@ -17,7 +17,7 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
-import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
+import { applyMods, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
 import { permissionModeOf } from './permission-mode.ts'
@@ -27,6 +27,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { describeConfig } from './debug-config.ts'
+import { userConfigDir } from './user-config.ts'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import type { SessionEvent } from '@daluo/core'
 
@@ -302,6 +303,12 @@ export function createChatCommandRegistry(opts: {
     列: () => string
     停: (id: string) => string
   }
+  /** mod 面（AC-43）：readline `chat` 的 `/mods`（列表 / 状态行 / 执行）。 */
+  mods?: {
+    命令清单: () => string
+    状态行: () => string
+    运行: (id: string, name: string, args?: string) => { readonly 错误?: string }
+  }
 } = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
   // 两个入口各写一份必漂移。这里保留函数名 = CLI 的调用点与判据一字不动。
@@ -341,6 +348,23 @@ export function createChatCommandRegistry(opts: {
           `日志：${t.文件}`,
           '（它在自己的会话里跑，主线一个字不动；看进度用 `/subtask list`，或直接从上面那份日志看）',
         ].join('\n')
+      },
+    })
+  }
+  if (opts.mods !== undefined) {
+    const m = opts.mods
+    registry.register({
+      name: 'mods',
+      description: '插件命令：/mods 列出 / /mods status 看状态行 / /mods <id> <命令> [参数…] 执行',
+      handler: async ({ args }) => {
+        const 原文 = args.trim()
+        if (原文 === '' || 原文 === 'list') return m.命令清单()
+        if (原文 === 'status') return m.状态行()
+        const 匹配 = /^(\S+)\s+(\S+)(?:\s+([\s\S]*))?$/.exec(原文)
+        if (匹配 === null) return '用法：/mods [list|status|<id> <命令> [参数…]]'
+        const [, id, 名, 参数] = 匹配
+        const r = m.运行(id!, 名!, 参数)
+        return r.错误 === undefined ? `已执行 ${id} · ${名}` : `命令执行失败：${r.错误}`
       },
     })
   }
@@ -441,6 +465,36 @@ export async function chatMain(argv: string[]): Promise<void> {
   未识别旋钮出声((line) => process.stderr.write(`${line}\n`))
   const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, permissionMode: permissionModeOf(parsedChat.missingValues.has('permission-mode') ? '' : parsedChat.options.get('permission-mode')), ...(personaFile !== undefined ? { personaFile } : {}) })
   const { llm, decision, memory, assembly } = s
+  /**
+   * **readline `chat` 的 mod 面**（AC-43）：与 TUI/server 同一份 core 加载器/服务；
+   * 这里没有面板渲染，只提供 `/mods`（列表/状态行/执行）与启动时的一行状态输出。
+   * mod 的树/面板不画——那是 TUI/桌面的面，readline 不假装有。
+   */
+  const modsService = applyMods(decision, {
+    dir: join(userConfigDir(), 'plugins'),
+    workspace: cwd,
+    watch: true,
+    日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
+  })
+  const 启动状态行 = modsService.manager.状态行s()
+  if (启动状态行.length > 0) process.stdout.write(`[mod] ${启动状态行.join(' / ')}\n`)
+  try { modsService.manager.钩子('session.start', { session: sessionId, cwd }) } catch { /* 钩子面失败不影响 chat */ }
+  const mod面 = {
+    命令清单: (): string => {
+      const 行: string[] = []
+      for (const 组 of modsService.manager.命令s()) {
+        for (const [名, meta] of Object.entries(组.commands)) {
+          行.push(`  ${组.id} · ${名}${meta.argumentHint === undefined ? '' : ` ${meta.argumentHint}`}${meta.description === '' ? '' : ` — ${meta.description}`}`)
+        }
+      }
+      return 行.length === 0 ? '（没有 mod 命令）' : ['mod 命令（/mods <id> <命令> [参数…]）：', ...行].join('\n')
+    },
+    状态行: (): string => {
+      const 行 = modsService.manager.状态行s()
+      return 行.length === 0 ? '（没有 mod 状态行）' : 行.join('\n')
+    },
+    运行: (id: string, 名: string, 参数?: string) => modsService.manager.运行命令(id, 名, 参数),
+  }
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
   // `P1-28`）——中文密集的模型一次说清就不用等 EMA 收敛；没声明时 `charsPerTokenOf` 回缺省 4（行为逐字不变）。
@@ -498,6 +552,7 @@ export async function chatMain(argv: string[]): Promise<void> {
           },
           造新文件: makeNewSessionLogFile,
         }))),
+        mods: mod面,
         describeConfig: () =>
           describeConfig({
             model: llm.model,
@@ -548,6 +603,7 @@ export async function chatMain(argv: string[]): Promise<void> {
      * 顺序反了就是「dispose 之后还有人在用」——那会抛在一条完全无关的堆栈上。
      */
     子任务板?.收尾()
+    modsService.dispose() // 停 watcher / 清定时器（AC-43）
     ask.close()
     await assembly.close() // LSP + MCP 外部资源
     await decision.fiber.dispose()
