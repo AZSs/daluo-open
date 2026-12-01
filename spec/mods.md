@@ -287,6 +287,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   每 mod 最多 16 个监听；跨 mod 广播未做（明确边界）。
 - AC-30：假设 mod 调 `$.command.register(name, { description })`，则声明经 manager 可见；名字 1..64、每 mod ≤32、
   重名报错；`command.run` 执行面未做。
+- AC-31：假设用户提交一轮 /chat，则开跑前派发 `prompt.submit`（prompt/session/cwd），只观察、不改写；
+  钩子抛错不影响这一轮。
 
 
 ## 不做（明确否决）

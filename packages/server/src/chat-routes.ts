@@ -170,6 +170,11 @@ export function 派发mod钩子(
   }
 }
 
+/** 用户提交：`prompt.submit` 每轮一次（只观察，不改写 prompt）。 */
+export function 派发prompt提交(mods: Pick<ModsService, '钩子'>, 文本: string, logFile: string, cwd: string): void {
+  try { mods.钩子('prompt.submit', { prompt: 文本, session: logFile, cwd }) } catch { /* 观察面失败不影响 */ }
+}
+
 /** 一轮结束：`turn.complete` 每轮一次；失败不影响收尾。 */
 export function 派发turn完成(mods: Pick<ModsService, '钩子'>, logFile: string, cwd: string, ok: boolean): void {
   try {
@@ -463,6 +468,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
           // mods 生命周期（session.start 每会话一次 / turn.start 每轮一次）——在真正开跑之前
           派发mod钩子(deps.mods(), chatLogFile, deps.root())
+          派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root())
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)
