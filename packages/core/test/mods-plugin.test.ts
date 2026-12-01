@@ -49,7 +49,7 @@ describe('mods 作为 cordis 插件/服务（AC-20）', () => {
     `, 'utf8')
     const ctx = new Context()
     const svc = applyMods(ctx, { dir })
-    expect(svc.manager.事件('toast.tsx', 'press', 't').错误).toBeUndefined()
+    expect((await svc.manager.事件('toast.tsx', 'press', 't')).错误).toBeUndefined()
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
     svc.dispose()
     expect(clearSpy).toHaveBeenCalled()

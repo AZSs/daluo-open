@@ -430,16 +430,16 @@ export async function executeCall(
    */
   {
     const mods = decision.get(MODS_SERVICE) as
-      | { 钩子?: (名: string, payload?: unknown) => readonly { 结果s?: readonly unknown[]; 错误?: string }[] }
+      | { 钩子?: (名: string, payload?: unknown) => readonly { 结果s?: readonly unknown[]; 错误?: string }[] | Promise<readonly { 结果s?: readonly unknown[]; 错误?: string }[]> }
       | undefined
     if (typeof mods?.钩子 === 'function') {
       try {
-        const 结果s = mods.钩子('tool.call', {
+        const 结果s = await Promise.resolve(mods.钩子('tool.call', {
           toolCallId: call.toolCallId,
           toolName: call.toolName,
           input: mod钩子输入(带脚本面),
           ...(hookContext?.sessionId === undefined ? {} : { sessionId: hookContext.sessionId }),
-        })
+        }))
         const deny = mod工具拒绝(结果s)
         if (deny !== undefined) return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}mod:${deny}`, deny))
       } catch {

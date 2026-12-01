@@ -9,6 +9,7 @@
  * 每个请求先过两关（spec/web-transport.md §2/§3）：**信任围栏**（Host 必须 loopback、Origin 同源、
  * 拒 `Sec-Fetch-Site: cross-site`）→ **会话 cookie**（`/auth` 用 launch token 换，`/health` 与 `/auth` 除外）。
  */
+import type { ModsActionManager } from '@daluo/core/internal'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
@@ -241,7 +242,7 @@ export interface DaluoFetchHandle {
    * **mod 管理器**（`X-03`）：桌面端画 mod 面的唯一来源，与 CLI 共用 core 的加载器 / 限额。
    * 惰性：没访问不读 `<configHome>/plugins`（接线见 `./mods.ts`）。
    */
-  readonly mods: ModManager
+  readonly mods: ModsActionManager
   /**
    * **这条 (方法, 路径) 的请求体上限**（R4；`spec/web-transport.md` §7）。
    *

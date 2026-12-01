@@ -771,13 +771,13 @@ export async function tuiChat(argv: string[]): Promise<void> {
       modPane: {
         subscribe: mods.订阅,
         getSnapshot: mods.面板树s,
-        press: (id, kind, key, value) => mods.事件(id, kind, key, value),
+        press: (id, kind, key, value) => mods.事件(id, kind, key, value) as { 错误?: string },
       },
       // `/mods`（AC-32）：命令面与执行面都在 manager，TUI 只做解析与回执
       modCommands: {
         list: mods.命令s,
         ids: () => mods.命令ids(),
-        run: (id, name, args) => mods.运行命令(id, name, args),
+        run: (id, name, args) => mods.运行命令(id, name, args) as { 错误?: string },
       },
       // `/mods`（AC-33）：`$.prompt.fill/submit` 的一次性请求，壳按序消费
       modPrompt: {
