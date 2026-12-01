@@ -177,6 +177,11 @@ const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
       版本 += 1
       for (const f of 订阅者) f()
     },
+    /** 关闭：清掉所有 toast 定时器（dispose 用；幂等）。 */
+    关闭: (): void => {
+      for (const t of 提示定时器s.values()) clearTimeout(t)
+      提示定时器s.clear()
+    },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),
     /** 当前各 mod 报的树（拷贝一份；surface 拉取式地读，不持有内部 Map）。 */

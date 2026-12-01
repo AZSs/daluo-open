@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -115,6 +117,12 @@ describe('TUI 面板（AC-10）', () => {
     expect(带).toBeLessThan(状)
     expect(状).toBeLessThan(提示)
     expect(提示).toBeLessThan(输入)
+  })
+
+  it('[AC-20] ★ CLI 走 ctx.mods 服务，不再手工 createModManager', async () => {
+    const src = await readFile(new URL('../src/tui/tui.ts', import.meta.url), 'utf8')
+    expect(src).toContain('applyMods(s.decision')
+    expect(src).not.toContain('createModManager(')
   })
 
   it('★ app.ts 的高度预算里含 面板行s（源码级，防装配处漏传）', async () => {

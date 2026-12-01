@@ -96,7 +96,19 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 `<configHome>/mods`，与 cordis 插件分开。理由：两者生命周期不同（插件装配期装载、mod 要在会话整个期间被调用），
 而塞进插件目录会让「装一个插件」顺带获得 UI 能力——那不该是默认效果。**独立目录 = 独立开关**。
 
-### 决策 5′：加载器在 **core**，TUI 与桌面端的 server 各持一个实例（2026-11-30）
+### 决策 5″：mods 子系统是 **cordis 插件**，具体 mod 是它的子集（2026-12-01）
+
+**破坏性重构**：载体不再 `createModManager`，也不再往 decision ctx 塞裸 manager。
+
+- `packages/core/src/mods/plugin.ts` 的 `modsPlugin({ dir })` 是 cordis 插件；`applyMods(ctx, config)`
+  是同一份装配体的**同步版**（cordis `ctx.plugin` 异步生效，而 server 的 `handle.mods` 是同步 API）。
+- 插件 `ctx.provide(MODS_SERVICE, 服务)`，服务 = `{ manager, dir, 钩子, dispose }`；`ctx.effect` 负责 dispose
+  （清 toast 定时器等进程内资源）。
+- **具体 mod 不是 cordis 插件**：它们是服务加载的沙箱模块（vm + 声明式树），与进程内受信任插件不同层。
+- CLI 在 `s.decision` 上 `applyMods`；server 在私有 `Context` 上惰性 `applyMods`，`handle.mods` 仍取 `service.manager`。
+- **插件包**（manifest + commands/hooks/mods 能力声明）是下一步；`<configHome>/mods` 最终退化为无 manifest 的兼容 provider。
+
+### 决策 5′：加载器在 **core**，TUI 与桌面端的 server 共用同一份实现（2026-11-30）
 
 第一版的加载器长在 `packages/cli`，只有 TUI 能拿到——桌面端要画同一份 mod 面时只能把 vm 沙箱再抄一遍，
 那就是两份实现、两套限额。现在：
@@ -237,6 +249,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   （桌面按 `toastExpiresAt` 重拉）；最小 200ms、最大 10s；换行压单行、只展示 1 条。
 - AC-19：假设 mod 在 `register` 里 `$.store.set('n', 1)`，当 manager 重新加载同目录，则 `get('n')` 仍是 1（文件持久）；
   单值 >8192 / 总量 >65536 被拒；`delete` 后 `get` 返回 undefined。
+- AC-20：假设载体 `applyMods(ctx, { dir })`，则 `ctx.get(MODS_SERVICE)` 返回服务（含 manager/钩子/dispose）；
+  连续 `dispose()` 幂等；CLI/server 源码里不再出现 `createModManager(` 调用。
 
 ## 不做（明确否决）
 

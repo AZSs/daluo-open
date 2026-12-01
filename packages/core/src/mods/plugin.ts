@@ -1,0 +1,60 @@
+/**
+ * **mods 子系统 = 一个 cordis 插件**（`spec/mods.md` 决策 5″，2026-12-01 用户定稿）。
+ *
+ * 插件负责**提供 `ctx.mods` 服务**；具体的 mod 是服务加载的**子集**（沙箱模块），不是一个个
+ * cordis 插件——mod 需要 vm 超时与声明式树，和进程内受信任的 cordis 插件不是同一层。
+ *
+ * **破坏性**：载体不再 `createModManager`，也不再往 decision ctx 塞裸 manager；只消费服务。
+ */
+import type { Context } from '@daluo/cordis'
+
+import { createModManager, type ModManager } from './manager.ts'
+import { MODS_SERVICE } from './service.ts'
+
+export { MODS_SERVICE }
+
+export interface ModsService {
+  readonly manager: ModManager
+  /** 目录（诊断/装配用；插件是唯一知道 `<configHome>/mods` 约定的人）。 */
+  readonly dir: string
+  /** `tool-dispatch` 通过 ctx 调它派发 `tool.call`。 */
+  钩子: ModManager['钩子']
+  dispose(): void
+}
+
+export interface ModsPluginConfig {
+  /** mods 目录；由载体算好（core 不猜用户目录）。 */
+  readonly dir: string
+  readonly 日志?: (level: 'log' | 'warn' | 'error', 文本: string) => void
+}
+
+/**
+ * **同步装配版**：cordis 的 `ctx.plugin` 是异步生效的（探测：同步 `get` 不到、下一 tick 才有），
+ * 而 server 的 `handle.mods` 是同步 API。这里把 apply 体抽出来，载体可在启动时直接同步装配；
+ * `modsPlugin` 只是它的 cordis 包装（CLI 走异步插件路径）。
+ */
+export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
+  const manager = createModManager(config.日志 === undefined ? { dir: config.dir } : { dir: config.dir, 日志: config.日志 })
+  let 已关 = false
+  const 服务: ModsService = {
+    manager,
+    dir: config.dir,
+    钩子: (名, payload) => manager.钩子(名, payload),
+    dispose: () => {
+      if (已关) return
+      已关 = true
+      manager.关闭()
+    },
+  }
+  ctx.provide(MODS_SERVICE, 服务)
+  ctx.effect(() => () => { 服务.dispose() })
+  return 服务
+}
+
+/** cordis 插件：`ctx.plugin(modsPlugin({ dir }))` → 下一 tick `ctx.get(MODS_SERVICE)`。 */
+export function modsPlugin(config: ModsPluginConfig): { name: string; apply(ctx: Context): void } {
+  return {
+    name: 'mods',
+    apply(ctx: Context) { applyMods(ctx, config) },
+  }
+}

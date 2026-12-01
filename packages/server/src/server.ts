@@ -15,7 +15,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } f
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createLazyModManager } from './mods.ts'
+import { createLazyModsService } from './mods.ts'
 
 import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -340,8 +340,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
-  /** mods 管理器（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
-  const modsOf = createLazyModManager(configDir)
+  /** mods 服务（惰性；目录 `<configHome>/mods`，与 CLI 同一约定）。 */
+  const modsServiceOf = createLazyModsService(configDir)
+  const modsOf = () => modsServiceOf().manager
   /**
    * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
    * 每次 `/chat` 开头按**这个请求的会话日志**刷新（fold 的 `profile`）——

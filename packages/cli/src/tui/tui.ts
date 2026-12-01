@@ -15,7 +15,7 @@ import {
 } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import {
-  BASH, createModManager, ensureSession, MODS_SERVICE, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
+  BASH, applyMods, ensureSession, type ModsService, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
   mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
@@ -727,12 +727,12 @@ export async function tuiChat(argv: string[]): Promise<void> {
    * **mods**（`X-03`，spec/mods.md）：从 `<configHome>/mods` 加载一次，把状态带的
    * `subscribe`/`getSnapshot` 交给 TUI。没有目录 / 没有 mod ⇒ 空快照（与改动前逐字一致）。
    *
-   * 加载器在 **core**（`createModManager`），与桌面端进程内的 server 共用同一份实现；
+   * 加载器在 **core**（mods 插件提供的 `ctx.mods` 服务），与桌面端进程内的 server 共用同一份实现；
    * 这里只在 TUI 启动时持有一个实例。它**永不抛**（坏目录按没有 mod，第一轮审查 P1-3）。
    */
-  const mods = (() => {
+  const modsService: ModsService = (() => {
     try {
-      return createModManager({
+      return applyMods(s.decision, {
         dir: join(userConfigDir(), 'mods'),
         日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
       })
@@ -740,9 +740,10 @@ export async function tuiChat(argv: string[]): Promise<void> {
       // `userConfigDir()` 自己抛（无 HOME 等）也要退化成「没有 mod」——mod 面不许拦 TUI 启动；
       // 但**不许静默**（对抗复核 P2）：真实配置错误要留一行，不能让人以为「本来就没装」。
       process.stderr.write(`mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}\n`)
-      return createModManager({ dir: '', 日志: () => {} })
+      return applyMods(s.decision, { dir: '', 日志: () => {} })
     }
   })()
+  const mods = modsService.manager
   /**
    * **生命周期钩子**（spec 决策 9）：TUI 进程里在会话起来后派发一次 `session.start`。
    * mod 的 handler 在沙箱内跑；失败只进诊断面，不影响 TUI 启动。
@@ -756,8 +757,6 @@ export async function tuiChat(argv: string[]): Promise<void> {
       process.stderr.write(`mods session.start 失败：${e instanceof Error ? e.message : String(e)}\n`)
     }
   }, 0)
-  // 决策点 ctx 上挂 mods 服务：tool-dispatch 用它在工具执行前派发 `tool.call`（观察 + 可选 deny）
-  s.decision.provide(MODS_SERVICE, mods)
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',
