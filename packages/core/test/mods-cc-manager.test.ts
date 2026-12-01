@@ -1,0 +1,65 @@
+import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { createModManager } from '../src/mods/manager.ts'
+
+/**
+ * **CC 桥接到 manager**（spec/mods-cc.md，接线段）：`hooks.json modules` 由 CC 运行时加载，
+ * session.start/turn.complete 驱动 band，tool.call 的 deny 进现有决策面。
+ */
+const 临时: string[] = []
+afterEach(async () => {
+  await Promise.all(临时.map((d) => rm(d, { recursive: true, force: true })))
+  临时.length = 0
+})
+
+async function 夹具(名: string): Promise<string> {
+  const 根 = await mkdtemp(join(tmpdir(), `daluo-cc-${名}-`))
+  临时.push(根)
+  await cp(new URL(`./fixtures/cc-plugins/${名}`, import.meta.url), 根, { recursive: true })
+  return 根
+}
+
+describe('CC mods 接 manager（AC-4）', () => {
+  it('[AC-4] ★ hooks.json modules → CC 运行时；事件驱动 band 发布到状态带', async () => {
+    const dir = await 夹具('token-weather')
+    const m = createModManager({
+      dir,
+      workspace: dir,
+      ccFacts: {
+        sessionId: 's1',
+        cwd: dir,
+        usage: async () => ({ context: { tokens: 40_000, window: 200_000, percent: 20 } }),
+      },
+    })
+    try {
+      await m.cc就绪
+      expect(m.装上).toContain('token-weather.mjs')
+      await m.钩子('session.start', {})
+      await m.钩子('turn.complete', {})
+      const tree = m.树s().get('token-weather.mjs')
+      expect(tree).toBeTruthy()
+      const 文本 = JSON.stringify(tree)
+      expect(文本).toContain('Clear')
+      expect(文本).toContain('20% of context')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
+
+  it('[AC-4] ★ tool.call 的 CC {deny} 出现在钩子结果里；安全命令不拦', async () => {
+    const dir = await 夹具('cc-guard')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      const 危险 = await m.钩子('tool.call', { toolName: 'bash', toolCallId: 't1', sessionId: 's1', input: { command: 'rm -rf /tmp/x' } }) as readonly { id: string; 结果s: readonly unknown[] }[]
+      expect(JSON.stringify(危险)).toContain('guard: rm -rf blocked')
+      const 安全 = await m.钩子('tool.call', { toolName: 'bash', toolCallId: 't2', sessionId: 's1', input: { command: 'ls' } }) as readonly { id: string; 结果s: readonly unknown[] }[]
+      expect(JSON.stringify(安全)).not.toContain('deny')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
+})

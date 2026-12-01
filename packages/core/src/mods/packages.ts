@@ -18,6 +18,8 @@ export interface PluginPackage {
   readonly dir: string
   /** mod 模块的绝对路径。 */
   readonly mods: readonly string[]
+  /** CC 社区写法：`hooks/hooks.json` 的 `modules`（走 CC 桥，不走自有 vm 沙箱）。 */
+  readonly community: readonly string[]
   /** 声明的命令 md（绝对路径；本版不加载，只登记）。 */
   readonly commands: readonly string[]
   /**
@@ -75,12 +77,14 @@ export function 读插件包(dir: string): PluginPackage | undefined {
   if (typeof m.name !== 'string' || m.name.trim() === '') throw new Error('manifest 缺 name')
   const warnings: string[] = []
   const mods: string[] = []
-  const 收 = (rel: unknown): void => {
+  const community: string[] = []
+  const 收 = (rel: unknown, 目标: string[] = mods, 基准: string = dir): void => {
     if (typeof rel !== 'string' || rel.trim() === '') return
-    const abs = 在包内(dir, rel)
+    // hooks.json 的 modules 相对 `hooks/` 解析；manifest 的 mods 相对包根
+    const abs = 在包内(基准, rel)
     if (abs === undefined) { warnings.push(`mod 路径越界：${rel}`); return }
     if (!existsSync(abs) || !statSync(abs).isFile()) { warnings.push(`mod 文件不存在：${rel}`); return }
-    if (!mods.includes(abs)) mods.push(abs)
+    if (!目标.includes(abs)) 目标.push(abs)
   }
   let declared = Object.prototype.hasOwnProperty.call(m, 'mods')
   if (Array.isArray(m.mods)) for (const x of m.mods) 收(x)
@@ -91,7 +95,7 @@ export function 读插件包(dir: string): PluginPackage | undefined {
       const hooks = JSON.parse(readFileSync(hooksPath, 'utf8')) as { modules?: unknown }
       if (Array.isArray(hooks.modules)) {
         declared = true
-        for (const x of hooks.modules) 收(x)
+        for (const x of hooks.modules) 收(x, community, join(dir, 'hooks'))
       }
     } catch (e) {
       warnings.push(`hooks.json 读不了：${e instanceof Error ? e.message : String(e)}`)
@@ -122,6 +126,7 @@ export function 读插件包(dir: string): PluginPackage | undefined {
     ...(typeof m.version === 'string' ? { version: m.version } : {}),
     dir,
     mods,
+    community,
     commands,
     declared,
     warnings,

@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 
+import { 启动CcMod, type CcFacts, type CcRuntime } from './cc/runtime.ts'
 import { MOD_SOURCE_EXTENSIONS, 编译mod入口 } from './compile.ts'
 import { 发现插件包s, 读插件包, type PluginPackage } from './packages.ts'
 import { createModBandStore, type ModBandStore, type 提示命令 } from './store.ts'
@@ -32,6 +33,12 @@ export interface 加载结果 {
   坏掉: { 文件: string; 原因: string }[]
   /** 本轮真实产出的 id（装上 + 坏掉 + 命令面包名）：热重载存活集只能来自它。 */
   本次ids: string[]
+  /** CC 社区 modules 的运行时（hooks.json 的 modules；不走自有 vm 沙箱）。 */
+  ccs: Map<string, CcRuntime>
+  /** 等所有 CC 运行时启动完成（失败记进坏掉）。 */
+  cc就绪: Promise<void>
+  /** 还在启动的 CC 数（>0 时事件派发要等）。 */
+  cc待启数: () => number
   /** 清掉所有宿主定时器（manager.dispose 用）。 */
   清定时器?: () => void
 }
@@ -62,6 +69,8 @@ export function 加载mods(input: {
   fsWrite?: 'workspace' | 'deny'
   /** 复用既有 store（热重载用：订阅者与快照缓存不能换对象）。 */
   商店?: ModBandStore
+  /** CC 桥需要的事实（session/usage 等；缺省给安全默认）。 */
+  ccFacts?: CcFacts
   /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
   广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
@@ -155,7 +164,7 @@ export function 加载mods(input: {
     if (existsSync(input.dir)) {
       日志('warn', `mods 目录读不了（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     }
-    return { 商店, 实例s, 装上, 坏掉, 本次ids }
+    return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs: new Map(), cc就绪: Promise.resolve(), cc待启数: () => 0 }
   }
   const 收扫描 = (scan: ReturnType<typeof 发现插件包s>): void => {
     for (const b of scan.bad) {
@@ -183,7 +192,10 @@ export function 加载mods(input: {
     try { 收扫描(发现插件包s(input.dir)) } catch { /* 子包扫描自己也坏就到此为止 */ }
   }
   const 清定时器 = (): void => { for (const t of 定时器s.values()) clearTimeout(t); 定时器s.clear() }
-  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 本次ids, 清定时器 }
+  const ccs = new Map<string, CcRuntime>()
+  const cc计数 = { n: 0 }
+  const cc任务s: Promise<void>[] = []
+  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 本次ids, ccs, cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器 }
 
   const 已用id = new Set<string>()
   /** 包名 → 命令面 id：两个包同名时**保留第一个**并告警（不许后一个静默覆盖） */
@@ -338,5 +350,50 @@ export function 加载mods(input: {
     const 模块s = pkg.declared ? pkg.mods : 包内源码s(pkg.dir)
     for (const 文件 of 模块s) 装一个(pkg, 文件)
   }
-  return { 商店, 实例s, 装上, 坏掉, 本次ids, 清定时器 }
+  const 装Cc = (pkg: PluginPackage, 文件: string): void => {
+    let id = basename(文件)
+    if (已用id.has(id)) id = `${pkg.name}/${id}`
+    let n = 2
+    const 基 = id
+    while (已用id.has(id)) { id = `${基}~${String(n)}`; n += 1 }
+    已用id.add(id)
+    商店.设(id, undefined)
+    商店.设面板(id, undefined)
+    商店.设状态(id, undefined)
+    商店.设命令s(id, {})
+    cc计数.n += 1
+    const 任务 = (async () => {
+      const 事实: CcFacts = {
+        sessionId: input.ccFacts?.sessionId ?? '',
+        cwd: input.ccFacts?.cwd ?? input.workspace ?? process.cwd(),
+        ...(input.ccFacts?.usage === undefined ? {} : { usage: input.ccFacts.usage }),
+        ...(input.ccFacts?.promptSubmit === undefined ? {} : { promptSubmit: input.ccFacts.promptSubmit }),
+        ...(input.ccFacts?.commandRegister === undefined ? {} : { commandRegister: input.ccFacts.commandRegister }),
+        onStatus: (文本: string) => { 商店.设状态(id, 文本) },
+        onToast: (文本, ms) => { 商店.设提示(id, 文本, ms) },
+        onLog: (文本) => { 日志('log', `[cc:${id}] ${文本}`) },
+      }
+      const rt = await 启动CcMod({ modId: id, modulePath: 文件, facts: 事实, 日志 })
+      ccs.set(id, rt)
+      装上.push(id)
+      本次ids.push(id)
+    })().catch((e: unknown) => {
+      const 原因 = 单行原因(`CC mod 启动失败：${e instanceof Error ? e.message : String(e)}`)
+      坏掉.push({ 文件: id, 原因 })
+      本次ids.push(id)
+      商店.记坏(id, 原因)
+      日志('warn', `CC mod ${id} 加载失败：${原因}`)
+    }).finally(() => { cc计数.n -= 1 })
+    cc任务s.push(任务)
+  }
+  for (const pkg of 包s) {
+    for (const 文件 of pkg.community) 装Cc(pkg, 文件)
+  }
+
+  return {
+    商店, 实例s, 装上, 坏掉, 本次ids, ccs,
+    cc就绪: Promise.all(cc任务s).then(() => undefined),
+    cc待启数: () => cc计数.n,
+    清定时器: () => { 清定时器(); for (const rt of ccs.values()) rt.释放(); ccs.clear() },
+  }
 }

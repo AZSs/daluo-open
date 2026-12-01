@@ -12,6 +12,7 @@
 import { 加载mods, type 加载结果 } from './loader.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
 import { watch, type FSWatcher } from 'node:fs'
+import type { CcFacts } from './cc/runtime.ts'
 import { 展开命令模板 } from './command-md.ts'
 import type { 名词事件 } from './sandbox.ts'
 import { MODS_SERVICE } from './service.ts'
@@ -35,6 +36,8 @@ export interface ModManagerOptions {
   fsWrite?: 'workspace' | 'deny'
   /** 热重载（AC-42）：watch 插件目录，防抖 200ms 后原子重建（缺省关）。 */
   watch?: boolean
+  /** CC 桥需要的事实（session/usage）。 */
+  ccFacts?: CcFacts
   /** noun 事件出口（隔离宿主镜像用；进程内不传）。 */
   名词出口?: (事件: { 发件: string; 名: string; payload: unknown }) => void
   /**
@@ -87,6 +90,8 @@ export interface ModManager {
   prompt请求s(): readonly ModPromptRequest[]
   /** surface 消费：给 seq 删一条，不给就全清。 */
   取走prompt请求(seq?: number): readonly ModPromptRequest[]
+  /** CC 运行时启动完成（没有 CC mod 时立即 resolve）。 */
+  readonly cc就绪: Promise<void>
   /** 手动重载（热重载同一入口；失败保留旧实例）。 */
   重载(): void
   /** 关闭（dispose）：清 watcher / 定时器等进程内资源；幂等。 */
@@ -103,6 +108,38 @@ export interface ModManager {
    * `opts.收当前轮` 只在这一批钩子期间覆盖默认收轮目标（server：本 run 的 abort）。
    */
   钩子(名: string, payload?: unknown, opts?: { 收当前轮?: (reason: string) => void }): readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
+}
+
+/** CC 工具名映射（e.tool 用 CC 的名字；认不出就保留宿主名）。 */
+const CC_TOOL_ALIASES: Record<string, string> = {
+  bash: 'Bash', read: 'Read', edit: 'Edit', write: 'Write', glob: 'Glob', grep: 'Grep',
+  web_fetch: 'WebFetch', web_search: 'WebSearch', subagent: 'Task', todo_write: 'TodoWrite',
+  ask_user_question: 'AskUserQuestion', exit_plan_mode: 'ExitPlanMode', skill: 'Skill',
+}
+
+/** 宿主钩子载荷 → CC mod 的 `e`（社区写法把工具参数摊在 e 上，如 `e.command`）。 */
+function cc事件体(名: string, payload?: unknown): Record<string, unknown> {
+  const p = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
+  if (名 === 'tool.call') {
+    const 工具 = typeof p.toolName === 'string' ? (CC_TOOL_ALIASES[p.toolName] ?? p.toolName) : ''
+    const input = (typeof p.input === 'object' && p.input !== null && !Array.isArray(p.input) ? p.input : {}) as Record<string, unknown>
+    return { ...input, tool: 工具, tool_use_id: p.toolCallId, ...(p.sessionId === undefined ? {} : { session_id: p.sessionId }) }
+  }
+  if (名 === 'prompt.submit') return { ...p, origin: { kind: 'composer' } }
+  if (名 === 'session.start') return { ...p, source: 'startup' }
+  return p
+}
+
+/** 让 CC mod 重画 band（AbovePrompt）并发布到状态带；失败只进诊断。 */
+async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void): Promise<void> {
+  for (const [id, rt] of 结果.ccs) {
+    try {
+      const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 120, hasSurvey: false, maxRows: 10 } })
+      结果.商店.设(id, tree)
+    } catch (e) {
+      日志('warn', `CC mod ${id} 渲染失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 }
 
 /** 命令面能接受的 id：装上的 mod + CC 提示词命令（包名）。 */
@@ -247,11 +284,11 @@ export function createModManager(input: ModManagerOptions): ModManager {
     监听 = undefined
   }
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) } })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) } })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
-    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 本次ids: [], 清定时器: () => {} }
+    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 本次ids: [], ccs: new Map(), cc就绪: Promise.resolve(), cc待启数: () => 0, 清定时器: () => {} }
   }
   if (input.watch === true) {
     const 触发 = (文件名: string | Buffer | null): void => {
@@ -277,6 +314,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   return {
     dir: input.dir,
     重载,
+    get cc就绪() { return 结果.cc就绪 },
     // getter：热重载会换 结果，调用方捕获的 manager 必须看到新清单
     get 装上() { return 结果.装上 },
     get 坏掉() { return 结果.坏掉 },
@@ -359,6 +397,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       const r = 实例.调用(kind, key, value)
       if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
       按实例剪枝(结果)
+      void cc重绘(结果, 日志)
       return r
     },
     运行命令: (id, name, args) => {
@@ -384,6 +423,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
         if (r.名词事件s !== undefined) 广播名词事件s(结果, id, r.名词事件s, 日志, 0, undefined, input.名词出口)
         // 命令可能改了树/面板：按各实例自己的树剪枝，旧控件不能继续触发
         按实例剪枝(结果)
+        void cc重绘(结果, 日志)
         return r
       }
       const ids = 命令ids(结果)
@@ -427,7 +467,21 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
       // 钩子也可能改树：按每个实例自己的 band+pane 剪枝
       按实例剪枝(结果)
-      return 出
+      if (结果.ccs.size === 0 && 结果.cc待启数() === 0) return 出
+      // CC 社区 mods 是异步的：等就绪、派发、重绘 band 后再返回（tool.call 的 deny 也在其中）
+      return ((async () => {
+        await 结果.cc就绪
+        for (const [ccId, rt] of 结果.ccs) {
+          try {
+            const r = await rt.派发(名, cc事件体(名, payload))
+            if (r !== undefined) 出.push({ id: ccId, 结果s: [r] })
+          } catch (e) {
+            日志('warn', `CC mod ${ccId} 处理 ${名} 失败：${e instanceof Error ? e.message : String(e)}`)
+          }
+        }
+        await cc重绘(结果, 日志)
+        return 出
+      })()) as unknown as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]
       } finally {
         覆盖收轮 = 前
       }

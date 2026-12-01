@@ -2409,7 +2409,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P3-1** | ⏹️ IDE 端不做（2026-12-01 用户口径：只做桌面端和 TUI） | 保留「不做 IDE」定稿；IDEs 单独立项也不再排 |
 | **P3-2** | ⏹️ `$.process.spawn` 不排入（用户口径未要求进程能力） | 保留「不做进程」定稿；隔离专项只做 mod 执行宿主，不向 mod 开放 spawn |
 | **P3-3** | ✅ Markdown / TUI Input 光标（AC-46/47） | TUI Input 左右移动+中间插入+光标处退格；桌面 mod `Text` opt-in Markdown（无原始 HTML），未声明逐字；TUI 按原文 |
-| **CC mods 吸收层（阶段 1）** | ✅ bridge 核心 + token-weather 真样例（AC-1..3） | `register(on, options)`/`($,e,next)`/matcher/元素表/`$.state`/band 渲染；未服务成员点名报错；**尚未接 loader/manager/surface** |
+| **CC mods 吸收层（阶段 1）** | ✅ bridge 核心 + loader/manager + token-weather 真样例（AC-1..4） | `hooks.json modules` 自动加载、事件派发、band 发布到状态带；guard 的 `tool.call` deny 进决策；未服务成员点名报错；Pane/Raster 待做 |
 | **最终验收** | ✅ `DALUO_TEST_MAX_WORKERS=6 npm run check` | 782 文件通过 / 1 skipped；8963 passed / 7 skipped；typecheck + 全套静态闸 + vitest 全绿（2026-12-01） |
 
 **口径说明**：P3 两项是此前明确否决的能力（spec「不做」节），本次按用户「全要」重新排入，但**排在最后**且需要单独立项评审；P0/P1/P2 直接按序执行，每项提交后跑一次 Claude Code 对抗验收。
