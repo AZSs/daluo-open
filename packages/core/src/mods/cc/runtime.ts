@@ -59,6 +59,8 @@ export interface CcFacts {
   onClose?: (id: string) => void
   /** blit 之后请求宿主重绘（loader/manager 提供）。 */
   onBlit?: () => void
+  /** 白名单子进程（loader 注入；argv-only）。 */
+  process?: { run: (argv: readonly string[], opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }) => Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean }> }
   /** 受工作区门约束的文件面（loader 注入）；缺省时 `$ .fs` 调用点名缺服务。 */
   fs?: {
     read: (path: string) => Promise<string>
@@ -211,9 +213,13 @@ export async function 启动CcMod(input: {
   })
 
   // 未服务的命名空间：调用即点名（不静默返回 undefined）
-  for (const 名 of ['process', 'http', 'env', 'tool', 'noun']) {
+  for (const 名 of ['http', 'env', 'tool', 'noun']) {
     Object.defineProperty($, 名, { get: () => new Proxy({}, { get: (_t, method) => () => { const gap = `${名}.${String(method)}`; 缺口.add(gap); throw new Error(`no implementation for ${gap}`) } }) })
   }
+
+  Object.defineProperty($, 'process', {
+    get: () => input.facts.process ?? new Proxy({}, { get: (_t, method) => () => { 缺口.add(`process.${String(method)}`); throw new Error(`no implementation for process.${String(method)}`) } }),
+  })
 
   缺口.add('ui.blit'); 缺口.add('ui.panes-mounted')
   const 模块 = input.moduleSource !== undefined

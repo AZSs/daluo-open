@@ -150,4 +150,18 @@ export function register(on) {
       m.关闭()
     }
   })
+
+  it('[AC-13] ★ $.process 白名单：node 可跑、rm 被拒', async () => {
+    const dir = await 夹具('cc-process')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const 行 = m.状态行s().join(' ')
+      expect(行).toContain('out:P1')
+      expect(行).toContain('白名单')
+    } finally {
+      m.关闭()
+    }
+  }, 20_000)
 })
