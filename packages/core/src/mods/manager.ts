@@ -102,7 +102,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）
-    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [] }
+    结果 = { 商店: createModBandStore(), 实例s: new Map(), 装上: [], 坏掉: [], 清定时器: () => {} }
   }
   return {
     dir: input.dir,
@@ -137,7 +137,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     提示详情s: () => 结果.商店.提示详情s(),
-    关闭: () => 结果.商店.关闭(),
+    关闭: () => { 结果.清定时器?.(); 结果.商店.关闭() },
     提示s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined
       return () => {

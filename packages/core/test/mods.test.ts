@@ -547,6 +547,21 @@ describe('Svg / Markdown（AC-14）', () => {
   })
 })
 
+describe('$.clock.after（AC-27）', () => {
+  it('[AC-27] ★ 到点执行回调并应用状态', async () => {
+    const dir = await 临时目录()
+    await writeFile(join(dir, 'later.tsx'), `
+      module.exports.register = function ($) {
+        $.clock.after(200, function () { $.ui.status("later") })
+      }
+    `, 'utf8')
+    const m = createModManager({ dir, 日志: () => {} })
+    expect(m.状态行s()).toEqual([])
+    await new Promise((r) => setTimeout(r, 300))
+    expect(m.状态行s()).toEqual(['later'])
+  }, 3000)
+})
+
 describe('$.clock（AC-26）', () => {
   it('[AC-26] ★ now() 返回毫秒时间戳（上下文内 Date，不经宿主）', () => {
     const 源码 = `

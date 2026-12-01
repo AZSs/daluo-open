@@ -47,6 +47,7 @@ export interface ModHost {
 export interface 调用结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
+  after?: Record<string, { ms: number }>
   错误?: string
 }
 
@@ -65,6 +66,8 @@ export interface ModInstance {
   事件(名: string, payload?: unknown): 钩子结果
   /** 按当前树里还存在的 key 剪掉回调/类型表（控件整个移除后不能再触发）。 */
   剪枝(键s: readonly string[]): void
+  /** 宿主定时器到点：执行 after 回调并应用其输出。 */
+  触发定时器(id: string): void
   /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
   销毁(): void
 }
@@ -72,6 +75,7 @@ export interface ModInstance {
 export interface 跑mod的结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
+  after?: Record<string, { ms: number }>
   /** mod 抛了没？抛了什么（入口据此记一条「这个 mod 坏了」，而不是让整个 TUI 崩）。 */
   错误?: string
   /** 有没有调用 `register`（只有调了的才算一个 mod，与 wave 同口径）。 */
@@ -87,7 +91,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -105,7 +109,17 @@ var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 var $ = {
   mod: { id: __modId },
-  clock: { now: function () { return Date.now() } },
+  clock: {
+    now: function () { return Date.now() },
+    after: function (ms, fn) {
+      if (typeof fn !== 'function') throw new Error('$.clock.after 需要函数')
+      var 等 = Math.min(3600000, Math.max(200, Math.round(Number(ms) || 0)))
+      if (globalThis.__out.afterSeq >= 8) throw new Error('一个 mod 最多 8 个一次性定时器')
+      var id = 'a' + (++globalThis.__out.afterSeq)
+      globalThis.__out.after[id] = { ms: 等, fn: fn }
+      return id
+    }
+  },
   fs: {
     exists: function (p) {
       if (typeof __fsHostRef !== 'function') throw new Error('mods 没有工作区，$.fs 不可用')
@@ -395,6 +409,57 @@ function 一句话(e: unknown): string {
   return String(e)
 }
 
+/** 宿主定时器到点：在 context 内执行并应用（单次 5s 预算）。 */
+function 触发定时回调(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  host: ModHost,
+  id: string,
+): void {
+  const 脚本 = `
+    (function (id) {
+      var h = __out.after[id]
+      if (!h) return "{}"
+      delete __out.after[id]
+      __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      var err = ""
+      try { h.fn() } catch (e) { err = String(e && e.message ? e.message : e) }
+      return JSON.stringify({
+        band: __out.band === undefined ? null : __out.band,
+        pane: __out.pane === undefined ? null : __out.pane,
+        status: __out.status,
+        toast: __out.toast,
+        open: __out.open,
+        store: __out.store,
+        closed: __out.closed,
+        invalidated: __out.invalidated,
+        logs: __out.logs.splice(0, __out.logs.length),
+        error: err
+      }, function (k, v) { return typeof v === "function" ? undefined : v })
+    })(${JSON.stringify(id)})
+  `
+  let 字符串: unknown
+  try {
+    字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  } catch (e) {
+    host.日志('warn', `mod ${选项.filename} 的定时回调失败：${一句话(e)}`)
+    return
+  }
+  if (typeof 字符串 !== 'string') return
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  try { 数据 = JSON.parse(字符串) as typeof 数据 } catch { return }
+  应用ui状态(host, 数据)
+  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+  for (const l of 日志s) host.日志(l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log', typeof l.text === 'string' ? l.text : String(l.text))
+  const 键s = new Set<string>()
+  try {
+    if (数据.band !== null && 数据.band !== undefined) host.设状态带(校验树(数据.band, 键s))
+    if (数据.pane !== null && 数据.pane !== undefined) host.设面板?.(校验树(数据.pane, 键s))
+  } catch (e) {
+    host.日志('warn', `mod ${选项.filename} 的定时回调树不合法：${一句话(e)}`)
+  }
+}
+
 /** 按「当前仍显示的控件 key」剪枝；失败不影响本次结果。 */
 function 剪枝回调(
   context: ReturnType<typeof createContext>,
@@ -463,7 +528,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, after: (function () { var o = {}; for (var k in __out.after) o[k] = { ms: __out.after[k].ms }; return o })(), closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -483,7 +548,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
     错误 = 一句话(e)
   }
   // ④ 宿主侧只解析**自己的**字符串/对象，不再碰 context
-  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown } = {}
+  let 数据: { called?: unknown; defaultName?: unknown; band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown } = {}
   if (typeof 结果字符串 === 'string') {
     if (结果字符串.length > MOD_MAX_RESULT_CHARS) {
       错误 ??= `mod 产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符），已丢弃`
@@ -534,10 +599,11 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
         调用: (kind, key, value) => 调用mod(context, 选项, host, kind, key, value),
         事件: (名, payload) => 触发钩子(context, 选项, host, 名, payload),
         剪枝: (键s) => 剪枝回调(context, 选项, 键s),
+        触发定时器: (id) => 触发定时回调(context, 选项, host, id),
         销毁: () => {},
       }
     : undefined
-  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }), 注册了, ...(实例 === undefined ? {} : { 实例 }) }
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(数据.after === undefined ? {} : { after: 数据.after as Record<string, { ms: number }> }), ...(错误 === undefined ? {} : { 错误 }), 注册了, ...(实例 === undefined ? {} : { 实例 }) }
 }
 
 /**
@@ -598,7 +664,7 @@ function 调用mod(
   if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
     return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
-  let 数据: { band?: unknown; pane?: unknown; status?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
