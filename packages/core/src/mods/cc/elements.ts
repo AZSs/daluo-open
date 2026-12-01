@@ -75,10 +75,20 @@ export function Progress(p: Props = {}): ModTreeNode {
   return { type: 'Progress', label: String(p.label ?? ''), value, max }
 }
 
+export function Raster(p: Props = {}): ModTreeNode {
+  return {
+    type: 'Raster',
+    cells: String(p.cells ?? ''),
+    columns: typeof p.columns === 'number' ? p.columns : 0,
+    rows: typeof p.rows === 'number' ? p.rows : 0,
+    ...(typeof p.alt === 'string' ? { alt: p.alt } : {}),
+  }
+}
+
 export function Markdown(p: Props = {}): ModTreeNode {
   return { type: 'Markdown', text: String(p.text ?? p.children ?? '') }
 }
 
 /** `$.ui.resolve(e)` 返回的元素表（按端分表是后续；当前两端共用这一份）。 */
-export const 元素表 = { Box, Text, Button, Input, Select, Code, Progress, Markdown } as const
+export const 元素表 = { Box, Text, Button, Input, Select, Code, Progress, Markdown, Raster } as const
 export type 元素表 = typeof 元素表

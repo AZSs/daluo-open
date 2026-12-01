@@ -136,6 +136,14 @@ async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | '
     try {
       const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 120, hasSurvey: false, maxRows: 10 } })
       结果.商店.设(id, tree)
+      const 开 = rt.打开s()
+      if (开.length === 0) {
+        结果.商店.设面板(id, undefined)
+      } else {
+        const p = 开[0]!
+        const 面板树 = await rt.渲染({ component: 'Pane', requestId: p.id, props: { title: p.title ?? '', bodyColumns: 120, bodyRows: 10, maxRows: 10 } })
+        结果.商店.设面板(id, 面板树)
+      }
     } catch (e) {
       日志('warn', `CC mod ${id} 渲染失败：${e instanceof Error ? e.message : String(e)}`)
     }

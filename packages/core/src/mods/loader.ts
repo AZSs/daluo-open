@@ -372,6 +372,8 @@ export function 加载mods(input: {
         onStatus: (文本: string) => { 商店.设状态(id, 文本) },
         onToast: (文本, ms) => { 商店.设提示(id, 文本, ms) },
         onLog: (文本) => { 日志('log', `[cc:${id}] ${文本}`) },
+        onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
+        onClose: () => { 商店.设面板(id, undefined) },
       }
       const rt = await 启动CcMod({ modId: id, modulePath: 文件, facts: 事实, 日志 })
       ccs.set(id, rt)

@@ -62,4 +62,22 @@ describe('CC mods 接 manager（AC-4）', () => {
       m.关闭()
     }
   }, 15_000)
+
+  it('[AC-6] ★ ui.open 真放置：Pane 渲染进面板，Raster/Button 映射', async () => {
+    const dir = await 夹具('cc-pane')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      expect(m.打开s().some((o) => o.id === 'pane.mjs')).toBe(true)
+      const tree = m.面板s().get('pane.mjs')
+      expect(tree).toBeTruthy()
+      const 文本 = JSON.stringify(tree)
+      expect(文本).toContain('PANE-OK')
+      expect(文本).toContain('"type":"Raster"')
+      expect(文本).toContain('"key":"go"')
+    } finally {
+      m.关闭()
+    }
+  }, 15_000)
 })

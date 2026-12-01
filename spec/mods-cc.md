@@ -1,6 +1,6 @@
 # CC mods 吸收层（claude-code-mods bridge）
 
-> 状态：**阶段 1（band-only）已接 loader/manager（2026-12-01）**。`packages/core/src/mods/cc/` 提供 CC mods 运行时桥；
+> 状态：**阶段 1（band + Pane）已接 loader/manager（2026-12-01）**。`packages/core/src/mods/cc/` 提供 CC mods 运行时桥；
 > `hooks.json modules` 自动加载、事件派发、band 发布到状态带；Pane/富渲染与 surface 触发仍待做。
 
 ## 用户故事
@@ -23,7 +23,7 @@
 | 入口 | `register(on, options)`、`on(name, matcher?, handler)`、`($, e, next)` | matcher 只做浅比较（如 `{ tool: 'Bash' }`） |
 | 链 | `next(e)` 一次性、可 await；下层结果在 handler 返回 `undefined` 时胜出；`next.signal` | 单层 5s 预算（本层耗时，`next` 内不计） |
 | 事件 | `session.start` / `prompt.submit` / `turn.start` / `turn.complete` / `tool.call` / `ui.render` | 引擎侧映射在后续接入时补 |
-| `$.ui` | `resolve`（Box/Text/Button/Input/Select/Code/Progress/Markdown）、`open`→`{isPlaced:false}`、`close`、`panes`、`invalidate`、`status`、`toast`、`log` | band 由 `ui.render` 树发布到状态带（接入后） |
+| `$.ui` | `resolve`（Box/Text/Button/Input/Select/Code/Progress/Markdown/Raster）、`open`→真放置（每个 mod 单 pane）、`close`、`panes`、`invalidate`、`status`、`toast`、`log` | band 走状态带；Pane 走右侧面板（桌面/TUI） |
 | `$.state` | `get/set`（按 `{plugin,key}`，进程内） | token-weather 的历史读数就靠它 |
 | `$.session` | `id`、`cwd()`、`usage()` | `usage` 由载体注入（缺省空对象） |
 | `$.clock` | `now/sleep/after/every` | 定时器随 `释放()` 清理 |
@@ -38,7 +38,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 
 ## 明确不支持（写进差异清单）
 
-- `Pane` 真实放置、`Raster`/`ui.blit`、`e.props.scroll`：阶段 1 只画 band；`ui.open` 回 `isPlaced:false`。
+- `ui.blit`、`e.props.scroll`、多 pane：只支持每个 mod 一个 Pane + 声明式 `Raster`；像素级 blit 未服务。
 - classic **shell hooks**（`hooks.json` 的 `type:"command"`）：不执行，只接 `modules` 的 JS。
 - marketplace/`claude plugin install`：不做；插件按目录接入。
 - `$.process`/`$.http`/`$.env`/`$.tool`/`$.noun`：不开放（与威胁模型一致），报错点名。
@@ -50,3 +50,4 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-3：假设 mod 调用未服务的 `$.process.run`，则派发事件时调用点抛 `no implementation for process.run`、运行时的「缺口」列表包含该项（不静默降级）。
 - AC-4：假设插件包的 `hooks/hooks.json` 声明 `modules`，则 manager 加载后 `装上` 含该模块、派发 `session.start`/`turn.complete` 后 token-weather 的 `ui.render` 树发布到状态带；`tool.call` 的 CC `{deny}` 出现在钩子结果里。
 - AC-5：假设 TUI 跑一轮，则 `turn.start`、`prompt.submit`、`turn.complete`（`ok` 反映成败）都会派发给 mods/CC 桥，失败只进诊断、不影响这一轮。
+- AC-6：假设 CC mod 在 `session.start` 里 `ui.open({id,title,focus})` 并在 `ui.render Pane` 返回 Box/Text/Raster/Button，则 manager 的 `打开s` 含该 pane、`面板s` 发布该树（Raster 映射为 Raster 节点）。
