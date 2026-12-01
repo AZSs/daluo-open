@@ -139,6 +139,10 @@ var $ = {
       var rows = typeof o.rows === 'number' && isFinite(o.rows) ? Math.max(1, Math.min(20, Math.round(o.rows))) : undefined
       globalThis.__out.open = rows === undefined ? { focus: o.focus === true } : { focus: o.focus === true, rows: rows }
     },
+    blit: function (opts) {
+      var o = opts && typeof opts === 'object' ? opts : {}
+      globalThis.__out.pane = { type: 'Raster', cells: o.cells, columns: o.columns, rows: o.rows, ...(typeof o.alt === 'string' ? { alt: o.alt } : {}) }
+    },
     打开: function (opts) {
       var o = opts && typeof opts === 'object' ? opts : {}
       var rows = typeof o.rows === 'number' && isFinite(o.rows) ? Math.max(1, Math.min(20, Math.round(o.rows))) : undefined
@@ -283,6 +287,12 @@ globalThis.Svg = function (props) {
   if (typeof props.height === 'number') o.height = props.height
   return o
 }
+globalThis.Raster = function (props) {
+  props = props || {}
+  var o = { type: 'Raster', cells: props.cells, columns: props.columns, rows: props.rows }
+  if (typeof props.alt === 'string') o.alt = props.alt
+  return o
+}
 globalThis.Markdown = function (props) {
   props = props || {}
   return { type: 'Markdown', text: props.text }
@@ -297,6 +307,7 @@ globalThis.Input.elementType = 'Input'
 globalThis.Select.elementType = 'Select'
 globalThis.Svg.elementType = 'Svg'
 globalThis.Markdown.elementType = 'Markdown'
+globalThis.Raster.elementType = 'Raster'
 function __flatten(out, v) {
   if (Array.isArray(v)) { for (var i = 0; i < v.length; i++) __flatten(out, v[i]) }
   else if (v !== null && v !== undefined && v !== false && v !== true) out.push(v)
@@ -316,6 +327,7 @@ globalThis.__daluo = {
     if (name === 'Select') return globalThis.Select(props || {})
     if (name === 'Svg') return globalThis.Svg(props || {})
     if (name === 'Markdown') return globalThis.Markdown(props || {})
+    if (name === 'Raster') return globalThis.Raster(props || {})
     var o = { type: name }
     if (props) { for (var k in props) { if (k !== 'children') o[k] = props[k] } }
     if (name === 'Text') { o.text = kids.join('') } else { o.children = kids }

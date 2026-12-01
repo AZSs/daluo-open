@@ -150,6 +150,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - `$.ui.close()`：收起自己的面板（等价 `设面板(null)`，但语义明确）；中文别名 `关闭`。
 - `$.ui.invalidate()`：树没变，但 `revision` +1、通知 surface 重拉；不伪造内容变化。中文别名 `失效`。
 - `$.ui.log(...)`：进诊断面（与 `$.log` 同一条通道）；中文别名 `日志`。
+- `Raster` 元素 + `$.ui.blit({ cells, columns, rows, alt? })`：行优先字符矩阵（columns 1..200、rows 1..100，
+  cells 长度必须 = columns×rows）；`blit` 直接把自己的面板设成这块 Raster。终端按行渲染，桌面回退成等宽 `<pre>`。
 - `$.ui.toast(text, { ttlMs? })`：一次性短提示；默认 3s、夹在 200ms..10s，TTL 到点自动消失。中文别名 `提示`。
   文本压成单行、截 500 字符；桌面端靠 `/mods.toastExpiresAt` 主动重拉（没有服务端推送）。
 - 分端：桌面 `/mods` 增 `status`，画在状态带之后；TUI 的 status 行排在带之后、输入区之前，并计入高度预算。
@@ -270,6 +272,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   commands 被正确登记；越界路径只进 warnings、不加载；坏 manifest 不拖垮同目录其它包。
 - AC-22：假设 mod 调 `$.ui.open({ focus: true, rows: 8 })`，则 `/mods.open` 记录该请求，桌面端切到「面板」页签；
   `close()` 后该请求被清掉；`rows` 夹在 1..20。
+- AC-23：假设 mod 用 `Raster` / `$.ui.blit` 报矩阵，则 cells 长度必须等于 columns×rows（越界/超限拒绝）；
+  终端按 rows/columns 切行，桌面回退成等宽文本；`blit` 直接成为面板。
 
 
 ## 不做（明确否决）

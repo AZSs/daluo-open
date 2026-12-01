@@ -24,6 +24,7 @@ function 内联文本(node: ModTreeNode, 值s: Readonly<Record<string, string>>)
   if (node.type === 'Link') return node.label ?? node.href
   if (node.type === 'Svg') return `[图：${node.alt}]`
   if (node.type === 'Markdown') return node.text
+  if (node.type === 'Raster') return node.alt ?? '[矩阵]'
   if (node.type === 'Input') return `${node.label ?? '输入'}：${值s[node.key] ?? node.value ?? node.placeholder ?? ''}`
   if (node.type === 'Select') return `${node.label ?? '选择'}：${值s[node.key] ?? node.value ?? node.options[0]?.value ?? ''}`
   if (node.type === 'Progress') {
@@ -84,6 +85,10 @@ export function 渲染面板行s(
     if (node.type === 'Progress') return 收(内联文本(node, 值s))
     if (node.type === 'Svg') return 收(`[图：${node.alt}]`)
     if (node.type === 'Markdown') return 收(node.text, undefined, true)
+    if (node.type === 'Raster') {
+      for (let r = 0; r < node.rows; r += 1) 收(node.cells.slice(r * node.columns, (r + 1) * node.columns))
+      return
+    }
     if (node.type === 'Input') return 收(`[${node.label ?? '输入'}：${值s[node.key] ?? node.value ?? node.placeholder ?? ''}]`, node.key, false, 'submit', node)
     if (node.type === 'Select') return 收(`[${node.label ?? '选择'}：${值s[node.key] ?? node.value ?? node.options[0]?.value ?? ''}]`, node.key, false, 'select', node)
     if (node.type === 'Code') {

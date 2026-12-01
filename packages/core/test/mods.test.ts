@@ -547,6 +547,21 @@ describe('Svg / Markdown（AC-14）', () => {
   })
 })
 
+describe('Raster / blit（AC-23）', () => {
+  it('[AC-23] ★ Raster 校验矩阵尺寸；blit 直接成面板', () => {
+    const t = 校验树({ type: 'Raster', cells: 'abcd', columns: 2, rows: 2 })
+    expect(t).toMatchObject({ type: 'Raster', columns: 2, rows: 2 })
+    expect(() => 校验树({ type: 'Raster', cells: 'abc', columns: 2, rows: 2 })).toThrow(/长度必须等于/)
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.ui.blit({ cells: "xy", columns: 2, rows: 1 })
+      }
+    `
+    const r = 跑mod(编译mod(源码, 'raster.tsx'), 宿主())
+    expect(r.面板).toEqual({ type: 'Raster', cells: 'xy', columns: 2, rows: 1 })
+  })
+})
+
 describe('Input / Select（AC-13）', () => {
   it('[AC-13] ★ Input 提交 / Select 选择都把值带回 handler', () => {
     const 源码 = `
