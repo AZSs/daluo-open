@@ -240,6 +240,37 @@ describe('GET /mods', () => {
   })
 })
 
+describe('CC commands/*.md（AC-35）', () => {
+  it('[AC-35] ★ 命令 md 进命令面；执行展开模板并经 ?prompt=1 一次性交付', async () => {
+    const h = await startServer()
+    try {
+      await mkdir(join(h.dir, 'plugins', 'commands'), { recursive: true })
+      await writeFile(join(h.dir, 'plugins', 'plugin.json'), JSON.stringify({ name: 'demo' }), 'utf8')
+      await writeFile(join(h.dir, 'plugins', 'commands', 'plan.md'), '---\ndescription: 做计划\nargument-hint: <目标>\n---\n按 $ARGUMENTS 做计划', 'utf8')
+
+      const 前 = await 读mods(h)
+      expect(前.body.commands).toEqual([{ id: 'demo', commands: { plan: { description: '做计划', argumentHint: '<目标>' } } }])
+
+      const 跑 = await fetch(`${h.base}/mods/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ id: 'demo', kind: 'command', key: 'plan', value: '重构' }),
+      })
+      expect(跑.status).toBe(200)
+      expect(((await 跑.json()) as { ok: boolean }).ok).toBe(true)
+
+      const 提示 = await fetch(`${h.base}/mods?prompt=1`, { headers: { cookie: h.cookie } })
+      const 提示体 = (await 提示.json()) as { prompt: { id: string; kind: string; text?: string }[] }
+      expect(提示体.prompt).toMatchObject([{ id: 'demo', kind: 'submit', text: '按 重构 做计划' }])
+
+      const 再 = await fetch(`${h.base}/mods?prompt=1`, { headers: { cookie: h.cookie } })
+      expect(((await 再.json()) as { prompt: unknown[] }).prompt).toEqual([])
+    } finally {
+      await h.close()
+    }
+  })
+})
+
 describe('POST /mods/event kind=command（AC-32）', () => {
   it('[AC-32] ★ 执行 mod 命令：参数到位、状态带随之更新；未知命令 ok:false', async () => {
     const h = await startServer()

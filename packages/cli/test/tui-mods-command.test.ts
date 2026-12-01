@@ -70,6 +70,18 @@ describe('/mods 命令（AC-32）', () => {
     expect(回执.at(-1)).toContain('没有 mod 命令')
   })
 
+  it('[AC-35] ★ 提示词命令的 argument-hint 出现在列表里', () => {
+    const 回执: string[] = []
+    dispatchCommand('mods', '', 假deps({
+      回执,
+      mods: {
+        list: () => [{ id: 'demo', commands: { plan: { description: '做计划', argumentHint: '<目标>' } } }],
+        run: () => ({}),
+      },
+    }))
+    expect(回执[0]).toContain('plan <目标> — 做计划')
+  })
+
   it('[AC-32] ★ 零命令的已装 mod：说「没有注册命令」，而不是「没这个 mod」', () => {
     const 回执: string[] = []
     dispatchCommand('mods', 'empty.tsx', 假deps({
