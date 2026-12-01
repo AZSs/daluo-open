@@ -50,6 +50,10 @@
 - AC-6：假设隔离子进程里执行提示词命令 / 设 toast，则 `prompt请求s` 与 toast 详情镜像到父进程（保留 seq/剩余 TTL），
   `取走prompt请求(seq)` 回传子进程后两侧都清空。
 
+- AC-7：假设 server（桌面端）设 `DALUO_MODS_ISOLATE=1`，当 `createLazyModsService` 首次访问并执行命令，
+  则 manager 是常驻子进程（有 pid）、`就绪` 后加载/命令/钩子镜像可见、dispose 后子进程退出；
+  不设开关 = 进程内（无 pid，行为逐字不变）。
+
 
 ## 不做（本设计明确）
 
@@ -71,6 +75,8 @@
 - **已完成**：toast/open/prompt 请求的镜像与 `取走prompt请求` 回传（AC-6）；提示词命令在隔离模式恢复可用。
 - **服务层已改造（阶段 2 前置）**：`ModsActionManager`（读同步、动作允许异步）已进 `ModsService`；
   `applyMods({ manager })` 可注入隔离宿主；`tool.call` 钩子已 `await`（deny 不会因 Promise 失效）。
-- **仍不做（阶段 2 剩余）**：noun 事件的跨进程镜像；surface（TUI/桌面/chat）切换；重启策略（崩溃后只标记，不自动重启）。
+- **server 已切换（AC-7）**：`DALUO_MODS_ISOLATE=1` 时桌面端走隔离宿主；不设 = 进程内。
+  热重载/重启策略在隔离模式**暂未接**（子进程常驻、崩溃即失败）。
+- **仍不做（阶段 2 剩余）**：noun 事件的跨进程镜像；TUI/chat 切换。
 - **阶段 1 的语义边界**：`钩子` 尚不传 `收当前轮`（隔离模式下 `$.turn.abort` 为 no-op）；提示词命令显式返回
   「不支持」并消费掉请求（不静默成功）；父侧 30s 超时视为**宿主失联**（SIGKILL 子进程），不是「请求失败继续跑」。

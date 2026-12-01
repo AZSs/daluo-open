@@ -20,10 +20,11 @@ export type 可能异步<T> = T | Promise<T>
  * **服务层可见的 manager 面**（P2-2 阶段 2）：读操作同步（渲染态镜像），
  * 动作（事件/命令/钩子/关闭）允许异步——隔离宿主与进程内实现共用这个类型。
  */
-export type ModsActionManager = Omit<ModManager, '事件' | '运行命令' | '钩子' | '关闭' | '重载'> & {
+export type ModsActionManager = Omit<ModManager, '事件' | '运行命令' | '钩子' | '取走prompt请求' | '关闭' | '重载'> & {
   事件: (...args: Parameters<ModManager['事件']>) => 可能异步<ReturnType<ModManager['事件']>>
   运行命令: (...args: Parameters<ModManager['运行命令']>) => 可能异步<ReturnType<ModManager['运行命令']>>
   钩子: (...args: Parameters<ModManager['钩子']>) => 可能异步<ReturnType<ModManager['钩子']>>
+  取走prompt请求: (...args: Parameters<ModManager['取走prompt请求']>) => 可能异步<ReturnType<ModManager['取走prompt请求']>>
   重载?: () => void
   关闭: () => 可能异步<void>
   /** 隔离子进程第一次加载完成（进程内实现可缺省）。 */
