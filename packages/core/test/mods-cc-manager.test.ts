@@ -265,4 +265,19 @@ export function register(on) {
       m.关闭()
     }
   }, 15_000)
+
+  it('[AC-18] ★ $.fs 接受工作区内的绝对路径（CC rootedAt 语义）', async () => {
+    const dir = await 夹具('cc-fs')
+    const ws = await mkdtemp(join(tmpdir(), 'daluo-cc-fs-ws-'))
+    临时.push(ws)
+    await writeFile(join(ws, 'data.txt'), 'ABS-OK', 'utf8')
+    const m = createModManager({ dir, workspace: ws, ccFacts: { sessionId: 's1', cwd: ws } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', { cwd: ws })
+      expect(m.状态行s()).toContain('abs:ABS-OK')
+    } finally {
+      m.关闭()
+    }
+  })
 })
