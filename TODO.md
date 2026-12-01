@@ -2406,9 +2406,10 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 | **P1-4** | ✅ 提示词命令视图门（AC-44） | 桌面非会话视图禁用并提示「需切回会话」；命令面带 prompt 标记；不排队不假成功 |
 | **P2-1** | ✅ 真 Electron 窗口 e2e（AC-45） | `desktop:smoke:mods`：临时 XDG + 夹具插件，真窗口断言 mod 面板/命令页签/命令数（24 条断言通过） |
 | **P2-2** | ✅ 子进程隔离（AC-1..10） | 子进程宿主 + 异步命令/事件/钩子 + 渲染态镜像；server/chat/TUI 三面走 `DALUO_MODS_ISOLATE=1`；prompt/toast/open/noun 全部镜像；边界：隔离模式无热重载/自动重启 |
-| **P3-1** | IDE 端（VS Code / JetBrains） | **推翻 2026-11-30「不做 IDE」定稿**；需确认后单独立项 |
-| **P3-2** | `$.process.spawn` | **推翻「不做进程」**；与 P2-2 同批才有意义 |
+| **P3-1** | ⏹️ IDE 端不做（2026-12-01 用户口径：只做桌面端和 TUI） | 保留「不做 IDE」定稿；IDEs 单独立项也不再排 |
+| **P3-2** | ⏹️ `$.process.spawn` 不排入（用户口径未要求进程能力） | 保留「不做进程」定稿；隔离专项只做 mod 执行宿主，不向 mod 开放 spawn |
 | **P3-3** | ✅ Markdown / TUI Input 光标（AC-46/47） | TUI Input 左右移动+中间插入+光标处退格；桌面 mod `Text` opt-in Markdown（无原始 HTML），未声明逐字；TUI 按原文 |
+| **最终验收** | ✅ `DALUO_TEST_MAX_WORKERS=6 npm run check` | 782 文件通过 / 1 skipped；8963 passed / 7 skipped；typecheck + 全套静态闸 + vitest 全绿（2026-12-01） |
 
 **口径说明**：P3 两项是此前明确否决的能力（spec「不做」节），本次按用户「全要」重新排入，但**排在最后**且需要单独立项评审；P0/P1/P2 直接按序执行，每项提交后跑一次 Claude Code 对抗验收。
 
