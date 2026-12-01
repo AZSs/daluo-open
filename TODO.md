@@ -739,12 +739,14 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   | `$.clock.now` | ✅ 本刀（AC-26） | 毫秒时间戳 |
   | `$.clock.after` | ✅ 本刀（AC-27） | 一次性，8 个上限 |
   | `$.clock.every` | ✅ 本刀（AC-28） | 与 after 合计 8 个 |
-  | `$.prompt.*` / `$.command.register` / `$.turn.abort` / `$.noun.event` | ❌ | 会话操作面 |
+  | `$.noun.event` | ✅ 本刀（AC-29） | 同 mod 内同步派发；跨 mod 广播未做 |
+  | `$.command.register` / `command.run` | ✅ 本刀（AC-30 / AC-32） | 声明 + 执行：TUI `/mods`、桌面 `kind=command` |
   | `turn.complete` | ✅ 本刀（AC-25） | 每轮成功/失败各一次 |
   | `prompt.submit` | ✅ 本刀（AC-31） | 只观察 |
-  | `command.run` | ❌ | 事件映射 |
-  | CC 插件目录（plugin.json / hooks.json modules / commands/*.md） | ❌ | 加载面 |
-  | `Raster` / `$.ui.blit` | ❌ | 终端专有 |
+  | `$.prompt.fill` / `$.turn.abort` | ❌ | 会话操作面 |
+  | CC 插件目录（plugin.json / hooks.json modules） | ✅ 本刀（AC-21） | loader 已切到 `<configHome>/plugins` |
+  | CC `commands/*.md` | ❌ | 只登记路径，未加载到命令面 |
+  | `Raster` / `$.ui.blit` | ✅ 本刀（AC-23） | 终端矩阵，桌面 `<pre>` 回退 |
 - **toast 复核 P1 已修**：桌面端按 `/mods.toastExpiresAt` 最近过期时间主动重拉（此前只在交互后消失）；
   NaN TTL 落默认 3s；换行压单行；超长截 500；两端统一只展示 1 条。store 定时器仍未在 manager 关闭时统一清（P2）。
 - **插件包加载（2026-12-01）**：loader 破坏性切到 `<configHome>/plugins`；root 自身可作一个包，或扫子包；
@@ -2342,15 +2344,22 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 
 ### 兼容层交接（2026-12-01，round 17）
 
-已完成：`ctx.mods` 插件化、插件包加载、`$.ui`（status/toast/open/close/invalidate/log/blit）、`$.store`、`$.fs`、`$.clock`（now/after/every）、`$.noun.event`、`$.command.register`（声明 + `/mods.commands`）、`turn.complete`。
+已完成：`ctx.mods` 插件化、插件包加载、`$.ui`（status/toast/open/close/invalidate/log/blit）、`$.store`、`$.fs`、`$.clock`（now/after/every）、`$.noun.event`、`$.command.register`（声明 + 执行，见下）、`turn.complete`。
+
+**`command.run` 执行面（2026-12-01，AC-32）**：
+- `$.command.register(name,{description,run})` 存 handler（`run` 非函数直接抛）；handler 留在 context 内，声明面只导出 `description`。
+- `ModManager.运行命令(id,name,args)`：一次 `runInContext`（5s）执行 `run(args)`，应用 status/树/store/命令声明；未知 id / 未知 name / 缺 `run` 都报可读原话；超时或抛错清掉半截状态。
+- TUI：静态命令表新增 `/mods`——不带参数列出 `id · 命令 — 说明`，`/mods <id> <命令> [参数…]` 执行并回执；无命令面的入口如实说。
+- 桌面：`POST /mods/event` 增 `kind=command`（`key`=命令名、`value`=参数串，可省），走同一个 `运行命令`。
+- 判据：`packages/core/test/mods.test.ts` 的 `[AC-32]` 4 条（应用 status/树/store 且 store 跨重载持久、未知 id/name/缺 run、抛错原话与死循环 5s 预算、run 内动态注册立即可执行）；`packages/cli/test/tui-mods-command.test.ts` 3 条（列表/解析执行/错误与用法）；`packages/server/test/mods-routes.test.ts` 1 条（参数到位、状态带更新、未知命令 ok:false）。`npm run typecheck` 0 错误。
 
 下一步（按顺序）：
-1. `command.run` 执行面：`$.command.register(name,{description,run})` 存 handler；manager 暴露 `运行命令(id,name,args)`；
-   sandbox 用一次 `runInContext`（5s）执行并应用 status/树/store；CLI 命令表先接，桌面 `/mods/event` 加 kind=`command`。
-2. `$.prompt.fill/submit`：TUI 填 editor、桌面填输入框；`prompt.submit` 事件先观察（不加改写）。
-3. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
-4. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
-5. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
-6. 每项完成后尽力重试 Claude Code 验收；通道当前 `invalid-result`，不可用就内置代理代验并记录。
+1. `$.prompt.fill/submit`：TUI 填 editor、桌面填输入框；`prompt.submit` 事件先观察（不加改写）。
+2. `$.turn.abort`：经 run 句柄/中断器收当前轮；幂等、带原因。
+3. CC `commands/*.md`：manifest 已登记路径；加载 frontmatter + 提示词到命令面。
+4. code-modernization 移植夹具：12 命令 + pane 重写（Raster 地图用字符矩阵）。
+5. 每项完成后尽力重试 Claude Code 验收；通道当前 `invalid-result`，不可用就内置代理代验并记录。
 
-已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档、时钟回调动态注册。
+已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
+桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；
+readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既有缺陷：桌面会被反复抢焦点，不在本刀范围）。

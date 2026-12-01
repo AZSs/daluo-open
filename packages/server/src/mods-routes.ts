@@ -76,16 +76,22 @@ export function modsRoutes(deps: ModsRoutesDeps): readonly RouteDef[] {
         if (typeof 记录.id !== 'string' || 记录.id === '') return json(400, { error: '缺 id' })
         if (记录.id.length > 256) return json(400, { error: 'id 超过 256 字符' })
         const 种类 = 记录.kind
-        if (种类 !== 'press' && 种类 !== 'submit' && 种类 !== 'select') {
-          return json(400, { error: 'kind 只认 press / submit / select' })
+        if (种类 !== 'press' && 种类 !== 'submit' && 种类 !== 'select' && 种类 !== 'command') {
+          return json(400, { error: 'kind 只认 press / submit / select / command' })
         }
         if (typeof 记录.key !== 'string' || 记录.key === '') return json(400, { error: '缺 key' })
         if (记录.key.length > 128) return json(400, { error: 'key 超过 128 字符' })
-        if (种类 !== 'press' && typeof 记录.value !== 'string') {
+        // `command` 的 value 是命令参数（可省）；其余两种必须给字符串
+        if (种类 !== 'press' && 种类 !== 'command' && typeof 记录.value !== 'string') {
           return json(400, { error: `${String(种类)} 需要字符串 value` })
         }
+        if (种类 === 'command' && 记录.value !== undefined && typeof 记录.value !== 'string') {
+          return json(400, { error: 'command 的 value 必须是字符串（命令参数）' })
+        }
         const m = deps.mods()
-        const 结果 = m.事件(记录.id, 种类, 记录.key, 记录.value)
+        const 结果 = 种类 === 'command'
+          ? m.运行命令(记录.id, 记录.key, typeof 记录.value === 'string' ? 记录.value : undefined)
+          : m.事件(记录.id, 种类, 记录.key, 记录.value)
         return json(200, {
           ok: 结果.错误 === undefined,
           ...(结果.错误 === undefined ? {} : { error: 结果.错误 }),

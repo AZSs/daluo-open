@@ -622,6 +622,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       清屏: () => { setModel((m) => clearMessages(m)); set静态世代((g) => g + 1) },
       打开状态面板: () => setDialog(openDialog('info', '会话状态', 会话状态条目())),
       帮助正文: () => helpBody(内容宽, helpLines),
+      ...(props.modCommands === undefined ? {} : { mods: props.modCommands }),
     })
   }
 

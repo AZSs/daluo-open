@@ -49,8 +49,6 @@ export interface ModHost {
 export interface 调用结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
-  commands?: Record<string, { description: string }>
-  after?: Record<string, { ms: number; repeat?: boolean }>
   错误?: string
 }
 
@@ -71,6 +69,8 @@ export interface ModInstance {
   剪枝(键s: readonly string[]): void
   /** 宿主定时器到点：执行 after 回调并应用其输出。 */
   触发定时器(id: string): void
+  /** `$.command.register` 的 `run(args)`：一次 `runInContext`（5s 预算）并应用其输出。 */
+  运行命令(name: string, args?: string): 调用结果
   /** 释放（当前没有定时器/进程，占位给以后的 `$.clock`）。 */
   销毁(): void
 }
@@ -78,7 +78,6 @@ export interface ModInstance {
 export interface 跑mod的结果 {
   树?: ModTreeNode
   面板?: ModTreeNode
-  commands?: Record<string, { description: string }>
   after?: Record<string, { ms: number; repeat?: boolean }>
   /** mod 抛了没？抛了什么（入口据此记一条「这个 mod 坏了」，而不是让整个 TUI 崩）。 */
   错误?: string
@@ -95,7 +94,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, commands: Object.create(null), commandsDirty: false, loading: true, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -109,6 +108,19 @@ globalThis.exports = globalThis.module.exports
   } catch (e) {}
   return st
 })()
+/**
+ * store 帧快照（对抗审查 P1-1）：一次跨入可能超时/被丢弃，而它已经写过 $.store。
+ * 若把这份半截 store 留到下一帧，下一次成功帧会把它一起交给宿主落盘——「命令没执行成功，
+ * 但它的副作用被持久化了」。所以每次跨入前快照、成功帧 commit、失败/丢弃帧 rollback。
+ */
+globalThis.__storeSnapshot = function () { globalThis.__out.__store0 = JSON.stringify(globalThis.__out.store) }
+globalThis.__storeCommit = function () { delete globalThis.__out.__store0 }
+globalThis.__storeRollback = function () {
+  if (typeof globalThis.__out.__store0 === 'string') {
+    try { globalThis.__out.store = JSON.parse(globalThis.__out.__store0) } catch (e) {}
+  }
+  delete globalThis.__out.__store0
+}
 var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 var $ = {
@@ -117,10 +129,14 @@ var $ = {
     register: function (name, opts) {
       var n = String(name)
       if (n === '' || n.length > 64) throw new Error('命令名必须 1..64 字符')
+      // 命令面用空白切 token（/mods <id> <命令> [参数…]）：名字里带空白就永远调不到
+      if (/\\s/.test(n)) throw new Error('命令名不能含空白')
       if (globalThis.__out.commands[n] !== undefined) throw new Error('命令重复：' + n)
       if (Object.keys(globalThis.__out.commands).length >= 32) throw new Error('一个 mod 最多 32 个命令')
       var o = opts && typeof opts === 'object' ? opts : {}
-      globalThis.__out.commands[n] = { description: typeof o.description === 'string' ? o.description.slice(0, 200) : '' }
+      if (o.run !== undefined && typeof o.run !== 'function') throw new Error('$.command.run 需要函数')
+      globalThis.__out.commands[n] = { description: typeof o.description === 'string' ? o.description.slice(0, 200) : '', fn: typeof o.run === 'function' ? o.run : null }
+      globalThis.__out.commandsDirty = true
       return n
     }
   },
@@ -145,6 +161,7 @@ var $ = {
     now: function () { return Date.now() },
     after: function (ms, fn) {
       if (typeof fn !== 'function') throw new Error('$.clock.after 需要函数')
+      if (globalThis.__out.loading !== true) throw new Error('$.clock.after 只能在 register 里注册')
       var 等 = Math.min(3600000, Math.max(200, Math.round(Number(ms) || 0)))
       if (globalThis.__out.afterSeq >= 8) throw new Error('一个 mod 最多 8 个一次性定时器')
       var id = 'a' + (++globalThis.__out.afterSeq)
@@ -153,6 +170,7 @@ var $ = {
     },
     every: function (ms, fn) {
       if (typeof fn !== 'function') throw new Error('$.clock.every 需要函数')
+      if (globalThis.__out.loading !== true) throw new Error('$.clock.every 只能在 register 里注册')
       var 等 = Math.min(3600000, Math.max(200, Math.round(Number(ms) || 0)))
       if (globalThis.__out.afterSeq >= 8) throw new Error('一个 mod 最多 8 个定时器')
       var id = 'a' + (++globalThis.__out.afterSeq)
@@ -428,7 +446,19 @@ function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unkno
   }
   if (数据.commands !== undefined) {
     const cmds = 数据.commands
-    if (typeof cmds === 'object' && cmds !== null && !Array.isArray(cmds)) host.设命令s?.(cmds as Record<string, { description: string }>)
+    if (typeof cmds === 'object' && cmds !== null && !Array.isArray(cmds)) {
+      /**
+       * **宿主只留声明，不碰 handler**：context 里的 `fn` 是另一个 realm 的函数，
+       * 让它落进 store 等于把沙箱对象带出沙箱（`JSON.stringify` 会静默丢函数，之后
+       * `commands` 快照里出现不一致的键）。声明面只收 `description`。
+       */
+      const 表 = Object.create(null) as Record<string, { description: string }>
+      for (const [名, 值] of Object.entries(cmds as Record<string, unknown>)) {
+        const 说 = typeof 值 === 'object' && 值 !== null ? (值 as { description?: unknown }).description : undefined
+        表[名] = { description: typeof 说 === 'string' ? 说 : '' }
+      }
+      host.设命令s?.(表)
+    }
   }
   if (typeof 数据.toast === 'object' && 数据.toast !== null) {
     const t = 数据.toast as { text?: unknown; ttlMs?: unknown }
@@ -453,6 +483,19 @@ function 一句话(e: unknown): string {
   return String(e)
 }
 
+/**
+ * **失败帧的 store 回滚**：超时/产出被丢弃的跨入可能已经写过 `$.store`。
+ * 不回滚的话，下一次成功帧会把这些「没执行完的副作用」一起交给宿主落盘。
+ */
+function 回滚store(context: ReturnType<typeof createContext>, 选项: { timeout: number; filename: string }): void {
+  try { runInContext('__storeRollback()', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+}
+
+/** 成功帧的 store 提交（丢掉快照，保留本帧写入）。 */
+function 提交store(context: ReturnType<typeof createContext>, 选项: { timeout: number; filename: string }): void {
+  try { runInContext('__storeCommit()', context, { timeout: 100 }) } catch { /* 同上 */ }
+}
+
 /** 宿主定时器到点：在 context 内执行并应用（单次 5s 预算）。 */
 function 触发定时回调(
   context: ReturnType<typeof createContext>,
@@ -466,6 +509,7 @@ function 触发定时回调(
       if (!h) return "{}"
       if (!h.repeat) delete __out.after[id]
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      __storeSnapshot()
       var err = ""
       try { h.fn() } catch (e) { err = String(e && e.message ? e.message : e) }
       return JSON.stringify({
@@ -486,13 +530,21 @@ function 触发定时回调(
   try {
     字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
   } catch (e) {
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
     host.日志('warn', `mod ${选项.filename} 的定时回调失败：${一句话(e)}`)
     return
   }
-  if (typeof 字符串 !== 'string') return
+  if (typeof 字符串 !== 'string') {
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    return
+  }
   let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
-  try { 数据 = JSON.parse(字符串) as typeof 数据 } catch { return }
+  try { 数据 = JSON.parse(字符串) as typeof 数据 } catch {
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    return
+  }
   应用ui状态(host, 数据)
+  提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) host.日志(l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log', typeof l.text === 'string' ? l.text : String(l.text))
   const 键s = new Set<string>()
@@ -569,6 +621,9 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
         // register 抛错也把 logs/半成品树带回去：它们是诊断这件事的唯一线索
         try { r($, __on) } catch (e) { err = String(e && e.message ? e.message : e) }
       }
+      // 加载期结束：之后的命令/交互/钩子都不许再注册 $.clock（宿主只在加载期排定时器）
+      __out.loading = false
+      __out.commandsDirty = false
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
@@ -644,6 +699,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
         事件: (名, payload) => 触发钩子(context, 选项, host, 名, payload),
         剪枝: (键s) => 剪枝回调(context, 选项, 键s),
         触发定时器: (id) => 触发定时回调(context, 选项, host, id),
+        运行命令: (name, args) => 运行命令mod(context, 选项, host, name, args),
         销毁: () => {},
       }
     : undefined
@@ -672,6 +728,7 @@ function 调用mod(
     (function (参数文本) {
       __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
       __out.closed = false; __out.invalidated = false
+      __storeSnapshot()
       var a = JSON.parse(参数文本)
       var cb = __out.callbacks[a.key]
       var err = ""
@@ -682,6 +739,8 @@ function 调用mod(
       } else {
         try { cb(a.value === null ? undefined : a.value) } catch (e) { err = String(e && e.message ? e.message : e) }
       }
+      var 命令变了 = __out.commandsDirty === true
+      __out.commandsDirty = false
       return JSON.stringify(
         {
           band: __out.band === undefined ? null : __out.band,
@@ -690,6 +749,7 @@ function 调用mod(
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
           open: __out.open,
           store: __out.store,
+          commands: 命令变了 ? __out.commands : undefined,
           closed: __out.closed,
           invalidated: __out.invalidated,
           logs: __out.logs.splice(0, __out.logs.length),
@@ -703,15 +763,18 @@ function 调用mod(
   try {
     字符串 = runInContext(脚本, context, 选项)
   } catch (e) {
+    回滚store(context, 选项)
     return { 错误: 一句话(e) }
   }
   if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
+    回滚store(context, 选项)
     return { 错误: `交互产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
   }
-  let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; after?: unknown; store?: unknown; commands?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
   try {
     数据 = JSON.parse(字符串) as typeof 数据
   } catch (e) {
+    回滚store(context, 选项)
     return { 错误: 一句话(e) }
   }
   let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
@@ -734,6 +797,7 @@ function 调用mod(
   // 只有本帧通过校验才提交回调：失败帧不能污染上一帧的按钮闭包
   if (!校验失败) 提交回调(context, 选项, 键s)
   应用ui状态(host, 数据)
+  提交store(context, 选项)
   const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
   for (const l of 日志s) {
     const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
@@ -742,6 +806,104 @@ function 调用mod(
   return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }) }
 }
 
+
+/**
+ * **执行一条 mod 命令**（`$.command.register(name, { run })`，spec AC-32）。
+ *
+ * 与交互/钩子同一条纪律：整段在一次带 `timeout` 的 `runInContext` 里跑，宿主只接 JSON 字符串；
+ * 回调表与 handler 都留在 context 内。预算用钩子级 5s——命令是用户主动触发的动作，不是渲染帧。
+ */
+function 运行命令mod(
+  context: ReturnType<typeof createContext>,
+  选项: { timeout: number; filename: string },
+  host: ModHost,
+  name: string,
+  args?: string,
+): 调用结果 {
+  const 参数 = JSON.stringify({ name, args: args ?? '' })
+  const 脚本 = `
+    (function (参数文本) {
+      __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+      __out.closed = false; __out.invalidated = false
+      __storeSnapshot()
+      var a = JSON.parse(参数文本)
+      var c = __out.commands[a.name]
+      var err = ""
+      if (c === undefined) {
+        err = "没有这条命令：" + a.name + "（用 /mods " + String(__modId) + " 看可用的）"
+      } else if (typeof c.fn !== "function") {
+        err = "命令没有可执行实现：" + a.name
+      } else {
+        try { c.fn(a.args) } catch (e) { err = String(e && e.message ? e.message : e) }
+      }
+      // 命令里也可能再 register（动态命令面）：执行后再看有没有变
+      var 命令变了 = __out.commandsDirty === true
+      __out.commandsDirty = false
+      return JSON.stringify(
+        {
+          band: __out.band === undefined ? null : __out.band,
+          pane: __out.pane === undefined ? null : __out.pane,
+          status: __out.status,
+          toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+          open: __out.open,
+          store: __out.store,
+          commands: 命令变了 ? __out.commands : undefined,
+          closed: __out.closed,
+          invalidated: __out.invalidated,
+          logs: __out.logs.splice(0, __out.logs.length),
+          error: err
+        },
+        function (k, v) { return typeof v === "function" ? undefined : v }
+      )
+    })(${JSON.stringify(参数)})
+  `
+  let 字符串: unknown
+  try {
+    字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  } catch (e) {
+    // 超时帧的半截输出不能留到下一次调用（store 也要回滚，否则半截写入会被下一次成功帧带出去）
+    try { runInContext('__out.band = null; __out.pane = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    return { 错误: 一句话(e) }
+  }
+  if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    return { 错误: `命令产出过大（超过 ${String(MOD_MAX_RESULT_CHARS)} 字符）或不是字符串` }
+  }
+  let 数据: { band?: unknown; pane?: unknown; status?: unknown; toast?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown; error?: unknown }
+  try {
+    数据 = JSON.parse(字符串) as typeof 数据
+  } catch (e) {
+    回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+    return { 错误: 一句话(e) }
+  }
+  let 错误 = typeof 数据.error === 'string' && 数据.error !== '' ? 数据.error : undefined
+  const 键s = new Set<string>()
+  let 树: ModTreeNode | undefined
+  let 面板: ModTreeNode | undefined
+  let 校验失败 = false
+  try {
+    if (数据.band !== null && 数据.band !== undefined) 树 = 校验树(数据.band, 键s)
+    if (数据.pane !== null && 数据.pane !== undefined) 面板 = 校验树(数据.pane, 键s)
+  } catch (e) {
+    错误 ??= 一句话(e)
+    树 = undefined
+    面板 = undefined
+    校验失败 = true
+  }
+  if (树 !== undefined) host.设状态带(树)
+  if (面板 !== undefined) host.设面板?.(面板)
+  // 命令可能画出新控件：只在整帧通过校验后提交回调
+  if (!校验失败) 提交回调(context, 选项, 键s)
+  应用ui状态(host, 数据)
+  提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
+  const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
+  for (const l of 日志s) {
+    const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'
+    host.日志(级别, typeof l.text === 'string' ? l.text : String(l.text))
+  }
+  return { ...(树 === undefined ? {} : { 树 }), ...(面板 === undefined ? {} : { 面板 }), ...(错误 === undefined ? {} : { 错误 }) }
+}
 
 /**
  * **派发一次生命周期事件**（spec 决策 9）：**每条 handler 独立一次 runInContext / 独立 5 秒预算**。
@@ -775,6 +937,7 @@ function 触发钩子(
     const 脚本 = `
       (function (事件名, 载荷文本, 序号) {
         __out.staged = Object.create(null); __out.stagedKinds = Object.create(null)
+        __storeSnapshot()
         var hs = __out.hooks[事件名] || []
         var h = hs[序号]
         if (typeof h !== "function") return JSON.stringify({ missing: true })
@@ -788,6 +951,8 @@ function 触发钩子(
         } catch (e) {
           out = { ok: false, error: String(e && e.message ? e.message : e) }
         }
+        var 命令变了 = __out.commandsDirty === true
+        __out.commandsDirty = false
         return JSON.stringify(
           {
             out: out,
@@ -797,6 +962,7 @@ function 触发钩子(
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
             open: __out.open,
             store: __out.store,
+            commands: 命令变了 ? __out.commands : undefined,
             closed: __out.closed,
             invalidated: __out.invalidated,
             logs: __out.logs.splice(0, __out.logs.length)
@@ -810,19 +976,22 @@ function 触发钩子(
       字符串 = runInContext(脚本, context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
     } catch (e) {
       错s.push(一句话(e))
-      // 超时帧的半截树不能留到下一次派发
+      // 超时帧的半截树/半截 store 不能留到下一次派发
       try { runInContext('__out.band = null; __out.pane = null; __out.staged = Object.create(null); __out.stagedKinds = Object.create(null); __out.logs = []', context, { timeout: 100 }) } catch { /* 实例已坏就让它坏 */ }
+      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
       continue
     }
     if (typeof 字符串 !== 'string' || 字符串.length > MOD_MAX_RESULT_CHARS) {
       错s.push('钩子产出过大或不是字符串')
+      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; commands?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {
       错s.push(一句话(e))
+      回滚store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
       continue
     }
     const 单条 = (typeof 数据.out === 'object' && 数据.out !== null ? 数据.out : {}) as { ok?: unknown; value?: unknown; error?: unknown }
@@ -830,6 +999,7 @@ function 触发钩子(
     else 错s.push(typeof 单条.error === 'string' ? 单条.error : 'handler 失败')
 
     应用ui状态(host, 数据)
+    提交store(context, { ...选项, timeout: MOD_HOOK_TIMEOUT_MS })
     const 日志s = Array.isArray(数据.logs) ? (数据.logs as { level?: unknown; text?: unknown }[]) : []
     for (const l of 日志s) {
       const 级别 = l.level === 'warn' ? 'warn' : l.level === 'error' ? 'error' : 'log'

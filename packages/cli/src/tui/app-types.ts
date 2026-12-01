@@ -138,6 +138,14 @@ export interface TuiAppProps {
     /** 触发按钮（`Ctrl+P` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
     press?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => { readonly 错误?: string } | void
   }
+  /**
+   * **mod 命令面**（`spec/mods.md` AC-32）：`/mods` 的列表与执行。
+   * 没有 mod 面的入口不传——`/mods` 会如实说没有命令面。
+   */
+  modCommands?: {
+    list: () => readonly { id: string; commands: Record<string, { description: string }> }[]
+    run: (id: string, name: string, args?: string) => { readonly 错误?: string }
+  }
 
   meta: TuiMeta
   info: TuiSessionInfo

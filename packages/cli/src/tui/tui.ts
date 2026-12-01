@@ -769,6 +769,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
         getSnapshot: mods.面板树s,
         press: (id, kind, key, value) => mods.事件(id, kind, key, value),
       },
+      // `/mods`（AC-32）：命令面与执行面都在 manager，TUI 只做解析与回执
+      modCommands: {
+        list: mods.命令s,
+        run: (id, name, args) => mods.运行命令(id, name, args),
+      },
       meta: { model: 会话选择, plan: s.planMode, compact: s.compact, version: cliVersion() },
       // 起手要说出口的话（四条，判据都是「**你写的东西没生效**」）：
       // ① 设置**写错层级**（`spec/settings.md` 演进「顶层错位」）：写在顶层的 permission.rules
