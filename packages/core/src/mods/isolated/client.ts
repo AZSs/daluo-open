@@ -46,6 +46,8 @@ export interface IsolatedModManager {
   打开s(): ReturnType<ReturnType<typeof createModBandStore>['打开s']>
   mods(): string[]
   prompt请求s(): readonly import('../store.ts').ModPromptRequest[]
+  名词事件s(): readonly { 发件: string; 名: string; payload: unknown }[]
+  取走名词事件s(): readonly { 发件: string; 名: string; payload: unknown }[]
   取走prompt请求(seq?: number): Promise<readonly import('../store.ts').ModPromptRequest[]>
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): Promise<调用结果>
   运行命令(id: string, name: string, args?: string): Promise<调用结果>
@@ -61,6 +63,7 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
   let 退出原因: string | undefined
   let 已关闭 = false
   let 序号 = 0
+  const 名词s: { 发件: string; 名: string; payload: unknown }[] = []
   let 装上: readonly string[] = []
   let 坏掉: readonly { 文件: string; 原因: string }[] = []
   const 待回 = new Map<number, { resolve: (v: { value: unknown; unsupportedPrompt?: boolean }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
@@ -139,6 +142,11 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     }
     if ('type' in 帧 && 帧.type === 'frame') {
       应用帧(帧.frame)
+      return
+    }
+    if ('type' in 帧 && 帧.type === 'noun') {
+      名词s.push({ 发件: 帧.发件, 名: 帧.名, payload: 帧.payload })
+      if (名词s.length > 64) 名词s.splice(0, 名词s.length - 64)
       return
     }
     if ('type' in 帧 && 帧.type === 'fatal') {
@@ -227,6 +235,12 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     提示详情s: 商店.提示详情s,
     打开s: 商店.打开s,
     prompt请求s: 商店.prompt请求s,
+    名词事件s: () => [...名词s],
+    取走名词事件s: () => {
+      const 取 = [...名词s]
+      名词s.length = 0
+      return 取
+    },
     取走prompt请求: async (seq?: number) => {
       const 回 = await 请求({ op: '取走prompt请求', ...(seq === undefined ? {} : { seq }) })
       return 回.value as readonly import('../store.ts').ModPromptRequest[]

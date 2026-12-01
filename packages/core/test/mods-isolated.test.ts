@@ -209,4 +209,27 @@ describe('隔离子进程（AC-1..3）', () => {
       await m.关闭()
     }
   }, 10_000)
+
+  it('[AC-10] ★ noun 在子进程内广播，事件镜像回父进程并可取走', async () => {
+    const dir = await 包({
+      'a.tsx': `module.exports.register = function ($) {
+        $.command.register("go", { run: function () { $.noun.event("ping", { n: 7 }) } })
+      }`,
+      'b.tsx': `module.exports.register = function ($) {
+        $.noun.on("ping", function (v) { $.ui.status("B:" + v.n) })
+      }`,
+    })
+    const m = 管理(dir)
+    try {
+      await m.启动()
+      expect((await m.运行命令('a.tsx', 'go')).错误).toBeUndefined()
+      expect(m.状态行s()).toContain('B:7')
+      const 事件s = m.名词事件s()
+      expect(事件s.some((e) => e.发件 === 'a.tsx' && e.名 === 'ping' && (e.payload as { n?: number }).n === 7)).toBe(true)
+      expect(m.取走名词事件s()).toEqual(事件s)
+      expect(m.名词事件s()).toEqual([])
+    } finally {
+      await m.关闭()
+    }
+  }, 12_000)
 })

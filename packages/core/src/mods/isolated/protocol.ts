@@ -32,4 +32,5 @@ export type 子到父 =
   | { readonly type: 'frame'; readonly frame: 隔离帧 }
   | { readonly id: number; readonly ok: true; readonly result?: unknown; readonly 未支持提示词?: boolean; readonly frame: 隔离帧 }
   | { readonly id: number; readonly ok: false; readonly error: string }
+  | { readonly type: 'noun'; readonly 发件: string; readonly 名: string; readonly payload: unknown }
   | { readonly type: 'fatal'; readonly error: string }
