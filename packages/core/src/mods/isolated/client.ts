@@ -35,6 +35,10 @@ export interface IsolatedModManager {
   面板s(): ReadonlyMap<string, ModTreeNode>
   状态行s(): readonly string[]
   命令s(): ReturnType<ReturnType<typeof createModBandStore>['命令s']>
+  提示详情s(): ReturnType<ReturnType<typeof createModBandStore>['提示详情s']>
+  打开s(): ReturnType<ReturnType<typeof createModBandStore>['打开s']>
+  prompt请求s(): readonly import('../store.ts').ModPromptRequest[]
+  取走prompt请求(seq?: number): Promise<readonly import('../store.ts').ModPromptRequest[]>
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): Promise<调用结果>
   运行命令(id: string, name: string, args?: string): Promise<调用结果>
   钩子(名: string, payload?: unknown): Promise<readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]>
@@ -66,6 +70,9 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     for (const s of 帧.状态s) 商店.设状态(s.id, s.文本)
     for (const c of 帧.命令s) 商店.设命令s(c.id, c.commands)
     for (const b of 帧.坏掉) 商店.记坏(b.文件, b.原因)
+    商店.镜像提示s(帧.提示s)
+    商店.镜像打开s(帧.打开s)
+    商店.镜像prompt请求s(帧.prompt请求s)
   }
 
   const 拒绝所有 = (e: Error): void => {
@@ -200,10 +207,16 @@ export function createIsolatedModManager(opts: IsolatedModManagerOptions): Isola
     面板s: 商店.面板s,
     状态行s: 商店.状态行s,
     命令s: 商店.命令s,
+    提示详情s: 商店.提示详情s,
+    打开s: 商店.打开s,
+    prompt请求s: 商店.prompt请求s,
+    取走prompt请求: async (seq?: number) => {
+      const 回 = await 请求({ op: '取走prompt请求', ...(seq === undefined ? {} : { seq }) })
+      return 回.value as readonly import('../store.ts').ModPromptRequest[]
+    },
     事件: async (id, kind, key, value) => (await 请求({ op: '事件', 名: id, kind, key, ...(value === undefined ? {} : { value }) })).value as 调用结果,
     运行命令: async (id, name, args) => {
       const 回 = await 请求({ op: '运行命令', modId: id, name, ...(args === undefined ? {} : { args }) })
-      if (回.unsupportedPrompt === true) return { 错误: '提示词命令在隔离子进程阶段 1 不支持（需要 prompt 镜像；请用非隔离模式）' }
       return 回.value as 调用结果
     },
     钩子: async (名, payload) => (await 请求({ op: '钩子', 名, ...(payload === undefined ? {} : { payload }) })).value as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[],

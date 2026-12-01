@@ -30,6 +30,9 @@ function 当前帧(): 隔离帧 {
     面板s: [...manager.面板s().entries()],
     状态s: manager.状态行详情s(),
     命令s: manager.命令s(),
+    提示s: manager.提示镜像s(),
+    打开s: manager.打开s(),
+    prompt请求s: manager.prompt请求s(),
   }
 }
 
@@ -57,13 +60,13 @@ const 行 = createInterface({ input: process.stdin })
       return
     }
     if (请求.op === '运行命令') {
-      const 前 = manager.prompt请求s().length
       const result = manager.运行命令(请求.modId, 请求.name, 请求.args)
-      const 新增 = manager.prompt请求s().slice(前)
-      // 阶段 1 不镜像 prompt：静默成功会让调用方以为命令生效；消费掉并明确告知不支持
-      const 未支持提示词 = result.错误 === undefined && 新增.length > 0
-      for (const req of 新增) manager.取走prompt请求(req.seq)
-      发({ id: 请求.id, ok: true, result, ...(未支持提示词 ? { 未支持提示词: true } : {}), frame: 当前帧() })
+      发({ id: 请求.id, ok: true, result, frame: 当前帧() })
+      return
+    }
+    if (请求.op === '取走prompt请求') {
+      const 取 = manager.取走prompt请求(请求.seq)
+      发({ id: 请求.id, ok: true, result: 取, frame: 当前帧() })
       return
     }
     if (请求.op === '钩子') {

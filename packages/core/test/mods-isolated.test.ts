@@ -170,7 +170,7 @@ describe('隔离子进程（AC-1..3）', () => {
     }
   }, 12_000)
 
-  it('[AC-1] ★ 提示词命令在隔离阶段 1 显式报不支持（不静默成功）', async () => {
+  it('[AC-6] ★ 提示词命令跨进程交付：请求镜像到父进程，取走回传子进程', async () => {
     const 根 = await mkdtemp(join(tmpdir(), 'daluo-iso-prompt-'))
     dirs.push(根)
     await writeFile(join(根, 'plugin.json'), JSON.stringify({ name: 'p', mods: [] }), 'utf8')
@@ -179,10 +179,32 @@ describe('隔离子进程（AC-1..3）', () => {
     const m = createIsolatedModManager({ dir: 根 })
     try {
       await m.启动()
-      const r = await m.运行命令('p', 'plan', 'x')
-      expect(r.错误).toContain('不支持')
-      // 提示请求被消费：再执行一次不会累积
-      expect((await m.运行命令('p', 'plan', 'y')).错误).toContain('不支持')
+      expect((await m.运行命令('p', 'plan', 'x')).错误).toBeUndefined()
+      const 请求 = m.prompt请求s()
+      expect(请求).toHaveLength(1)
+      expect(请求[0]?.kind).toBe('submit')
+      expect(请求[0]?.text).toContain('按 x 做')
+      // 取走：父进程侧清空，且回传子进程（再取为空）
+      const 取 = await m.取走prompt请求(请求[0]!.seq)
+      expect(取).toHaveLength(1)
+      expect(m.prompt请求s()).toHaveLength(0)
+      expect(await m.取走prompt请求()).toHaveLength(0)
+    } finally {
+      await m.关闭()
+    }
+  }, 10_000)
+
+  it('[AC-6] ★ toast 跨进程镜像（子进程设、父进程看到剩余 TTL）', async () => {
+    const dir = await 包({
+      't.tsx': 'module.exports.register = function ($) { $.ui.toast("T-ISO") }',
+    })
+    const m = 管理(dir)
+    try {
+      await m.启动()
+      const t = m.提示详情s()
+      expect(t).toHaveLength(1)
+      expect(t[0]?.text).toBe('T-ISO')
+      expect(t[0]!.expiresAt).toBeGreaterThan(Date.now())
     } finally {
       await m.关闭()
     }
