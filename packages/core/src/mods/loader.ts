@@ -8,6 +8,7 @@
  *
  * 三条纪律不变：只有 register 的才算 mod；坏一个不拖垮别人；没有包 ⇒ 空（常态）。
  */
+import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
@@ -74,6 +75,8 @@ export function 加载mods(input: {
   ccFacts?: CcFacts
   /** CC 请求重绘（blit/invalidate）；由 manager 注入。 */
   cc请求重绘?: (id: string) => void
+  /** `$.process.run` 的命令白名单（argv[0] 的 basename）。 */
+  ccProcessAllow?: readonly string[]
   /** 跨 mod noun 广播（AC-38）：定时回调帧里产生的事件交给 manager 转发。 */
   广播名词?: (发送者: string, 事件s: readonly { 名: string; payload: unknown }[]) => void
 }): 加载结果 {
@@ -390,6 +393,37 @@ export function 加载mods(input: {
         },
         onOpen: (o) => { 商店.设打开(id, { focus: o.focus === true }) },
         onBlit: () => { input.cc请求重绘?.(id) },
+        process: {
+          run: async (argv, opts) => {
+            const 允许 = new Set(input.ccProcessAllow ?? ['git', 'du', 'find', 'sleep', 'node', 'sh', 'bash'])
+            if (!Array.isArray(argv) || argv.length === 0 || argv.length > 64) throw new Error('$.process.run 需要 1..64 个 argv')
+            if (argv.some((a) => typeof a !== 'string' || a.length > 8192)) throw new Error('$.process.run 的 argv 必须是非空短字符串')
+            const 命令 = argv[0]!
+            if (命令.includes('/') || 命令.includes('\\')) throw new Error(`$.process.run 只接受白名单里的命令名：${命令}`)
+            if (!允许.has(命令)) throw new Error(`$.process.run 命令不在白名单：${命令}`)
+            const cwd = opts?.cwd === undefined ? (工作区 ?? process.cwd()) : 在区内(opts.cwd)
+            const 超时 = Math.max(1000, Math.min(120_000, opts?.timeoutMs ?? 30_000))
+            const env: NodeJS.ProcessEnv = {}
+            for (const k of ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL']) if (process.env[k] !== undefined) env[k] = process.env[k]
+            if (opts?.env !== undefined) for (const [k, v] of Object.entries(opts.env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && v.length < 8192) env[k] = v
+            return await new Promise((resolve, reject) => {
+              const 子 = spawn(命令, argv.slice(1), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+              let 输出 = ''
+              let 错误 = ''
+              let 超时了 = false
+              const 收 = (块: Buffer, 目标: 'out' | 'err'): void => {
+                const 文本 = 块.toString('utf8')
+                if (目标 === 'out') { if (输出.length < 1_000_000) 输出 += 文本.slice(0, 1_000_000 - 输出.length) }
+                else if (错误.length < 1_000_000) 错误 += 文本.slice(0, 1_000_000 - 错误.length)
+              }
+              子.stdout.on('data', (b: Buffer) => 收(b, 'out'))
+              子.stderr.on('data', (b: Buffer) => 收(b, 'err'))
+              const 计时 = setTimeout(() => { 超时了 = true; 子.kill('SIGKILL') }, 超时)
+              子.once('error', (e) => { clearTimeout(计时); reject(new Error(`$.process.run 启动失败：${e.message}`)) })
+              子.once('close', (code, signal) => { clearTimeout(计时); resolve({ code, signal, stdout: 输出, stderr: 错误, timedOut: 超时了 }) })
+            })
+          },
+        },
         onClose: () => { 商店.设面板(id, undefined) },
       }
       // 社区入口先编译成自包含 ESM（无扩展名 import / TS），再交给运行时
