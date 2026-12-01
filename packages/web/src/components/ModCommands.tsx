@@ -8,7 +8,7 @@
  */
 import { useState, type ReactNode } from 'react'
 
-import { 列命令, 筛选命令, 格式化命令项, 命令执行哨兵, type 命令项 } from '../modCommands.ts'
+import { 列命令, 筛选命令, 格式化命令项, 命令执行哨兵, 命令按钮态, type 命令项 } from '../modCommands.ts'
 import type { ModsFrame } from './ModBand.tsx'
 
 /** 与 core 的 `MOD_ARGS_MAX` 对齐：前端先挡一层，超长时给出可见提示而不是静默失败。 */
@@ -21,7 +21,7 @@ export interface ModCommandsViewProps {
   readonly 会话视图?: boolean
 }
 
-export function ModCommandsView({ frame, onRun, 会话视图 = true }: ModCommandsViewProps): ReactNode {
+export function ModCommandsView({ frame, onRun, 会话视图 = false }: ModCommandsViewProps): ReactNode {
   const [query, setQuery] = useState('')
   const [选中, set选中] = useState<string | null>(null)
   const [参数, set参数] = useState('')
@@ -97,12 +97,17 @@ export function ModCommandsView({ frame, onRun, 会话视图 = true }: ModComman
               执行(当前)
             }}
           />
-          <button className="btn" disabled={执行中 || (当前.prompt === true && !会话视图)} onClick={() => { 执行(当前) }}>
-            {执行中 ? '执行中…' : 当前.prompt === true && !会话视图 ? '需会话视图' : '执行'}
-          </button>
-          {当前.prompt === true && !会话视图 ? (
-            <div style={{ fontSize: 12, opacity: 0.75 }}>提示词命令会填进输入框再提交；切回会话后执行。</div>
-          ) : null}
+          {(() => {
+            const 态 = 命令按钮态(当前, 会话视图, 执行中)
+            return (
+              <>
+                <button className="btn" disabled={态.禁用} onClick={() => { 执行(当前) }}>{态.标签}</button>
+                {态.提示 === undefined ? null : (
+                  <div style={{ fontSize: 12, opacity: 0.75 }}>{态.提示}</div>
+                )}
+              </>
+            )
+          })()}
           {错误 === null ? null : (
             <div role="alert" style={{ fontSize: 12, color: 'var(--cc-color-danger, #e03131)' }}>命令失败：{错误}</div>
           )}
