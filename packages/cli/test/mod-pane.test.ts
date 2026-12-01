@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { 渲染面板行s, 移动选中, 追加输入, 退格输入, 换选项 } from '../src/tui/mod-pane.ts'
+import { 渲染面板行s, 移动选中, 追加输入, 退格输入, 换选项, 夹光标, 移动输入光标, 插入输入, 退格输入在 } from '../src/tui/mod-pane.ts'
 
 /**
- * **TUI 面板渲染**（`X-03`，AC-10/AC-11）：树拍成「行 + 按钮 key」，焦点/Enter 靠它定位。
+ * **TUI 面板渲染**（`X-03`，AC-10/AC-46）：树拍成「行 + 按钮 key」，焦点/Enter 靠它定位。
  *
  * 判据：①Button 行带 key、Text 换行拆行；②超过上限时如实折叠；③选中在按钮间循环。
  */
@@ -116,5 +116,18 @@ describe('TUI mod 面板', () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/tui/tui.ts', import.meta.url), 'utf8')
     expect(src).toContain("mods.钩子('session.start'")
+  })
+
+  it('[AC-46] ★ Input 光标：左右移动、中间插入、光标处退格、边界夹紧', () => {
+    expect(移动输入光标('abc', 1, -1)).toBe(0)
+    expect(移动输入光标('abc', 2, 1)).toBe(3)
+    expect(移动输入光标('abc', 0, -1)).toBe(0)
+    expect(移动输入光标('abc', 3, 1)).toBe(3)
+    expect(插入输入('ac', 1, 'b')).toEqual({ 文本: 'abc', 光标: 2 })
+    expect(插入输入('', 0, '你')).toEqual({ 文本: '你', 光标: 1 })
+    expect(退格输入在('abc', 2)).toEqual({ 文本: 'ac', 光标: 1 })
+    expect(退格输入在('abc', 0)).toEqual({ 文本: 'abc', 光标: 0 })
+    expect(夹光标('ab', 99)).toBe(2)
+    expect(夹光标('ab', -3)).toBe(0)
   })
 })

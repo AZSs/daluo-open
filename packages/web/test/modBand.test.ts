@@ -214,4 +214,20 @@ describe('mod 树渲染', () => {
     expect(renderToStaticMarkup(createElement(ModBandView, { frame: { revision: 0, items: [], panes: [], failed: [] } }))).toBe('')
     expect(renderToStaticMarkup(createElement(ModBandView, { frame: null }))).toBe('')
   })
+
+  it('[AC-47] ★ mod Text 的 markdown 是 opt-in：声明才解析，未声明逐字；无原始 HTML', () => {
+    const 渲染 = (tree: Parameters<typeof 渲染mod树>[0]): string =>
+      renderToStaticMarkup(createElement('div', null, 渲染mod树(tree)))
+    const 开: unknown = { type: 'Text', text: '**粗** 和 `code`', markdown: true }
+    const 关: unknown = { type: 'Text', text: '**粗** 和 `code`' }
+    expect(渲染(开 as never)).toContain('<strong>粗</strong>')
+    expect(渲染(开 as never)).toContain('<code>code</code>')
+    expect(渲染(关 as never)).toContain('**粗**')
+    expect(渲染(关 as never)).not.toContain('<strong>')
+    // 原始 HTML 不执行：只以文本出现
+    const 坏: unknown = { type: 'Text', text: '<script>alert(1)</script>', markdown: true }
+    const 输出 = 渲染(坏 as never)
+    expect(输出).not.toContain('<script>')
+    expect(输出).toContain('&lt;script&gt;')
+  })
 })

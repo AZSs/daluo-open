@@ -42,7 +42,7 @@ import {
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
 import { 界面交付流, type ModTreeNode } from '@daluo/core/internal'
-import { 渲染面板行s, 移动选中, 追加输入, 退格输入, 换选项 } from './mod-pane.ts'
+import { 渲染面板行s, 移动选中, 夹光标, 移动输入光标, 插入输入, 退格输入在, 换选项 } from './mod-pane.ts'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -226,6 +226,8 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   const [modError, setModError] = useState<string | null>(null)
   /** 面板里正在编辑的本地值（Input 草稿 / Select 当前项）；key 是控件 key。 */
   const [modDrafts, setModDrafts] = useState<Record<string, string>>(() => Object.create(null) as Record<string, string>)
+  /** mod Input 的光标（每个 key 一份；缺省 = 末尾）。AC-11：光标编辑（左/右/中间插入/退格）。 */
+  const [modCursors, setModCursors] = useState<Record<string, number>>(() => Object.create(null) as Record<string, number>)
   const modPanes = useSyncExternalStore(
     props.modPane?.subscribe ?? 常量订阅,
     props.modPane?.getSnapshot ?? 空面板快照,
@@ -860,7 +862,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     if (modPaneFocus) {
-      if (key.escape) { setModPaneFocus(false); setModError(null); setModDrafts(Object.create(null) as Record<string, string>); return }
+      if (key.escape) { setModPaneFocus(false); setModError(null); setModDrafts(Object.create(null) as Record<string, string>); setModCursors(Object.create(null) as Record<string, number>); return }
       if (面板交互行s.length > 0 && 选中行 !== undefined) {
         if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, -1)); return }
         if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, 1)); return }
@@ -881,13 +883,22 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
           }
           if (选中行.控件 === 'submit' && 选中行.节点?.type === 'Input') {
             const 当前 = modDrafts[键] ?? 选中行.节点.value ?? ''
+            const 光标 = 夹光标(当前, modCursors[键] ?? 当前.length)
+            if (key.leftArrow || key.rightArrow) {
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: 移动输入光标(当前, 光标, key.leftArrow ? -1 : 1) }) as Record<string, number>)
+              return
+            }
             if (key.backspace) {
-              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 退格输入(当前) }) as Record<string, string>)
+              const r = 退格输入在(当前, 光标)
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: r.文本 }) as Record<string, string>)
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: r.光标 }) as Record<string, number>)
               return
             }
             if (key.return && !key.ctrl && !key.meta) { 触发('submit', 当前); return }
             if (!key.ctrl && !key.meta && input >= ' ') {
-              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 追加输入(当前, input) }) as Record<string, string>)
+              const r = 插入输入(当前, 光标, input)
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: r.文本 }) as Record<string, string>)
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: r.光标 }) as Record<string, number>)
               return
             }
           } else if (选中行.控件 === 'select' && 选中行.节点?.type === 'Select') {
