@@ -265,6 +265,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   会 dispose；CLI/server 源码里不再出现 `createModManager(` 调用，decision ctx 上不再塞裸 manager。
 - AC-21：假设插件包目录有 `.claude-plugin/plugin.json` + `hooks/hooks.json modules`，当解析，则包名/版本/modules/
   commands 被正确登记；越界路径只进 warnings、不加载；坏 manifest 不拖垮同目录其它包。
+- AC-22：假设 mod 调 `$.ui.open({ focus: true, rows: 8 })`，则 `/mods.open` 记录该请求，桌面端切到「面板」页签；
+  `close()` 后该请求被清掉；`rows` 夹在 1..20。
 
 
 ## 不做（明确否决）

@@ -84,7 +84,7 @@ describe('GET /mods', () => {
     try {
       const 空 = await 读mods(h)
       expect(空.status).toBe(200)
-      expect(空.body).toEqual({ revision: 0, items: [], panes: [], status: [], toasts: [], toastExpiresAt: [], failed: [] })
+      expect(空.body).toEqual({ revision: 0, items: [], panes: [], status: [], toasts: [], toastExpiresAt: [], open: [], failed: [] })
     } finally {
       await h.close()
     }

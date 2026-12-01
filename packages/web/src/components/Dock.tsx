@@ -259,6 +259,21 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
   用外点与Esc关闭({ 打开: 新增菜单, 关闭: 关新增菜单, 容器: 新增菜单容器 })
   const 新增序号 = useRef(0)
 
+  // `$.ui.open`：mod 显式请求开/聚焦面板（与「有 pane 就自动开」并存）
+  useEffect(() => {
+    const 处理 = (): void => {
+      if (!页签s.some((页签) => 页签.type === 'mod')) {
+        const next: readonly 页签[] = [...页签s, { id: 'mod', type: 'mod' }]
+        set页签s(next)
+        保存页签s(next)
+      }
+      set激活id('mod')
+      保存激活('mod')
+    }
+    window.addEventListener('daluo:mods-open', 处理)
+    return () => window.removeEventListener('daluo:mods-open', 处理)
+  }, [页签s])
+
   useEffect(() => {
     const 数量 = modsFrame?.panes?.length ?? 0
     if (数量 === 0 || mod自动开过.current) return

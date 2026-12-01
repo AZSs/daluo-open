@@ -34,6 +34,8 @@ export interface ModHost {
   设状态行?: (文本: string | undefined) => void
   /** 一次性短提示（`$.ui.toast`）；宿主负责 TTL 与展示。 */
   提示?: (文本: string, ttlMs?: number) => void
+  /** `$.ui.open({focus,rows})`：请求打开/聚焦自己的面板。 */
+  设打开?: (opts: { focus: boolean; rows?: number }) => void
   /** `$.store` 的整份快照（宿主判重后落盘）。 */
   存store?: (store: Record<string, unknown>) => void
   /** mod 说「我变了，重新拉一次」——一期宿主只在加载时拉一次，故这是 no-op（spec 决策 4′）。 */
@@ -85,7 +87,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -132,6 +134,16 @@ var $ = {
     status: function (t) { globalThis.__out.status = t === null || t === undefined ? null : String(t) },
     关闭: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
     close: function () { globalThis.__out.pane = null; globalThis.__out.closed = true },
+    open: function (opts) {
+      var o = opts && typeof opts === 'object' ? opts : {}
+      var rows = typeof o.rows === 'number' && isFinite(o.rows) ? Math.max(1, Math.min(20, Math.round(o.rows))) : undefined
+      globalThis.__out.open = rows === undefined ? { focus: o.focus === true } : { focus: o.focus === true, rows: rows }
+    },
+    打开: function (opts) {
+      var o = opts && typeof opts === 'object' ? opts : {}
+      var rows = typeof o.rows === 'number' && isFinite(o.rows) ? Math.max(1, Math.min(20, Math.round(o.rows))) : undefined
+      globalThis.__out.open = rows === undefined ? { focus: o.focus === true } : { focus: o.focus === true, rows: rows }
+    },
     失效: function () { globalThis.__out.invalidated = true },
     invalidate: function () { globalThis.__out.invalidated = true },
     日志: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
@@ -319,7 +331,7 @@ delete globalThis.setInterval
 
 /** 把不可信值转成一句人话（跨 realm 的 `instanceof Error` 是假 —— 只读结构）。 */
 /** 应用 `$.ui` 的状态面（status / close / invalidate）；三个入口共用。 */
-function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown }): void {
+function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unknown; store?: unknown; open?: unknown; closed?: unknown; invalidated?: unknown }): void {
   if (typeof 数据.store === 'object' && 数据.store !== null && !Array.isArray(数据.store)) {
     host.存store?.(数据.store as Record<string, unknown>)
   }
@@ -329,6 +341,10 @@ function 应用ui状态(host: ModHost, 数据: { status?: unknown; toast?: unkno
   }
   if (数据.status === null || typeof 数据.status === 'string') {
     host.设状态行?.(数据.status === null ? undefined : 数据.status)
+  }
+  if (typeof 数据.open === 'object' && 数据.open !== null) {
+    const o = 数据.open as { focus?: unknown; rows?: unknown }
+    host.设打开?.({ focus: o.focus === true, ...(typeof o.rows === 'number' ? { rows: o.rows } : {}) })
   }
   if (数据.closed === true) host.设面板?.(undefined)
   if (数据.invalidated === true) host.失效?.()
@@ -410,7 +426,7 @@ export function 跑mod(源码: string, host: ModHost, 文件名 = 'mod.js', 初�
       var band = __out.band === undefined ? null : __out.band
       var pane = __out.pane === undefined ? null : __out.pane
       return JSON.stringify(
-        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), store: __out.store, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
+        { called: called, defaultName: d, band: band, pane: pane, status: __out.status, toast: (function () { var t = __out.toast; __out.toast = null; return t })(), open: __out.open, store: __out.store, closed: __out.closed, invalidated: __out.invalidated, logs: __out.logs.splice(0, __out.logs.length).slice(-50), error: err },
         function (k, v) { return typeof v === "function" ? undefined : v }
       )
     })()
@@ -524,6 +540,7 @@ function 调用mod(
           pane: __out.pane === undefined ? null : __out.pane,
           status: __out.status,
           toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+          open: __out.open,
           store: __out.store,
           closed: __out.closed,
           invalidated: __out.invalidated,
@@ -630,6 +647,7 @@ function 触发钩子(
             pane: __out.pane === undefined ? null : __out.pane,
             status: __out.status,
             toast: (function () { var t = __out.toast; __out.toast = null; return t })(),
+            open: __out.open,
             store: __out.store,
             closed: __out.closed,
             invalidated: __out.invalidated,
@@ -652,7 +670,7 @@ function 触发钩子(
       错s.push('钩子产出过大或不是字符串')
       continue
     }
-    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
+    let 数据: { out?: unknown; band?: unknown; pane?: unknown; status?: unknown; open?: unknown; store?: unknown; closed?: unknown; invalidated?: unknown; logs?: unknown }
     try {
       数据 = JSON.parse(字符串) as typeof 数据
     } catch (e) {

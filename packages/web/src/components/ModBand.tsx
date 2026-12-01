@@ -98,6 +98,8 @@ export interface ModsFrame {
   toasts?: string[]
   /** 与 `toasts` 对齐的过期时刻（ms epoch）；web 据此自动重拉，否则 toast 会挂到下次交互。 */
   toastExpiresAt?: number[]
+  /** `$.ui.open` 请求：surface 据此切/聚焦「面板」页签。 */
+  open?: { id: string; focus: boolean; rows?: number }[]
   failed: { id: string; reason: string }[]
 }
 
@@ -364,6 +366,12 @@ export function useModsFrame(): { frame: ModsFrame | null; 事件: (id: string, 
     window.addEventListener('daluo:mods-changed', 刷新)
     return () => { 活的 = false; window.removeEventListener('daluo:mods-changed', 刷新) }
   }, [拉])
+  // `$.ui.open`：桌面端把请求转成窗口事件，Dock 负责切页签（浏览器没有服务端推送）。
+  useEffect(() => {
+    const 请求 = frame?.open ?? []
+    if (请求.length === 0) return
+    window.dispatchEvent(new CustomEvent('daluo:mods-open', { detail: 请求[0] }))
+  }, [frame])
   // toast 的 TTL 由服务端定时清；桌面端没有推送，必须按最早的 expiresAt 主动重拉一次。
   useEffect(() => {
     const 过期s = frame?.toastExpiresAt ?? []
