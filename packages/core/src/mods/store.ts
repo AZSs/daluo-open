@@ -201,12 +201,12 @@ export function createModBandStore() {
     /** 取一条提示词命令的模板（执行面用；不进快照）。 */
     提示命令: (id: string, name: string): 提示命令 | undefined => 状态.提示命令s.get(id)?.[name],
     /** 当前命令声明（mod 命令 + CC 提示词命令，按 id 排序；模板不进快照）。 */
-    命令s: (): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[] => {
+    命令s: (): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[] => {
       const ids = new Set([...状态.命令s.keys(), ...状态.提示命令s.keys()])
       return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((id) => {
-        const commands: Record<string, { description: string; argumentHint?: string }> = { ...(状态.命令s.get(id) ?? {}) }
+        const commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> = { ...(状态.命令s.get(id) ?? {}) }
         for (const [名, c] of Object.entries(状态.提示命令s.get(id) ?? {})) {
-          commands[名] = { description: c.description, ...(c.argumentHint === undefined ? {} : { argumentHint: c.argumentHint }) }
+          commands[名] = { description: c.description, ...(c.argumentHint === undefined ? {} : { argumentHint: c.argumentHint }), prompt: true }
         }
         return { id, commands }
       })

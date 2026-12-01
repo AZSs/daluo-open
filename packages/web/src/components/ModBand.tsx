@@ -110,7 +110,7 @@ export interface ModsFrame {
   /** `$.ui.open` 请求：surface 据此切/聚焦「面板」页签。 */
   open?: { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[]
   /** 命令面（AC-30/35）：mod 命令 + CC 命令 md；桌面 Dock 的「命令」页签用它。 */
-  commands?: { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
+  commands?: { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[]
   /** `$.prompt.*`（AC-33）：一次性请求，只在 `?prompt=1` 的拉取里出现（读完即清）。 */
   prompt?: { id: string; seq: number; kind: 'fill' | 'submit'; text?: string }[]
   failed: { id: string; reason: string }[]

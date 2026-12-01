@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作, 取新open } from '../src/modCommands.ts'
+import { 列命令, 格式化命令项, 筛选命令, 命令请求体, 执行命令请求, 跑命令动作, 取新open, 命令执行哨兵 } from '../src/modCommands.ts'
 
 const 组s = [
   { id: 'pane.js', commands: { advance: { description: '推进' } } },
@@ -88,5 +88,20 @@ describe('$.ui.open 去重（AC-37）', () => {
     expect(重启.请求s.map((r) => r.seq)).toEqual([1])
     expect(重启.已见).toBe(1)
     expect(重启.epoch).toBe('e2')
+  })
+})
+
+describe('提示词命令的视图门（AC-44）', () => {
+  it('[AC-44] ★ 提示词命令在非会话视图被拒；会话视图放行；普通命令不受限', () => {
+    const 提示词 = { id: 'pkg', name: 'plan', description: '做计划', prompt: true }
+    const 普通 = { id: 'pane.js', name: 'advance', description: '推进' }
+    expect(命令执行哨兵(提示词, false)).toContain('会话视图')
+    expect(命令执行哨兵(提示词, true)).toBeUndefined()
+    expect(命令执行哨兵(普通, false)).toBeUndefined()
+  })
+
+  it('[AC-44] ★ 列命令保留 prompt 标记（UI 据此显示与禁用）', () => {
+    const 条目 = 列命令([{ id: 'pkg', commands: { plan: { description: '做计划', prompt: true } } }])
+    expect(条目[0]?.prompt).toBe(true)
   })
 })
