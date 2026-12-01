@@ -313,7 +313,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   非法文件名 / 重名只告警不加载；展开后超过 100000 字符拒绝。
 - AC-36：假设桌面端 Dock 有「命令」页签，当打开，则列出 `GET /mods` 的 `commands`（`id · name <hint> — description`）、
   可按 id/名称/说明筛选；选中命令并填参数后「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉；
-  没有命令时如实显示空态。
+  失败原话就地显示、执行中不能重复点；没有命令时如实显示空态。
 
 
 ## 不做（明确否决）
@@ -338,8 +338,9 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 - **一个 mod 只有一棵树**：不占多个槽、不排序（按文件名）。TUI 与桌面端 server 各持一份 manager；
   `GET /mods` 已带 `revision`（每次树变化 +1），surface 可据此丢弃旧帧。
 - **`$.turn.abort` 的桌面口子只在钩子内**：按钮/命令事件没有会话上下文，server 不提供收轮目标（TUI 单轮，任意回调都能收）。
-- **命令发现面只在 TUI**：桌面 `GET /mods` 已返回 `commands`，`POST /mods/event` 也接受
-  `kind=command`，但 web 渲染层还没有命令列表/执行入口（协议在，界面未做）。
+- **提示词命令的交付依赖会话视图**：`$.prompt.*` 请求只由挂载了状态带（ModBand）的会话视图消费；
+  在 empty/settings 等视图执行 CC 命令时，请求会留在 store（最多 32 条），回到会话视图才应用。
+- **命令发现面**：TUI `/mods` 与桌面 Dock「命令」页签都已做（AC-36）；命令执行是同步的（最长 5s 阻塞）仍是已知边界。
 - **命令执行是同步的**：一次 `runInContext` 最长 5s，期间 TUI 与 server 都被阻塞（Ctrl+C 也要等它回来）；
   真异步执行要等子进程隔离。
 - **`$.clock` 只能在 `register` 里注册**：命令/交互/钩子里注册会明确报错（宿主只在加载期排定时器），

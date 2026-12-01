@@ -2387,7 +2387,10 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 **桌面命令页签（2026-12-01，AC-36）**：
 - Dock 新增「命令」页签：列出 `GET /mods` 的 commands（mod 命令 + CC 命令 md），按 id/名称/说明筛选；
   选中后填参数点「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉。
-- 判据：`packages/web/test/modCommands.test.ts` 3 条（摊平排序/筛选/行文案与空态）；场景闸已登记该文件。
+- 判据：`packages/web/test/modCommands.test.ts` 6 条（摊平排序/筛选/行文案与空态、请求体、执行结果归一化、成败都广播）；
+  场景闸已登记该文件。
+- 对抗验收修复：页签持久化白名单补 `cmd`（刷新不再丢）、失败原话就地显示、执行中禁用防重复、参数改多行并挡 IME Enter、
+  首帧「加载中」与空命令面分开、revision 旧帧不覆盖新帧。
 
 下一步（按顺序）：
 1. 三项完成后做最终全量验收与收口（spec/TODO 无残留「下一步」）。
