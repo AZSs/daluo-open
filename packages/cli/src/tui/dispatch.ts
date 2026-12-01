@@ -22,7 +22,7 @@ export interface DispatchMods {
   /** 已装载的 mod id（含**零命令**的 mod：`/mods <id>` 要能说「它没有注册命令」而不是「没这个 mod」）。 */
   ids?: () => readonly string[]
   /** 执行一条命令；返回 manager/沙箱的判定（`错误` 是给用户看的原话）。 */
-  run: (id: string, name: string, args?: string) => { readonly 错误?: string }
+  run: (id: string, name: string, args?: string) => { readonly 错误?: string } | Promise<{ readonly 错误?: string }>
 }
 
 /** 一条 mod 命令的用法（与 `/mods` 的回执同源，不抄第二份）。 */
@@ -45,7 +45,7 @@ function 命令行s(声明: readonly { id: string; commands: Record<string, { de
  * **mod id 按已声明 id 的最长前缀匹配**：id 来自文件名，可以含空格，按第一个 token 硬切会切坏。
  * 参数取**命令名之后的整段**，不按词重拼：命令参数是自由文本，重拼会把连续空格吃掉。
  */
-function 处理mods(args: string, d: DispatchDeps): void {
+async function 处理mods(args: string, d: DispatchDeps): Promise<void> {
   const 命令面 = d.mods
   if (命令面 === undefined) {
     d.回执('/mods 在本入口没有 mod 命令面')
@@ -86,7 +86,7 @@ function 处理mods(args: string, d: DispatchDeps): void {
   const 名 = 首空白 === -1 ? 余 : 余.slice(0, 首空白)
   // 分隔符吃掉一个空白，之后的原文原样交给命令（含连续空格）
   const 参数 = 首空白 === -1 ? '' : 余.slice(首空白 + 1)
-  const r = 命令面.run(id, 名, 参数)
+  const r = await 命令面.run(id, 名, 参数)
   if (r.错误 !== undefined) {
     d.回执(`命令执行失败：${r.错误}`)
     return
@@ -142,7 +142,7 @@ export function dispatchCommand(name: string, args: string, d: DispatchDeps): vo
     // 消息区留给对话——而 `/help` 留在消息区是有意的（那是要往回翻的长文，与 ? 面板分工见上）。
     case 'status': d.打开状态面板(); return
     case 'model': d.面板.openModelPanel(); return
-    case 'mods': 处理mods(args, d); return
+    case 'mods': void 处理mods(args, d); return
     case 'resume': d.面板.openSessionPanel(); return
     case 'new': d.面板.newSession(); return
     case 'fork': d.面板.fork(args); return

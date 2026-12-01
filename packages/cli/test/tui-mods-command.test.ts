@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { SLASH_COMMANDS } from '../src/tui/commands.ts'
+import { readFile } from 'node:fs/promises'
 import { dispatchCommand, type DispatchDeps, type DispatchMods } from '../src/tui/dispatch.ts'
 
 function 假deps(over: { mods?: DispatchMods; 回执: string[] }): DispatchDeps {
@@ -38,7 +39,7 @@ describe('/mods 命令（AC-32）', () => {
     expect(回执[0]).toContain('bare')
   })
 
-  it('[AC-32] ★ /mods <id> <命令> [参数…] 把 id/命令/参数原样交给 manager', () => {
+  it('[AC-32] ★ /mods <id> <命令> [参数…] 把 id/命令/参数原样交给 manager', async () => {
     const 回执: string[] = []
     const 调用: [string, string, string][] = []
     dispatchCommand('mods', 'a.tsx hi 你 好', 假deps({
@@ -48,16 +49,18 @@ describe('/mods 命令（AC-32）', () => {
         run: (id, name, args) => { 调用.push([id, name, args ?? '']); return {} },
       },
     }))
+    await new Promise((r) => setTimeout(r, 0)) // 执行面已异步（隔离宿主），回执晚一个 tick
     expect(调用).toEqual([['a.tsx', 'hi', '你 好']])
     expect(回执).toEqual(['已执行 a.tsx · hi'])
   })
 
-  it('[AC-32] ★ 执行错误透出原话；少参给用法；没有命令面如实说', () => {
+  it('[AC-32] ★ 执行错误透出原话；少参给用法；没有命令面如实说', async () => {
     const 回执: string[] = []
     dispatchCommand('mods', 'a.tsx nope', 假deps({
       回执,
       mods: { list: () => [], run: () => ({ 错误: '没有这条命令：nope' }) },
     }))
+    await new Promise((r) => setTimeout(r, 0))
     expect(回执.at(-1)).toContain('没有这条命令：nope')
 
     dispatchCommand('mods', '只有id', 假deps({ 回执, mods: { list: () => [], run: () => ({}) } }))
@@ -107,5 +110,17 @@ describe('/mods 命令（AC-32）', () => {
     dispatchCommand('mods', 'c.tsx', 假deps({ 回执, mods: 命令面 }))
     expect(回执.at(-1)).toContain('c.tsx 的命令')
     expect(回执.at(-1)).toContain('hi — 别的')
+  })
+
+  it('[AC-9] ★ TUI 隔离开关接线：开关 / 就绪 / press 异步 / dispatch await', async () => {
+    const 根 = new URL('../../../', import.meta.url)
+    const tui = await readFile(new URL('packages/cli/src/tui/tui.ts', 根), 'utf8')
+    expect(tui).toContain("process.env.DALUO_MODS_ISOLATE === '1'")
+    expect(tui).toContain('createIsolatedModManager')
+    expect(tui).toContain('await 隔离管理器.就绪')
+    const app = await readFile(new URL('packages/cli/src/tui/app.ts', 根), 'utf8')
+    expect(app).toContain('结果 instanceof Promise')
+    const dispatch = await readFile(new URL('packages/cli/src/tui/dispatch.ts', 根), 'utf8')
+    expect(dispatch).toContain('await 命令面.run')
   })
 })
