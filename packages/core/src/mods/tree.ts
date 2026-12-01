@@ -115,6 +115,8 @@ export interface ModRasterNode {
   columns: number
   rows: number
   alt?: string
+  /** blit 定向更新用（CC 的 Raster.key）。 */
+  key?: string
 }
 
 export type ModTreeNode = ModBoxNode | ModTextNode | ModProgressNode | ModCodeNode | ModLinkNode | ModButtonNode | ModInputNode | ModSelectNode | ModSvgNode | ModMarkdownNode | ModRasterNode

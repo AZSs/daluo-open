@@ -15,7 +15,8 @@ export function register(on) {
       flexDirection: 'column',
       children: [
         Text({ children: 'PANE-OK', bold: true }),
-        Raster({ cells: 'ab', columns: 2, rows: 1, alt: 'AB' }),
+        Raster({ key: 'map', cells: 'ab', columns: 2, rows: 1, alt: 'AB' }),
+        Raster({ key: 'other', cells: 'xy', columns: 2, rows: 1, alt: 'XY' }),
         Button({ key: 'go', label: 'Go' }),
       ],
     })
