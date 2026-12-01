@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 派发mod钩子, 派发turn完成 } from '../src/chat-routes.ts'
+import { 派发mod钩子, 派发prompt提交, 派发turn完成 } from '../src/chat-routes.ts'
 
 /**
  * `/chat` 的 mods 生命周期（`X-03`，AC-12）：
@@ -34,6 +34,13 @@ describe('server mods 生命周期', () => {
     const mods = { 钩子: (名: string) => { 调用.push(名); if (名 === 'session.start') throw new Error('start 坏了'); return [] } }
     expect(() => 派发mod钩子(mods, 's1.jsonl', '/w', new Set())).not.toThrow()
     expect(调用).toEqual(['session.start', 'turn.start'])
+  })
+
+  it('[AC-31] ★ prompt.submit 观察事件带原文/会话/cwd', () => {
+    const 调用: { 名: string; payload: unknown }[] = []
+    const mods = { 钩子: (名: string, payload?: unknown) => { 调用.push({ 名, payload }); return [] } }
+    派发prompt提交(mods, '你好', 's1.jsonl', '/w')
+    expect(调用).toEqual([{ 名: 'prompt.submit', payload: { prompt: '你好', session: 's1.jsonl', cwd: '/w' } }])
   })
 
   it('[AC-25] ★ turn.complete 一轮一次、可带 ok', () => {
