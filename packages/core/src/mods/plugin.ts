@@ -35,6 +35,8 @@ export interface ModsPluginConfig {
   readonly 收当前轮?: (reason: string) => void
   /** `$.fs` 写权限档（AC-41）：缺省可写；`deny` = 只读。 */
   readonly fsWrite?: 'workspace' | 'deny'
+  /** 热重载（AC-42）：watch 插件目录。 */
+  readonly watch?: boolean
 }
 
 /**
@@ -65,6 +67,7 @@ export function applyMods(ctx: Context, config: ModsPluginConfig): ModsService {
     ...(config.日志 === undefined ? {} : { 日志: config.日志 }),
     ...(config.收当前轮 === undefined ? {} : { 收当前轮: config.收当前轮 }),
     ...(config.fsWrite === undefined ? {} : { fsWrite: config.fsWrite }),
+    ...(config.watch === undefined ? {} : { watch: config.watch }),
   })
   let 已关 = false
   const 服务: ModsService = {
