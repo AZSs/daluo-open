@@ -368,6 +368,8 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
   或把 helper 放进子目录，避免它被当成第二个 mod。
 - **加载期 `$.noun.event` 只在本 mod 内同步派发**：跨 mod 转发从加载完成后的帧开始（避免加载顺序依赖）。
 - **`$.turn.abort` 的桌面口子只在钩子内**：按钮/命令事件没有会话上下文，server 不提供收轮目标（TUI 单轮，任意回调都能收）。
+- **readline `chat` 面只派发 `session.start`**：`turn.start` / `turn.complete` / `prompt.submit` 仍只在 TUI/桌面派发；
+  提示词命令（commands/*.md）在 chat 面没有输入框，执行时明确拒绝并消费掉请求（不滞留、不假成功）。
 - **提示词命令的交付依赖会话视图**：`$.prompt.*` 请求只由挂载了状态带（ModBand）的会话视图消费；
   在 empty/settings 等视图执行 CC 命令时，请求会留在 store（最多 32 条），回到会话视图才应用。
 - **命令发现面**：TUI `/mods` 与桌面 Dock「命令」页签都已做（AC-36）；命令执行是同步的（最长 5s 阻塞）仍是已知边界。
