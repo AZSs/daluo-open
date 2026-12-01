@@ -101,6 +101,7 @@ export function Svg(p: Props = {}): ModTreeNode {
 export function Raster(p: Props = {}): ModTreeNode {
   return {
     type: 'Raster',
+    ...(typeof p.key === 'string' ? { key: p.key } : {}),
     cells: String(p.cells ?? ''),
     columns: typeof p.columns === 'number' ? p.columns : 0,
     rows: typeof p.rows === 'number' ? p.rows : 0,

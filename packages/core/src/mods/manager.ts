@@ -133,8 +133,9 @@ function cc事件体(名: string, payload?: unknown): Record<string, unknown> {
 }
 
 /** 让 CC mod 重画 band（AbovePrompt）并发布到状态带；失败只进诊断。 */
-async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void, 视口: { columns: number; rows: number }): Promise<void> {
+async function cc重绘(结果: 加载结果, 日志: (level: 'log' | 'warn' | 'error', 文本: string) => void, 视口: { columns: number; rows: number }, 只?: ReadonlySet<string>): Promise<void> {
   for (const [id, rt] of 结果.ccs) {
+    if (只 !== undefined && !只.has(id)) continue
     try {
       const tree = await rt.渲染({ component: 'AbovePrompt', props: { bodyColumns: 视口.columns, hasSurvey: false, maxRows: 视口.rows } })
       结果.商店.设(id, tree)
@@ -275,6 +276,8 @@ export function createModManager(input: ModManagerOptions): ModManager {
         日志,
         收当前轮: 收轮,
         广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) },
+        ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }),
+        cc请求重绘: (id: string) => 调度重绘(id),
         商店: 旧.商店,
       })
       // 已不存在的 mod：树/状态/命令/坏的都清掉（否则无主条目一直留在面上）
@@ -295,13 +298,44 @@ export function createModManager(input: ModManagerOptions): ModManager {
     const rows = Number.isFinite(v.rows) ? Math.max(5, Math.min(200, Math.trunc(v.rows!))) : 30
     return { columns, rows }
   }
+  /**
+   * blit/invalidate 触发的重绘：按 mod 合并、0ms 去抖、渲染期间再请求只排一次。
+   * 渲染期反复 blit 是动画常见写法；不设上限会把 CPU 打满（验收 P1-3）。
+   */
+  let 重绘跑 = false
+  const 重绘待 = new Set<string>()
+  const 调度重绘 = (id?: string): void => {
+    if (id !== undefined) 重绘待.add(id)
+    else for (const k of 结果.ccs.keys()) 重绘待.add(k)
+    if (重绘跑) return
+    重绘跑 = true
+    setTimeout(() => {
+      void (async () => {
+        try {
+          let 轮 = 0
+          while (重绘待.size > 0 && 轮 < 4) {
+            轮 += 1
+            const ids = new Set(重绘待)
+            重绘待.clear()
+            await cc重绘(结果, 日志, 视口(), ids)
+          }
+          if (重绘待.size > 0) {
+            重绘待.clear()
+            日志('warn', 'CC mod 在渲染期反复请求重绘，已截断本轮')
+          }
+        } finally {
+          重绘跑 = false
+        }
+      })()
+    }, 0)
+  }
   const 停止监听 = (): void => {
     if (重载计时 !== undefined) { clearTimeout(重载计时); 重载计时 = undefined }
     try { 监听?.close() } catch { /* 已关 */ }
     监听 = undefined
   }
   try {
-    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) }, cc请求重绘: (id) => { void cc重绘(结果, 日志, 视口()) } })
+    结果 = 加载mods({ dir: input.dir, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...(input.fsWrite === undefined ? {} : { fsWrite: input.fsWrite }), ...(input.ccFacts === undefined ? {} : { ccFacts: input.ccFacts }), 日志, 收当前轮: 收轮, 广播名词: (发送者, 事件s) => { 广播名词事件s(结果, 发送者, 事件s, 日志, 0, undefined, input.名词出口); 按实例剪枝(结果) }, cc请求重绘: (id) => 调度重绘(id) })
   } catch (e) {
     日志('warn', `mods 加载失败（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     // 兜底也要是一份可订阅的空状态：渲染面不需要知道刚才失败过（失败原因已经进了诊断面）

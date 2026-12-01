@@ -143,9 +143,10 @@ export function register(on) {
     try {
       await m.cc就绪
       await m.钩子('session.start', {})
-      const 面板 = m.面板s().get('pane.mjs') as unknown as { children?: { type?: string; cells?: string }[] }
-      const 矩阵 = 面板?.children?.find((c) => c.type === 'Raster')
-      expect(矩阵?.cells).toBe('ZZ')
+      const 面板 = m.面板s().get('pane.mjs') as unknown as { children?: { type?: string; key?: string; cells?: string }[] }
+      const 矩阵s = 面板?.children?.filter((c) => c.type === 'Raster') ?? []
+      expect(矩阵s.find((c) => c.key === 'map')?.cells).toBe('ZZ')
+      expect(矩阵s.find((c) => c.key === 'other')?.cells).toBe('xy')
     } finally {
       m.关闭()
     }
@@ -160,6 +161,22 @@ export function register(on) {
       const 行 = m.状态行s().join(' ')
       expect(行).toContain('out:P1')
       expect(行).toContain('白名单')
+    } finally {
+      m.关闭()
+    }
+  }, 20_000)
+
+  it('[AC-12] ★ 重载后 blit 仍生效（cc请求重绘/ccFacts 不丢）', async () => {
+    const dir = await 夹具('cc-pane')
+    const m = createModManager({ dir, workspace: dir, ccFacts: { sessionId: 's1', cwd: dir } })
+    try {
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      m.重载()
+      await m.cc就绪
+      await m.钩子('session.start', {})
+      const 面板 = m.面板s().get('pane.mjs') as unknown as { children?: { type?: string; key?: string; cells?: string }[] }
+      expect((面板?.children ?? []).find((c) => c.type === 'Raster' && c.key === 'map')?.cells).toBe('ZZ')
     } finally {
       m.关闭()
     }

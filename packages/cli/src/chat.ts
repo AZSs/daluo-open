@@ -207,12 +207,23 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
       const signal = interrupt.beginTurn() // 该 turn 专用 signal
       const turnCwd = opts.env?.cwd ?? process.cwd()
       const turnSession = opts.sessionId ?? opts.logFile
-      void Promise.resolve(opts.modHooks?.钩子('turn.start', { session: turnSession, cwd: turnCwd })).catch(() => undefined)
-      void Promise.resolve(opts.modHooks?.钩子('prompt.submit', { session: turnSession, cwd: turnCwd, text: prompt })).catch(() => undefined)
+      // 串行、带超时地跑轮次钩子：turn.start 先于 prompt.submit；失败只进诊断（AC-5/AC-11）
+      try { await Promise.resolve(opts.modHooks?.钩子('turn.start', { session: turnSession, cwd: turnCwd })) } catch { /* 诊断面失败不影响这一轮 */ }
+      let 本轮提示 = prompt
+      try {
+        const 回 = await Promise.resolve(opts.modHooks?.钩子('prompt.submit', { session: turnSession, cwd: turnCwd, text: prompt }))
+        if (Array.isArray(回)) {
+          for (const x of 回 as { 结果s?: readonly unknown[] }[]) {
+            for (const y of x.结果s ?? []) {
+              if (typeof y === 'object' && y !== null && typeof (y as { text?: unknown }).text === 'string') 本轮提示 = (y as { text: string }).text
+            }
+          }
+        }
+      } catch { /* 同上 */ }
       let 本轮ok = false
       try {
         const result = await runner.run({
-          prompt,
+          prompt: 本轮提示,
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
           ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
           logFile: opts.logFile,
@@ -499,7 +510,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   try { await modsService.manager.钩子('session.start', { session: sessionId, cwd }) } catch { /* 钩子面失败不影响 chat */ }
   const 启动状态行 = modsService.manager.状态行s()
   if (启动状态行.length > 0) process.stdout.write(`[mod] ${启动状态行.join(' / ')}\n`)
-  // readline 面只派发 session.start；每轮钩子（turn.start/turn.complete/prompt.submit）仍只在 TUI/桌面
+  // readline 面也派发每轮钩子（turn.start/prompt.submit/turn.complete，AC-11）
   const mod面 = {
     命令清单: (): string => {
       const 行: string[] = []

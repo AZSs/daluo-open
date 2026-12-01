@@ -87,14 +87,11 @@ export interface CcRuntime {
 
 const 钩子超时毫秒 = 5000
 
-function 应用blit(node: ModTreeNode, 状态: Map<string, { cells: string; columns: number; rows: number }>, requestId: string): ModTreeNode {
+function 应用blit(node: ModTreeNode, 状态: Map<string, Map<string, { cells: string; columns: number; rows: number }>>, requestId: string): ModTreeNode {
   const 节点 = node as unknown as Record<string, unknown>
   let 新 = node
-  if (节点.type === 'Raster') {
-    const 有条目 = [...状态.entries()].filter(([k]) => k.startsWith(`${requestId}:`))
-    const b = typeof 节点.key === 'string'
-      ? 状态.get(`${requestId}:${节点.key}`)
-      : 有条目[有条目.length - 1]?.[1]
+  if (节点.type === 'Raster' && typeof 节点.key === 'string') {
+    const b = 状态.get(requestId)?.get(节点.key)
     if (b !== undefined) 新 = { ...(节点 as object), ...b } as ModTreeNode
   }
   const children = (新 as unknown as { children?: ModTreeNode[] }).children
@@ -118,7 +115,7 @@ export async function 启动CcMod(input: {
   const 定时器s = new Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>()
   const 中止 = new AbortController()
   const 面板s = new Map<string, { id: string; title?: string; focus?: boolean }>()
-  const blit状态 = new Map<string, { cells: string; columns: number; rows: number }>()
+  const blit状态 = new Map<string, Map<string, { cells: string; columns: number; rows: number }>>()
   const 命令表 = new Map<string, { description: string }>()
   const 日志 = input.日志 ?? (() => {})
 
@@ -157,7 +154,7 @@ export async function 启动CcMod(input: {
       close: async (o) => {
         const r = (typeof o === 'object' && o !== null ? o : {}) as Record<string, unknown>
         const pid = typeof r.id === 'string' ? r.id : ''
-        if (pid !== '') { 面板s.delete(pid); input.facts.onClose?.(pid) }
+        if (pid !== '') { 面板s.delete(pid); blit状态.delete(pid); input.facts.onClose?.(pid) }
       },
       panes: async () => [...面板s.values()],
       invalidate: () => input.facts.onInvalidate?.(),
@@ -172,8 +169,13 @@ export async function 启动CcMod(input: {
         const columns = typeof r.columns === 'number' ? r.columns : 0
         const rows = typeof r.rows === 'number' ? r.rows : 0
         if (requestId === '' || key === '') return { deny: 'ui.blit 需要 requestId 与 key' }
-        if (columns <= 0 || rows <= 0 || cells.length !== columns * rows) return { deny: 'ui.blit 的 cells 长度与 columns×rows 不符' }
-        blit状态.set(`${requestId}:${key}`, { cells, columns, rows })
+        if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 1 || rows < 1 || columns > 200 || rows > 100) {
+          return { deny: 'ui.blit 的 columns/rows 必须是 1..200 / 1..100 的整数' }
+        }
+        if (cells.length !== columns * rows) return { deny: 'ui.blit 的 cells 长度与 columns×rows 不符' }
+        const 本 = blit状态.get(requestId) ?? new Map()
+        本.set(key, { cells, columns, rows })
+        blit状态.set(requestId, 本)
         input.facts.onBlit?.()
         return {}
       },
