@@ -23,6 +23,7 @@ const dirs: string[] = []
 async function 临时目录(): Promise<string> {
   const d = await mkdtemp(join(tmpdir(), 'daluo-mods-'))
   dirs.push(d)
+  await writeFile(join(d, 'plugin.json'), JSON.stringify({ name: 'test' }), 'utf8')
   return d
 }
 afterEach(async () => {
