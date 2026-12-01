@@ -53,6 +53,8 @@ export interface ModManager {
   提示s(): readonly string[]
   /** 未过期提示的详情（text + expiresAt）。 */
   提示详情s(): readonly { text: string; expiresAt: number }[]
+  /** 关闭（dispose）：清 toast 定时器等进程内资源；幂等。 */
+  关闭(): void
   /** 触发一次交互（`Button` 的 `press`）。回调在沙箱内执行，宿主只收结果。 */
   事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): 调用结果
   /** 派发一次生命周期事件给所有 mod（`session.start` 等）；单个 mod 失败不影响别人。 */
@@ -121,6 +123,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
       }
     })(),
     提示详情s: () => 结果.商店.提示详情s(),
+    关闭: () => 结果.商店.关闭(),
     提示s: (() => {
       let 缓存: { 版本: number; 值: readonly string[] } | undefined
       return () => {

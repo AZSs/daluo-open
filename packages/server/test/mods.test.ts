@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -72,6 +72,12 @@ describe('桌面端 mods 装配（AC-3）', () => {
     } finally {
       await handle.close()
     }
+  })
+
+  it('[AC-20] ★ server 经 applyMods 提供 ctx.mods，不再手工 createModManager', async () => {
+    const src = await readFile(new URL('../src/mods.ts', import.meta.url), 'utf8')
+    expect(src).toContain('applyMods(new Context()')
+    expect(src).not.toContain('createModManager(')
   })
 
   it('★ 惰性：不访问 `handle.mods` 就不读盘；访问后才出现诊断', async () => {

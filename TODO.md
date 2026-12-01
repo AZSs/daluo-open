@@ -569,7 +569,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：共 **129 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/agent/mods-tool-call.test.ts` **4 条**（观察 / deny / 非 deny / 大与循环 input 摘要）
+**判据**：共 **133 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/agent/mods-tool-call.test.ts` **4 条**（观察 / deny / 非 deny / 大与循环 input 摘要）
+`packages/core/test/mods-plugin.test.ts` **2 条**（ctx.mods 同步/异步插件）
 `packages/core/test/mods.test.ts` **79 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 13 / 表单 4 / 媒体 2 / 钩子 7 /
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **8 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
@@ -729,7 +730,8 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
   | `$.ui.status/close/invalidate/log` | ✅ 893c5064（AC-17） | 英文+中文别名 |
   | `$.ui.toast` | ✅ 本刀（AC-18） | TTL 200ms..10s |
   | `$.ui.open/blit` | ❌ | 下一刀 |
-  | `$.store` | ✅ 本刀（AC-19） | 每 mod 一个 JSON + 限额/原子写 |
+  | `$.store` | ✅ 0a4abccc（AC-19） | 每 mod 一个 JSON + 限额/原子写 |
+  | mods 插件化 | ✅ 本刀（AC-20） | `applyMods` 提供 ctx.mods；CLI/server 不再手工创建 |
   | `$.fs` | ❌ | 工作区门 + 限额 |
   | `$.clock.every/after/now` | ❌ | 架构级：宿主调度回调 |
   | `$.prompt.*` / `$.command.register` / `$.turn.abort` / `$.noun.event` | ❌ | 会话操作面 |
