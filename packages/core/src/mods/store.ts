@@ -135,11 +135,13 @@ const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
     },
     /** 一次性短提示（`$.ui.toast`）；TTL 默认 3s，夹在 200ms..10s。 */
     设提示: (id: string, 文本: string, ttlMs?: number): void => {
-      const ttl = Math.min(10_000, Math.max(200, ttlMs === undefined ? 3000 : ttlMs))
+      const 规范 = 文本.replace(/\n/g, ' ').slice(0, 500)
+      if (规范 === '') return
+      const ttl = Math.min(10_000, Math.max(200, ttlMs !== undefined && Number.isFinite(ttlMs) ? ttlMs : 3000))
       const 旧 = 提示定时器s.get(id)
       if (旧 !== undefined) clearTimeout(旧)
       const 新 = new Map(状态.提示s)
-      新.set(id, { text: 文本.slice(0, 500), expires: Date.now() + ttl })
+      新.set(id, { text: 规范, expires: Date.now() + ttl })
       状态 = { ...状态, 提示s: 新 }
       通知()
       const t = setTimeout(() => {
@@ -153,6 +155,14 @@ const 提示定时器s = new Map<string, ReturnType<typeof setTimeout>>()
       }, ttl)
       t.unref?.()
       提示定时器s.set(id, t)
+    },
+    /** 未过期提示的详情（含 expiresAt；web 用它排自动重拉）。 */
+    提示详情s: (): readonly { text: string; expiresAt: number }[] => {
+      const now = Date.now()
+      return [...状态.提示s.entries()]
+        .filter(([, v]) => v.expires > now)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([, v]) => ({ text: v.text, expiresAt: v.expires }))
     },
     /** 当前未过期的提示（按 id 排序）。 */
     提示s: (): readonly string[] => {

@@ -115,6 +115,7 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - `$.ui.invalidate()`：树没变，但 `revision` +1、通知 surface 重拉；不伪造内容变化。中文别名 `失效`。
 - `$.ui.log(...)`：进诊断面（与 `$.log` 同一条通道）；中文别名 `日志`。
 - `$.ui.toast(text, { ttlMs? })`：一次性短提示；默认 3s、夹在 200ms..10s，TTL 到点自动消失。中文别名 `提示`。
+  文本压成单行、截 500 字符；桌面端靠 `/mods.toastExpiresAt` 主动重拉（没有服务端推送）。
 - 分端：桌面 `/mods` 增 `status`，画在状态带之后；TUI 的 status 行排在带之后、输入区之前，并计入高度预算。
 - **未做**（后续刀）：`open` / `blit` / `Raster`；`clock` 依赖异步调度。
 
@@ -222,8 +223,8 @@ mod 是用户自己装的插件（与 hooks / MCP 同一信任层级），但它
 - AC-17：假设 mod 调 `$.ui.status('x')`，则 `/mods.status` 与 TUI 状态行都出现 `x`（带之后、输入之前）；
   `$.ui.status(null)` 清掉；`$.ui.close()` 后面板为空；`$.ui.invalidate()` 只涨 revision、不改树；
   `$.ui.log` 进诊断面。
-- AC-18：假设 mod 调 `$.ui.toast('x', { ttlMs })`，则页面先出现 `x`（在 status 之前），TTL 到点后自动消失；
-  最小 200ms、最大 10s。
+- AC-18：假设 mod 调 `$.ui.toast('x', { ttlMs })`，则页面先出现 `x`（在 status 之前），TTL 到点后**桌面与 TUI 都自动消失**
+  （桌面按 `toastExpiresAt` 重拉）；最小 200ms、最大 10s；换行压单行、只展示 1 条。
 
 ## 不做（明确否决）
 

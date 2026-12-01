@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ModBandView, ModPaneView, 渲染mod树, type ModsFrame } from '../src/components/ModBand.tsx'
+import { ModBandView, ModPaneView, 下次重拉毫秒, 渲染mod树, type ModsFrame } from '../src/components/ModBand.tsx'
 
 /**
  * **桌面端 mod 带**（`X-03` 演进，spec/mods.md）：把 `GET /mods` 的声明式树画成 DOM。
@@ -115,6 +115,9 @@ describe('mod 树渲染', () => {
     const html = renderToStaticMarkup(createElement(ModBandView, { frame }))
     expect(html).toContain('保存了')
     expect(html.indexOf('保存了')).toBeLessThan(html.indexOf('常驻状态'))
+    // 桌面没有推送：按最早 expiresAt 主动重拉，否则 toast 会挂到下次交互
+    expect(下次重拉毫秒([1000, 2000], 900)).toBe(180)
+    expect(下次重拉毫秒([950], 1000)).toBe(50)
   })
 
   it('[AC-13] ★ Input / Select 画成真控件', () => {

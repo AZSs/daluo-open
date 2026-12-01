@@ -619,12 +619,18 @@ describe('$.ui 状态面（AC-17）', () => {
     const dir = await 临时目录()
     await writeFile(join(dir, 'toast.tsx'), `
       module.exports.register = function ($) {
-        $.ui.设面板(<Box><Button key="t" label="T" onPress={function () {
-          $.ui.toast("保存了", { ttlMs: 200 })
-        }} /></Box>)
+        $.ui.设面板(<Box>
+          <Button key="t" label="T" onPress={function () { $.ui.toast("保存了", { ttlMs: 200 }) }} />
+          <Button key="n" label="N" onPress={function () { $.ui.toast("a" + String.fromCharCode(10) + "b", { ttlMs: NaN }) }} />
+        </Box>)
       }
     `, 'utf8')
     const m = createModManager({ dir, 日志: () => {} })
+    expect(m.事件('toast.tsx', 'press', 't').错误).toBeUndefined()
+    expect(m.提示s()).toEqual(['保存了'])
+    expect(m.事件('toast.tsx', 'press', 'n').错误).toBeUndefined()
+    expect(m.提示s(), 'NaN TTL 落默认值；换行压成一行').toEqual(['a b'])
+    // 再触发一次 200ms 的 toast，验证 TTL 到点清理（NaN 那条走默认 3s，不能拿它等）
     expect(m.事件('toast.tsx', 'press', 't').错误).toBeUndefined()
     expect(m.提示s()).toEqual(['保存了'])
     await new Promise((r) => setTimeout(r, 260))

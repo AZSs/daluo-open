@@ -102,11 +102,17 @@ var $ = {
     /** 短暂提示：一次性（读走就清），宿主负责 TTL。 */
     提示: function (t, opts) {
       var o = opts && typeof opts === 'object' ? opts : {}
-      globalThis.__out.toast = { text: String(t), ...(typeof o.ttlMs === 'number' ? { ttlMs: o.ttlMs } : {}) }
+      var s = String(t).replace(/\\n/g, ' ').slice(0, 500)
+      if (s === '') return
+      var ttl = typeof o.ttlMs === 'number' && isFinite(o.ttlMs) ? o.ttlMs : undefined
+      globalThis.__out.toast = ttl === undefined ? { text: s } : { text: s, ttlMs: ttl }
     },
     toast: function (t, opts) {
       var o = opts && typeof opts === 'object' ? opts : {}
-      globalThis.__out.toast = { text: String(t), ...(typeof o.ttlMs === 'number' ? { ttlMs: o.ttlMs } : {}) }
+      var s = String(t).replace(/\\n/g, ' ').slice(0, 500)
+      if (s === '') return
+      var ttl = typeof o.ttlMs === 'number' && isFinite(o.ttlMs) ? o.ttlMs : undefined
+      globalThis.__out.toast = ttl === undefined ? { text: s } : { text: s, ttlMs: ttl }
     }
   },
   log: function () { globalThis.__out.logs.push({ level: 'log', text: Array.prototype.join.call(arguments, ' ') }) },
