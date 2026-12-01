@@ -52,4 +52,5 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-5：假设 TUI 跑一轮，则 `turn.start`、`prompt.submit`、`turn.complete`（`ok` 反映成败）都会派发给 mods/CC 桥，失败只进诊断、不影响这一轮。
 - AC-6：假设 CC mod 在 `session.start` 里 `ui.open({id,title,focus})` 并在 `ui.render Pane` 返回 Box/Text/Raster/Button，则 manager 的 `打开s` 含该 pane、`面板s` 发布该树（Raster 映射为 Raster 节点）。
 - AC-7：假设 CC mod 用 `$.command.register({name})` 注册命令并在 `command.run` 返回 `{text}`，则命令面可见、`运行命令` 返回该文本（`/mods` 回执用它）。
-- AC-8：假设社区入口是 TSX（`@jsx h`）且用无扩展名相对 import，则编译成自包含 ESM 后能加载并渲染出树（h/Fragment 由桥注入）。
+- AC-8：假设社区入口是 TSX（`@jsx h`）且用无扩展名相对 import，则编译成自包含 ESM 后能加载并渲染出树（h/Fragment 由桥注入）；嵌套 `Text` 扁平化为可读文本。
+- AC-9：假设跑 `npm run desktop:smoke:cc`（真 Electron + 临时 XDG + 官方 code-modernization），则 `/chat` 触发 `session.start` 后执行 `modernize-panel` 返回 ok、Dock「面板」页签渲染出官方 Pane（文案含 `Modernization`）。

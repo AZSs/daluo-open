@@ -48,6 +48,7 @@ const 冒烟 = process.argv.includes('--desktop-smoke')
 // 隔离宿主：构建产物与 main.cjs 同级（CJS 里 import.meta.url 为空，必须显式注入）
 process.env.DALUO_MODS_HOST = join(__dirname, 'mods-host.mjs')
 const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
+const 冒烟cc = process.argv.includes('--desktop-smoke-cc')
 
 // 冒烟用独立 userData：否则会与用户正在跑的桌面端抢单实例锁（第二个实例直接退出，冒烟拿不到结果）。
 if (冒烟) {
@@ -926,7 +927,32 @@ async function 启动(): Promise<void> {
           },
         }
       })() : null
+      const 冒烟cc结果 = ${JSON.stringify(冒烟cc)} ? await (async () => {
+        // 先打一轮 /chat 触发 session.start（provider 是死端点，失败无妨）
+        await fetch('/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: 'smoke: 触发 session.start', sessionId: 'smoke-' + String(Date.now()) }),
+        }).catch(() => undefined)
+        await 睡(800)
+        const 命令 = await fetch('/mods/event', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'command', id: 'register.ts', key: 'modernize-panel', value: '' }),
+        }).then((r) => r.json()).catch(() => null)
+        window.dispatchEvent(new CustomEvent('daluo:mods-changed'))
+        await 睡(500)
+        document.querySelector('[aria-label="新增页签"]')?.click()
+        const 面板项 = await 等(() => [...document.querySelectorAll('.dock-add-menu .dock-add-item')].find((b) => (b.textContent ?? '').trim() === '面板'), 10000)
+        面板项?.click()
+        const 面板文本 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('Modernization') ? el.textContent : null
+        }, 10000)
+        return { 命令, 面板: 面板文本 !== null, 面板文本: 面板文本 === null ? null : 面板文本.slice(0, 160) }
+      })() : null
       return {
+        cc: 冒烟cc结果,
         mods: 冒烟mods结果,
         origin: location.origin, 挂载节点: 根 ? 根.childElementCount : -1, 标题: document.title, 健康,
         href: location.href, ready: document.readyState, 脚本数: document.scripts.length,

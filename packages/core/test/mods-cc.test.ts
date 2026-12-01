@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
+import { Text } from '../src/mods/cc/elements.ts'
 import { 启动CcMod } from '../src/mods/cc/runtime.ts'
 
 /**
@@ -69,5 +70,10 @@ describe('CC mods 吸收层（AC-1..）', () => {
     } finally {
       m.释放()
     }
+  })
+
+  it('[AC-8] ★ 嵌套 Text 扁平化成可读文本（CC 允许 Text 套 Text）', () => {
+    const inner = Text({ children: 'world', bold: true })
+    expect(Text({ children: ['hello ', inner, '!'] }).text).toBe('hello world!')
   })
 })
