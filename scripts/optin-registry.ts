@@ -59,6 +59,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '首个真桌面场景接入时（另需真 GUI 与权限，测试里只用假 driver）',
   },
   {
+    面: 'DALUO_RUN_MODS',
+    开了才有什么: '无头 `daluo run` 装配 mods/CC 桥（session/turn 钩子、命令面）',
+    消费方: '无头跑插件工作流的场景（如 code-modernization）',
+    证据: '只有测试证据',
+    落点: 'spec/mods-cc.md',
+    触发条件: '确实需要无头跑插件工作流、且截图/产物验收通过之后',
+  },
+  {
     面: 'DALUO_MODS_ISOLATE',
     开了才有什么: 'mods 执行搬到常驻子进程（桌面/server 的隔离宿主）',
     消费方: '桌面端/server 的 mods 面（createLazyModsService）',

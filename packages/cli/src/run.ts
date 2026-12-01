@@ -15,8 +15,10 @@ import { AgentRunner } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
-import { EventLog, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
+import { EventLog, applyMods, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
+import { join } from 'node:path'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
+import { userConfigDir } from './user-config.ts'
 import { permissionModeOf } from './permission-mode.ts'
 import { 直跑失败节点 } from './workflow-exit.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
@@ -435,6 +437,13 @@ async function main() {
     permissionMode: permissionModeOf(parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode')),
   })
   const { llm, decision, assembly, memory, sessionId } = s
+  /**
+   * **headless 也装 mods/CC 桥**（opt-in `DALUO_RUN_MODS=1`）：`run` 原本只有 TUI/桌面/chat 有 mod 面；
+   * 无头跑插件工作流（如官方 code-modernization）时需要 session.start/turn 钩子与命令面。
+   */
+  const 模组 = process.env.DALUO_RUN_MODS === '1'
+    ? applyMods(decision, { dir: join(userConfigDir(), 'plugins'), workspace: process.cwd(), ccFacts: { sessionId, cwd: process.cwd() } })
+    : undefined
   // 续跑：用既有日志（runner restore 后自动沿用历史 sessionId）；新会话用装配时生成的路径
   const logFile = resumeLog ?? s.logFile
   const streaming = parsed.flags.has('stream') // G6：run 可选流式（默认只打最终 reply）
@@ -463,7 +472,13 @@ async function main() {
   const signal = interrupt.beginTurn()
   // 本轮耗时（spec §2）：**进程内**墙钟（不是 provider 侧延迟）——结构化档的 `duration_ms` 用它。
   const startedAt = Date.now()
+  let 本轮ok = false
   try {
+    if (模组 !== undefined) {
+      try { await Promise.resolve(模组.manager.钩子('session.start', { session: logFile, cwd: process.cwd() })) } catch { /* 诊断面失败不拦 run */ }
+      try { await Promise.resolve(模组.manager.钩子('turn.start', { session: logFile, cwd: process.cwd() })) } catch { /* 同上 */ }
+      try { await Promise.resolve(模组.manager.钩子('prompt.submit', { session: logFile, cwd: process.cwd(), text: prompt ?? '' })) } catch { /* 同上 */ }
+    }
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
       // 直跑（`--workflow`）没有模型能读的 prompt：传空串（runner 据此跳过 `message/user`），
@@ -537,6 +552,7 @@ async function main() {
       autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }), // 引擎边界段（@daluo/memory，第 5 刀）：内核保「何时」、引擎管「怎么做」
       env: { cwd: process.cwd() }, // date 由 runner 自动锚定会话起点
     })
+    本轮ok = true
 
     const durationMs = Date.now() - startedAt
     if (structured) {
@@ -612,6 +628,10 @@ async function main() {
     // 后台任务是进程内运行态（进程死即灭、不跨进程续跑），没有理由让任意一条后台命令的 timeout
     // 决定本进程的寿命——否则平台看到的墙钟 ≫ `duration_ms`，外部硬超时的 SIGKILL 还会跳过收尾
     // （补丁导出 / 会话日志），把「停得下来」的收益作废。等价于逐个 `task_stop`（同一段 `stop()`）。
+    if (模组 !== undefined) {
+      try { await Promise.resolve(模组.manager.钩子('turn.complete', { session: logFile, cwd: process.cwd(), ok: 本轮ok })) } catch { /* 诊断面失败不拦收尾 */ }
+      try { 模组.dispose() } catch { /* 已关 */ }
+    }
     收尾后台任务()
     stdoutGuard?.uninstall() // 还原 stdout.write（并把它压着的半行 flush 到 stderr，不静默吞）
     退订命令流?.()

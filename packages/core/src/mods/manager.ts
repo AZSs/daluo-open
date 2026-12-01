@@ -541,7 +541,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
        */
       const 模板 = 结果.商店.提示命令(id, name)
       if (模板 !== undefined) {
-        const 文本 = 展开命令模板(模板.prompt, args ?? '')
+        const 文本 = 展开命令模板(模板.prompt, args ?? '', 模板.arguments ?? [])
         if (文本.trim() === '') return { 错误: `命令 ${name} 展开后为空（缺少参数？）` }
         if (文本.length > 100000) return { 错误: '命令模板展开后超过 100000 字符' }
         结果.商店.设prompt(id, { kind: 'fill', text: 文本 })
