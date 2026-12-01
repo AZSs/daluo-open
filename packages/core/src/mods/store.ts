@@ -182,6 +182,7 @@ export function createModBandStore() {
     关闭: (): void => {
       for (const t of 提示定时器s.values()) clearTimeout(t)
       提示定时器s.clear()
+      状态 = { 树s: new Map(), 面板s: new Map(), 状态s: new Map(), 提示s: new Map(), 坏的: new Map() }
     },
     /** 当前各 mod 的状态行（按 id 排序）。 */
     状态行s: (): readonly string[] => [...状态.状态s.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, t]) => t),

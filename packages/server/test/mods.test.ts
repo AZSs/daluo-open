@@ -7,6 +7,8 @@ import { LlmClient } from '@daluo/core'
 import { createModManager } from '@daluo/core/internal'
 import { createDaluoFetch, type DaluoFetchHandle } from '../src/server.ts'
 import { createLazyModsService } from '../src/mods.ts'
+import { createToolAssembly } from '../src/tool-assembly.ts'
+import { MODS_SERVICE, type ModsService } from '@daluo/core/internal'
 
 /**
  * **桌面端的 mods 装配**（`X-03` 演进，spec/mods.md）：桌面端跑的是 Electron 进程内的 server，
@@ -79,6 +81,44 @@ describe('桌面端 mods 装配（AC-3）', () => {
     const src = await readFile(new URL('../src/mods.ts', import.meta.url), 'utf8')
     expect(src).toContain('applyMods(ctx,')
     expect(src).not.toContain('createModManager(')
+  })
+
+  it('[AC-20] ★ decisionFor 的 ctx 上挂的是 service（不是裸 manager）', async () => {
+    const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-decision-'))
+    dirs.push(家)
+    await mkdir(join(家, 'mods'), { recursive: true })
+    const bridge = createLazyModsService(() => 家)
+    const svc = bridge.get()
+    const 工具 = createToolAssembly({
+      opts: {} as never,
+      root: () => 家,
+      configDir: () => 家,
+      llm: () => ({}) as never,
+      profile: () => 'danger-full',
+      singleActiveChannel: () => undefined,
+      mods: () => svc,
+    })
+    const a = await 工具.decisionFor(undefined, [])
+    expect(a.ctx.get(MODS_SERVICE)).toBe(svc)
+    await 工具.close()
+    bridge.dispose()
+  })
+
+  it('[AC-20] ★ handle.close 清掉 toast 定时器（不是只 dispose bridge）', async () => {
+    const 家 = await mkdtemp(join(tmpdir(), 'daluo-mods-close-'))
+    dirs.push(家)
+    await mkdir(join(家, 'mods'), { recursive: true })
+    await writeFile(join(家, 'mods', 't.tsx'), `
+      module.exports.register = function ($) {
+        $.ui.设面板(<Box><Button key="t" label="T" onPress={function () { $.ui.toast("x", { ttlMs: 10000 }) }} /></Box>)
+      }
+    `, 'utf8')
+    const h = createDaluoFetch({ configHome: 家, cwd: 家 } as never)
+    h.mods.事件('t.tsx', 'press', 't')
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    await h.close()
+    expect(clearSpy, 'handle.close 必须 dispose mods 服务').toHaveBeenCalled()
+    clearSpy.mockRestore()
   })
 
   it('[AC-20] ★ 惰性服务 dispose 真清 toast 定时器且幂等', async () => {

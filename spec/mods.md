@@ -144,7 +144,7 @@ code-modernization 用 `$.store` 存进度/上次位置。实现取最小可信�
 
 ### 决策 10：`tool.call` 观察 + 可选 `deny`（2026-11-30）
 
-- 载体把 `ModManager` provide 到 decision ctx 的 `MODS_SERVICE`（CLI：`s.decision`；server：决策点装配完成后）。
+- 载体把 `ModsService` provide 到 decision ctx 的 `MODS_SERVICE`（CLI：`s.decision`；server：决策点装配完成后）。
 - tool-dispatch 在 **策略决策之后、执行/询问之前**派发 `tool.call`（payload：`toolCallId` / `toolName` / `input` / `sessionId`），
   每条 handler 仍独立 5 秒预算。
 - **只允许 `deny`**（任一结果 `{ deny: string }` 即拒，前缀 `policy-denied`）——mods 不能改 input、不能替策略放行。

@@ -575,7 +575,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
 `packages/cli/test/mods.test.ts` **8 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
 `packages/cli/test/mod-pane.test.ts` **11 条**（行/key / 折叠 / 内部空行 / Text 空行 / Input+Select 草稿 / 编辑辅助 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
-`packages/server/test/mods.test.ts` **6 条**（同一目录装上 / 空目录不抛 / 惰性不读盘 / 坏 mod 留面上）、
+`packages/server/test/mods.test.ts` **8 条**（装上 / 空目录 / decision ctx service / handle.close 清定时器 / 惰性 dispose / 惰性不读盘 / 坏 mod 留面上）、
 `packages/server/test/chat-mods.test.ts` **4 条**（每会话一次 / 跨 root / 抛错不跳 turn / 不影响 chat）
 `packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
 `packages/web/test/modBand.test.ts` **12 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / Input+Select / Svg+Markdown / 带 2 行封顶 / 缺 panes 兼容 / ⚠ 与空帧）、
