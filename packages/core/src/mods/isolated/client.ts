@@ -1,0 +1,182 @@
+/**
+ * **隔离 manager 的父进程客户端**（spec/mods-isolation.md 阶段 1）。
+ *
+ * 执行全部在子进程里（loader + vm）；父进程只做两件事：
+ * ①把请求写成 JSON 行；②把子进程回来的**渲染态帧**镜像进本地 store——surface 照旧订阅它。
+ *
+ * 阶段 1 的边界：toast/open/prompt/noun 尚未镜像（文档明写）；命令/事件/钩子已异步。
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+
+import type { 调用结果 } from '../sandbox.ts'
+import { createModBandStore } from '../store.ts'
+import type { ModTreeNode } from '../tree.ts'
+import type { 子到父, 隔离帧 } from './protocol.ts'
+
+export interface IsolatedModManagerOptions {
+  readonly dir: string
+  readonly workspace?: string
+  readonly fsWrite?: 'workspace' | 'deny'
+}
+
+export interface IsolatedModManager {
+  readonly pid: number | undefined
+  /** 子进程异常退出的原因（undefined = 还活着/正常关闭）。 */
+  readonly 退出原因: string | undefined
+  readonly 装上: readonly string[]
+  readonly 坏掉: readonly { 文件: string; 原因: string }[]
+  启动(): Promise<void>
+  快照(): readonly string[]
+  订阅(f: () => void): () => void
+  版本(): number
+  树s(): ReadonlyMap<string, ModTreeNode>
+  面板s(): ReadonlyMap<string, ModTreeNode>
+  状态行s(): readonly string[]
+  命令s(): ReturnType<ReturnType<typeof createModBandStore>['命令s']>
+  事件(id: string, kind: 'press' | 'submit' | 'select', key: string, value?: unknown): Promise<调用结果>
+  运行命令(id: string, name: string, args?: string): Promise<调用结果>
+  钩子(名: string, payload?: unknown): Promise<readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[]>
+  关闭(): Promise<void>
+}
+
+const 请求超时毫秒 = 15_000
+
+export function createIsolatedModManager(opts: IsolatedModManagerOptions): IsolatedModManager {
+  const 商店 = createModBandStore()
+  let 子: ChildProcessWithoutNullStreams | undefined
+  let 退出原因: string | undefined
+  let 序号 = 0
+  let 装上: readonly string[] = []
+  let 坏掉: readonly { 文件: string; 原因: string }[] = []
+  const 待回 = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  let 就绪resolve: (() => void) | undefined
+  let 就绪reject: ((e: Error) => void) | undefined
+  const 就绪 = new Promise<void>((resolve, reject) => { 就绪resolve = resolve; 就绪reject = reject })
+
+  const 应用帧 = (帧: 隔离帧): void => {
+    装上 = 帧.装上
+    坏掉 = 帧.坏掉
+    // 镜像：先清空再灌入（阶段 1 用全量帧；版本会多涨几次，surface 只关心最终态）
+    商店.关闭()
+    for (const [id, tree] of 帧.树s) 商店.设(id, tree)
+    for (const [id, tree] of 帧.面板s) 商店.设面板(id, tree)
+    for (const s of 帧.状态s) 商店.设状态(s.id, s.文本)
+    for (const c of 帧.命令s) 商店.设命令s(c.id, c.commands)
+    for (const b of 帧.坏掉) 商店.记坏(b.文件, b.原因)
+  }
+
+  const 拒绝所有 = (e: Error): void => {
+    for (const [id, p] of 待回) {
+      clearTimeout(p.timer)
+      p.reject(e)
+      待回.delete(id)
+    }
+  }
+
+  const host = fileURLToPath(new URL('../../../scripts/mods-host.ts', import.meta.url))
+  const 配置 = {
+    dir: opts.dir,
+    ...(opts.workspace === undefined ? {} : { workspace: opts.workspace }),
+    ...(opts.fsWrite === undefined ? {} : { fsWrite: opts.fsWrite }),
+  }
+  子 = spawn(process.execPath, [host, JSON.stringify(配置)], { stdio: ['pipe', 'pipe', 'pipe'] })
+  子.stderr.setEncoding('utf8')
+  子.stderr.on('data', (块: string) => { process.stderr.write(块) })
+
+  const 行 = createInterface({ input: 子.stdout })
+  行.on('line', (文本) => {
+    let 帧: 子到父
+    try {
+      帧 = JSON.parse(文本) as 子到父
+    } catch {
+      return
+    }
+    if ('type' in 帧 && 帧.type === 'ready') {
+      应用帧(帧.frame)
+      就绪resolve?.()
+      return
+    }
+    if ('type' in 帧 && 帧.type === 'frame') {
+      应用帧(帧.frame)
+      return
+    }
+    if ('type' in 帧 && 帧.type === 'fatal') {
+      退出原因 = `隔离宿主 fatal：${帧.error}`
+      就绪reject?.(new Error(退出原因))
+      拒绝所有(new Error(退出原因))
+      return
+    }
+    if ('id' in 帧) {
+      const p = 待回.get(帧.id)
+      if (p === undefined) return
+      clearTimeout(p.timer)
+      待回.delete(帧.id)
+      if (帧.ok) {
+        应用帧(帧.frame)
+        p.resolve(帧.result)
+      } else {
+        p.reject(new Error(帧.error))
+      }
+    }
+  })
+
+  子.once('exit', (码) => {
+    退出原因 ??= `隔离宿主退出（code=${String(码)}）`
+    const e = new Error(退出原因)
+    就绪reject?.(e)
+    拒绝所有(e)
+  })
+  子.once('error', (e) => {
+    退出原因 ??= `隔离宿主启动失败：${e.message}`
+    就绪reject?.(new Error(退出原因))
+    拒绝所有(new Error(退出原因))
+  })
+
+  const 请求 = async (体: Record<string, unknown>): Promise<unknown> => {
+    await 就绪
+    // 被信号杀死时 exitCode 是 null、signalCode 才非空——用「退出原因」判活
+    if (子 === undefined || 退出原因 !== undefined) throw new Error(退出原因 ?? '隔离宿主已退出')
+    序号 += 1
+    const id = 序号
+    return await new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        待回.delete(id)
+        reject(new Error('隔离宿主请求超时（父进程侧 15s 保护）'))
+      }, 请求超时毫秒)
+      待回.set(id, { resolve, reject, timer })
+      子!.stdin.write(`${JSON.stringify({ id, ...体 })}\n`)
+    })
+  }
+
+  return {
+    get pid() { return 子?.pid },
+    get 退出原因() { return 退出原因 },
+    get 装上() { return 装上 },
+    get 坏掉() { return 坏掉 },
+    启动: () => 就绪,
+    快照: 商店.快照,
+    订阅: 商店.订阅,
+    版本: 商店.版本,
+    树s: 商店.树s,
+    面板s: 商店.面板s,
+    状态行s: 商店.状态行s,
+    命令s: 商店.命令s,
+    事件: async (id, kind, key, value) => await 请求({ op: '事件', 名: id, kind, key, ...(value === undefined ? {} : { value }) }) as 调用结果,
+    运行命令: async (id, name, args) => await 请求({ op: '运行命令', modId: id, name, ...(args === undefined ? {} : { args }) }) as 调用结果,
+    钩子: async (名, payload) => await 请求({ op: '钩子', 名, ...(payload === undefined ? {} : { payload }) }) as readonly { id: string; 结果s: readonly unknown[]; 错误?: string }[],
+    关闭: async () => {
+      if (子 !== undefined && 退出原因 === undefined) {
+        try {
+          await Promise.race([
+            请求({ op: '关闭' }),
+            new Promise((r) => { setTimeout(r, 1000) }),
+          ])
+        } catch { /* 已退出 */ }
+        try { 子.kill('SIGKILL') } catch { /* 已退 */ }
+      }
+      商店.关闭()
+    },
+  }
+}
