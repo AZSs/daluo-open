@@ -577,6 +577,21 @@ describe('$.clock.every（AC-28）', () => {
   }, 3000)
 })
 
+describe('$.noun.event（AC-29）', () => {
+  it('[AC-29] ★ 同 mod 内 on/event 同步派发', () => {
+    const 源码 = `
+      module.exports.register = function ($) {
+        $.noun.on("tick", function (v) { $.ui.status("got:" + v) })
+        $.noun.event("tick", 42)
+      }
+    `
+    const 状态: string[] = []
+    const r = 跑mod(编译mod(源码, 'noun.tsx'), { ...宿主(), 设状态行: (t) => { 状态.push(t ?? '') } })
+    expect(r.错误).toBeUndefined()
+    expect(状态).toEqual(['got:42'])
+  })
+})
+
 describe('$.clock（AC-26）', () => {
   it('[AC-26] ★ now() 返回毫秒时间戳（上下文内 Date，不经宿主）', () => {
     const 源码 = `

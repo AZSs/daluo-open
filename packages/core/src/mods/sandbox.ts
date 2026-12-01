@@ -91,7 +91,7 @@ export interface 跑mod的结果 {
  * 那句话是绕开一切 `codeGeneration` 限制的万能钥匙（第一轮审查 P1-3 的实测）。
  */
 const 引导 = `
-globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
+globalThis.__out = { band: null, pane: null, status: null, toast: null, open: null, after: Object.create(null), afterSeq: 0, nounHooks: Object.create(null), nounCount: 0, closed: false, invalidated: false, store: null, logs: [], callbacks: Object.create(null), staged: Object.create(null), stagedKinds: Object.create(null), kinds: Object.create(null), hooks: Object.create(null), hookCount: 0 }
 globalThis.module = { exports: {} }
 globalThis.exports = globalThis.module.exports
 ;globalThis.__out.store = (function () {
@@ -109,6 +109,23 @@ var __fsHostRef = globalThis.__fsHost
 delete globalThis.__fsHost
 var $ = {
   mod: { id: __modId },
+  noun: {
+    on: function (name, fn) {
+      if (typeof fn !== 'function') throw new Error('$.noun.on 需要函数')
+      var k = String(name)
+      if (globalThis.__out.nounCount >= 16) throw new Error('一个 mod 最多 16 个 noun 监听')
+      if (!globalThis.__out.nounHooks[k]) globalThis.__out.nounHooks[k] = []
+      globalThis.__out.nounCount += 1
+      globalThis.__out.nounHooks[k].push(fn)
+      return function () { globalThis.__out.nounCount -= 1 }
+    },
+    event: function (name, payload) {
+      var hs = globalThis.__out.nounHooks[String(name)] || []
+      for (var i = 0; i < hs.length; i++) {
+        try { hs[i](payload) } catch (e) {}
+      }
+    }
+  },
   clock: {
     now: function () { return Date.now() },
     after: function (ms, fn) {
