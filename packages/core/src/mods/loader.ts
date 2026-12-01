@@ -30,6 +30,8 @@ export interface 加载结果 {
   实例s: Map<string, ModInstance>
   装上: string[]
   坏掉: { 文件: string; 原因: string }[]
+  /** 本轮真实产出的 id（装上 + 坏掉 + 命令面包名）：热重载存活集只能来自它。 */
+  本次ids: string[]
   /** 清掉所有宿主定时器（manager.dispose 用）。 */
   清定时器?: () => void
 }
@@ -68,6 +70,8 @@ export function 加载mods(input: {
   const 装上: string[] = []
   const 定时器s = new Map<string, ReturnType<typeof setTimeout>>()
   const 坏掉: { 文件: string; 原因: string }[] = []
+  /** 本轮真实产出的 id（装上 + 坏掉 + 命令面包名）：热重载的存活集只能来自它。 */
+  const 本次ids: string[] = []
   const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
   const store根 = join(input.dir, '.daluo-store')
   const 工作区 = input.workspace
@@ -151,7 +155,7 @@ export function 加载mods(input: {
     if (existsSync(input.dir)) {
       日志('warn', `mods 目录读不了（按没有 mod 继续）：${e instanceof Error ? e.message : String(e)}`)
     }
-    return { 商店, 实例s, 装上, 坏掉 }
+    return { 商店, 实例s, 装上, 坏掉, 本次ids }
   }
   const 收扫描 = (scan: ReturnType<typeof 发现插件包s>): void => {
     for (const b of scan.bad) {
@@ -179,7 +183,7 @@ export function 加载mods(input: {
     try { 收扫描(发现插件包s(input.dir)) } catch { /* 子包扫描自己也坏就到此为止 */ }
   }
   const 清定时器 = (): void => { for (const t of 定时器s.values()) clearTimeout(t); 定时器s.clear() }
-  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 清定时器 }
+  if (包s.length === 0) return { 商店, 实例s, 装上, 坏掉, 本次ids, 清定时器 }
 
   const 已用id = new Set<string>()
   /** 包名 → 命令面 id：两个包同名时**保留第一个**并告警（不许后一个静默覆盖） */
@@ -192,6 +196,11 @@ export function 加载mods(input: {
     const 基 = id
     while (已用id.has(id)) { id = `${基}~${String(n)}`; n += 1 }
     已用id.add(id)
+    // 热重载：先清这个 id 的旧面，再按本轮产出重建（不再报树/编译失败/不 register 都不会留残骸）
+    商店.设(id, undefined)
+    商店.设面板(id, undefined)
+    商店.设状态(id, undefined)
+    商店.设命令s(id, {})
 
     let 编译后: string
     try {
@@ -201,6 +210,7 @@ export function 加载mods(input: {
     } catch (e) {
       const 原因 = 单行原因(`编译失败：${e instanceof Error ? e.message : String(e)}`)
       坏掉.push({ 文件: id, 原因 })
+      本次ids.push(id)
       商店.记坏(id, 原因)
       日志('warn', `mod ${id} 加载失败：${原因}`)
       return
@@ -252,6 +262,7 @@ export function 加载mods(input: {
       商店.设(id, undefined)
       商店.设面板(id, undefined)
       坏掉.push({ 文件: id, 原因 })
+      本次ids.push(id)
       商店.记坏(id, 原因)
       日志('warn', `mod ${id} 加载失败：${原因}`)
       return
@@ -284,6 +295,7 @@ export function 加载mods(input: {
       }
     }
     装上.push(id)
+    本次ids.push(id)
   }
 
   for (const pkg of 包s) {
@@ -315,6 +327,7 @@ export function 加载mods(input: {
         日志('warn', `插件包 ${pkg.name}：命令面 id 重名（另一个包已占用），本包命令不加载`)
       } else {
         命令包名.add(pkg.name)
+        本次ids.push(pkg.name)
         商店.设提示命令s(pkg.name, 命令表)
       }
     }
@@ -325,5 +338,5 @@ export function 加载mods(input: {
     const 模块s = pkg.declared ? pkg.mods : 包内源码s(pkg.dir)
     for (const 文件 of 模块s) 装一个(pkg, 文件)
   }
-  return { 商店, 实例s, 装上, 坏掉, 清定时器 }
+  return { 商店, 实例s, 装上, 坏掉, 本次ids, 清定时器 }
 }
