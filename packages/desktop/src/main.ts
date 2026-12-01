@@ -45,6 +45,7 @@ protocol.registerSchemesAsPrivileged([
 // 冒烟开关是**命令行参数**，不是 env 旋钮：它只在 `npm run desktop:smoke` 里出现，
 // 不该进入配置面（配置闸会要求每个 DALUO_* 都登记，而这不是给用户的开关）。
 const 冒烟 = process.argv.includes('--desktop-smoke')
+const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
 
 // 冒烟用独立 userData：否则会与用户正在跑的桌面端抢单实例锁（第二个实例直接退出，冒烟拿不到结果）。
 if (冒烟) {
@@ -859,6 +860,12 @@ async function 启动(): Promise<void> {
       new Promise<void>((r) => { setTimeout(() => { r() }, 8000) }),
     ])
     const 结果 = await 主窗口.webContents.executeJavaScript(`(async () => {
+      const 睡 = (ms) => new Promise((r) => setTimeout(r, ms))
+      const 等 = async (判据, 毫秒 = 6000) => {
+        const 起 = Date.now()
+        while (Date.now() - 起 < 毫秒) { const v = 判据(); if (v) return v; await 睡(100) }
+        return 判据()
+      }
       const 起 = Date.now()
       while (Date.now() - 起 < 8000) {
         const 根 = document.querySelector('#root')
@@ -875,7 +882,39 @@ async function 启动(): Promise<void> {
           new Promise((r) => { setTimeout(() => { r(-3) }, 3000) }),
         ])
       } catch (e) { 健康 = -2 }
+      /**
+       * **mods 真窗口证据**（AC-45，仅在带夹具启动时）：面板自动进 Dock、命令页签列得出命令。
+       * 不做点击执行（执行面已有 core/server/web 判据；这里只证明「真窗口里画出来了」）。
+       */
+      const 冒烟mods结果 = ${JSON.stringify(冒烟mods)} ? await (async () => {
+        const 面板 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('SMOKE-PANE') ? el.textContent : null
+        })
+        // 切到「命令」页签：＋ 菜单 → 命令
+        document.querySelector('[aria-label="新增页签"]')?.click()
+        const 命令项 = await 等(() => [...document.querySelectorAll('.dock-add-item')].find((b) => (b.textContent ?? '').trim() === '命令'))
+        命令项?.click()
+        const 命令文本 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('冒烟命令') ? el.textContent : null
+        })
+        const 命令数 = await fetch('/mods').then((r) => r.json())
+          .then((j) => (j.commands ?? []).reduce((n, c) => n + Object.keys(c.commands ?? {}).length, 0))
+          .catch(() => 0)
+        return {
+          面板: 面板 !== null,
+          命令页签: 命令文本 !== null,
+          命令数,
+          诊断: {
+            新增按钮: document.querySelector('[aria-label="新增页签"]') !== null,
+            菜单项s: [...document.querySelectorAll('.dock-add-item')].map((b) => b.textContent),
+            tabs: [...document.querySelectorAll('.dock-tab')].map((b) => b.textContent),
+          },
+        }
+      })() : null
       return {
+        mods: 冒烟mods结果,
         origin: location.origin, 挂载节点: 根 ? 根.childElementCount : -1, 标题: document.title, 健康,
         href: location.href, ready: document.readyState, 脚本数: document.scripts.length,
         html: document.documentElement.outerHTML.slice(0, 160),
