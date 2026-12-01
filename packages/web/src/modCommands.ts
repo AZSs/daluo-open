@@ -88,13 +88,23 @@ export interface Open请求 {
   readonly focus: boolean
   readonly rows?: number
   readonly seq: number
+  readonly epoch: string
 }
 
+/**
+ * 取所有没见过的 open 请求（按 seq 升序）。**两条纪律**（对抗验收 P1）：
+ * - 不能只取一条却把已见跳到最大——那会把同批的其它请求永久吞掉；
+ * - store 代际（`epoch`）变了（server 重启，seq 从 1 重来）要重置已见，否则新请求永远不触发。
+ */
 export function 取新open(
   请求s: readonly Open请求[] | undefined,
   已见: number,
-): { 请求?: Open请求; 已见: number } {
-  const 新 = (请求s ?? []).filter((r) => r.seq > 已见)
-  if (新.length === 0) return { 已见 }
-  return { 请求: 新[0], 已见: Math.max(...新.map((r) => r.seq)) }
+  上次epoch?: string,
+): { 请求s: Open请求[]; 已见: number; epoch?: string } {
+  const 列表 = 请求s ?? []
+  if (列表.length === 0) return { 请求s: [], 已见, ...(上次epoch === undefined ? {} : { epoch: 上次epoch }) }
+  const epoch = 列表[0]!.epoch
+  const 基准 = epoch === 上次epoch ? 已见 : 0
+  const 新 = 列表.filter((r) => r.seq > 基准).sort((a, b) => a.seq - b.seq)
+  return { 请求s: 新, 已见: 新.length === 0 ? 基准 : Math.max(...新.map((r) => r.seq)), epoch }
 }

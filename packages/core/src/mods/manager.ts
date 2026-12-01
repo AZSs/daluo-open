@@ -67,7 +67,7 @@ export interface ModManager {
   /** 未过期提示的详情（text + expiresAt）。 */
   提示详情s(): readonly { text: string; expiresAt: number }[]
   /** `$.ui.open` 请求的快照（同一版本同一引用）。 */
-  打开s(): readonly { id: string; focus: boolean; rows?: number; seq: number }[]
+  打开s(): readonly { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[]
   /** `$.command.register` 声明（同一版本同一引用）。 */
   命令s(): readonly { id: string; commands: Record<string, { description: string; argumentHint?: string }> }[]
   /** 命令面能接受的 id：装上的 mod + CC 提示词命令的包名（`/mods <id>` 用）。 */
@@ -232,7 +232,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
     })(),
     取走prompt请求: (seq) => 结果.商店.取走prompt请求(seq),
     打开s: (() => {
-      let 缓存: { 版本: number; 值: readonly { id: string; focus: boolean; rows?: number; seq: number }[] } | undefined
+      let 缓存: { 版本: number; 值: readonly { id: string; focus: boolean; rows?: number; seq: number; epoch: string }[] } | undefined
       return () => {
         const 版本 = 结果.商店.版本()
         if (缓存 !== undefined && 缓存.版本 === 版本) return 缓存.值
