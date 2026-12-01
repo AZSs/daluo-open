@@ -26,6 +26,7 @@ import { FilesTab } from './dock/FilesTab.tsx'
 import { TerminalTab } from './dock/TerminalTab.tsx'
 import { EnvironmentCard } from './dock/EnvironmentCard.tsx'
 import { ModPaneView, useModsFrame } from './ModBand.tsx'
+import { ModCommandsView } from './ModCommands.tsx'
 
 interface DockProps {
   readonly collapsed: boolean
@@ -47,8 +48,8 @@ interface DockProps {
 }
 
 /** Dock 页签类型：三种面板 + **「开始」启动页**（对齐用户 2026-11-20 截图）。 */
-type 页签类型 = 面板tab | 'start' | 'rewind' | 'mod'
-const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更', rewind: '回退', mod: '面板' }
+type 页签类型 = 面板tab | 'start' | 'rewind' | 'mod' | 'cmd'
+const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更', rewind: '回退', mod: '面板', cmd: '命令' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
@@ -252,7 +253,7 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
   const [terminalSignal, setTerminalSignal] = useState(0)
   const [新增菜单, set新增菜单] = useState(false)
   /** 桌面端 mod 面板：状态带在输入框上方，**面板进右栏页签**（对齐 wave/CC）。 */
-  const { frame: modsFrame, 事件: mod事件 } = useModsFrame()
+  const { frame: modsFrame, 事件: mod事件, 跑命令 } = useModsFrame()
   const mod自动开过 = useRef(false)
   const 新增菜单容器 = useRef<HTMLSpanElement>(null)
   const 关新增菜单 = useCallback(() => { set新增菜单(false) }, [])
@@ -548,6 +549,13 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
         </div>
       )
     }
+    if (which === 'cmd') {
+      return (
+        <div className="dock-body mod">
+          <ModCommandsView frame={modsFrame} onRun={跑命令} />
+        </div>
+      )
+    }
     if (which === 'files') {
       return (
         <div className="dock-body files">
@@ -662,7 +670,7 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
           >＋</button>
           {新增菜单 ? (
             <span className="dock-add-menu">
-              {(['start', 'files', 'term', 'diff', 'rewind', 'mod'] as const).map((type) => (
+              {(['start', 'files', 'term', 'diff', 'rewind', 'mod', 'cmd'] as const).map((type) => (
                 <button key={type} className="dock-add-item" onClick={() => { 新增页签(type) }}>
                   <TabIcon tab={type} />{类型标签[type]}
                 </button>

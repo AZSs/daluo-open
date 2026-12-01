@@ -2383,8 +2383,13 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
   Raster cells = columns×rows、命令执行展开模板经 `$.prompt` 交付、`advance` 推进 store、定时回调读到最新 store。
 - 不声称逐字移植上游；它钉的是「真实插件形状能被兼容层完整装载并运行」。
 
+**桌面命令页签（2026-12-01，AC-36）**：
+- Dock 新增「命令」页签：列出 `GET /mods` 的 commands（mod 命令 + CC 命令 md），按 id/名称/说明筛选；
+  选中后填参数点「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉。
+- 判据：`packages/web/test/modCommands.test.ts` 3 条（摊平排序/筛选/行文案与空态）；场景闸已登记该文件。
+
 下一步（按顺序）：
-1. 桌面命令发现/执行入口（协议已有，web 界面未做）。
+1. 三项完成后做最终全量验收与收口（spec/TODO 无残留「下一步」）。
 2. 每项完成后用 Claude Code 子 agent 做对抗验收（通道已验证可用，依赖 magpie 3425 在跑）。
 
 已知边界：跨 mod noun 广播、`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
