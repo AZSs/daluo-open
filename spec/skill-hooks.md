@@ -33,7 +33,7 @@ Claude Code / Wave 的 `code-review`、`verify` 这类技能正文里有一批**
 - AC-1：假设一个 `bundled` 技能注册了钩子且这次调用给了 `--fix`，当加载该技能，则输出正文包含钩子给出的 `--fix` 段落，且不含「未识别参数」的告警。
 - AC-2：假设同一技能这次调用没给 `--fix`，当加载该技能，则输出正文不含 `--fix` 段落（钩子按参数切换，不是永远追加）。
 - AC-3：假设运行时事实里仓库托管方是自建 GitLab，当加载该技能，则钩子拼出的段落用 `glab`；假设是 GitHub，则用 `gh`。
-- AC-4：假设技能来源是 `project`（文件系统）且名字与某个内置技能相同、内置技能注册了钩子，当加载它，则钩子**不执行**（输出与正文逐字一致，无追加段落）。
+- AC-4：假设技能来源是 `project`（文件系统）且名字与某个内置技能相同、内置技能注册了钩子，当加载它，则钩子**不执行**（正文段逐字一致，无追加段落）；假设某个 provider 只是把 `source` 写成 `bundled`，则同样拿不到钩子（信任看注册表盖章，不看自报字符串）。
 - AC-5：假设一个 `bundled` 技能没有注册钩子，当加载它，则正文原样输出、不报错；假设正文里有 `$ARGUMENTS` 占位，则被替换成这次调用的原始参数串。
 - AC-6：假设这次调用给了不认识的力度档（如 `--effort=ultra`），当加载技能，则钩子在输出里**点名告警**并列出合法值，而不是静默忽略。
 
@@ -57,20 +57,29 @@ interface SkillHookResult {
 type BuiltinSkillHook = (ctx: SkillHookContext) => SkillHookResult
 ```
 
-- `SkillFacts`：`repoHost: 'github' | 'gitlab' | 'none'`、`agentTool: boolean`（子代理工具是否可用）。
+- `SkillFacts`：`repoHost: 'github' | 'gitlab' | 'unknown' | 'none'`、`agentTool: boolean`（子代理工具是否可用）。
+  `unknown` = 认不出托管方（Bitbucket/Gitea/未知自建），钩子按「不知道」降级——**不默认当 GitLab**，
+  否则 GHE/Bitbucket 的仓库会拿到跑不通的 `glab` 段落。
   **装配方注入**，钩子不猜、不跑命令。
 - 钩子表 `BUILTIN_SKILL_HOOKS: Record<string, BuiltinSkillHook>`，按技能名索引。
 
-### 2. 生效条件（三条同时满足）
+### 2. 生效条件（两条）
 
-1. 技能的 `source === 'bundled'`；
-2. 技能名在钩子表里；
-3. 没有 `disable-model-invocation`？——**不设这条**：钩子与调用面无关，显式调用同样要拼段落。
+1. 技能的候选带**注册表盖章** `trustedBundled`——注册表只给「自己认得的 `BundledSkillProvider` 实例」
+   产出的候选盖章；`source` 字符串是 provider **自报**的，**不作为信任依据**（否则任何 provider 写个
+   `source: 'bundled'` 就能拿到代码执行面）；
+2. 技能名在钩子表里。
+
+钩子与调用面无关：`disable-model-invocation` 不影响它，显式调用同样要拼段落。
 
 ### 3. 渲染顺序
 
-1. 取正文 → 2. 换 `${DALUO_SKILL_DIR}`（`spec/builtin-skills.md` §4）→ 3. 执行插值（同上）→
-4. 替换 `$ARGUMENTS` → 5. 若命中钩子，把 `sections` 追加到正文末尾、`warning` 单独一行放最前（模型先看到告警）。
+1. 取正文 → 2. 换 `${DALUO_SKILL_DIR}`（`spec/builtin-skills.md` §4）→ 3. 替换 `$ARGUMENTS` →
+4. 执行 `` !`cmd` `` 插值（同上）→ 5. 若命中钩子，把 `sections` 追加到正文末尾、`warning` 单独一行放最前。
+
+**3 必须在 4 之前**，而且 **3 跳过行首的插值命令行**：参数串是用户输入，拼进要执行的命令等于
+「读一次技能」顺带跑一段用户可控的 shell；命令输出里的字面 `$ARGUMENTS` 也因为「替换在插值之前」
+而不会被二次替换。
 
 ### 4. 参数解析
 

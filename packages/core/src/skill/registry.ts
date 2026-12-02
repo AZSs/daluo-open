@@ -11,6 +11,7 @@
  *   `skill provider "X" skipped: ...`）。
  * - **候选归属校验**：provider 返回的候选 provider 字段必须等于自己的名字（防串）。
  */
+import { BundledSkillProvider } from './bundled-provider.ts'
 import { skillDeclarationsOf, 别名表Of } from './provider.ts'
 import type {
   SkillCandidate,
@@ -74,6 +75,8 @@ export class SkillRegistry {
       }
       const candidates = isObservation(result) ? result.candidates : result
       if (isObservation(result) && !result.complete) 不完整.push(provider.name)
+      // **信任盖章**：只认注册表自己认得的 provider 实例（`instanceof`），不认 `source` 字符串。
+      const 可盖章 = provider instanceof BundledSkillProvider
       for (const c of candidates) {
         if (c.provider !== provider.name) {
           this.warn(`skill "${c.name}" 的 provider 字段 "${c.provider}" 与来源 "${provider.name}" 不符，已跳过`)
@@ -85,7 +88,7 @@ export class SkillRegistry {
           this.warn(`skill "${c.name}" from ${c.source} 被忽略：同名技能已由 ${已有.source} 提供`)
           continue
         }
-        merged.set(c.name, c)
+        merged.set(c.name, 可盖章 ? { ...c, trustedBundled: true } : c)
       }
     }
     if (不完整.length > 0) {
@@ -150,7 +153,10 @@ export class SkillRegistry {
     const opts = options ?? this.lastOptions
     if (!opts) return undefined
     try {
-      return await provider.get(candidate, opts)
+      const def = await provider.get(candidate, opts)
+      // 盖章跟着定义走：调用方据 `trustedBundled` 决定要不要执行代码钩子。
+      if (def !== undefined && provider instanceof BundledSkillProvider) return { ...def, trustedBundled: true }
+      return def
     } catch (error) {
       this.warn(`skill "${name}" 加载失败: ${error instanceof Error ? error.message : String(error)}`)
       return undefined

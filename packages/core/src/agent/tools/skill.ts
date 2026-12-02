@@ -240,17 +240,26 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
        * **正文替换**（§4）：先换 `${DALUO_SKILL_DIR}`，再执行独立成行的 `` !`cmd` ``。
        * 没有注入执行器时插值原样保留（core 不自己 spawn，理由见 `skill/interpolate.ts` 头注）。
        */
-      const rawArgs = typeof input.args === 'string' ? input.args.trim() : ''
-      let 正文 = await 插值命令(替换技能变量(def.content, def.resourceBase), opts.runtime?.exec)
+      const rawArgs = typeof input.args === 'string' ? input.args : ''
+      /**
+       * 顺序是刻意的：**先**替换 `$ARGUMENTS`（逐行、跳过插值命令行），**再**跑命令插值。
+       * 这样命令输出里的字面 `$ARGUMENTS` 不会被二次替换，用户参数也不会被拼进要执行的命令里。
+       */
+      let 正文 = 替换技能变量(def.content, def.resourceBase)
       正文 = 替换参数占位(正文, rawArgs)
+      正文 = await 插值命令(正文, opts.runtime?.exec)
       /**
        * **代码钩子**（`spec/skill-hooks.md`）：**只对内置来源**生效——第三方技能正文可能来自任意仓库，
        * 让它挂可执行代码等于「克隆一个仓库 = 允许它执行代码」。
        */
       let 告警段 = ''
-      if (def.source === 'bundled') {
+      // 信任判定看**注册表盖章**（provider 实例），不看 `source` 字符串——后者是自报的，任何 provider
+      // 都能写 'bundled'。代码钩子是可执行面，不能被一个字符串打开。
+      if (def.trustedBundled === true) {
         const 钩子结果 = 应用技能钩子(def.name, { rawArgs, facts: opts.runtime?.facts ?? DEFAULT_SKILL_FACTS })
-        if (钩子结果.failure !== undefined) 告警段 = `[钩子失败：${钩子结果.failure}]\n`
+        if (钩子结果.failure !== undefined) {
+          告警段 = `[钩子失败：${钩子结果.failure}——内置钩子故障，按正文继续，无需重试]\n`
+        }
         else if (钩子结果.warning !== undefined) 告警段 = `${钩子结果.warning}\n`
         if (钩子结果.sections !== '') 正文 = `${正文}\n\n${钩子结果.sections}`
       }
