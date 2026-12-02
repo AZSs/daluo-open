@@ -5,7 +5,7 @@
  * 这一层只依赖 `SkillProvider` 契约，不经过 mods 沙箱——插件技能与 mod 是两种能力：
  * 技能是**给模型读的正文**，mod 是**跑在 vm 里的界面代码**。
  */
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, cp, link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ import {
   PLUGIN_SKILLS_ENV,
   PLUGIN_SKILL_MAX_BYTES,
   PLUGIN_SKILL_MAX_DIRS,
+  PLUGIN_SKILL_MAX_PACKAGES,
   PLUGIN_SKILL_MAX_SKILLS,
   插件技能开着,
 } from '../src/skill/plugin-provider.ts'
@@ -293,6 +294,36 @@ describe('插件包内 skills：更深的安全限额（AC-24）', () => {
     const list = await 候选(p)
     expect(list.map((c) => c.name)).toEqual(['deep8'])
     expect(warns.some((w) => w.includes('最大深度'))).toBe(true)
+  })
+
+  it('[AC-24] ★ 硬链接指向包外：拒绝并点名（realpath 只能证明路径，证明不了 inode）', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'hard', 'hard')
+    const 外部 = join(根, 'outside.md')
+    await writeFile(外部, '---\nname: hard\n---\n包外内容\n', 'utf8')
+    const 技能 = join(包, 'skills', 'hard')
+    await mkdir(技能, { recursive: true })
+    await link(外部, join(技能, 'SKILL.md'))
+    const warns: string[] = []
+    const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
+    expect(await 候选(p)).toHaveLength(0)
+    expect(warns.some((w) => w.includes('硬链接'))).toBe(true)
+  })
+
+  it('[AC-24] ★ plugins 条目数超过上限：只扫前 N 个，并置 complete:false（防十万空包）', async () => {
+    const 根 = await 临时目录()
+    for (let i = 0; i <= PLUGIN_SKILL_MAX_PACKAGES; i += 1) {
+      await 建包(根, `p-${String(i).padStart(4, '0')}`, `name-${i}`)
+    }
+    // 超限后的最后一个包里放有效技能：必须不出现
+    const 最后 = join(根, `p-${String(PLUGIN_SKILL_MAX_PACKAGES).padStart(4, '0')}`)
+    await 写技能(最后, 'late', '---\nname: late\n---\n不该出现\n')
+    const warns: string[] = []
+    const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
+    const r = await p.list({ cwd: 根 })
+    expect('candidates' in r ? r.candidates : r).toHaveLength(0)
+    expect('candidates' in r ? r.complete : true).toBe(false)
+    expect(warns.some((w) => w.includes('条目数超过'))).toBe(true)
   })
 
   it('[AC-24] ★ 目录数超过上限：停止遍历并点名（防无界 IO）', async () => {

@@ -383,7 +383,8 @@ listing 展示别名 / no-op 出声）+ `packages/core/test/agent/skill-tool.tes
 - **路径**：正文/description 的 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 展开到包根 realpath；
   加载期不执行脚本。
 - **listing**：插件来源渲染 `〔来源：plugin:<包名>〕`；项目/用户技能保持逐字不变（不替所有技能付这段 token）。
-- **限额**：单文件 262144 字节、单次 200 条技能、300 个目录、深度 8；越界软链/manifest/坏文件点名跳过；
+- **限额**：单文件 262144 字节、单次 200 条技能、300 个目录、`plugins/` 100 个条目、深度 8；
+  越界软链/硬链/manifest/坏文件点名跳过；
   `complete:false` 只表示发现面不完整（目录/manifest 读不了或上限截断），单个坏文件不冒充「列表不全」。
   256KB 是安全上限，不是完整性承诺：`skill` 工具单次结果 60k 字符，接近上限的正文会被工具层截断。
 - **边界**：插件 `agents/` 与插件自带 MCP 声明未接；依赖它们的技能在验收时显式报缺口。

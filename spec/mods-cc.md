@@ -188,7 +188,7 @@ XDG_CONFIG_HOME="$ROOT/xdg" DALUO_PLUGIN_SKILLS=1 DALUO_SKILL_USER=0 \
 - AC-21：假设两个插件包含同名技能、且项目根有同名技能，当开关开启并 `list()`，则项目技能按 first-wins 胜出（warn **点名胜出者 `project`**），两个插件之间按 **manifest.name** 码点序 first-wins（目录名不参与）、包内按 **SKILL.md 相对路径**码点序 first-wins，并点名胜出者与输家（含路径）；没有静默覆盖。
 - AC-22：假设 `DALUO_PLUGIN_SKILLS` 未设/`0`/`off`，当装配技能注册表，则不注册插件 provider、技能列表与改动前逐字一致；设 `1`/`on` 时插件技能出现；设 `abc` 时装配期抛错（不把坏值当关）。
 - AC-23：假设技能正文与 description 含 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}`，当列出/加载，则两者都替换成插件包 `realpath`；`resourceBase` 仍是技能目录；脚本路径存在但加载阶段没有执行脚本（无副作用文件）。
-- AC-24：假设 `SKILL.md` 是越界软链、manifest 是越界软链、文件超过 262144 字节、单次发现超过 200 条技能、目录数超过 300、或递归超过 8 层，当 `list()`，则越界/超限项被跳过并**点名插件包与相对路径**，其余技能照常列出；包内软链目标在包内时可读（目录软链不跟随）。
+- AC-24：假设 `SKILL.md` 是越界软链/硬链、manifest 是越界软链、文件超过 262144 字节、单次发现超过 200 条技能、目录数超过 300、`plugins/` 条目超过 100、或递归超过 8 层，当 `list()`，则越界/超限项被跳过并**点名插件包与相对路径**，其余技能照常列出；包内软链目标在包内时可读（目录软链不跟随）。
 - AC-25：假设先 `list()` 到一个插件技能，随后删除技能文件/整个插件，当再次 `list()`，则该技能不再出现；对上一次候选调 `get()` 返回 `undefined`（不悬空）；重新放回后下一次 `list()` 又出现。
 - AC-26：假设临时 XDG 安装**与 procode-client-agent 同形状**的 Wave 插件（`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/manage-client.cjs`），当用 CLI 同款装配建立技能注册表并调用 `skill` 工具的加载路径，则 listing 含 `procode-client`、正文里的 `${WAVE_PLUGIN_ROOT}` 展开为真实插件根；执行该脚本的 `status --workdir <临时目录>` 得到 `connected:false`，且**不启动流水线、不打印连接文件/凭证**。真实插件的同款验收回执见「真机证据」。
 - AC-27：假设开关开启但官方 `code-modernization` 插件没有 `skills/`，当列出技能，则结果与开关关闭时**完全一致**（官方插件不会因为开关而多/少任何技能）；插件包只有 `hooks/commands/mods` 时零变化。
