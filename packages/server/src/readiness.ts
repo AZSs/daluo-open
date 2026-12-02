@@ -9,7 +9,7 @@
  * **要判「模型通不通」不在这里**：那需要真打一次，归 `POST /provider/test`（要认证、有成本）。
  */
 import { accessSync, constants, existsSync, mkdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 import { loadLlmConfig } from '@daluo/core'
 
@@ -54,7 +54,9 @@ function 工作区(root: string): ReadinessCheck {
  */
 function 会话目录(root: string): ReadinessCheck {
   try {
-    if (!existsSync(root)) return 'read-only'
+    // 根不在 ⇒ 报 `missing`（2026-12-02 对抗审查）：报 `read-only` 会让编排器以为「挂载是只读的」，
+    // 而实际是工作区没了，处置完全不同。
+    if (!existsSync(root)) return 'missing'
     const dir = join(root, '.daluo', 'sessions')
     mkdirSync(dir, { recursive: true })
     accessSync(dir, constants.W_OK)
@@ -64,8 +66,11 @@ function 会话目录(root: string): ReadinessCheck {
   }
 }
 
-function 配置目录(configDir: string): ReadinessCheck {
+function 配置目录(configDir: string, root: string): ReadinessCheck {
   try {
+    // **不许把丢失的工作区根建出来**（2026-12-02 对抗审查）：配置目录若落在根之下、而根已经不在，
+    // `mkdir -p` 会顺手创建根，`workspace=missing` 于是被探针自己掩盖。这种配置下直接报 `missing`。
+    if (!existsSync(root) && (configDir === root || configDir.startsWith(root.endsWith(sep) ? root : root + sep))) return 'missing'
     mkdirSync(configDir, { recursive: true })
     accessSync(configDir, constants.W_OK)
     return 'ok'
@@ -92,7 +97,7 @@ export function evaluateReadiness(input: ReadinessInput): ReadinessReport {
   const checks: Record<ReadinessName, ReadinessCheck> = {
     workspace: 工作区(input.root),
     sessions: 会话目录(input.root),
-    config: 配置目录(input.configDir),
+    config: 配置目录(input.configDir, input.root),
     llm: 凭据(input.env, input.userProviderConfigured),
   }
   const ready = (Object.keys(checks) as ReadinessName[]).every((name) => checks[name] === 'ok')
@@ -121,8 +126,14 @@ export function readinessRoute(deps: ReadinessRouteDeps): RouteDef {
         env: deps.env,
         userProviderConfigured: await deps.userProviderConfigured(),
       })
-      // 503 的 `code` 由 `withErrorCode` 按缺省表补成 `service-unavailable`（词表里为就绪探针新登的 503 缺省码）
-      return json(report.status === 'ready' ? 200 : 503, report)
+      // 503 的 `code` 由 `withErrorCode` 按缺省表补成 `service-unavailable`；`error` 是 spec/web-errors 对 4xx/5xx 的
+      // 必备字段（2026-12-02 对抗审查：此前只回 {status,checks,code}）。文案保持低细节：只列失败的检查名。
+      const 失败 = Object.entries(report.checks).filter(([, v]) => v !== 'ok').map(([k]) => k)
+      // `no-store`：探针结果是即时事实，被中间层缓存会让编排器读到过期的「就绪」
+      const 头 = { 'cache-control': 'no-store' }
+      return report.status === 'ready'
+        ? json(200, report, 头)
+        : json(503, { error: `未就绪：${失败.join('、')}`, ...report }, 头)
     },
   }
 }

@@ -1,0 +1,9 @@
+# 对抗审查修复 变异记录  HEAD=0d1981b9（叠未提交改动）  2026-12-02T08:53:58.452Z
+✓ M1 项目 .env 不再挡网络暴露旋钮  exit=1  Tests  2 failed | 3 passed (5)  还原后md5一致=true
+✓ M2 预算耗尽仍续跑  exit=1  Tests  1 failed | 2 passed (3)  还原后md5一致=true
+✓ M3 预警去掉 run 级去重  exit=1  Tests  1 failed | 2 passed (3)  还原后md5一致=true
+✓ M4 围栏失败不带 CORS  exit=1  Tests  1 failed | 12 passed (13)  还原后md5一致=true
+✓ M5 探针把丢失的根建出来  exit=1  Tests  1 failed | 11 passed (12)  还原后md5一致=true
+✓ M6 手写后缀不做形状校验  exit=1  Tests  1 failed | 23 passed (24)  还原后md5一致=true
+✓ M7 loopback 只看 `]` 前一段  exit=1  Tests  1 failed | 23 passed (24)  还原后md5一致=true
+结论：全部变异转红、全部还原一致

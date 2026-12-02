@@ -46,6 +46,14 @@ export interface RunOutput {
   /** 只在 `budget-time` 停止且设了时长预算时出现：`elapsedMs − budgetMs`（≥ 0）——回合边界判据**实际超了多少**。 */
   budgetOverrunMs?: number
   /**
+   * **整次 `run()` 的墙钟**（毫秒，含 queued 续跑的所有回合；2026-12-02 对抗审查）。
+   *
+   * 为什么与 `elapsedMs` 并存：queued 输入会让一个 run 拆成多个「预算周期」，每段各有一份预算状态与
+   * `elapsedMs`（`elapsedMs − budgetMs` 只在同一段内有意义）。编排器要算外部硬超时的余量，要的是**整段**。
+   * 没有 queued 时两者相等。
+   */
+  runElapsedMs?: number
+  /**
    * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
    * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
    */

@@ -23,6 +23,7 @@ import {
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
 import { 收尾后台任务 } from '../background-teardown.ts'
 import { 未识别旋钮提示 } from '../knob-notice.ts'
+import { 时长预警行 } from '../budget-notice.ts'
 import { activeProvider, configFilePath, loadUserConfig, resolveLlmEnv, userConfigDir } from '../user-config.ts'
 import { parseCliArgs, resolveResumeTarget } from '../args.ts'
 import { InterruptController } from '../interrupt.ts'
@@ -87,6 +88,8 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
       // 推进**同一份模型**（`pushTool`），不往 stdout 侧写：输出仍然只从 `renderLines` 一处来。
       onToolCall: 工具.onToolCall,
       onToolResult: 工具.onToolResult,
+      // 时长预算预警（spec/budget-duration-observability.md）：headless 用 stderr（stdout 是渲染文本）
+      onBudgetWarning: (warning) => process.stderr.write(`${时长预警行(warning)}\n`),
     })
     model.entries.push({ role: 'user', text: prompt }, { role: 'assistant', text: result.reply })
     return { reply: result.reply, output: renderLines(model).join('\n') }
@@ -413,6 +416,8 @@ export async function tuiChat(argv: string[]): Promise<void> {
         ...(images === undefined || images.length === 0 ? {} : { images: [...images] }),
         // 工具进度（G2/刀3）：结构透传，由 screen 的 pushToolCall/resolveTool 落行并配对状态
         onToolCall: 工具遥测.onToolCall, onToolResult: 工具遥测.onToolResult, ...(onAgentUsage !== undefined ? { onAgentUsage } : {}),
+        // 时长预算预警（spec/budget-duration-observability.md）：走终端外部提示行（不打断面板）
+        onBudgetWarning: (warning) => 外提示(时长预警行(warning)),
       })
       /**
        * 金额（刀25 改口径）：core 给的 `r.cost` 是**这一轮**的（`BudgetState` 每次 `run()` 新建）——

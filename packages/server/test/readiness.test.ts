@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -47,11 +47,43 @@ describe('就绪探针 /ready（spec/web-readiness.md）', () => {
   it('[AC-2] ★ 根不存在 ⇒ workspace=missing；根存在但不可读 ⇒ unreadable；整体未就绪、其余照常报告', () => {
     const 没有的 = evaluateReadiness({ root: join(dir(), 'nope'), configDir: join(dir(), 'cfg'), env: 三键, userProviderConfigured: false })
     expect(没有的.status).toBe('not_ready')
-    expect(没有的.checks).toEqual({ workspace: 'missing', sessions: 'read-only', config: 'ok', llm: 'ok' })
+    expect(没有的.checks).toEqual({ workspace: 'missing', sessions: 'missing', config: 'ok', llm: 'ok' })
     // 根是个文件（存在、但不是目录）⇒ 当目录读不了
     const 当文件 = join(dir(), 'as-file')
     writeFileSync(当文件, 'x')
     expect(evaluateReadiness({ root: 当文件, configDir: join(dir(), 'cfg'), env: 三键, userProviderConfigured: false }).checks.workspace).toBe('unreadable')
+  })
+
+  it('[AC-2] ★ 配置目录落在根下而根已丢失 ⇒ 探针不建根（config=missing，根仍不存在）', () => {
+    const 父 = dir()
+    const 根 = join(父, 'gone-root')
+    const 配置 = join(根, '.config') // 在工作区根之下
+    const 报 = evaluateReadiness({ root: 根, configDir: 配置, env: 三键, userProviderConfigured: false })
+    expect(报.status).toBe('not_ready')
+    expect(报.checks.workspace).toBe('missing')
+    expect(报.checks.config, '配置目录的根都不在，报 missing 而不是自己去建').toBe('missing')
+    expect(existsSync(根), '★ 探针不许把丢失的根建出来（否则 workspace=missing 被自己掩盖）').toBe(false)
+    expect(existsSync(配置)).toBe(false)
+  })
+
+  it('[AC-1] ★ 未就绪的 503 体带 error（spec/web-errors 的 4xx/5xx 必备字段）与 code，且 cache-control: no-store', async () => {
+    const 根 = join(dir(), 'gone')
+    const h = createDaluoFetch({ llm: mockLlm(), cwd: 根, guardian: false, configHome: join(dir(), 'cfg'), env: 三键 })
+    try {
+      const res = await h.fetch(new Request('http://127.0.0.1:3000/ready', { headers: { host: '127.0.0.1:3000' } }))
+      expect(res.status).toBe(503)
+      const body = (await res.json()) as { error?: string; code?: string; status: string }
+      expect(body.status).toBe('not_ready')
+      expect(body.code, '503 的缺省码').toBe('service-unavailable')
+      expect(body.error, '要有人能改的字段').toContain('未就绪')
+      expect(body.error).toContain('workspace')
+      expect(res.headers.get('cache-control'), '探针结果不许被中间层缓存').toBe('no-store')
+      // 就绪时同样 no-store
+      const ok = await h.fetch(new Request('http://127.0.0.1:3000/ready', { headers: { host: '127.0.0.1:3000' } }))
+      expect(ok.headers.get('cache-control')).toBe('no-store')
+    } finally {
+      await h.close()
+    }
   })
 
   it('[AC-3] ★ 根只读（.daluo 建不出来）⇒ sessions=read-only 且整体未就绪', () => {
@@ -142,11 +174,15 @@ describe('就绪探针 /ready（spec/web-readiness.md）', () => {
       // 装配本身会建配置目录（遥测 / mods 初始化）——那是装配的副作用，不是探针的。对照点放在装配**之后**：
       // 快照哪些目录存在，打完 /health 必须一模一样。
       const 快照 = { cfg: existsSync(cfg), sessions: existsSync(join(root, '.daluo', 'sessions')) }
+      const 装配后清单 = existsSync(cfg) ? readdirSync(cfg).sort() : []
       const res = await h.fetch(new Request('http://127.0.0.1:3000/health', { headers: { host: '127.0.0.1:3000' } }))
       expect(res.status).toBe(200)
       expect(await res.json()).toEqual({ ok: true })
       expect({ cfg: existsSync(cfg), sessions: existsSync(join(root, '.daluo', 'sessions')) }, '存活探针无副作用').toEqual(快照)
       expect(快照.sessions, '前提：装配不建会话目录（否则这条对照是空判据）').toBe(false)
+      // 更强的一条（2026-12-02 对抗审查：只比「目录在不在」会让「装配时已存在」的 cfg 恒真）：
+      // 打 /health 前后，配置目录的**内容清单**必须一字不变——读配置若写回任何文件，这里会红。
+      expect(readdirSync(cfg).sort(), '存活探针不许改动配置目录里的任何文件').toEqual(装配后清单)
     } finally {
       await h.close()
     }

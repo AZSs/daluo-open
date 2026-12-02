@@ -140,17 +140,24 @@ function 别名分钟(env: Record<string, string | undefined>, 名: string, 旧�
   // 只有**空串**算没设（与既有两个旋钮同规矩）；只含空白是坏值——trim 后再判会把「我明明设了」变成静默的「没设」
   const a = env[名] ?? ''
   const b = env[旧名] ?? ''
-  if (a !== '' && b !== '' && a.trim() !== b.trim()) {
-    throw new Error(`${名} 与旧名 ${旧名} 都设了且值不同（'${a}' vs '${b}'）——只留一个`)
+  // 只接受**十进制整数**（2026-12-02 对抗审查）：`Number()` 会把 `'1.0'`→1、`'0x10'`→16、`'1e2'`→100 吞下去，
+  // 与「正整数分钟」的直觉不符，也会让别名比较得出意外结论。
+  const 解析 = (raw: string, key: string): number => {
+    if (!/^\d+$/.test(raw.trim())) {
+      throw new Error(`${key} 非法：'${raw}' —— 须为正整数（${用途}；${key === 旧名 ? '旧名仍有效，新名见 ' + 名 : '回合边界的时长预算，不是硬超时'}）`)
+    }
+    const n = Number(raw.trim())
+    if (n < 1) {
+      throw new Error(`${key} 非法：'${raw}' —— 须为正整数（${用途}；${key === 旧名 ? '旧名仍有效，新名见 ' + 名 : '回合边界的时长预算，不是硬超时'}）`)
+    }
+    return n
   }
-  const raw = a !== '' ? a : b
-  const key = a !== '' ? 名 : 旧名
-  if (raw === '') return undefined
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1) {
-    throw new Error(`${key} 非法：'${raw}' —— 须为正整数（${用途}；${key === 旧名 ? '旧名仍有效，新名见 ' + 名 : '回合边界的时长预算，不是硬超时'}）`)
+  const 新值 = a === '' ? undefined : 解析(a, 名)
+  const 旧值 = b === '' ? undefined : 解析(b, 旧名)
+  if (新值 !== undefined && 旧值 !== undefined && 新值 !== 旧值) {
+    throw new Error(`${名} 与旧名 ${旧名} 都设了且值不同（${新值} vs ${旧值} 分钟）——只留一个`)
   }
-  return n
+  return 新值 ?? 旧值
 }
 
 /**
@@ -252,9 +259,15 @@ export function describeBudgetStop(reason: BudgetStopReason, state: BudgetState)
   return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）${已花}——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）${缓存}`
 }
 
-/** 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。已用时长到阈值则**预警一次**（宿主回调，可选）。 */
+/**
+ * 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。已用时长到阈值则**预警一次**（宿主回调，可选）。
+ *
+ * **去重分两层**（2026-12-02 对抗审查）：本函数记「这个预算周期报过没有」；`run` 级的「整次 run 只报一次」
+ * 由 `runner` 包装回调实现——queued 输入会让 `runInner` 递归、每个回合新建一份预算状态与一个守卫实例，
+ * 只在本函数里去重会在一次 `run()` 里报多次（实测 2 次）。
+ */
 export function createBudgetGuardStep(opts: { onWarning?: (warning: BudgetTimeWarning) => void } = {}): Step {
-  let 已预警 = false // 一次 run 一个 step 实例 ⇒ 只报一次
+  let 已预警 = false // 一个预算周期（一次 runInner）最多报一次；跨周期的去重在 runner
   return {
     id: BUDGET_GUARD_STEP_ID,
     async run(ctx: StepContext) {
