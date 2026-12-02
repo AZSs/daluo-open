@@ -83,16 +83,38 @@ function 在包内(dir: string, rel: string): string | undefined {
   return abs
 }
 
+/** manifest / hooks.json 的读取上限（与 SKILL.md 同口径；防巨型 JSON 与 FIFO 阻塞）。 */
+const 包内文本上限 = 262_144
+
+/**
+ * 读一个**普通文件**并限大小。
+ *
+ * 为什么不用裸 `readFileSync`：manifest/hooks.json 来自不可信插件包。
+ * - FIFO/设备文件在无写端时会让 `readFileSync` **永久阻塞**；
+ * - 巨型文件会直接把内存吃掉。
+ * `statSync` 对 FIFO 返回 `isFile() === false`（不会阻塞），先判形状再判大小。
+ */
+function 读受限文本(path: string, 上限 = 包内文本上限): string {
+  const st = statSync(path)
+  if (!st.isFile()) throw new Error('不是普通文件（FIFO/设备/目录不接受）')
+  if (st.size > 上限) throw new Error(`文件过大（>${上限} 字节）`)
+  return readFileSync(path, 'utf8')
+}
+
 /**
  * 读一个插件包目录；不是包（没有 manifest）返回 undefined。
  *
  * `manifestPaths` 缺省是 **mods 执行面**的候选；skills 发现面显式传
  * `SKILL_PLUGIN_MANIFEST_PATHS`（多认 Wave）。两件事不能共用一张表——那会把
  * 「读技能」悄悄升级成「执行 hooks」。
+ *
+ * `仅元数据`：skills 面只需要 `name/version/dir`，不要读 hooks/commands/mods。
+ * 否则一个 Wave-only 包的 `hooks/hooks.json` 仍会被 skills 路径打开（本次对抗测试
+ * 实测 FIFO 可冻住进程）。mods 面缺省 false，行为不变。
  */
 export function 读插件包(
   dir: string,
-  opts: { manifestPaths?: readonly string[] } = {},
+  opts: { manifestPaths?: readonly string[]; 仅元数据?: boolean } = {},
 ): PluginPackage | undefined {
   const 候选 = (opts.manifestPaths ?? PLUGIN_MANIFEST_PATHS).map((p) => join(dir, p))
   const manifestPath = 候选.find((p) => existsSync(p))
@@ -101,7 +123,7 @@ export function 读插件包(
   if (在包内(dir, relative(dir, manifestPath)) === undefined) throw new Error('manifest 越界（软链指向包外）')
   let raw: unknown
   try {
-    raw = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    raw = JSON.parse(读受限文本(manifestPath))
   } catch (e) {
     throw new Error(`manifest 读不了/不是 JSON：${e instanceof Error ? e.message : String(e)}`)
   }
@@ -112,6 +134,20 @@ export function 读插件包(
   const 包名 = m.name.trim()
   if (包名.length > 128 || /[\u0000-\u001f\u007f]/.test(包名)) {
     throw new Error('manifest name 非法（含控制字符或超过 128 字符）')
+  }
+  if (opts.仅元数据 === true) {
+    // skills 发现面：只交元数据，不碰 hooks/commands/mods（它们可能含 FIFO/巨型文件）
+    return {
+      name: 包名,
+      ...(typeof m.version === 'string' ? { version: m.version } : {}),
+      dir,
+      mods: [],
+      community: [],
+      shellHooks: [],
+      commands: [],
+      declared: false,
+      warnings: [],
+    }
   }
   const warnings: string[] = []
   const mods: string[] = []
@@ -131,7 +167,9 @@ export function 读插件包(
   const hooksPath = join(dir, 'hooks', 'hooks.json')
   if (existsSync(hooksPath)) {
     try {
-      const hooks = JSON.parse(readFileSync(hooksPath, 'utf8')) as { modules?: unknown; hooks?: unknown }
+      // 与 manifest 同一套门：必须在包内（hooks.json 也能是越界软链）+ 普通文件 + 大小上限
+      if (在包内(dir, relative(dir, hooksPath)) === undefined) throw new Error('hooks.json 越界（软链指向包外）')
+      const hooks = JSON.parse(读受限文本(hooksPath)) as { modules?: unknown; hooks?: unknown }
       if (Array.isArray(hooks.modules)) {
         declared = true
         for (const x of hooks.modules) 收(x, community, join(dir, 'hooks'))
@@ -170,7 +208,9 @@ export function 读插件包(
         if (abs === undefined) { warnings.push(`命令路径越界：${f}`); continue }
         try {
           // 与 $.fs 读口径对齐：命令 md 不该无限大
-          if (statSync(abs).size > 262_144) { warnings.push(`命令文件过大（>262144 字节）：${f}`); continue }
+          const st = statSync(abs)
+          if (!st.isFile()) { warnings.push(`命令文件不是普通文件：${f}`); continue }
+          if (st.size > 262_144) { warnings.push(`命令文件过大（>262144 字节）：${f}`); continue }
         } catch {
           warnings.push(`命令文件读不了：${f}`)
           continue

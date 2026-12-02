@@ -78,6 +78,20 @@ function parseInlineList(v: string): readonly string[] | undefined {
 export function parseFrontmatter(text: string): Record<string, FrontmatterValue> {
   const out: Record<string, FrontmatterValue> = {}
   const lines = text.split('\n')
+  /**
+   * **下一个非空行的下标**（一次反向扫描）。
+   *
+   * 块标量里遇到空行时要看「后面第一个非空行是否更缩进」。原实现每个空行都
+   * `lines.slice(i + 2).find(...)` —— 连续空行时是 O(空行数²)。插件 SKILL.md 来自
+   * 不可信包（上限 256KB），256KB 的「块标量 + 大量空行」就能把事件循环冻住。
+   * 预计算后整份解析是线性的。
+   */
+  const 下个非空 = new Array<number>(lines.length).fill(-1)
+  let 下一个 = -1
+  for (let j = lines.length - 1; j >= 0; j -= 1) {
+    下个非空[j] = 下一个
+    if (lines[j]!.trim() !== '') 下一个 = j
+  }
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!
     const t = line.trim()
@@ -98,8 +112,9 @@ export function parseFrontmatter(text: string): Record<string, FrontmatterValue>
         const 续 = lines[i + 1]!
         if (续.trim() === '') {
           // 空行：块内的空行是有意义的（字面块里就是空行），但**后面若没有更缩进的行就该收尾**
-          const 下条 = lines.slice(i + 2).find((l) => l.trim() !== '')
-          if (下条 === undefined) break
+          const 下条下标 = i + 1 < lines.length ? 下个非空[i + 1]! : -1
+          if (下条下标 < 0) break
+          const 下条 = lines[下条下标]!
           const 下缩进 = 下条.length - 下条.trimStart().length
           if (下缩进 <= 缩进) break
           段.push('')

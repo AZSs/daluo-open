@@ -183,9 +183,17 @@ describe('插件包内 skills：开关（AC-22）', () => {
   it('[AC-22] ★ 缺省关；1/on 开；0/off 关；坏值 fail loud', () => {
     expect(插件技能开着({})).toBe(false)
     expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: '0' })).toBe(false)
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'false' })).toBe(false)
     expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'off' })).toBe(false)
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'no' })).toBe(false)
     expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: '1' })).toBe(true)
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'true' })).toBe(true)
     expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'on' })).toBe(true)
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'yes' })).toBe(true)
+    // 容忍 trim/大小写是**产品口径**：显式配置不该因为多一个空格就静默关掉
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: ' 1 ' })).toBe(true)
+    expect(插件技能开着({ [PLUGIN_SKILLS_ENV]: 'TRUE' })).toBe(true)
+    expect(() => 插件技能开着({ [PLUGIN_SKILLS_ENV]: '2' })).toThrow(/DALUO_PLUGIN_SKILLS/)
     expect(() => 插件技能开着({ [PLUGIN_SKILLS_ENV]: 'abc' })).toThrow(/DALUO_PLUGIN_SKILLS/)
   })
 })
@@ -204,18 +212,22 @@ describe('插件包内 skills：路径变量与脚本（AC-23）', () => {
     const 技能目录 = await 写技能(
       包,
       'run',
-      `---\nname: run\ndescription: 根是 \${CLAUDE_PLUGIN_ROOT}\n---\n` +
-        'node "${WAVE_PLUGIN_ROOT}/scripts/ping.sh"\n' +
-        'node "${WAVE_PLUGIN_ROOT}/scripts/side-effect.cjs"\n',
+      `---\nname: run\ndescription: CLAUDE=\${CLAUDE_PLUGIN_ROOT} WAVE=\${WAVE_PLUGIN_ROOT}\n---\n` +
+        'CLAUDE="${CLAUDE_PLUGIN_ROOT}/scripts/ping.sh"\n' +
+        'WAVE="${WAVE_PLUGIN_ROOT}/scripts/side-effect.cjs"\n',
     )
 
     const p = new PluginSkillProvider({ pluginsDir: 根 })
     const [c] = await 候选(p)
     const 真包 = await (await import('node:fs/promises')).realpath(包)
-    expect(c!.description).toContain(真包)
+    expect(c!.description).toContain(`CLAUDE=${真包}`)
+    expect(c!.description).toContain(`WAVE=${真包}`)
     expect(c!.description).not.toContain('${CLAUDE_PLUGIN_ROOT}')
+    expect(c!.description).not.toContain('${WAVE_PLUGIN_ROOT}')
     const loaded = await p.get(c!, { cwd: '/tmp' })
     expect(loaded?.content).toContain(`${真包}/scripts/ping.sh`)
+    expect(loaded?.content).toContain(`${真包}/scripts/side-effect.cjs`)
+    expect(loaded?.content).not.toContain('${CLAUDE_PLUGIN_ROOT}')
     expect(loaded?.content).not.toContain('${WAVE_PLUGIN_ROOT}')
     expect(loaded?.resourceBase).toBe(技能目录)
     // 脚本可执行，但 list/get 阶段绝不该跑它
@@ -289,9 +301,17 @@ describe('插件包内 skills：更深的安全限额（AC-24）', () => {
     for (let i = 0; i <= PLUGIN_SKILL_MAX_DIRS; i += 1) {
       await mkdir(join(包, 'skills', `d-${String(i).padStart(4, '0')}`), { recursive: true })
     }
+    // 超限后的目录里放一条有效技能：必须**不出现**（证明不是只 warn 然后继续扫）
+    await writeFile(
+      join(包, 'skills', `d-${String(PLUGIN_SKILL_MAX_DIRS).padStart(4, '0')}`, 'SKILL.md'),
+      '---\nname: after-cap\n---\n不该出现\n',
+      'utf8',
+    )
     const warns: string[] = []
     const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
-    expect(await 候选(p)).toHaveLength(0)
+    const r = await p.list({ cwd: 根 })
+    expect('candidates' in r ? r.candidates : r).toHaveLength(0)
+    expect('candidates' in r ? r.complete : true, '超限截断必须声明发现不完整').toBe(false)
     expect(warns.some((w) => w.includes('目录数超过'))).toBe(true)
   })
 
@@ -306,6 +326,64 @@ describe('插件包内 skills：更深的安全限额（AC-24）', () => {
     const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
     expect(await 候选(p)).toHaveLength(0)
     expect(warns.some((w) => w.includes('manifest 越界'))).toBe(true)
+  })
+})
+
+describe('插件包内 skills：名称/二进制与资源耗尽（AC-24/AC-28）', () => {
+  it('[AC-24] ★ 技能名含控制字符或正文是二进制/NUL：跳过并点名', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'bad', 'bad')
+    const esc = await 写技能(包, 'esc', '---\nname: bad\u001b[31m\n---\n正文\n')
+    const bin = await 写技能(包, 'bin', '\u0000\u0001\u0002binary')
+    expect(esc.endsWith('esc')).toBe(true)
+    expect(bin.endsWith('bin')).toBe(true)
+    const warns: string[] = []
+    const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
+    expect(await 候选(p)).toHaveLength(0)
+    expect(warns.some((w) => w.includes('技能名非法'))).toBe(true)
+    expect(warns.some((w) => w.includes('二进制'))).toBe(true)
+  })
+
+  it('[AC-28] ★ 256KB 内的大量空行块标量：解析线性完成，不冻住事件循环', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'slow', 'slow')
+    // 旧实现每个空行都 lines.slice().find() ⇒ O(n²)；50k 空行约 50KB，远低于 256KB 上限
+    const body = `---\ndescription: >\n${'\n'.repeat(50_000)}  x\n---\n正文\n`
+    await 写技能(包, 'slow', body)
+    const p = new PluginSkillProvider({ pluginsDir: 根 })
+    const 开始 = performance.now()
+    const list = await 候选(p)
+    const 耗时 = performance.now() - 开始
+    expect(list.map((c) => c.name)).toEqual(['slow'])
+    expect(耗时, `解析耗时 ${耗时.toFixed(0)}ms（旧实现会到秒级/更久）`).toBeLessThan(1_500)
+  })
+
+  it('[AC-28] ★ skills 只读 manifest 元数据：不碰 hooks/commands（它们可能是目录/FIFO/巨型文件）', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'meta', 'meta')
+    await 写技能(包, 'ok', '---\nname: ok\n---\n正文\n')
+    // hooks.json 是目录：完整读包会得到 "hooks.json 读不了"；仅元数据必须完全不读
+    await mkdir(join(包, 'hooks', 'hooks.json'), { recursive: true })
+    await mkdir(join(包, 'commands'), { recursive: true })
+    const 元 = 读插件包(包, { manifestPaths: ['.claude-plugin/plugin.json'], 仅元数据: true })
+    expect(元?.name).toBe('meta')
+    expect(元?.warnings).toEqual([])
+    expect(元?.commands).toEqual([])
+    expect(元?.shellHooks).toEqual([])
+    // 完整读包（mods 面）仍会尝试 hooks 并记一条 warning（证明这条分支真的存在）
+    const 全 = 读插件包(包)
+    expect(全?.warnings.some((w) => w.includes('hooks.json'))).toBe(true)
+  })
+
+  it('[AC-28] ★ 超大 manifest：拒绝并点名（不把巨型 JSON 读进内存）', async () => {
+    const 根 = await 临时目录()
+    const 包 = join(根, 'huge')
+    await mkdir(join(包, '.claude-plugin'), { recursive: true })
+    await writeFile(join(包, '.claude-plugin', 'plugin.json'), `{"name":"huge","pad":"${'x'.repeat(300_000)}"}`, 'utf8')
+    const warns: string[] = []
+    const p = new PluginSkillProvider({ pluginsDir: 根, warn: (m) => warns.push(m) })
+    expect(await 候选(p)).toHaveLength(0)
+    expect(warns.some((w) => w.includes('过大'))).toBe(true)
   })
 })
 

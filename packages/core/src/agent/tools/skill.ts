@@ -89,6 +89,8 @@ export async function 装配技能面(
   allowlist: readonly string[] | undefined,
 ): Promise<{ candidates: readonly SkillCandidate[]; tool?: Tool; listing?: string }> {
   if (skills === undefined) return { candidates: [] }
+  // `[]` = 这个档没有技能面：连 list 都不该跑（插件 200 条 × 256KB 的扫描/解析是白付）
+  if (allowlist !== undefined && allowlist.length === 0) return { candidates: [] }
   const 全部 = await skills.list({ cwd })
   /**
    * 白名单过滤**认别名**（第一轮审查 P1-1）：用户在 `skills:` 里写 `a1`（某技能的别名）也该生效。

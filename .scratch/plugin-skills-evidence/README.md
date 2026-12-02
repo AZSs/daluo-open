@@ -63,7 +63,8 @@ $ node_modules/.bin/vite-node .../zero-change.mts
   "on": [],
   "identical": true
 }
-```
+
+> `code-modernization-zero-change.json` 由一次性 `vite-node` 脚本生成（脚本未入库；判据也在 AC-27 测试里）。
 
 ## 边界
 
