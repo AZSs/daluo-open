@@ -18,7 +18,7 @@
  */
 import type { Dispatch, SetStateAction } from 'react'
 import type { Key } from 'ink'
-import { filterCommands, helpLines } from './commands.ts'
+import { filterCommands, helpLines, type SlashCommand } from './commands.ts'
 import { mentionAt, rankPaths, type Mention } from './files.ts'
 import { DIALOG_ROWS, dialogBackspace, dialogMove, dialogType, type DialogState } from './dialog.ts'
 import type { EditorState } from './editor.ts'
@@ -57,6 +57,8 @@ export interface CompletionDeps {
   文件: readonly string[] | null
   /** 索引是否还在取（列表里给一行「正在索引」而不是什么都不弹）。 */
   忙: boolean
+  /** 可斜杠触发的技能（`spec/builtin-skills.md` §2）：作为命令候选并进 `/` 菜单（同名宿主优先）。 */
+  技能?: readonly SlashCommand[]
 }
 
 export interface CompletionView {
@@ -71,7 +73,7 @@ export function completionView(d: CompletionDeps): CompletionView {
   const mention = d.关 || d.已忽略 ? null : mentionAt(d.原文, d.光标)
   const items = ((): MenuItem[] => {
     if (d.关 || d.已忽略) return []
-    const cmds = filterCommands(d.原文)
+    const cmds = filterCommands(d.原文, d.技能 ?? [])
     if (cmds.length > 0) {
       return cmds.map((c) => ({
         kind: 'command' as const,
