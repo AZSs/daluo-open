@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_SESSION_TTL_MS,
+  hostInPublicAllowlist,
   evaluateTrust,
   isLoopbackHostname,
   parseCookies,
@@ -59,6 +60,13 @@ describe('isLoopbackHostname', () => {
     for (const h of ['', '0.0.0.0', '127.0.0.1.evil.com', 'localhost.evil.com', '192.168.0.1', 'evil.com:127.0.0.1']) {
       expect(isLoopbackHostname(h), h).toBe(false)
     }
+  })
+
+  it('★ `]` 之后只允许空或「:端口」（2026-12-02 对抗审查：`[::1]evil.com` 曾判为 loopback）', () => {
+    for (const h of ['[::1]evil.com', '[::1]x', '[::1]@evil.com', '[::1]::1', '[::1]:abc', '[::1]:3000:4000']) {
+      expect(isLoopbackHostname(h), h).toBe(false)
+    }
+    for (const h of ['[::1]', '[::1]:3000']) expect(isLoopbackHostname(h), h).toBe(true)
   })
 })
 
@@ -131,6 +139,27 @@ describe('evaluateTrust：每个请求都过的围栏', () => {
  * `Sec-Fetch-Site: cross-site` / 非公开源 Origin 照旧；③**本机模式不认**这条豁免（那里 Host 是 rebinding
  * 唯一伪造不了的 header，而探活用 loopback 就够——本机形态逐字不变）。
  */
+describe('evaluateTrust：Origin 的严格性（2026-12-02 对抗审查）', () => {
+  const 对外 = resolvePublicTrust({ origin: 'https://a.example.com' })!
+
+  it('★ 带 userinfo 的 Origin 一律拒（`https://evil.com@a.example.com` 的 host 也是 a.example.com）', () => {
+    for (const origin of ['https://evil.com@a.example.com', 'https://u:p@a.example.com', 'http://x@127.0.0.1:3000']) {
+      const v = evaluateTrust({ host: 'a.example.com', origin }, 对外)
+      expect(v.ok, origin).toBe(false)
+      if (!v.ok) expect(v.reason, origin).toContain('userinfo')
+    }
+  })
+
+  it('★ 手写策略的后缀漏了前导点 ⇒ 不放行（`endsWith` 会命中 evildemo.corp）', () => {
+    // PublicTrustPolicy 是导出类型，嵌入方可手写；形状校验因此要在函数内再校一次，不能只靠 resolvePublicTrust
+    const 手写 = { origin: 'https://a.example.com', host: 'a.example.com', hostSuffix: 'demo.corp' }
+    expect(hostInPublicAllowlist('evildemo.corp', 手写), '漏点的后缀不该命中').toBe(false)
+    expect(hostInPublicAllowlist('demo.corp', 手写)).toBe(false)
+    // 合格的后缀照旧生效
+    expect(hostInPublicAllowlist('x.demo.corp', { ...手写, hostSuffix: '.demo.corp' })).toBe(true)
+  })
+})
+
 describe('evaluateTrust：存活探针豁免（options.probe，只在对外模式成立）', () => {
   const 对外 = resolvePublicTrust({ origin: 'https://daluo.example.com' })!
   const kubelet = { host: '10.244.0.7:3000' }

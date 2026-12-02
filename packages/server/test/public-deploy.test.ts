@@ -79,6 +79,14 @@ describe('对外模式的部署契约（一）：多个公开源（spec/web-tran
     expect(resolvePublicTrust({ origin: `${A}, ${A.toUpperCase()}, ${B}` })!.origins).toEqual([A, B])
   })
 
+  it('★ 非空原文但只有逗号/空白 ⇒ 抛错（静默回落本机会让「我明明配了」变悬案）', () => {
+    for (const raw of [',', ' , , ', ',,,']) {
+      expect(() => resolvePublicTrust({ origin: raw }), JSON.stringify(raw)).toThrow(/DALUO_SERVE_PUBLIC_ORIGIN/)
+    }
+    // 对照：未声明/纯空白仍是「本机模式」
+    expect(resolvePublicTrust({ origin: '   ' })).toBeUndefined()
+  })
+
   it('[AC-5] ★ 受信源里列了任一公开源 ⇒ 抛错（界面面先判，列了永远不成立）', () => {
     expect(() => resolvePublicTrust({ origin: `${A},${B}`, apiOrigins: B })).toThrow(/界面面/)
     expect(() => resolvePublicTrust({ origin: `${A},${B}`, apiOrigins: 'https://qtp.example.net' })).not.toThrow()
