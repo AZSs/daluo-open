@@ -782,11 +782,11 @@ export async function tuiChat(argv: string[]): Promise<void> {
     }
   }, 0)
   // 可斜杠触发的技能（`spec/builtin-skills.md` §2）：工作区级装配，会话切换不影响这一份
-  const 技能名们 = 技能命令们(await s.skills.list({ cwd })).map((c) => c.name)
+  const 技能命令 = 技能命令们(await s.skills.list({ cwd }))
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',
-      技能名们,
+      技能命令,
       modBand: { subscribe: mods.订阅, getSnapshot: mods.快照 },
       modStatus: { subscribe: mods.订阅, getSnapshot: mods.状态行s },
       modToast: { subscribe: mods.订阅, getSnapshot: mods.提示s },
