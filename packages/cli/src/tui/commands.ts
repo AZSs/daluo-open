@@ -102,13 +102,15 @@ export function commandName(text: string): string | null {
  * 过滤候选：前缀命中优先，其次「名字里含」；**前缀命中排在包含命中之前**
  * （`/co` 想要 `clear` 而不是 `exit`）。空输入（刚敲下 `/`）⇒ 全表。
  */
-export function filterCommands(text: string): SlashCommand[] {
+export function filterCommands(text: string, 额外: readonly SlashCommand[] = []): SlashCommand[] {
   const q = commandName(text)
   if (q === null) return []
+  // 技能命令（`spec/builtin-skills.md` §2）作为**额外候选**并进来：宿主命令同名时不重复（宿主优先）。
+  const 全部 = [...SLASH_COMMANDS, ...额外.filter((c) => !SLASH_COMMANDS.some((h) => h.name === c.name))]
   const lower = q.toLowerCase()
-  if (!lower) return [...SLASH_COMMANDS]
-  const starts = SLASH_COMMANDS.filter((c) => c.name.startsWith(lower))
-  const contains = SLASH_COMMANDS.filter((c) => !c.name.startsWith(lower) && c.name.includes(lower))
+  if (!lower) return [...全部]
+  const starts = 全部.filter((c) => c.name.startsWith(lower))
+  const contains = 全部.filter((c) => !c.name.startsWith(lower) && c.name.includes(lower))
   return [...starts, ...contains]
 }
 
