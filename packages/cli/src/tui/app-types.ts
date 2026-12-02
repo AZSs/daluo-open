@@ -113,6 +113,11 @@ export interface RunResult {
  */
 export interface TuiAppProps {
   /**
+   * **可斜杠触发的技能名**（`spec/builtin-skills.md` §2）：`/code-review --fix` 改写成提示词进模型，
+   * 而不是被当成「没有这条命令」。宿主命令同名时宿主优先（`app.ts` 用 `lookupCommand` 先查）。
+   */
+  技能名们?: readonly string[]
+  /**
    * **渲染模式**（spec/tui.md 刀95）：`inline`（缺省）= 普通屏、历史进终端 scrollback、
    * 内容自上而下；`fullscreen` = 刀7 的 alt-screen 全屏（自管滚动/屏内搜索/拖选只在这个模式里成立）。
    *

@@ -539,6 +539,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       grantsFor,
       llm: () => llmRef,
       effectiveProfile: { set: (value) => { effectiveProfile = value } },
+      // 当前生效档（与 policy 的 getProfile 同一来源 `现档()`）：技能插值执行器只在全权档真跑
+      currentProfile: 现档,
       buildTools,
       buildSkills,
       skillGrants,
