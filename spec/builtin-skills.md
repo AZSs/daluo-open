@@ -47,8 +47,8 @@
 
 ## 机制
 
-> 内置表 `BUNDLED_SKILLS` 目前是**空表**：正文与它一起落（任务 `code-review`）。本文只负责让「表里有内容时」
-> 一条路都通，不先塞一份占位正文让测试假绿。
+> 内置表 `BUNDLED_SKILLS` 现有三项：`code-review`（评审闭环，`spec/code-review.md`）、`verify` 与
+> `run-skill-generator`（验证闭环，`spec/verify.md`）。本文负责「表里有内容时一条路都通」的装载与授权语义。
 
 ### 1. 内置来源（`BundledSkillProvider`）
 

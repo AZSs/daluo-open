@@ -40,7 +40,7 @@
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
-| `K-05` | 内置验证闭环（`spec/verify.md`） | P1 | 中 | ✅ 2026-12-02（`verify` 正文：运行时观察优先、禁止拿测试/类型检查当验证、首跑沉淀 `.daluo/skills/verifier-*`；`run-skill-generator` 要求 driver + 干净环境启动驱动，默认不对模型可见；端类型判定纯函数 web/terminal/desktop/library/SKIP；AC-1..6 绿） |
+| `K-05` | 内置验证闭环（`spec/verify.md`） | P1 | 中 | ✅ 2026-12-02（`verify` 正文：运行时观察优先、禁止拿测试/类型检查当验证、首跑沉淀 `.daluo/skills/verifier-*`；`run-skill-generator` 要求 driver + 干净环境启动驱动，默认不对模型可见；端类型判定纯函数（接进 verify 钩子，排除 test/dist，scripts=terminal）；AC-1..7 绿） |
 | `K-04` | 内置评审闭环（`spec/code-review.md`） | P1 | 中-大 | ✅ 2026-12-02（`report_findings` 整批校验/空数组拒绝/`data.findings`；内置 `code-review` 正文 Phase 0-4 十角度 + 钩子按力度档/`--fix`/`--comment` 与 `gh`/`glab`/unknown 分段；TUI 复用工具卡折叠、Web 新增发现卡片；AC-1..10 全绿，四处测试） |
 | `K-03` | 内置技能代码钩子（`spec/skill-hooks.md`） | P1 | 中 | ✅ 2026-12-02（钩子表按**注册表盖章** `trustedBundled` 只对内置生效、不信自报 `source`；纯函数 + 注入 facts、抛错不炸、`$ARGUMENTS` 逐行替换跳过命令行；托管方只读 `.git`（含 worktree/submodule）。真实用户 = `K-04` 的 `code-review` 钩子；AC-1..6 全绿） |
 | `K-02` | 内置技能来源与技能声明面（`spec/builtin-skills.md`） | P1 | 中 | ✅ 2026-12-02（`BundledSkillProvider` 随包正文、注册在最后；`disable-model-invocation`；`allowed-tools` → `PermissionRule` 注入 policy（CLI 会话级 / server 按 `log.state.sessionId` 分桶）；`!`cmd`` 与 `${DALUO_SKILL_DIR}` 文本层；AC-1..10 全绿，两轮 Claude Code 对抗审查修掉 2 P0（桶键错位、桶无回收）+ 结构门误报） |
