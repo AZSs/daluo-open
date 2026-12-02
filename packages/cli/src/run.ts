@@ -491,7 +491,8 @@ async function main() {
       // 上一次 run 里加载的技能不会给这一次留下放行规则。
       skillRuntime: (() => {
         s.skillGrants.clear()
-        return { grants: s.skillGrants, facts: 技能事实Of(process.cwd(), true) }
+        return { grants: s.skillGrants, // `run` 入口的工具面含子代理（除非调用方显式收窄工具白名单），这里按可用处理
+        facts: 技能事实Of(process.cwd(), true) }
       })(),
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）

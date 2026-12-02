@@ -31,6 +31,13 @@ export interface SkillCandidate {
    * （`spec/skills-portability.md` 的自律：不做没有读者的解析分支）。
    */
   metadata?: SkillMetadata
+  /**
+   * **注册表盖章**：只有注册表认得的内置 provider（`BundledSkillProvider` 实例）产出的候选才带它。
+   *
+   * 为什么不用 `source === 'bundled'` 当信任边界：`source` 是 provider **自报**的字符串，任何 provider
+   * 都能返回它。代码钩子是可执行面，判定必须基于「谁产出的」，而不是「它说它是什么」。
+   */
+  trustedBundled?: true
 }
 
 /** frontmatter 原样（标量 / 列表）。**在通用契约层定义**，`fs-provider` 与 `registry` 都从这里取—— */

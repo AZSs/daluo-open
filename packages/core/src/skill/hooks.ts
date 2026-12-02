@@ -12,8 +12,8 @@
 
 /** 钩子可见的运行时事实（**装配方注入**；缺省值保守：不确定就当没有）。 */
 export interface SkillFacts {
-  /** 仓库托管方：决定内置正文该用 `gh` 还是 `glab` 的段落。 */
-  readonly repoHost: 'github' | 'gitlab' | 'none'
+  /** 仓库托管方：决定内置正文该用 `gh` 还是 `glab` 的段落；`unknown` = 认不出，钩子降级。 */
+  readonly repoHost: 'github' | 'gitlab' | 'unknown' | 'none'
   /** 本次 run 有没有子代理工具（有些技能要「十个角度各起一个 agent」）。 */
   readonly agentTool: boolean
 }
@@ -35,8 +35,27 @@ export interface SkillHookResult {
 
 export type BuiltinSkillHook = (ctx: SkillHookContext) => SkillHookResult
 
-/** 按技能名索引的钩子表。目前为空：随 `code-review` 正文一起挂（它是第一个真实用户）。 */
-export const BUILTIN_SKILL_HOOKS: Record<string, BuiltinSkillHook> = {}
+/**
+ * 按技能名索引的钩子表。**冻结**：运行时不可被第三方 import 者改写（否则「只对内置生效」这条
+ * 信任边界会被一行赋值绕过）。测试需要注入时用 `withSkillHook` 临时替换并恢复。
+ */
+const 钩子表: Record<string, BuiltinSkillHook> = {}
+/**
+ * 对外的**只读快照**：第三方 import 不了、也改不了生产钩子表（冻结的是副本，不是内部那个表）。
+ * 内部执行走 `应用技能钩子`（读实时的 `钩子表`），测试注入走 `installSkillHookForTest`。
+ */
+export const BUILTIN_SKILL_HOOKS: Readonly<Record<string, BuiltinSkillHook>> = Object.freeze({ ...钩子表 })
+
+/** 测试/宿主注入钩子的唯一入口（生产代码不应调用）。 */
+export function installSkillHookForTest(name: string, hook: BuiltinSkillHook | undefined): () => void {
+  const 旧 = 钩子表[name]
+  if (hook === undefined) delete 钩子表[name]
+  else 钩子表[name] = hook
+  return () => {
+    if (旧 === undefined) delete 钩子表[name]
+    else 钩子表[name] = 旧
+  }
+}
 
 /** 钩子执行结果：`failure` 非空表示钩子自己坏了（正文照给，另附一行）。 */
 export interface SkillHookOutcome {
@@ -50,7 +69,7 @@ export interface SkillHookOutcome {
  * 钩子抛错 ⇒ 不向外抛，返回 `failure`（调用方渲染成一段点名）。
  */
 export function 应用技能钩子(name: string, ctx: SkillHookContext): SkillHookOutcome {
-  const hook = BUILTIN_SKILL_HOOKS[name]
+  const hook = 钩子表[name] // 读**实时表**（对外导出的是冻结快照，测试注入走 installSkillHookForTest）
   if (hook === undefined) return { sections: '' }
   try {
     const 结果 = hook(ctx)
@@ -73,5 +92,14 @@ export function 替换参数占位(content: string, rawArgs: string): string {
   if (!content.includes('ARGUMENTS')) return content
   // `${ARGUMENTS}` 拆开拼：结构门把单/双引号字符串里的 `${` 当「常量没插值」的静默 bug，而这里要的就是字面量。
   const 花括号占位 = '$' + '{ARGUMENTS}'
-  return content.split('$ARGUMENTS').join(rawArgs).split(花括号占位).join(rawArgs)
+  const 换 = (行: string): string => 行.split('$ARGUMENTS').join(rawArgs).split(花括号占位).join(rawArgs)
+  /**
+   * **逐行替换，跳过插值命令行**（行首 `` !`…` ``）：参数串是用户输入，把它拼进要执行的命令里
+   * 等于「读一次技能」顺带执行一段用户可控的 shell。命令想用参数就让模型显式调 bash 工具——
+   * 那条路会走审批与沙箱。命令**输出**里的字面 `$ARGUMENTS` 也不会被二次替换（替换在插值之前完成）。
+   */
+  return content
+    .split('\n')
+    .map((行) => (/^\s*!`/.test(行) ? 行 : 换(行)))
+    .join('\n')
 }
