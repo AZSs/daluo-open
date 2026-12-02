@@ -105,7 +105,9 @@ async function 起服务(opts: 起服务选项 = {}): Promise<Handle> {
     guardian: false,
     ...(opts.技能名 !== undefined ? { skillRoots: [{ dir: 技能根, source: 'test' }] } : {}),
     ...(opts.subagentRoles !== undefined ? { subagentRoles: opts.subagentRoles } : {}),
-    ...(opts.env !== undefined ? { env: opts.env } : {}),
+    // 档里 `skills:` 的判据要精确等于名单；内置来源会让「没声明技能」也出现 code-review，
+    // 显式关掉（关掉后与接入前逐字一致）。
+    env: { DALUO_BUILTIN_SKILLS: '0', ...(opts.env ?? {}) },
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`

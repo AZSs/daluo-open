@@ -222,6 +222,40 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/plugin-feishu-channel/test/bridge.test.ts',
     ],
   },
+  {
+    spec: 'spec/verify.md',
+    // 端类型判定（纯函数）+ 两个内置技能的正文与调用面。
+    测试: ['packages/core/test/skill/verify-surface.test.ts', 'packages/core/test/skill/verify-skill.test.ts'],
+  },
+  {
+    spec: 'spec/code-review.md',
+    // 四处判据：工具校验（core）／正文与钩子（core）／TUI 文本行（cli）／Web 卡片（web）。
+    测试: [
+      'packages/core/test/agent/report-findings.test.ts',
+      'packages/core/test/skill/code-review-skill.test.ts',
+      'packages/cli/test/tui-findings.test.ts',
+      'packages/web/test/findingsCard.test.ts',
+    ],
+  },
+  {
+    spec: 'spec/skill-hooks.md',
+    // 判据集中在「参数分支 / 平台事实 / 来源隔离 / 占位替换」四处；一个文件足够，绑多文件反而稀释引用。
+    测试: ['packages/core/test/skill/skill-hooks.test.ts'],
+  },
+  {
+    spec: 'spec/builtin-skills.md',
+    // 本 spec 自己那五处判据（来源、调用面、授权、插值、端云一致），每处绑自己的测试文件——
+    // 绑成一个大文件会让「某个 AC 没有任何断言」也能被兄弟用例的引用蒙过去。
+    // 钩子 / 结构化输出属 `spec/skill-hooks.md` / `spec/code-review.md`，**不登记在这**（否则闸会去等
+    // 别的 spec 的测试文件，出现「清单里写了它但文件不存在」的假红）。
+    测试: [
+      'packages/core/test/skill/builtin-skills.test.ts',
+      'packages/core/test/skill/skill-allowed-tools.test.ts',
+      'packages/core/test/skill/skill-interpolation.test.ts',
+      'packages/cli/test/builtin-skills.test.ts',
+      'packages/server/test/builtin-skills.test.ts',
+    ],
+  },
 ]
 
 /** 受检面下限：清单不能塌陷成空（空集上的真命题）。 */

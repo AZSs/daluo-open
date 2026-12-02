@@ -385,8 +385,8 @@ describe('frontmatter 声明面（K-01）', () => {
     expect(声明({ aliases: ['x', ''] }, 'x').aliases).toEqual([])
   })
 
-  it('★ 没有声明面 ⇒ 三个空数组（零回归）', () => {
-    expect(声明({})).toEqual({ aliases: [], disallowedTools: [], hooks: [] })
+  it('★ 没有声明面 ⇒ 四个空数组（零回归；`allowedTools` 见 spec/builtin-skills.md）', () => {
+    expect(声明({})).toEqual({ aliases: [], disallowedTools: [], hooks: [], allowedTools: [] })
   })
 
   it('★ **别名真的能调用**：`get(别名)` 走正名加载到同一份正文', async () => {

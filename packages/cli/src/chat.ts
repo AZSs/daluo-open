@@ -17,6 +17,7 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
+import { 技能事实Of } from '@daluo/core'
 import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
@@ -142,6 +143,8 @@ export interface ChatLoopOptions {
   interrupt?: InterruptController
   /** 技能注册表（spec/skill.md）：runner 列候选 + 装配 skill 工具。 */
   skills?: import('@daluo/core').SkillRegistry
+  /** 本次会话的技能运行时授权（`spec/builtin-skills.md`）：run 开始清空、加载技能时累积。 */
+  skillGrants?: import('@daluo/core').SkillGrants
   /** 运行预算（spec/budget.md「产品入口缺省」）：缺省取 `DALUO_SESSION_MAX_TURNS`（默认 200 轮）。 */
   budget?: import('@daluo/core').RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省取 `DALUO_PLAN_MODE`（默认 auto）。 */
@@ -226,6 +229,13 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           prompt: 本轮提示,
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
           ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
+          // 技能运行时（`spec/builtin-skills.md` §3/§4 + `spec/skill-hooks.md`）：
+          // 授权是 run 级（有 grants 就开跑前清空）；钩子事实按本工作区探测（只读 .git，不联网）。
+          // **facts 不绑在 grants 上**：没有授权集合时，钩子仍要能拿到真实的托管方与工具事实。
+          skillRuntime: {
+            ...(opts.skillGrants ? { grants: (opts.skillGrants.clear(), opts.skillGrants) } : {}),
+            facts: 技能事实Of(turnCwd, opts.enableSubagent ?? true),
+          },
           logFile: opts.logFile,
           llm: opts.llm,
           decision: opts.decision,
@@ -276,6 +286,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.projectDocsDisabled !== undefined ? { projectDocsDisabled: opts.projectDocsDisabled } : {}),
         })
         本轮ok = true
+        // 技能授权是 run 级：这一轮跑完就撤（下一轮开跑前还会再清一次，异常路径靠它兜底）
+        opts.skillGrants?.clear()
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
         if (opts.stream) write('\n\n')
         else write(`\n${result.reply}\n\n`)
@@ -293,6 +305,8 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           if (r.title !== undefined) writeDebug(`标题：${r.title}（要改：daluo session rename <文件> <名字>）\n`)
         }
       } finally {
+        // 技能授权是 run 级：**异常路径也要清**（成功路径在上面已清；这里兜住 runner.run 抛错的情况）
+        opts.skillGrants?.clear()
         void Promise.resolve(opts.modHooks?.钩子('turn.complete', { session: turnSession, cwd: turnCwd, ok: 本轮ok })).catch(() => undefined)
         interrupt.endTurn() // 回空闲态（此后 Ctrl-C 直接退出）
       }
@@ -552,6 +566,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       logFile,
       sessionId,
       skills: s.skills,
+      skillGrants: s.skillGrants,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）

@@ -94,8 +94,12 @@ export interface PolicyConfig {
    * - `allow` 一侧在 `问()` 这个**唯一收口**上 —— 于是它只能把「本来要问的」变成放行，
    *   **撬不动任何 `return { kind: 'deny' }`**（禁命令 / 逃逸 / 跨根写 / 凭据短名单 / plan 只读
    *   的拒都在 `问()` 之前 return 掉了）。这条不是靠各处记得，是结构性保证。
+   *
+   * 也可以给**取值的函数**：技能声明的 `allowed-tools` 是**本次 run 内动态增加/撤销**的
+   * （`skill/grant.ts` 的 `SkillGrants`），装配期快照会把「技能加载后应该放行」变成不生效。
+   * 传函数时每次判定现取，与持久规则由调用方合并。
    */
-  rules?: readonly PermissionRule[]
+  rules?: readonly PermissionRule[] | ((sessionId?: string) => readonly PermissionRule[])
   /**
    * **能不能把一次批准写成规则**（刀67b）：为真时，可表达的 ask 会多出一个「总是允许（写进设置）」
    * 选项（`allow-persist`），它的 `rule` 由**这里**算好（只有 policy 知道这次的事实：
@@ -342,7 +346,9 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
-  const 规s = config.rules ?? []
+  /** 持久规则可以是函数（技能授权是 run 内动态的，见 `PolicyConfig.rules` 的注释）。 */
+  const 取规则 = (sessionId?: string): readonly PermissionRule[] =>
+    typeof config.rules === 'function' ? config.rules(sessionId) : config.rules ?? []
   /** 只读安全程序（内置 + 用户追加，`P1-11`）：**装配时算一次**，判定路径上只做 `has`。 */
   const 只读集 = 只读白名单(config)
   const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
@@ -381,6 +387,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       return { kind: 'deny', reason: `repl 只在全权档可用（当前 profile=${getProfile()}）：它执行任意脚本，不受 policy/沙箱约束` }
     }
 
+    // **按会话取**（server 的 policy 是装配级缓存，技能授权按 sessionId 分桶；CLI 单会话可忽略参数）
+    const 规s = 取规则(exec.sessionId)
     /** deny：先按整条判；**整条判不出来时再看按段**（复合命令曾经因此绕过 deny）。 */
     const 段判定 = 段授权链式(规s, 事实)
     /**

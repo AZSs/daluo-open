@@ -63,10 +63,10 @@ describe('插件包内 skills：CLI 装配开关（AC-22）', () => {
     await mkdir(cwd, { recursive: true })
     const { 插件 } = await 写Wave插件(configHome, 'demo-plugin', 'console.log(JSON.stringify({ connected: false }))\n')
 
-    const 关 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0' }, configHome)
+    const 关 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_BUILTIN_SKILLS: '0' }, configHome)
     expect((await 关.list({ cwd })).map((c) => c.name)).toEqual([])
 
-    const 开 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1' }, configHome)
+    const 开 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1', DALUO_BUILTIN_SKILLS: '0' }, configHome)
     const list = await 开.list({ cwd })
     expect(list.map((c) => c.name)).toEqual(['procode-client'])
     expect(list[0]!.source).toBe('plugin:demo-plugin')
@@ -91,6 +91,7 @@ describe('插件包内 skills：CLI 装配开关（AC-22）', () => {
         XDG_CONFIG_HOME: 会话Xdg,
         DALUO_SKILL_USER: '0',
         DALUO_PLUGIN_SKILLS: '1',
+        DALUO_BUILTIN_SKILLS: '0',
       })
       const list = await 注册表.list({ cwd })
       expect(list.map((c) => c.source)).toEqual(['plugin:process-xdg'])
@@ -112,7 +113,7 @@ describe('插件包内 skills：CLI 装配开关（AC-22）', () => {
     await mkdir(插件技能, { recursive: true })
     await writeFile(join(插件技能, 'SKILL.md'), '---\nname: same\ndescription: 插件版\n---\nX\n', 'utf8')
 
-    const 注册表 = 技能注册表(cwd, [], { DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1' }, configHome)
+    const 注册表 = 技能注册表(cwd, [], { DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1', DALUO_BUILTIN_SKILLS: '0' }, configHome)
     const same = (await 注册表.list({ cwd })).find((c) => c.name === 'same')
     expect(same?.source).toBe('project')
   })
@@ -141,7 +142,7 @@ describe('插件包内 skills：Wave 真实形状的加载后执行（AC-26）',
     ].join('\n')
     await 写Wave插件(configHome, 'procode-client-agent', 脚本)
 
-    const 注册表 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1' }, configHome)
+    const 注册表 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1', DALUO_BUILTIN_SKILLS: '0' }, configHome)
     const list = await 注册表.list({ cwd })
     const 候选 = list.find((c) => c.name === 'procode-client')!
     const 技能 = await 注册表.get('procode-client', { cwd })
