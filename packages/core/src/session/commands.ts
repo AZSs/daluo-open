@@ -65,6 +65,11 @@ export class CommandRegistry {
     }
   }
 
+  /** 这个命令名是否已注册（技能斜杠行要**让位**给宿主命令，冲突时宿主优先）。 */
+  has(name: string): boolean {
+    return this.commands.has(name)
+  }
+
   /** 全部已注册命令的 descriptor，按名排序（/help 呈现稳定有序）。 */
   list(): CommandDescriptor[] {
     return [...this.commands.values()]

@@ -50,6 +50,7 @@ import { modelChoices, type DeclaredProvider, type ModelChoice, type ModelChoice
 import { fileIndex } from './file-index.ts'
 import { createPromptBridge, type PromptBridge } from './prompt.ts'
 import { buildSession, runOpts, 带遥测工具, 跑一轮, type Session } from './session.ts'
+import { 技能命令们, 改写技能行 } from '@daluo/core/internal'
 import { resolveTheme, THEME_CHOICES, 主题名 } from './theme.ts'
 import { 标题序列, 标题文案, 清标题序列, 完成提示序列, 进度序列 } from './terminal-osc.ts'
 import { 压缩设置读数 } from '../compact-settings.ts'
@@ -67,8 +68,17 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
       (e: ToolCallEvent) => { model = pushToolCall(model, e) },
       (e: ToolResultEvent) => { model = resolveTool(model, e.toolCallId, e.ok, e.preview, 数据摘要(e.data)) },
     )
+    /**
+     * 技能斜杠改写（`spec/builtin-skills.md` §2）：headless `daluo tui "<prompt>"` 与交互入口同语义，
+     * 否则 `-p '/code-review'` 只会给模型一个字面量。
+     */
+    let 本轮提示 = prompt
+    if (本轮提示.startsWith('/')) {
+      const 候选 = await s.skills.list({ cwd })
+      本轮提示 = 改写技能行(本轮提示, 候选)
+    }
     const result = await 跑一轮(s, {
-      prompt,
+      prompt: 本轮提示,
       sessionId: s.sessionId,
       logFile: s.logFile,
       ...runOpts(s, s.memorySession),
@@ -780,9 +790,12 @@ export async function tuiChat(argv: string[]): Promise<void> {
       process.stderr.write(`mods session.start 失败：${e instanceof Error ? e.message : String(e)}\n`)
     }
   }, 0)
+  // 可斜杠触发的技能（`spec/builtin-skills.md` §2）：工作区级装配，会话切换不影响这一份
+  const 技能命令 = 技能命令们(await s.skills.list({ cwd }))
   const { unmount } = render(
     createTuiApp({
       mode: 全屏 ? 'fullscreen' : 'inline',
+      技能命令,
       modBand: { subscribe: mods.订阅, getSnapshot: mods.快照 },
       modStatus: { subscribe: mods.订阅, getSnapshot: mods.状态行s },
       modToast: { subscribe: mods.订阅, getSnapshot: mods.提示s },

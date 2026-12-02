@@ -14,6 +14,7 @@
  * `/vim` 在刀24（两态按键真的闭环、偏好写进设置）登记；
  * `/export` 在刀26（真落盘 + 不覆盖 + 回执说清它**不是**字节备份）登记——**到此命令表没有待做的了**。
  */
+import { 技能提示词Of } from '@daluo/core/internal'
 import { GUTTER } from './layout.ts'
 import { wrapToWidth } from './text-width.ts'
 
@@ -101,13 +102,15 @@ export function commandName(text: string): string | null {
  * 过滤候选：前缀命中优先，其次「名字里含」；**前缀命中排在包含命中之前**
  * （`/co` 想要 `clear` 而不是 `exit`）。空输入（刚敲下 `/`）⇒ 全表。
  */
-export function filterCommands(text: string): SlashCommand[] {
+export function filterCommands(text: string, 额外: readonly SlashCommand[] = []): SlashCommand[] {
   const q = commandName(text)
   if (q === null) return []
+  // 技能命令（`spec/builtin-skills.md` §2）作为**额外候选**并进来：宿主命令同名时不重复（宿主优先）。
+  const 全部 = [...SLASH_COMMANDS, ...额外.filter((c) => !SLASH_COMMANDS.some((h) => h.name === c.name))]
   const lower = q.toLowerCase()
-  if (!lower) return [...SLASH_COMMANDS]
-  const starts = SLASH_COMMANDS.filter((c) => c.name.startsWith(lower))
-  const contains = SLASH_COMMANDS.filter((c) => !c.name.startsWith(lower) && c.name.includes(lower))
+  if (!lower) return [...全部]
+  const starts = 全部.filter((c) => c.name.startsWith(lower))
+  const contains = 全部.filter((c) => !c.name.startsWith(lower) && c.name.includes(lower))
   return [...starts, ...contains]
 }
 
@@ -182,4 +185,18 @@ export function helpLines(内容宽?: number): string[] {
   const 通则 = `${缩进}（命令名可只打前缀：唯一时直接执行，如 \`/res\` = \`/resume\`；不唯一时点名候选）`
   const 行 = ['命令：', ...命令, 通则, '', '键位：', ...键位]
   return 内容宽 === undefined ? 行 : 行.flatMap((l) => wrapToWidth(l, 内容宽, GUTTER * 2))
+}
+
+/**
+ * 技能斜杠行的**改写**（`spec/builtin-skills.md` §2）：`/code-review --fix` → 一句让模型调用该技能的提示词。
+ *
+ * 返回 `undefined` = 不是技能行（交给宿主动作/普通输入）。**宿主命令优先**：`/model` 这类即使有同名技能
+ * 也不改写——用户敲 `/model` 期望换模型。
+ */
+export function 技能斜杠改写(text: string, 技能名们: readonly string[]): string | undefined {
+  const cmd = parseCommand(text)
+  if (cmd === null) return undefined
+  if (!技能名们.includes(cmd.name)) return undefined
+  if (lookupCommand(cmd.name).kind !== 'none') return undefined
+  return 技能提示词Of(cmd.name, cmd.args)
 }

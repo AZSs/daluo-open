@@ -59,6 +59,16 @@ async function assembleWithGuard(deny: string): Promise<DecisionAssembly> {
   return asm
 }
 
+describe('装配层暴露的 policy（技能插值执行器的唯一判据来源）', () => {
+  it('policy 可独立判定：危险命令 deny、普通命令 allow（与插件链同一份配置）', async () => {
+    const asm = await assembleWithGuard('write_file') // 不拦 bash
+    const 危 = asm.policy({ toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf /' }, meta: META_BASH, 工作目录: '/' })
+    expect(危.kind).toBe('deny')
+    const 好 = asm.policy({ toolCallId: 'c2', toolName: 'bash', input: { command: 'git diff --stat' }, meta: META_BASH, 工作目录: '/ws' })
+    expect(好.kind).toBe('allow')
+  })
+})
+
 describe('装配顺序 = 语义（waterfall 短路）', () => {
   it('★ 用户插件在 policy 之前：它的 deny 生效（真跑翻车的那条）', async () => {
     const asm = await assembleWithGuard('bash')

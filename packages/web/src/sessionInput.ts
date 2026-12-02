@@ -28,6 +28,19 @@ export function fetchRefs(query: string): Promise<RefCandidates> {
 }
 
 /**
+ * 可斜杠触发的技能（`GET /skills`，`spec/builtin-skills.md` §2）：只回名字与一行描述——
+ * 菜单是补全，不是能力面；正文按需由模型加载。
+ */
+export interface SkillMenuItem {
+  readonly name: string
+  readonly description: string
+}
+
+export function fetchSkills(): Promise<{ skills: readonly SkillMenuItem[] }> {
+  return 请求<{ skills: readonly SkillMenuItem[] }>('/skills')
+}
+
+/**
  * 输入队列（`GET/POST /queue`，`spec/input-queue.md`）。队列是**日志里的事实**：
  * `pending = queued − removed − delivered`，读的是 fold 态；页面不维护影子队列。
  */

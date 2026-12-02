@@ -43,7 +43,7 @@ import {
 import { 贴图能力 } from './paste-image.ts'
 import { 界面交付流, type ModTreeNode } from '@daluo/core/internal'
 import { 渲染面板行s, 移动选中, 夹光标, 移动输入光标, 插入输入, 退格输入在, 换选项 } from './mod-pane.ts'
-import { helpLines, parseCommand } from './commands.ts'
+import { helpLines, parseCommand, 技能斜杠改写 } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
 import { useBodySearch } from './body-search.ts'
@@ -367,6 +367,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     已忽略: menuDismissedFor === 输入原文,
     文件: fileIdx?.files ?? null,
     忙: busy,
+    技能: props.技能命令,
   })
   const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
   const menuOpen = items.length > 0
@@ -659,7 +660,13 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     setMenuIdx(0)
     setInterrupted(false) // 新回合清掉上一回合的中断标记
     historyRef.current.push(text) // 入历史（刀5）：排队的那条也**在这一刻**才入，见 `queue.ts` 头注
-    const cmd = parseCommand(text)
+    let cmd = parseCommand(text)
+    // **技能斜杠命令**（`spec/builtin-skills.md` §2）：改写成提示词进模型；宿主命令同名时宿主优先。
+    const 技能提示 = 技能斜杠改写(text, (props.技能命令 ?? []).map((c) => c.name))
+    if (技能提示 !== undefined) {
+      text = 技能提示
+      cmd = null
+    }
     // 命令与 `!` 不占 `busy` ⇒ 发完**立刻**看队列的下一条：否则排着的命令要等「下一轮」，
     // 而那一轮不存在（本轮马上就结束了）。这条是「排队的两条命令只执行第一条」的根因。
     if (cmd) { runCommand(cmd); 跑完一条(); return } // 命令走壳：不进模型、不占 busy（刀9）
