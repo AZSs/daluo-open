@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import { AgentRunner, 技能事实Of } from '@daluo/core'
-import { 技能提示词Of, 是技能命令, 解析技能行 } from '@daluo/core/internal'
+import { 改写技能行 } from '@daluo/core/internal'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
@@ -484,13 +484,13 @@ async function main() {
      * **技能斜杠行**（`spec/builtin-skills.md` §2）：`daluo run -p '/code-review --fix'` 与 chat/TUI/Web
      * 同一套语义——改写成「使用 code-review 技能…」，否则模型只收到一个字面量 `/code-review`。
      */
+    // 执行器判定带会话事实（sessionId 分桶 + plan 档）
+    s.skillRunContext.sessionId = sessionId
+    s.skillRunContext.mode = s.planMode === 'always' ? 'plan' : 'normal'
     let 本轮提示 = prompt ?? ''
     if (本轮提示.startsWith('/')) {
-      const 解析 = 解析技能行(本轮提示)
-      if (解析 !== undefined) {
-        const 候选 = await s.skills.list({ cwd: process.cwd() })
-        if (是技能命令(候选, 本轮提示) !== undefined) 本轮提示 = 技能提示词Of(解析.name, 解析.args)
-      }
+      const 候选 = await s.skills.list({ cwd: process.cwd() })
+      本轮提示 = 改写技能行(本轮提示, 候选)
     }
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({

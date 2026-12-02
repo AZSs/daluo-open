@@ -101,6 +101,11 @@ export function createDesktopVerifyTool(opts: DesktopVerifyToolOptions = {}): To
   return {
     name: DESKTOP_VERIFY,
     readOnly: false, // 会起桌面应用、可能改变应用状态
+    // **必须声明 external**：两者都会启动本机进程/读任意 file:// 并写截图。不声明的话 policy 走到末尾
+    // 「非路径工具放行」——read-only/workspace 档会不经确认就放行任意 executablePath/args。
+    external: true,
+    // `cwd` 进 schema 并在 dispatch 里注入执行基点（否则永远落到服务进程 cwd，服务端场景会截错目录）
+    cwdScoped: true,
     description:
       '用 Playwright 的 Electron 驱动启动桌面应用（appPath=main 入口）：等首窗 → click/fill/wait/text → 截图，'
       + '收集控制台错误。Playwright 按需加载，没装给安装命令。验证桌面端改动时用它。',
@@ -124,6 +129,7 @@ export function createDesktopVerifyTool(opts: DesktopVerifyToolOptions = {}): To
         },
         executablePath: { type: 'string', description: 'Electron 可执行文件路径（缺省由 Playwright 自己解析 `electron` 包）' },
         screenshot: { type: 'string', description: '截图落盘路径（缺省 .daluo/verify/desktop-<ts>.png）' },
+        cwd: { type: 'string', description: '执行基点（缺省进程 cwd；服务端由 dispatch 注入当前工作区）' },
         timeoutMs: { type: 'number', description: '单步/首窗超时（缺省 20000）' },
       },
       required: ['appPath'],

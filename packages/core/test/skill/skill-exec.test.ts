@@ -43,6 +43,19 @@ describe('策略闸', () => {
     expect(r.error).toContain('不执行插值命令')
   })
 
+  it('超时杀整个进程组：`sleep & wait` 不放管道也不挂死', async () => {
+    const exec = 建技能命令执行器({
+      cwd: process.cwd(),
+      profile: 'danger-full',
+      decide: () => ({ kind: 'allow' }),
+      timeoutMs: 50,
+    })
+    const 起 = Date.now()
+    const r = await exec('sleep 30 & wait')
+    expect(Date.now() - 起).toBeLessThan(5_000) // 只有直接子进程被杀时这里会挂到 30s
+    expect(r.error).toContain('超时')
+  })
+
   it('超时如实报错，不返回半截成功', async () => {
     const exec = 建技能命令执行器({
       cwd: process.cwd(),

@@ -65,3 +65,14 @@ export function 是技能命令(候选: readonly SkillCandidate[], line: string)
   if (解析 === undefined) return undefined
   return 斜杠可见的(候选).some((c) => c.name === 解析.name) ? 解析 : undefined
 }
+
+/**
+ * 把一行输入按「是否命中可斜杠技能」改写：命中 ⇒ 提示词；否则原样返回。
+ *
+ * 四个入口（chat/TUI/headless/server）共用这一处，避免各写一遍判定后漂移。
+ */
+export function 改写技能行(line: string, 候选: readonly SkillCandidate[]): string {
+  const 解析 = 解析技能行(line)
+  if (解析 === undefined) return line
+  return 是技能命令(候选, line) === undefined ? line : 技能提示词Of(解析.name, 解析.args)
+}
