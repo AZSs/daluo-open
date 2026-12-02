@@ -202,8 +202,9 @@ export function anthropicRequest(input: {
     headers: {
       ...input.extraHeaders,
       'Content-Type': 'application/json',
-      // Anthropic 用自己的头，不是 `Bearer`（写错就是 401，且报错文案不会告诉你「用错了头」）
-      'x-api-key': input.apiKey,
+      // Anthropic 用自己的头，不是 `Bearer`（写错就是 401，且报错文案不会告诉你「用错了头」）。
+      // 无密钥（本机回环端点）⇒ 键不出现，不发空的 x-api-key（`V-03`；翻译逻辑不变）。
+      ...(input.apiKey !== '' ? { 'x-api-key': input.apiKey } : {}),
       'anthropic-version': ANTHROPIC_VERSION,
     },
     body: {

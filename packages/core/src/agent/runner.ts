@@ -38,6 +38,8 @@ import { createRequestStep } from './request-step.ts'
 import { nextPendingInput, type InboxMessage } from '../session/inbox.ts'
 import { createToolDispatchStep } from './tool-dispatch.ts'
 import { createSessionReadTool } from './tools/session-read.ts'
+import { 装配工具组 } from './tool-groups.ts'
+import { 波间命令运行器 } from './workflow/command-runner.ts'
 import { detectOverflowStep, compactStep } from '../session/scheduler/steps/overflow.ts'
 import {
   COMPLETION_GUARD_STEP_ID,
@@ -392,6 +394,11 @@ export interface RunInput {
    * **过滤**——三个出口（listing / 工具 description / 加载面）都从过滤后的这一份派生。
    */
   skillAllowlist?: readonly string[]
+  /**
+   * **本次 run 的技能运行时**（`spec/builtin-skills.md` §3/§4）：`allowed-tools` 的授权集合与
+   * 插值执行器。缺省 = 不声明规则、正文不插值（逐字同接入前）。宿主负责 run 结束时 `grants.clear()`。
+   */
+  skillRuntime?: import('../skill/runtime.ts').SkillRuntime
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /**
@@ -664,6 +671,7 @@ export class AgentRunner {
     const taskSources = createTaskSources(input.enableSubagent === true, log.state.sessionId)
     // annotator（串行补 sessionId/seq/ts + promise chain 防并行 tool-call 撞 seq）——subagent 与 todo 共用
     const annotator = makeAnnotator(log)
+    const 工具组 = 装配工具组({ registry, log, annotate: annotator, raw: process.env.DALUO_TOOL_GROUPS }) // V-07；须早于直跑分支
     // 会话起止外部 hook（`P1-j`）：SessionStart 每会话一次（回执幂等），返回 run 收尾的 end()。
     const 结束会话钩子 = await 启动会话钩子接线({ log, sessionId, cwd: input.env?.cwd ?? process.cwd(), decision: input.decision, ...(annotator !== undefined ? { annotate: annotator } : {}), seed: `run:${log.snapshot().at(-1)?.seq ?? 0}`, ...(input.stopHookEvent === undefined ? {} : { stopEvent: input.stopHookEvent }) })
     // subagent 工具装配（spec/a3-subagent.md）：主代理派子代理——依赖 llm/decision/主 log 只有 run 内齐全。
@@ -870,7 +878,7 @@ export class AgentRunner {
         subagentTools: input.tools,
         runSubagent,
         ...(workflowMaxConcurrency === undefined ? {} : { maxConcurrency: workflowMaxConcurrency }),
-        ...(装配的bash === undefined ? {} : { runCommand: (command: string) => 装配的bash.run({ command }) }),
+        ...(装配的bash === undefined ? {} : { runCommand: 波间命令运行器({ bash: 装配的bash, 工具组, activated: () => log.state.activatedToolGroups }) }),
         // S14：node 继承会话 cwd（宿主可整体把 env.cwd 指到 worktree；不是 per-node cwd）
         ...(input.env?.cwd === undefined ? {} : { cwd: input.env.cwd }),
         // S13：断点续跑——从本会话日志的最后一条 workflow/end 取 completed 结果
@@ -997,7 +1005,7 @@ export class AgentRunner {
     }
     // skill 工具（spec/skill.md）：发现 + 档白名单（`skillAllowlist`）+ 造工具都在 `装配技能面`——
     // listing / description / 加载面同源于过滤后的那一份（只收 listing 是假绿）。
-    const 技能面 = await 装配技能面(input.skills, input.env?.cwd ?? process.cwd(), input.skillAllowlist)
+    const 技能面 = await 装配技能面(input.skills, input.env?.cwd ?? process.cwd(), input.skillAllowlist, input.skillRuntime)
     if (技能面.tool !== undefined) registry.register(技能面.tool)
     // **异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」，2026-09-13）：归一掉
     // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配

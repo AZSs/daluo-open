@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { 摘要文案 } from '../toolDigest.ts'
 import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadImageData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { splitMentions } from '../composerMentions.ts'
 import { 复制文本 } from '../clipboard.ts'
@@ -15,6 +16,7 @@ import { 汇总工具调用 } from '../toolSummary.ts'
 import { 折叠可见, 变化量文案 } from '../toolFold.ts'
 import { 这一条在跑, 是否收尾中, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
+import { FindingsCard, 发现们Of } from './FindingsCard.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -149,7 +151,14 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
-function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
+/**
+ * `report_findings` 的发现（`spec/code-review.md` §3）：卡片是这条工具结果的**唯一呈现**，
+ * 不再铺终端块——同一份事实画两遍只会让人以为有两条结果。
+ */
+const 发现们OfCall = (call: { readonly toolName: string; readonly data?: unknown }) =>
+  call.toolName === 'report_findings' ? 发现们Of(call.data) : undefined
+
+export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
   /**
    * **中断 ≠ 进行中**（`D-29` / `U-33` P1-1）：重启后最后一条 `tool/intent` 没有 `result`，
    * 照 `state === 'running'` 渲染会永远显示「进行中」。判定是**每调用**的（`在跑` 由
@@ -159,8 +168,16 @@ function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCall
   const outputText = 无输出(call.output)
   // 结构化入参里带路径就能「看文件」（不从正文猜；issue #89）。有输出的行本身是 button，
   // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
+  const 摘要 = 摘要文案(call)
   const 目标 = pathOfInput(call.input)
-  const 有输出 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
+  const 发现 = 发现们OfCall(call)
+  /**
+   * 能展开的正文：终端类工具（stdout）**或**卡片回落（`report_findings` 校验失败时没有 data，
+   * 错误原文只在 output 里——不展示就等于静默失败）。
+   */
+  const 有输出 =
+    call.state !== 'running' &&
+    ((时间是终端(call.toolName) && outputText.trim() !== '') || (发现 === undefined && outputText.trim() !== ''))
   // 原始输出默认收起（用户定稿：不该铺一面 stdout 在消息流里）；失败时默认展开——错误信息不看会误判。
   const [open, setOpen] = useState(() => call.state === 'error')
   useEffect(() => {
@@ -173,6 +190,9 @@ function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCall
       </span>
       <span className="name">{工具名(call.toolName)}</span>
       <span className="target" title={工具标题(call)}>{工具标题(call)}</span>
+      {摘要 === undefined ? null : (
+        <span className="tool-digest" title={摘要}>{摘要}</span>
+      )}
       {目标 === null || 有输出 ? null : (
         <span
           className="tool-inspect"
@@ -210,6 +230,7 @@ function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCall
       ) : (
         <div className="tool-row">{行}</div>
       )}
+      {发现 === undefined ? null : <FindingsCard findings={发现} {...(onOpenFile === undefined ? {} : { onOpenFile })} />}
       {有输出 && open ? (
         <div className="terminal">
           <div className="bar">

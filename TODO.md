@@ -40,10 +40,14 @@
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
+| `K-05` | 内置验证闭环（`spec/verify.md`） | P1 | 中 | ✅ 2026-12-02（`verify` 正文：运行时观察优先、禁止拿测试/类型检查当验证、首跑沉淀 `.daluo/skills/verifier-*`；`run-skill-generator` 要求 driver + 干净环境启动驱动，默认不对模型可见；端类型判定纯函数（接进 verify 钩子，排除 test/dist，scripts=terminal）；AC-1..7 绿） |
+| `K-04` | 内置评审闭环（`spec/code-review.md`） | P1 | 中-大 | ✅ 2026-12-02（`report_findings` 整批校验/空数组拒绝/`data.findings`；内置 `code-review` 正文 Phase 0-4 十角度 + 钩子按力度档/`--fix`/`--comment` 与 `gh`/`glab`/unknown 分段；TUI 复用工具卡折叠、Web 新增发现卡片；AC-1..10 全绿，四处测试） |
+| `K-03` | 内置技能代码钩子（`spec/skill-hooks.md`） | P1 | 中 | ✅ 2026-12-02（钩子表按**注册表盖章** `trustedBundled` 只对内置生效、不信自报 `source`；纯函数 + 注入 facts、抛错不炸、`$ARGUMENTS` 逐行替换跳过命令行；托管方只读 `.git`（含 worktree/submodule）。真实用户 = `K-04` 的 `code-review` 钩子；AC-1..6 全绿） |
+| `K-02` | 内置技能来源与技能声明面（`spec/builtin-skills.md`） | P1 | 中 | ✅ 2026-12-02（`BundledSkillProvider` 随包正文、注册在最后；`disable-model-invocation`；`allowed-tools` → `PermissionRule` 注入 policy（CLI 会话级 / server 按 `log.state.sessionId` 分桶）；`!`cmd`` 与 `${DALUO_SKILL_DIR}` 文本层；AC-1..10 全绿，两轮 Claude Code 对抗审查修掉 2 P0（桶键错位、桶无回收）+ 结构门误报） |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
 | `D-02` | spec 验收场景改成 **GWT（假设/当/则）** + 模板补「独立测试/边界情况/非目标」 | P1 | 中 | ✅ 2026-11-27（闸加第 4 条判据；**一次性改完 11 份 spec 的 75 条 AC**；红证 EXIT=1 并点名行号） |
-| `X-01` | 工具结果 `data` 结构化 + 渲染器 | P2 | 中-大 | ✅ 2026-11-26（第一版：契约字段 + 3 工具 + TUI 摘要行；web 未接） |
+| `X-01` | 工具结果 `data` 结构化 + 渲染器 | P2 | 中-大 | ✅ 2026-11-26（契约字段 + 3 工具 + TUI 摘要行）；web 已接 2026-11-29（`buildThread` 带 `data`+`摘要`，工具行显示；`数据摘要` 移到内核单点，CLI 只转出） |
 | `X-02` | 多协议传输 | P2 | 中 | ✅ 2026-11-26（**Anthropic Messages** 翻译层；OpenAI Responses 未做）；未连真端点 |
 | `X-03` | 插件 mods（声明式状态带） | P3 | 大 | ✅ 2026-11-26（第一版：`<configHome>/mods` + `node:vm` 沙箱 + `Box`/`Text` 状态带；**只 CJS、只同步、只加载时一次**） |
 | `X-04` | `/subtask`：把当前对话派给后台 fork | P3 | 中 | ✅ 2026-11-26（起/列/停三形态；仅 CLI 面；无 e2e） |
@@ -106,6 +110,36 @@
 | `U-20` | 沙箱出网默认放行（`DALUO_SANDBOX_NETWORK=0` 关闭） | P0 | 小 | ✅ 2026-11-27（解析纯函数 + 三后端翻默认；真机 curl 200 / `=0` 000；文件边界不变） |
 | `W-02` | **workflow 编排簇审查修复**（①原型污染 ②读日志崩溃 ③barrier 口径 ④子日志撞名 ⑤tools 静默 ⑥证据门空日志） | P0 | 中 | ✅ 2026-11-29：**①⑤⑥**（同一条失败链：node 从结果表消失 → 零工具空跑 → 空跑判成功）+ **④**（文件名对原 id 单射 + 全篇会话归属）+ **②**（工具层统一兜底 + 注册表读失败/残行修复）+ **③**（barrier 定案 + 回显码点序）。三轮对抗审查 `W-02-2/3/4`；判据见章节。 |
 | `W-03` | **daluo 改造总清单 S1–S14**（来自 `/Users/zhangzhi/Downloads/daluo-改造总清单.md`） | P0 | 大 | ✅ 2026-11-29 全部完成：S1（写前 CAS）、S2/S4/S6/S9（已核实）、S3（声明面）、S5（并发）、S7（写集边）、S8（重试/中断）、S10（report 结构化）、S11（unverified）、S12（waves）、S13（断点续跑）、S14（deps 契约）；对抗见章节 |
+
+| `V-01` | 压缩摘要给出被折叠事件的 **seq 区间**（回读已有，补直达） | P0 | 小 | ✅ 2026-11-29（AC-1..10；7 项真变异全红） |
+| `V-02` | 环境感知补一项：上下文压力阈值提示（60/80/90 档） | P0 | 小 | ✅ 2026-11-29（AC-1..8；10 项真变异全红） |
+| `V-03` | provider 广度：Ollama / DashScope / Gemini（量完：全走兼容面，不新增协议） | P1 | 中 | ✅ 2026-11-29（本机端点免 key + 配置/引导/文档同步；7 变异全红） |
+| `V-04` | MCP 客户端补三项：无状态 HTTP / runtime headers / per-tool annotations（`list_changed` 与冻结冲突、progress 缺通道） | P1 | 小 | ✅ 2026-11-29（AC-1..4；9 项真变异全红） |
+| `V-05` | 渠道抽象（IM 前置）：POPO 抽成 Channel 接口 | P1 | 中 | ✅ 2026-11-29（契约包 + 假渠道 e2e + POPO 发送面真接线；10 变异全红） |
+| `V-06` | 云端形态决策（云端前置）：远端 server vs 远端 workspace | P1 | 小 | ✅ 2026-11-29（选 A；三前置定死；对抗 P1×7 已收口，客户端缺陷转 `V-09`） |
+| `V-07` | 工具组按需激活（meta-tool） | P2 | 中 | ✅ 2026-11-29（`tools/activated` 事件 + load_tools；P0 子会话校验错配已修；7 变异全红） |
+| `V-08` | 文档检索最小面（RAG 前置） | P2 | 大 | ✅ 2026-11-29（`spec/doc-retrieval.md` AC-1..16；扫描/预算/纳秒指纹/坏索引回落/`path` 目录前缀；17 条测试） |
+| `V-09` | 远端客户端本地路径缺陷（拖拽 / 选目录 / Finder / 最近项目） | P1 | 中 | ✅ 2026-11-29（窗口远端标记 + 四处 fail-closed；8 变异全红） |
+| `L-01` | IM 渠道接入：飞书 / 钉钉 / 企微 | P2 | 大 | ✅ **首片真机跑通（2026-11-30，私聊）**：`packages/plugin-feishu-channel` 全部落地（配置/id 口径、拍平载荷 + `post` 富文本映射、群触发闸、一键一文件绑定、`/chat` 桥与拒绝/审批/失败回投、发送面、`apply` 入口与状态页/计数，56 条测试）；产品进程经 `plugins.ts` 装配、`/plugins` active、长连接就绪；真机私聊多轮（答出 AB12）且绑定复用同一会话。见 `spec/im-channels.md` 真机验收记录与 `postmortem/0016`。**未验**：群聊（需把机器人加进群 + `mention` 档）、审批回投真机形态。**已知边界**：客户端超时未区分/不调 `/interrupt`、失败响应不带 logFile、`大罗客户端` 不校验 baseUrl、多进程无实例锁 |
+| `L-02` | 云端执行后端：容器 / 云沙箱 | P2 | 大 | ⏳ 排在 V 批之后 |
+| `L-03` | 多租户服务（重开 `G9-43`） | P3 | 大 | ⏳ 排在 V 批之后 |
+| `L-04` | MCP / Skill Hub | P3 | 中-大 | ⏳ 排在 V 批之后 |
+| `C-01` | 代码整理：`grep-glob.ts` 的 `nodeGrep` 兜底抽 `grep-fallback.ts`（可选，按职责分层，非按行数） | P3 | 小 | ⬜ 待定（见下方详情） |
+
+### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
+
+**性质**：**可选整理，不是必须的拆分**。`packages/core/src/agent/tools/grep-glob.ts`（1132 行）职责单一、结构健康，
+**不违反「按职责拆、不按行数拆」（见 `CLAUDE.md` 代码组织节）**。唯一可做的是把内置纯 Node 兜底实现
+`nodeGrep`（约 L278~512，235 行）从「rg 主路径 + 工具契约」中**物理分离**，让「rg 子进程主路径」与
+「rg 缺席时的 Node 遍历兜底」两个实现各归其位，与文件头「rg 缺席时走内置纯 Node 遍历兜底」对应。
+
+**为什么只是「可选」**：`nodeGrep` 是 rg 缺席时的完整线性兜底（walk → 读 → 正则匹配 → 上下文裁剪 → 组装），
+无重复、无第二套职责、无上帝函数。抽出去收益是「实现分层更清晰」，代价是「一个跨文件内部调用」。
+按职责判据它现在**不该为拆而拆**，故标 P3、待定，不做不违反任何约束。
+
+**若做，动作**：抽 `nodeGrep`（及其依赖的 `walkFiles`/`escapeRe` 等纯兜底 helper）到
+`packages/core/src/agent/tools/grep-fallback.ts`，`grep-glob.ts` 只保留 rg 主路径 + 两个工具契约；
+注意体积棘轮（`spec/source-budget.md`，红线 2000）：新文件不超线即可，原文件涨不涨都如实入账。
 
 ### `T-02` SendUserFile ✅ 已完成（2026-11-26）
 
@@ -386,7 +420,14 @@ spec 说「加载结果写 policy 不拦」与实现相反 · 「先列者胜」
 **缺口**：工具结果只有 `output`（给模型的文本）。渲染层想显示「这活儿跑成什么样」只能**猜文本**——
 `bash` 卡铺 stdout 第一行（常是空行/噪音），`grep` 卡铺一行命中而不是「命中 12 处 / 5 个文件」。
 
-**spec 先行**：`spec/tool-result-data.md`（用户故事 + AC-1..AC-5 + 5 条决策 + 4 条「不做」+ 边界）。
+**spec 先行**：`spec/tool-result-data.md`（用户故事 + AC-1..AC-7 + 6 条决策 + 3 条「不做」+ 边界）。
+
+**web 侧接线（2026-11-29）**：第一版只接了 TUI。补齐三层——投影层 `buildThread` 在 `tool/result` 处
+同时抄 `data` 与 `摘要`（`摘要` 由内核 `数据摘要简短` 算，不带 path/pattern，因工具行已有 target）；
+契约层 `ThreadToolCallData` 加 `data?`/`摘要?`；渲染层工具行画 `.tool-digest`，页面**不**从 `data` 反推形状。
+`数据摘要`/`字节文本` 搬到内核单点（`agent/tool-data-summary.ts`），CLI 只转出，TUI 行为逐字不变。
+判据：`thread.test.ts` 2 条（AC-6/7 投影）、`toolDigest.test.ts` 3 条（渲**真实工具行**：有摘要就画、
+只有 data 不画、转发函数不猜）、`tool-data-summary.test.ts` 2 条（两套口径）；变异：删掉画摘要的 JSX ⇒ AC-6 变红。
 
 **落地**：
 
@@ -516,7 +557,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 | `tree.ts` | 元素树是**纯数据**；`Box`/`Text` 闭集 + 点名校验（不认识 / 缺字段 / 超长 / 超深 / 超节点数） |
 | `sandbox.ts` | `node:vm` 跑 mod；**能力面全在 context 内造**；删掉 `Promise`/定时器；三次跨入都过 timeout |
 | `store.ts` | 状态带（**总行数封顶 2 行**，超了如实折叠）；快照引用稳定（Ink 要求） |
-| `loader.ts` | `<configHome>/mods/*.{js,mjs,cjs}`；只 `register` 的算 mod；单个坏掉不拖垮别人且**留在面上** |
+| `loader.ts` | `<configHome>/mods/*`（源码扩展名见 `MOD_SOURCE_EXTENSIONS`）；只 `register` 的算 mod；单个坏掉不拖垮别人且**留在面上** |
 
 **两轮 Claude Code 独立审查（1 个 P0 + 4 个 P1，全部已修——其中两条是实测推翻了我自己的写法）**：
 - **P0 高度预算**：`frameView` 无条件摞状态带，而消息区 `height`（滚动/翻页/命中）全按 `bodyHeight`
@@ -532,8 +573,18 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 - **P1 名不副实**：spec 说「拉取式、每次现算」，但一期**加载后不可更新**（无异步、无回调通道）⇒
   spec 决策 4′ 改成如实口径「**加载时一次快照**」，用户故事跟着改成「开局就该看见的东西」。
 
-**判据**：`packages/cli/test/mods.test.ts` **24 条**（沙箱 3 / 逃逸探针 3 / 树校验 3 / 加载与状态带 4 /
-frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + 微任务 2）。
+**判据**：共 **149 条**（含桌面构建防回归 2 条），按面拆开——`packages/core/test/agent/mods-tool-call.test.ts` **4 条**（观察 / deny / 非 deny / 大与循环 input 摘要）
+`packages/core/test/mods-packages.test.ts` **2 条**（manifest 解析/越界）
+`packages/core/test/mods-plugin.test.ts` **3 条**（ctx.mods 同步/异步/幂等 + dispose 清定时器）
+`packages/core/test/mods.test.ts` **87 条**（沙箱 3 / 树校验 3 / 非交互元素 6 / 交互 13 / 表单 4 / 媒体 2 / 钩子 7 /
+加载与状态带 4 / `ModManager` 4 / 编译 5 / 审查回归 9 / 微任务 2 / 宿主逃逸 6）、
+`packages/cli/test/mods.test.ts` **8 条**（frame / 位置 / 高度预算 / 超宽裁剪 / TUI 面板 2）、
+`packages/cli/test/mod-pane.test.ts` **12 条**（行/key / 折叠 / 内部空行 / Text 空行 / Input+Select 草稿 / 编辑辅助 / 选中循环 / 多行与 row 按钮 / Progress / 接线 / session.start）、
+`packages/server/test/mods.test.ts` **8 条**（装上 / 空目录 / decision ctx service / handle.close 清定时器 / 惰性 dispose / 惰性不读盘 / 坏 mod 留面上）、
+`packages/server/test/chat-mods.test.ts` **4 条**（每会话一次 / 跨 root / 抛错不跳 turn / 不影响 chat）
+`packages/server/test/mods-routes.test.ts` **5 条**（401 / 空目录 / 有树+revision / 坏 mod / 面板 Button press）、
+`packages/web/test/modBand.test.ts` **13 条**（row / token+hex+bold / Progress+Code+Link / 带与面板分离 / 面板空/多块 / Input+Select / Svg+Markdown / 带 2 行封顶 / 缺 panes 兼容 / ⚠ 与空帧）、
+`packages/web/test/dockTabLayout.test.ts` **1 条**（页签横排不换行）。
 **变异验证 9 处**逐个变红后还原：沙箱给 process · 不包 runInContext（**形态是挂住**，已实测）·
 恢复宿主函数注入（无效变异，bootstrap 会覆盖）· 不认识元素放行 · 坏 mod 不上面 · 纯工具算 mod ·
 状态带挪到输入区之后 · 快照每次新引用 · 高度预算不算状态带 · 不裁超宽。
@@ -542,6 +593,172 @@ frame 渲染 2 / 位置 1 / 审查回归 4 / 高度预算 2 / 超宽裁剪 1 + �
 `export` 明确报错）；③**只同步、只在加载时报一次**（没有活读数——要「后台 3 个任务在跑」得先有子进程隔离）；
 ④**无热重载**（改 mod 要重启）；⑤**同步加载**拖慢启动（坏 mod 多时最坏 N×~200ms）；⑥**没有 e2e**
 （没有「真 CLI + 真终端」那条；`tui.ts` 接线只由类型与装配处保证）；⑦不做交互元素/事件钩子/多 surface。
+
+**演进（2026-11-30）：加载器下沉 core，TUI 与桌面端共用**
+- `packages/core/src/mods/{tree,sandbox,store,loader}.ts` 由 `packages/cli/src/mods` 搬来，新增
+  `manager.ts`（`createModManager`，**永不抛**：坏目录 / 读不了都退化成「没有 mod」），从 core 策展导出。
+- CLI 的 `tui.ts` 改用它；server 的 `DaluoFetchHandle.mods` **惰性**持有（`<configHome>/mods`，与 CLI 同一约定），
+  没访问不读盘。桌面端（Electron 进程内 server）因此与 TUI 共用同一份加载 / 校验 / 限额。
+- 判据：上述 31 条 + `check:spec-scenarios` 的 AC-5（两端看同一目录得到同样的 `装上` / 状态带行）；
+  惰性用「把 `mods` 做成文件，访问后才出现『目录读不了』」探针钉住。
+- 如实边界：桌面端**渲染**未做（下一步 `web-rpc` / `web-renderer`）；不做 IDE；无热重载；无桌面窗口 e2e。
+
+**演进（2026-11-30）：TSX / TS / ESM 编译（AC-6）**
+- `packages/core/src/mods/compile.ts`：esbuild `transformSync` **逐文件**（不打包）、classic JSX pragma
+  `__daluo.h` / `__daluo.Fragment`、`format: 'cjs'`（`.mjs` 的 `export` 可用）；`packages/core` 增加运行时
+  依赖 `esbuild`（装 core 即装好，不走「首次使用偷偷下载」）。
+- 沙箱引导脚本在 context 内造 `__daluo.h/Fragment`（宿主仍然只递字符串，逃逸面不变）；
+  编译失败按「这个 mod 坏了」处理（`⚠` 行 + 不拖垮别人）。
+- 判据：core 26 条里的编译 4 条（TSX 树 / ESM / TS 类型剥离 / 编译失败隔离）+ loader `.tsx` 端到端；
+  `check:spec-scenarios` 的 AC-6 钉住。
+- 如实边界：**只做单文件**，相对 `import './lib.js'` 不递归编译、沙箱没有 require 解析器（下一刀）。
+
+**演进（2026-11-30）：桌面端渲染第一刀（`GET /mods` + `ModBand`，AC-7）**
+- 协议：拉取式 `GET /mods` → `{ revision, items:[{id,tree}], failed:[{id,reason}] }`，`auth: 'cookie'`；
+  `revision` 由 store 每次变化 +1；树**不进事件流**（进程内运行态）。
+- server：`packages/server/src/mods-routes.ts`（路由）+ `mods.ts` 的惰性 manager；没有 cookie ⇒ 401。
+- web：`packages/web/src/components/ModBand.tsx` 挂在 `ConversationView` 的输入卡上方（`PluginSlot` 之前），
+  纯渲染 `Box`/`Text`，坏 mod 画 `⚠` 行；空帧不占位。
+- 判据：server 路由 4 条 + web 渲染 3 条；`check:spec-scenarios` AC-7。
+- **红证（规则必红过）**：先只加 AC-7、不扩绑定 ⇒ `✗ AC-7 没有任何测试引用` + `EXIT=1`；
+  给两端测试标题加 `[AC-7]`、绑定扩到 5 个文件后 ⇒ `EXIT=0`。
+- 如实边界：只做**输入框上方的带**；右侧面板、交互回传、状态行未做。
+
+**对抗审查收口（2026-11-30，subagent adv-mods-batch-1：2 P0 + 4 P1 + 6 P2）**
+- **P0-1 桌面宿主启动即崩**：esbuild 的 CJS API 被 inline 进 ESM `host.mjs` ⇒
+  `Dynamic require of "fs" is not supported`。修：`scripts/build-desktop.ts` 把 `esbuild` / `@esbuild/*`
+  设 external，并把 `node_modules/esbuild` + 平台包复制到 `dist/node_modules/`（打包态随 `cp(产物, app)` 带上）。
+  验证：`npm run desktop:build` 后 `node --input-type=module -e "import('./packages/desktop/dist/host.mjs')"`
+  返回 `createDesktopHost,桌面请求`（不再是 Dynamic require）。防回归：`packages/desktop/test/esbuild-external.test.ts`。
+- **P0-2 沙箱两条一行逃逸（实测）**：①`__on` 是宿主函数 ⇒ `on.constructor("return process")()`；
+  ②校验树对 context 数组调 `.map(宿主回调)` ⇒ 污染 `Array.prototype.map` 拿宿主 `process`。
+  修：`__on` 移到引导脚本（context 内造）；`校验树` 改下标循环。新增两条负向探针（宿主值绝不被读到）。
+- **P1-1 AC-5 只测一端**：server 测试里加同目录 `createModManager` 逐项比对；AC 措辞改成可验证的
+  「都经 core 的 createModManager」。
+- **P1-2 AC-6 的 `.ts` 没测到**：TS 测试改用真 `.ts`（无 JSX）；补 `.ts` / `.mjs` 的 loader 端到端。
+- **P1-3 编译错误带换行撑破 2 行封顶**：loader 把原因归一成单行（300 字截断）；补 3 个坏 `.tsx` 的
+  快照判据（无换行、≤ 2+1 行）。
+- **P1-4 「永不抛」漏洞**：manager 内所有日志调用包 try/catch；TUI 恢复外层 try（`userConfigDir()` 也包住）。
+- **P2 已修**：`export default register` 点名报坏（不再静默跳过）；`.ts/.js/.mjs` 写 JSX 会编译失败（spec 写明）；
+  文档漂移（loader/sandbox/compile/index/server mods.ts/spec 决策 1）已校。
+- **复核新增 P1（21e299b0 后）**：宿主在 `runInContext` 之外读 context 的 `length` getter / 迭代器会被挂死
+  （Proxy length 死循环、污染 `Array.prototype[Symbol.iterator]`，实测 EXIT=124）。修：register 探测与调用、
+  日志搬运、树导出、序列化**整段进一次带 timeout 的 runInContext**，宿主只接 JSON 字符串再 parse；
+  `校验树` 只面对宿主对象。新增 2 条挂死探针（各 <3s 返回、宿主不挂）。
+- **复核新增 P2 已修**：`export default helper` 不再误伤纯工具模块（只在 default 名 `register` 时报坏）；
+  CJS `module.exports = function register` 支持；TUI catch 补 stderr（不再静默吞配置错误）；
+  build-desktop 缺 esbuild/平台包直接 throw（不再产出启动即坏的 app）。
+- **非交互元素（AC-8，2026-11-30）**：树新增 `Progress` / `Code` / `Link`；限额抬到 wave 量级
+  （节点 2000 / 深度 24 / 文本 100k / Link 2048）。`Link` 只许 https 与本地回环；`Code.format` 只认 diff。
+  Web 渲染器画出进度条 / 代码块 / 外链；终端有文本回退。`树文本行` 按 `\n` 展开，`Code` 的多行不再绕过
+  store 的 2 行封顶。判据：core 非交互 2 条 + web 1 条；`check:spec-scenarios` AC-8。
+- **复核第二批 P2 已修**：CJS 函数导出只在函数名 `register` 时当 mod（`helper`/class 不再被以 `$` 调用）；
+  register 抛错时 logs / 半成品树仍带回（收尾脚本内 try/catch 把 error 也放进 JSON）；
+  收尾 JSON 加 2M 字符上限再 parse。
+- **复核第三批 P1 已修**：`store` 不再 spread 整棵树的行（20 万行实测 RangeError → 改成只留封顶行数 +
+  计数；`⚠` 优先于树，坏 mod 不再被挤掉）；`Link` 回环改 `new URL` 精确判 host（前缀 / userinfo / 子域
+  绕过全拒，localhost:8080 与 [::1] 放行）；`Progress.label` / `Code.path` / `Link.label` / `Text.color`
+  补字段上限；Web 的 label 换行与终端一致（`pre-wrap`）。
+- **复核第四批 P2 已修**：状态带每个 mod 最多 1 行 + 跳过空行（吵闹 mod 不再挤掉别人）；
+  折叠计数按「实际显示行数」算；Web 的 `Progress.valueText` / `Code.path` 补 `pre-wrap`；
+  Code 多行 → store 封顶、valueText/language 字段上限补判据。
+- **交互回传（AC-9，2026-11-30）**：`Button` 的 `onPress` 留在沙箱内，`跑mod` 返回可调用的 `实例`；
+  `POST /mods/event` 触发 `press`，`GET /mods` 同时返回 `panes`；Web 把面板画在状态带之前，点击后
+  重新拉取。判据：core 交互 3 条 + server 路由 1 条 + web 1 条；`check:spec-scenarios` AC-9。
+  如实边界：只做 `Button`，`Input`/`Select`/焦点/键盘未做；TUI 仍只画状态带（面板下一刀）。
+- **交互复核 P1 已修**：事件参数从「写 context 属性」改为**内联脚本字面量**（否则 mod 定义 setter
+  死循环可在 timeout 外挂死宿主 / getter-only 让端点 500）；重复 `Button.key` 点名报坏；`revision`
+  只在树真变化时 +1（面板更新不换带快照引用）；Button 空 label 拒绝；事件 key ≤128、先看 Content-Length；
+  Web 缺 `panes` 向后兼容、band 里的 Button 也能点、`ok:false` 有 console.warn。
+- **交互复核 P1 回修**：重复 key 检查从「全局 callbacks」改成「同一棵树内唯一」——稳定 key 在
+  onPress 里重画面板恢复正常（回调允许覆盖）；`记坏` 同原因重复不涨 revision；事件 id ≤256；
+  Web 交互请求失败有 warn。复核确认参数内联后 setter/getter 探针 0-1ms 返回、HTTP 200。
+- **交互复核 P2 收口**：band/pane 共用 key 命名空间（跨树同 key 报坏）；去掉 onPress 时清掉旧回调
+  （重渲染成静态按钮后，客户端不能再触发上一帧闭包）。
+- **交互复核最后两个 P2 收口**：band+pane 先校验后原子应用（跨树同 key 报错不再半更新 band）；
+  回调改成 staging，**校验通过才合并**（失败帧不会污染上一帧按钮），去掉 onPress 会显式删除；
+  **已知边界**：按钮整个从树里移除时旧回调暂保留（按帧 key 剪枝会误删「只更新 band、未重画面板」的回调，
+  要做对得给回调表加 surface 归属，下一刀再处理）。
+- **TUI 面板第一刀（AC-10，2026-11-30）**：`ModManager` 增 `面板树s`（同版本同引用）；CLI 订阅它在
+  状态带之前画第一块面板（封顶 6 行），并计入消息区高度。只读显示；焦点/Enter 交互是下一刀。
+- **TUI 面板交互（AC-11，2026-11-30）**：`Ctrl+P` 进/出焦点，↑↓ 在按钮间循环选择，`Enter` 进程内调
+  `manager.事件('press')`（不走 HTTP），`Esc` 退出；焦点时其余可打印键吞掉。行渲染抽成 `mod-pane.ts`
+  纯函数（Button 行带 key）。
+- **桌面面板改落右栏（2026-11-30，用户指出）**：wave/CC 的桌面形态是「面板进右侧栏、输入框上方只放状态带」。
+  已把 `panes` 从 `ModBand` 拆到 `ModPaneView`，Dock 新增「面板」页签并在有面板时自动打开；状态带仍在上方。
+  两处共用 `useModsFrame`，交互后广播 `daluo:mods-changed` 让两边重拉。
+- **TUI 交互复核 P1 已修**：焦点块只吞可打印键（Ctrl+C/D/F/O/U 继续走壳级处理）；
+  `press` 返回结果，TUI 在面板上显示 `⚠ 错误原话`（不再 void 丢弃）；多行 Button 只在首行带 key、
+  Box row 里的按钮保留 key、Progress 恢复字符条；无按钮时自动退出焦点。
+- **生命周期钩子第一刀（AC-12，2026-11-30）**：`on(name, handler)` 真正注册（每 mod 32 条上限），
+  manager.钩子 逐 handler 隔离派发、5 秒预算；TUI 会话起来时派发 `session.start`（payload session/cwd）。
+  `tool.call` 拦截/改写与 `prompt.*` 留到下一刀。
+- **钩子复核 P1 已修**：每条 handler 独立一次 `runInContext` / 独立 5 秒预算（死循环只失败它自己，
+  前后 handler 的结果/树保留；超时帧的树被清掉）；TUI 的 `session.start` 挪到首帧之后（setTimeout 0），
+  不再阻塞启动；32 条上限按**每 mod** 计；hooks 用 `Object.create(null)`；循环 payload 返回错误；
+  注册期日志用 splice 交付一次；只有真报了树才提交回调（不提交「没进树的 Button」）。
+- **server 侧生命周期（AC-12，2026-11-30）**：`/chat` 开跑前派发 `session.start`（每会话一次，
+  进程内 Set 去重）/ `turn.start`（每轮一次）；钩子面抛错被兜住，不影响这一轮。判据 2 条。
+- **钩子复核第二批已修**：TUI `setTimeout` 回调包 try（不再 unhandled 崩进程）；manager 对 `实例.事件`
+  再包一层；server 去重键含 root、成功后才记、`turn.start` 独立兜错；回调只提交树里真实存在的 key
+  （with-tree ghost 不再可触发）；超时帧清日志。
+- **Input / Select（AC-13，2026-11-30）**：回调表改为按 key 唯一（三种控件共用命名空间）；
+  桌面端 Input Enter 提交、Select 选择回传；事件端点接受 submit/select（值必须是字符串）；
+  TUI 暂只展示这两个控件。判据：core 表单 2 条 + web 1 条 + server 端点校验。
+- **表单复核已修**：Select 的 useEffect 只依赖 `node.value`（options 新引用不再把用户选择拉回）；
+  `Select.value` 必须字符串且 ∈ options；回调/暂存表用无原型对象（`__proto__`/`constructor` key 安全）；
+  事件 kind 必须与元素类型匹配（press 不会触发 onSubmit）；server 端点补错配/非法 kind/缺值判据。
+- **表单复核第二批**：Select 的同步改成 reconcile（只有当前值不在 options 或 mod 显式改 value 才同步），
+  避免「options 变了就重置」；server 端点补 submit 非字符串值 400、press 带 value 放行判据。
+- **Svg / Markdown（AC-14，2026-11-30）**：元素表收完整；Svg 限 source 131072/尺寸 4096/alt 必填，
+  桌面走 data URL img（img 上下文不执行脚本），终端回退 `[图：alt]`；Markdown 一期纯文本（不解析语法）。
+- **媒体复核已修**：Svg.source / Markdown.text 拒绝孤立 UTF-16 代理（否则 `encodeURIComponent` 抛错打崩 web）；
+  web 渲染再加一层 try/catch 退回 alt 文本；Svg 拒空 source、alt 非空白且 ≤100k；构造器不再 `String()` 强转；
+  web 状态带与 TUI 一样 2 行封顶（⚠ 优先），面板限高滚动；TUI 面板跳过空行。
+- **媒体复核第二批**：web 状态带每条裁成 1 行（多行 Markdown 不再把带撑高）；TUI 对 Code/Markdown 只裁首尾空行、
+  保留内部空行（与 web `pre-wrap` 一致）；Svg.source 纯空白拒绝、alt 拆成「缺 / 不是字符串 / 含孤立代理」。
+- **TUI 表单编辑（AC-15，2026-11-30）**：`Ctrl+P` 后 Input 可键入（Backspace 退格）、Enter 提交；
+  Select 用 ←/→ 循环选项、Enter 回传；本地草稿覆盖显示值但不写回树（下一次以 mod 的树为准）。
+- **TUI 表单复核 P1 已修**：草稿在 mod 树更新 / Esc / 焦点退出时清空，非焦点渲染用树值；
+  草稿表与 `值s` 默认用无原型对象（`constructor`/`__proto__` key 安全）；Select 提交前校验值仍在 options；
+  Delete 不再当 Backspace、Ctrl+Enter 不提交。
+- **`tool.call` 观察 + deny（AC-16，2026-11-30）**：`MODS_SERVICE` 挂到 decision ctx（CLI/server 各自 provide）；
+  tool-dispatch 在策略之后、执行之前派发 `tool.call`；只允许 `deny`，不改 input、不替策略放行；钩子抛错不影响工具。
+  判据：core 3 条。
+- **移除控件剪枝（2026-11-30）**：manager 在每次事件/钩子后按当前 band+pane 的 key 并集剪掉回调/类型表；
+  整个控件移除后旧 key 立即失效，只更新一侧不会误删另一侧。判据 2 条（移除失效 / band-only 保留）。
+- **总验收审计（2026-11-30）**：审查者结论「可完成」，能力面齐全、无代码 P0/P1；唯一 P1 是
+  `spec/mods.md` 的范围/不做/边界仍写着旧「不做/下一步」，已整体同步到现状（渲染/交互/钩子/revision/TUI e2e）。
+- **兼容层缺口矩阵（2026-12-01，按 code-modernization 实测）**：
+  | 能力 | 现状 | 备注 |
+  |---|---|---|
+  | `$.ui.status/close/invalidate/log` | ✅ 893c5064（AC-17） | 英文+中文别名 |
+  | `$.ui.toast` | ✅ 本刀（AC-18） | TTL 200ms..10s |
+  | `$.ui.open` | ✅ 本刀（AC-22） | 桌面切页签；TUI 聚焦待接 |
+  | `$.ui.blit` / Raster | ✅ 本刀（AC-23） | 终端矩阵，桌面 `<pre>` 回退 |
+  | `$.store` | ✅ 0a4abccc（AC-19） | 每 mod 一个 JSON + 限额/原子写 |
+  | 插件包 manifest | ✅ 本刀（AC-21） | 解析 CC/大罗形状；loader 切换待下刀 |
+  | mods 插件化 | ✅ 本刀（AC-20） | `applyMods` 提供 ctx.mods；CLI/server 不再手工创建 |
+  | `$.fs` | ✅ 本刀（AC-24） | 工作区相对路径 + 262KB/200 项限额 |
+  | `$.clock.now` | ✅ 本刀（AC-26） | 毫秒时间戳 |
+  | `$.clock.after` | ✅ 本刀（AC-27） | 一次性，8 个上限 |
+  | `$.clock.every` | ✅ 本刀（AC-28） | 与 after 合计 8 个 |
+  | `$.noun.event` | ✅ 本刀（AC-29） | 同 mod 内同步派发；跨 mod 广播未做 |
+  | `$.command.register` / `command.run` | ✅ 本刀（AC-30 / AC-32） | 声明 + 执行：TUI `/mods`、桌面 `kind=command` |
+  | `turn.complete` | ✅ 本刀（AC-25） | 每轮成功/失败各一次 |
+  | `prompt.submit` | ✅ 本刀（AC-31） | 只观察 |
+  | `$.prompt.fill` / `$.turn.abort` | ❌ | 会话操作面 |
+  | CC 插件目录（plugin.json / hooks.json modules） | ✅ 本刀（AC-21） | loader 已切到 `<configHome>/plugins` |
+  | CC `commands/*.md` | ❌ | 只登记路径，未加载到命令面 |
+  | `Raster` / `$.ui.blit` | ✅ 本刀（AC-23） | 终端矩阵，桌面 `<pre>` 回退 |
+- **toast 复核 P1 已修**：桌面端按 `/mods.toastExpiresAt` 最近过期时间主动重拉（此前只在交互后消失）；
+  NaN TTL 落默认 3s；换行压单行；超长截 500；两端统一只展示 1 条。store 定时器仍未在 manager 关闭时统一清（P2）。
+- **插件包加载（2026-12-01）**：loader 破坏性切到 `<configHome>/plugins`；root 自身可作一个包，或扫子包；
+  包内 `mods`/`hooks modules` 优先，否则发现根级源码文件；CLI/server 传 plugins 根；core/cli/server 夹具已迁移。
+- **P2 未修（如实记）**：`check:spec-scenarios` 的行正则对注释里的 `[AC-n]` 仍会放过（本轮未被利用）；
+  `class register` / `bound register` 的函数名启发式仍误判（罕见边界）；
+  esbuild 仍是 core 的安装依赖（只从策展闭包剥离，安装清单没变小）；`3cf13817` 中间树曾短暂红（改名已暂存、
+  import 在下一笔才改），只影响 bisect 可追溯性。
 
 ### `U-31` 遗留清空 + `fsync` 开关 ✅（2026-11-27）
 
@@ -1921,3 +2138,349 @@ Claude Code / Codex / Kimi / Pi 的本地源码里**没有桌面端目录**（�
   `NodeDeliveryVerdict`/`WorkflowNodeStatus`/`workflow-end` 增 unverified；零事件 ⇒ unverified
   （不是 completed/failed），report `status:'unverified'` + `__evidence_unverified__` 前缀，下游 skipped。
   判据：证据门单测 + 工具零事件链路 + orchestrator 级联 3 组。
+
+---
+
+## 3. 2026-11-29 方向：先补内核，再做 IM + 云端
+
+> 本节**优先于** 2026-11-27「后续路线」里的过期排期：那张 `no-go` 表仍写着「远程 SSH / WSL 不做」，
+> 而 `D-19`（2026-11-28）已经落地远端 server + 隧道 + 认证；「账号 / 登录不做」也随本次方向转成待评估的 `L-03`。
+> 其余条目（桌面审查 / 对齐闸 / 清理 helper）已在该轮完成，不再冲突。
+>
+> 用户 2026-11-29 拍板：后续要做 **IM 接入**与**云端跑**，但**先把急需的内核能力补齐**。
+>
+> 这正好踩到两条历史裁定的触发条件——它们都写着「触发条件到了再做」，不是「永远不做」：
+> - `G5-14` 远端执行：`spec/a3-subagent-history.md:252`，三个前置是「谁持有凭证 / 日志归谁 / 沙箱边界在哪台机器」；
+> - `G9-43` 多租户：`spec/b3-server-history.md:96`，前置是「真做托管」。
+>
+> 所以分两批：**V 批**（现在做，内核能力与两个前置抽象）、**L 批**（V 批之后，平台化本体）。
+> 每条都按本仓纪律：先落 spec（用户故事 + 编号验收场景），再实现；判据进 `npm run check`，真端点冒烟单独跑。
+
+### `V-01` 压缩摘要给出 seq 区间（P0，小）
+
+**现状核对（2026-11-29，先查再写）**：`session_read` 已能按 seq 读回原始事件（`spec/session-search.md` 演进节），
+压缩边界标记也已告诉模型「折叠了 N 条、原文还在日志里、先检索再按 seq 读回」（`session/summary-mark.ts` 的 `foldedNote`）。
+**真实缺口只有一跳**：摘要不给被折叠事件的 **seq 区间**，模型必须先 `session_search` 搜一次才能直达；
+而 fold 本来就持有事件序列，这个区间是纯函数，不需要新存储。
+
+**做法**：`foldedNote` 增加 `seq a..b`（折叠起点→终点），措辞指向 `session_read` 的 `from_seq/to_seq` 直达；
+老日志重放同样算得出（零迁移）。
+
+**判据**：① 压缩后摘要含 `seq a..b` 且与实际折叠范围一致；② 按该范围 `session_read` 能逐字读回原事件；
+③ 多次压缩后每层边界各给自己那一段（不串）；④ 老日志重放后再压，区间仍正确。
+
+**边界**：不做「外部 offload 目录」（日志已是唯一真相）；不改 `session_read` 契约。
+
+**落地（2026-11-29）**：
+- 实现：投影消息四类带来源 `seq`；`折叠seq区间` 的 from = 被折消息最小 seq，to = **保留窗口首条 seq − 1**
+  （`keepMessages=0` 用摘要事件 seq − 1；与「被折消息 max」取大防跨层漏摘要）。
+- 判据：AC-1..10（含边界 tool/result、context 块、分支摘要、紧接再压、keep=0、缺 seq 降级）。
+- 对抗：Claude Code 敌对审查（P1×2、P2×7）+ 实现者 **7 项真变异全红**（M4a 即「边界 tool/result 漏区间」）；
+  跨层超集如实登记在 `spec/compaction.md` 边界节。
+- 受检：`packages/core/test/session` 1184 tests + `test/agent` 2423 tests 全绿；typecheck 0 错。
+
+### `V-02` 环境感知补一项：上下文压力（P0，小）
+
+**现状核对**：`request-step.ts` 已注入日期 / 技能目录 / 工作目录+git / 权限事实 / 子目录规范 / 记忆 / 后台通知 / 计划模式与目标。
+**设计约束（决定取舍）**：动态块是 **append-only**（块追加进日志、不回写历史），高频变化的信息每轮追一条会污染历史。
+所以只做**阈值触发**；**不做实时时分**（`date` 按会话起点锚定，`spec/system-prompt.md:45`）。
+
+**做法**：用量（`estimateMessagesTokens` / `measureContextTokens`，与压缩同一口径）跨 **60% / 80% / 90%** 时各注入一块，
+文本只带**档位与窗口**（不带精确百分比——否则每轮都变，去重失效）；同一档不重复；内容给应对建议（先压缩/先把结论落盘）。
+开关 `DALUO_CONTEXT_PRESSURE`（缺省开）。
+
+**判据**：① 跨 60% 注入一块、同档第二轮零新增；② 跨到 80% 追加新块、不重写历史；③ 低于 60% 或没有窗口预算
+（`compactBudget` 缺省）时零注入（不编造）；④ 开关关闭后请求逐字节回到今天。
+
+**为什么不做「最近失败工具」**：失败结果本来就在模型上下文里（压缩后也走 `session_read` 回查），
+再注入一遍是重复信息；且 `ToolCallState` 没有结果 seq，要带坐标得先改投影形状。触发条件 = 真出现
+「失败事实被压缩掉、模型反复踩同一个坑」的现场。
+
+**落地（2026-11-29）**：
+- 压力**独立成一次 `context/injected` 小事件**（不进主 parts）：跨 60→80 只追加几十字，**不再整段重发**
+  date/技能/记忆快照（AC-5 用「`当前日期：` 只出现一次」钉住）。
+- 文案写「压缩阈值 N token」+「若其后发生压缩，以压缩后实际用量为准」；开关坏值在任何路径都 fail loud。
+- 判据 AC-1..8（含恰好 60/80/90、NaN/0、口径含工具面开销、文案无精确百分比）；10 项真变异全红。
+- 受检：`context-report.test.ts` 17 条 + `test/agent` 2431 tests 全绿；typecheck 0；`check:config` 80 旋钮。
+
+### `V-03` provider 广度（P1，中）
+
+**量出来的结论（2026-11-29）**：Ollama / DashScope / Gemini 都能从**同一张 OpenAI 兼容面**够到
+（`127.0.0.1:11434/v1`、`dashscope.aliyuncs.com/compatible-mode/v1`、`generativelanguage.googleapis.com/v1beta/openai/`），
+**不新增第三种协议**（维持 `spec/llm-protocols.md` 的既有裁定；Gemini 原生不做）。
+唯一真缺口是 `DALUO_LLM_API_KEY` 必填把本机 Ollama 挡在配置校验外。
+
+**做法**：密钥可选，但**只对 loopback**（`localhost` / `127.0.0.1` / `::1`）放宽；非回环缺/空 key 仍 fail loud；
+无 key 时 OpenAI 的 `Authorization` 与 Anthropic 的 `x-api-key` **不出现**（不发空 Bearer）；
+`doctor`、`daluo config`/引导、`hasCredentials`、错误文案同口径；README 加三例并标注后两者未真连。
+
+**判据**：AC-7..10（`spec/llm-protocols.md` 既有场景列表）：回环缺 key 通过且无凭证头、非回环缺 key 拒绝、
+回环有 key 仍带 Bearer、doctor 判 ok；含 `127.0.0.1.evil.com` / `localhost@evil.com` / IPv6 负例。
+7 项真变异全红。
+
+**边界**：`x-api-key` 不在保留头列表——用户可用 `DALUO_LLM_EXTRA_HEADERS` 显式自定义（用户自己的凭证选择，
+不算客户端伪造）；本切片只保证「key 为空时不自动发空凭证」。DashScope/Gemini 本轮**未真连**。
+
+### `V-04` MCP 客户端补三项（P1，小）
+
+**现状核对（2026-11-29，先查再写）**：
+- `list_changed` 与「**工具面会话初冻结**」（`G1-01` 缓存四约束）方向相反 ⇒ **不做**，写触发条件；
+- progress：本仓 `Tool` 契约**没有进度通道**（`packages/core/src/agent/tool.ts` grep 零命中），要做需同时扩
+  Tool 运行选项 + 事件 + TUI/Web 三处 ⇒ 单独立项，排在 V 批之后；
+- 可做且便宜的三项：无状态 HTTP（每次调用临时会话）、runtime headers 轮换、per-tool annotations 可选采信。
+
+**做法**：① `HttpMCPConfig.stateless`：每次 `callTool`/`listTools` 新建会话，调用结束即弃（**不发 DELETE**，会话清理归 server）；
+② `McpHttpClient.setRuntimeHeaders()`：整体替换后续请求 header（在途不变）；装配面 `McpServerHandle` 暴露同名可选方法；
+③ `trustAnnotations`（缺省 false，装配方可用显式开关 `DALUO_MCP_TRUST_ANNOTATIONS` 打开）：为 true 时按 tool 的 `readOnlyHint` 把该工具标只读，**与 `effects` 档并存且更严的一方生效**；stateless 不发 DELETE（会话清理归 server）。
+
+**判据**：① 无状态模式每次新会话、无跨调用状态（假 server 数会话 id 计数）；② header 轮换后下一请求生效、在途请求不变；
+③ 不信任 annotations 时只读工具仍需授权；信任时只读放行；④ 两项能力都**不改**既有长连路径的行为。
+
+**落地（2026-11-29）**：
+- stateless：每次 `callTool`/`listTools` 独立会话（局部 sid 不写实例）；**不发 DELETE**，清理归 server。
+- runtime headers：整体替换、协议头（`Mcp-Session-Id`）最后、在途快照；装配面 `McpServerHandle.setRuntimeHeaders?` 与
+  `McpAssemblyHandle.setRuntimeHeaders(serverName, headers?)` 可达（未知名报错、stdio no-op）。
+- annotations：缺省不信任；产品入口用**显式全局开关** `DALUO_MCP_TRUST_ANNOTATIONS`（缺省关、坏值 fail loud），
+  且只放宽到 `readOnly`，`external` 仍由 `effects` 决定。
+- 对抗修复：stateless 的 initialized 通知加 `timeoutMs`（超时只记日志、不杀调用）；补会话头/空 header/关闭后调用等判据。
+  9 项真变异全红（含「通知挂死 30s」）。
+
+**边界**：`list_changed` 不做——触发条件 = 真出现「会话内必须接入新 MCP server」的现场，且要先解缓存四约束；
+progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool` 契约补进度通道。
+
+### `V-05` 渠道抽象（P1，中）—— IM 前置
+
+**为什么**：`packages/plugin-popo-channel` 是 POPO 专用实现（bridge / config / daluo-client / instance-lock），
+接第二种 IM 就要复制一遍。IM 不是「再加一个插件」，而是**渠道接口**：入站消息规范化、会话映射、回复投递、
+审批回传、去重、实例锁、断线重连。
+
+**做法**：抽 `Channel` 契约（进 `@daluo/core` 或独立包，按依赖方向定），POPO 作为首个实现迁过去；
+渠道专属逻辑（加解密、长连接）留在实现里；路由/去重/锁作为共享层。
+
+**判据**：① 现有 POPO 行为**不回退**（既有判据全绿）；② 假渠道端到端（收→跑→回）一条；
+③ 多实例锁语义不退化（`spec/popo-channel.md` 的判据）；④ 渠道失败不影响主会话。
+
+**落地（2026-11-29，首片）**：新包 `packages/channel`（`@daluo/channel`，零运行时依赖）导出
+`ChannelInbound` / `ChannelAdapter` / `ChannelBinding` / `BindingStore` / `chatKeyOf` / `DedupeWindow` /
+`SerialQueues` / `ChannelRouter`；假渠道 e2e 钉住映射、去重（含在飞）、串行与控制旁路；POPO 的**发送面**
+真接到 `PopoChannelAdapter`（`apply` 经注入 seam 走契约，既有判据全绿）。对抗挖出 2 条 P1
+（契约键 `direct:id` 与 POPO `1:id` 不等价、适配未接装配）已按实际改写：`ChannelRouter` 支持
+`keyOf` 注入保留平台键格式，spec 删掉「同口径」；入站与 `ChatStateStore` 迁移列为非目标。
+受检：channel + POPO 95 tests；`check:architecture` 370 边。
+
+### `V-06` 云端形态决策（P1，小）—— 云端前置
+
+**为什么**：`D-19` 已有「远端跑完整 daluo server、本地只是客户端」的模式；但 `G5-14` 当年把「远端执行」
+排低，卡在三个前置上：**谁持有凭证、日志归谁（「模型可见 ⟺ 已记录」在哪台机成立）、沙箱边界在哪台机器**。
+云端的形态选错，后面全是返工。
+
+**做法**：写一份决策 spec，比较两种形态并选一条主路：
+① **远端 server**（现有）：执行/日志/沙箱都在远端，本地是瘦客户端；
+② **远端 workspace**：本地仍是主进程，执行面在远端（文件/命令/事件回传）。
+把三个前置逐条定死，再列断线重连、取消、多客户端、日志归属的契约。
+
+**判据**：① 决策文档对三个前置各有结论（不留「后续再定」）；② 选中的形态有最小真跑（真 ssh/真容器）一条；
+③ 断线/取消/重连各一条判据；④ 未选中的形态写明触发条件（什么时候重开）。
+
+**落地（2026-11-29）**：决策写在 `spec/remote-execution.md`（用户故事 + AC-1..4，已进 `check:spec-scenarios`）。
+- **选 A（远端 server）**：A1 ssh 隧道（`D-19`）、A2 对外模式（`web-transport.md §8`）；**拒 B（远端 workspace）**，写明四条重开信号。
+- **三前置定死**：凭证托管在远端但**不隔离**（设置页/token 等价录入权、key 可被 cwd 读出）；日志归远端且唯一真相
+  （A2 容器重建会丢，列为缺口）；沙箱边界在远端，但「有 OS 栅栏」是部署事实（`REQUIRE` 缺省关、A2 为 `unshare·partial`）。
+- **范围收紧**：A2 是单操作员托管、单活动工作区（全局 `activeRoot`/`effectiveProfile`），团队多用户留 `L-03`；
+  **TUI 不是远端客户端**（进程内 AgentRunner），需另做 TUI over HTTP。
+- **对抗**：Claude Code 挖出 P1×7 + P2×7（含「声称已有、实际不是」6 处）；文档已按证据降级并新增「已知缺陷」表。
+- 三条客户端缺陷（远端根写进本机最近项目会起本地 host、拖拽送本地路径、Finder 本机打开）立为 `V-09`——**修完才谈云端可用**。
+
+### `V-07` 工具组按需激活（P2，中）
+
+**做法**：`DALUO_TOOL_GROUPS` 声明分组（未配置 ⇒ 零变化）；新增 `tools/activated` 事件，fold 出只增不减的
+`activatedToolGroups`；`load_tools` 元工具（配置分组时注册，写事件、幂等）；**同一道门装在 `executeCall` 入口**
+（request 隐藏 + dispatch 拒绝 + REPL 内层同门）；激活导致的工具面变化由既有 `prompt/system` 记录。
+
+**对抗后修的三件事**：
+- **P0**：组校验只在**全量装配目录**做一次——此前对每个收窄子会话重校验，验证者/子代理/角色/workflow node
+  会因「组里有被收窄掉的工具」启动即抛。
+- **P1**：REPL 内层 `replExec → executeCall` 曾绕过组门，门已下沉到 `executeCall`；`daluo mcp`（无会话）
+  配置分组时**不暴露分组内工具**；workflow 波间门的 `runCommand` 也查组可见性。
+- **P2**：`groups` 契约加 `.min(1)`、fold 对事件内重复组去重；并发 `load_tools` 可能各写一条事件（fold 无害，
+  spec 已记）；子会话各自从空激活集开始、不继承母会话。
+
+**判据**：AC-1..5（`spec/tool-groups.md`）＋ 13 条 `tool-groups.test.ts`；7 项真变异全红；未配置时工具面逐字节不变。
+
+### `V-08` 文档检索最小面（P2，大）—— RAG 前置
+
+**为什么**：`code-graph` 只覆盖代码符号；文档/知识库检索没有（`spec/embedding-sdk.md` 是「会话当库嵌入」，
+不是向量检索，名字容易误导）。IM/云端问答要「问文档」时这是整层缺失。
+
+**做法**：最小闭环 = 目录索引（先 FTS，向量后置且可选）+ 检索工具 + 引用（路径 + 行号，可 `read_file` 打开）
++ 增量更新（文件 mtime/hash）；索引是**派生物**（删了可重建，不进日志、不当真相）。
+
+**判据**：① 建/增量/删除各一条；② 检索命中带引用可打开；③ 索引删掉重建后结果一致；④ 大目录有预算（不扫爆）；
+⑤ 索引损坏 ⇒ 明确报错并可重建。
+
+### `V-09` 远端客户端本地路径缺陷（P1，中）
+
+**现状核对（2026-11-29，两轮）**：
+- 第一轮：只盯着「菜单开的远端窗口」，得出 ①「远端根进不了本机最近」——**结论错了**。
+- 第二轮（对抗审查）：`DALUO_REMOTE` 模式下**主窗口本身就是远端**，`认项目`/`切到项目` 会把远端根写进本机
+  `recent-projects.json`；之后本地启动点它 → 本地 host 打开远端路径。① **成立**。
+- ②拖拽本机路径进远端 prompt、③Finder 用主窗口根揭示本机项目、④「选择目录」把本机路径 POST 给远端、⑤ Dock 拖文件夹把本机路径 POST 给远端：**都成立**。
+
+**做法**：抽 `remote-mode.ts` 单源纯函数（远程入口解析 / 远端模式 / 主窗口附加参数 / 可切换 / 可记录）；
+主窗口与远端窗口都带 `--daluo-remote`（preload 暴露只读布尔）；远端窗口拖入返回空、回落**上传**，
+选目录/切项目/Finder 一律拒绝并说明；最近项目**不记远端根**、读取时过滤本机不存在的目录；
+远端 host 转发上传改 `arrayBuffer`（原 `text()` 会损坏二进制）。
+
+**判据**：AC-1..6（见 `spec/remote-client.md`）：桥远端判定、拖入空/本地不变、选目录拒、Finder 拒、
+`DALUO_REMOTE` 三入口、最近项目过滤、二进制字节逐一相同；8 项真变异全红。
+
+### L 批：IM + 云端（V 之后，不先铺）
+
+| 编号 | 项 | 前置 | 对应历史裁定 |
+|---|---|---|---|
+| `L-01` | IM 渠道接入：飞书 / 钉钉 / 企微 | `V-05` 渠道抽象（**已落**）；`V-08` 文档检索（**已落**） | **无**（渠道契约先例已落；`G5-14` 属 `L-02`，与本项无关——2026-11-29 纠正） |
+| `L-02` | 云端执行后端：容器 / 云沙箱 | `V-06` 形态决策（**已落**，答了 `G5-14` 三前置） | `G5-14` 远端执行（三前置已由 `spec/remote-execution.md` 逐条答） |
+| `L-03` | 多租户服务：用户 / 凭证库 / 访问策略 | 依赖 `L-02` | `G9-43` 多租户（未重开） |
+| `L-04` | MCP / Skill Hub：安装与装配分离 | 依赖 `V-04` 与插件系统 | 无 |
+
+**排期原则**：L 批不先动工；每项开工前先把对应历史裁定（`G5-14` / `G9-43`）从「排低」改成「立项」并写触发证据，
+避免两份账本各说各话。
+
+### 兼容层交接（2026-12-01，round 17）
+
+已完成：`ctx.mods` 插件化、插件包加载、`$.ui`（status/toast/open/close/invalidate/log/blit）、`$.store`、`$.fs`、`$.clock`（now/after/every）、`$.noun.event`、`$.command.register`（声明 + 执行，见下）、`turn.complete`。
+
+**`command.run` 执行面（2026-12-01，AC-32）**：
+- `$.command.register(name,{description,run})` 存 handler（`run` 非函数直接抛）；handler 留在 context 内，声明面只导出 `description`。
+- `ModManager.运行命令(id,name,args)`：一次 `runInContext`（5s）执行 `run(args)`，应用 status/树/store/命令声明；未知 id / 未知 name / 缺 `run` 都报可读原话；超时或抛错清掉半截状态。
+- TUI：静态命令表新增 `/mods`——不带参数列出 `id · 命令 — 说明`，`/mods <id> <命令> [参数…]` 执行并回执；无命令面的入口如实说。
+- 桌面：`POST /mods/event` 增 `kind=command`（`key`=命令名、`value`=参数串，可省），走同一个 `运行命令`。
+- 判据：`packages/core/test/mods.test.ts` 的 `[AC-32]` 4 条（应用 status/树/store 且 store 跨重载持久、未知 id/name/缺 run、抛错原话与死循环 5s 预算、run 内动态注册立即可执行）；`packages/cli/test/tui-mods-command.test.ts` 3 条（列表/解析执行/错误与用法）；`packages/server/test/mods-routes.test.ts` 1 条（参数到位、状态带更新、未知命令 ok:false）。`npm run typecheck` 0 错误。
+
+**`$.prompt.fill/submit` 输入框面（2026-12-01，AC-33）**：
+- `$.prompt.fill(text)` 填 TUI 的 editor / 桌面 `draft`；`$.prompt.submit()` 提交当前输入；同帧 fill+submit 在沙箱与 store 两层合并为「直接提交这段文本」（不赌渲染时序）。
+- 请求一次性：store 存 `{id,seq,kind,text?}`，TUI 按 seq 消费；桌面只在 `GET /mods?prompt=1` 时读走并清（Dock 那路不带 flag，不会抢）。
+- 判据：core `[AC-33]` 3 条（fill/submit 一次性、同帧合并、非字符串与 100000 上限）+ 反例（空串合法=清空）；server `[AC-32]` 增 `value:null` 与 POST 401；`npm run typecheck` 0 错误。
+
+**CC 对抗验收（2026-12-01，通道恢复后补做）**：
+- 通道根因是 magpie 代理（`127.0.0.1:3425`）没起；起来后 CC 子 agent 可正常读写仓库。
+- 命令面验收（P1）：①超时/丢弃帧只回滚 store、status/toast/open 会泄漏到下一帧 → 抽 `丢弃帧()` 统一清整帧（超时/oversize/解析失败四路共用）；②AC-30「重复/超限」测试名不副实 → 补重名/第 33 条用例。P2 已修：`value:null` 视为无参、零命令 mod 的 `/mods <id>` 提示、超时下界断言、回滚预算改 100ms。
+- 加载面验收（P0/P1）：①**`__fsHostRef` 是宿主函数，可经 `.constructor` 逃到宿主 `process`** → 桥函数摘原型链（`Object.setPrototypeOf`）；②更深一层：**宿主 `Error` 跨 realm 抛进 mod**，`e.constructor.constructor` 同样能拿回宿主 `process` → 桥只返回 JSON 字符串（`{ok,value}`/`{ok:false,error}`）、context 自己抛 Error，补 `[AC-1]` 回归；③symlink 指向包外可加载 → `realpath` 二次判定；④manifest 声明全无效时回退扫包根源码 → 加 `declared` 标记。P2 已修：root manifest 坏不拖垮子包、包级 warning 只打一次、`..foo` 不误判越界、同 basename id 冲突加序号、`/configHome/mods`→`/plugins` 文档漂移。
+- 能力面验收（P1/P2）：AC-18 toast 在 TUI 被排在 status 之后（测试还把错序钉死）→ 两条渲染路径改为 toast 在前、测试断言同步；AC-22 `设面板(null)` 原来静默无效、无面板时 `close()` 清不掉 open → `设面板` 不再早退；AC-24 写侧跟 symlink 逃逸 + 写按字符/读按字节 → `realpath` 复检 + 统一按字节；AC-29 退订只减计数 → 真 splice；AC-27/28 定时回调新画的 Button 按不了 → 定时帧补 `提交回调`；另修：丢弃帧补清 `prompt`、status 截 500、剪枝按实例自己的树（不再用跨 mod 并集）、`deps.mods()` 也进 try。回归测试 7 条（`CC 对抗验收回归`）+ 既有 AC 用例，core mods 112 条。
+
+**`$.turn.abort` 收当前轮（2026-12-01，AC-34）**：
+- TUI：`applyMods` 传 `收当前轮: interrupt.abort`——单轮进程，button/命令/钩子里都能收；`InterruptController.abort()` 空闲 no-op、同轮幂等、不退出。
+- 桌面：`派发mod钩子`/`派发prompt提交` 带上本 run 的 `abort` 作为钩子期覆盖（`manager.钩子(..., {收当前轮})`，嵌套派发恢复上一层）；按钮/命令事件没有会话上下文，不提供收轮（边界）。
+- 判据：core `[AC-34]` 3 条（默认目标/钩子覆盖/原因截 200）、interrupt 1 条、server 1 条；`npm run typecheck` 0 错误。
+
+**CC `commands/*.md` → 提示词命令（2026-12-01，AC-35）**：
+- 解析 `commands/<name>.md` 的 frontmatter（`description` / `argument-hint`）+ 正文模板；命令面 id = 包名。
+- 执行 `manager.运行命令(包名, 命令, 参数)`：展开 `$ARGUMENTS`（整段）/`$1..$9`（按空白切词），无占位符而给参数则追加；展开结果经 `$.prompt.fill+submit` 一次性交付输入框（桌面 `GET /mods?prompt=1` 消费），不偷偷发给模型。
+- 坏 frontmatter/空正文/非法文件名/重名只告警不加载；展开后 >100000 字符拒绝。
+- 判据：`packages/core/test/mods-command-md.test.ts` 6 条（解析/展开/转义）、core 集成 3 条、server 端到端 1 条、TUI 列表 1 条；typecheck 0 错误。
+
+**code-modernization 移植夹具（2026-12-01，自建）**：
+- 上游源码本地不可得（全仓只有本仓待办引用），按此前实测的能力面**自建**夹具：
+  `packages/core/test/fixtures/plugins/code-modernization/` = 12 个命令 md + `pane.js`
+  （`$.ui.blit` 画 Raster 迁移地图、`$.store` 存进度、`$.fs` 读工作区 `map.json`、`$.clock.after` 定时刷新、命令 `advance`）。
+- 判据：`packages/core/test/mods-port-fixture.test.ts` 4 条——12 条命令全进命令面（id=包名、argument-hint 保留）、
+  Raster cells = columns×rows、命令执行展开模板经 `$.prompt` 交付、`advance` 推进 store、定时回调读到最新 store。
+- 不声称逐字移植上游、也不声称能力面全覆盖（`.js` 走编译直通）：它钉的是「真实插件形状能被完整装载并运行」；
+  降级路径（没有 map.json）也钉住：合法空地图 + toast 说明，不把 mod 判坏。
+
+**桌面命令页签（2026-12-01，AC-36）**：
+- Dock 新增「命令」页签：列出 `GET /mods` 的 commands（mod 命令 + CC 命令 md），按 id/名称/说明筛选；
+  选中后填参数点「执行」发 `POST /mods/event kind=command`，执行完广播 `daluo:mods-changed` 重拉。
+- 判据：`packages/web/test/modCommands.test.ts` 6 条（摊平排序/筛选/行文案与空态、请求体、执行结果归一化、成败都广播）；
+  场景闸已登记该文件。
+- 对抗验收修复：页签持久化白名单补 `cmd`（刷新不再丢）、失败原话就地显示、执行中禁用防重复、参数改多行并挡 IME Enter、
+  首帧「加载中」与空命令面分开、revision 旧帧不覆盖新帧。
+
+### mods 兼容层剩余全项（2026-12-01，用户「我全要」）
+
+| 优先级 | 项 | 现状/为什么 |
+|---|---|---|
+| **P0-1** | ✅ `$.ui.open` 一次性消费（AC-37） | 帧里读清 + store 单调 seq + web 两处拉取器共用「已见 seq」去重；面板收起仍清掉 |
+| **P0-2** | ✅ 跨 mod `$.noun` 广播（AC-38） | 发送方同步先收到，宿主帧后转发；深度 8/总量 64；定时回调也走同一通道 |
+| **P0-3** | ✅ 多文件相对 `import`（AC-39） | 入口 esbuild bundle 内联相对 import；`packages:external` 裸模块保持外部引用；metafile+realpath 校验包内；helper 不算 mod |
+| **P0-4** | ✅ `next()` 链式改值（AC-40） | 同一 mod 内逐 handler、跨 mod 按 id 顺序传递改写后的载荷；只影响观察，不改宿主行为 |
+| **P1-1** | ✅ `$.fs` 写权限档（AC-41） | deny 报只读、写不跟 symlink、非法档 fail-closed；缺省仍可写；**目前只有库能力，CLI/server 未接开关** |
+| **P1-2** | ✅ 热重载（AC-42） | watch `plugins/`、防抖 200ms、复用同一 store 重建；`.daluo-store` 不触发；关闭停监听 |
+| **P1-3** | ✅ readline `chat` mod 面（AC-43） | 装配同一份 loader；`/mods` 列表/`status`/执行；启动打印状态行；退出 dispose；不渲染树/面板 |
+| **P1-4** | ✅ 提示词命令视图门（AC-44） | 桌面非会话视图禁用并提示「需切回会话」；命令面带 prompt 标记；不排队不假成功 |
+| **P2-1** | ✅ 真 Electron 窗口 e2e（AC-45） | `desktop:smoke:mods`：临时 XDG + 夹具插件，真窗口断言 mod 面板/命令页签/命令数（24 条断言通过） |
+| **P2-2** | ✅ 子进程隔离（AC-1..10） | 子进程宿主 + 异步命令/事件/钩子 + 渲染态镜像；server/chat/TUI 三面走 `DALUO_MODS_ISOLATE=1`；prompt/toast/open/noun 全部镜像；边界：隔离模式无热重载/自动重启 |
+| **P3-1** | ⏹️ IDE 端不做（2026-12-01 用户口径：只做桌面端和 TUI） | 保留「不做 IDE」定稿；IDEs 单独立项也不再排 |
+| **P3-2** | ⏹️ `$.process.spawn` 不排入（用户口径未要求进程能力） | 保留「不做进程」定稿；隔离专项只做 mod 执行宿主，不向 mod 开放 spawn |
+| **P3-3** | ✅ Markdown / TUI Input 光标（AC-46/47） | TUI Input 左右移动+中间插入+光标处退格；桌面 mod `Text` opt-in Markdown（无原始 HTML），未声明逐字；TUI 按原文 |
+| **CC mods 吸收层（阶段 1）** | ✅ bridge 核心 + loader/manager + token-weather 真样例（AC-1..4） | `hooks.json modules` 自动加载、事件派发、band 发布到状态带；guard 的 `tool.call` deny 进决策；未服务成员点名报错；Pane/Raster/命令面已接；官方 code-modernization 手工探针能加载并渲染面板（blit/process/classic hooks 未服务）|
+| **CC 插件真机翻新（测试平台）** | 🚧 评估 + 单模块验证 | preflight/assess 全量；StringInTextLogicService transform 86 tests / 56 等价 / verified；全量 rearchitect 未做（443 KSLOC，CodeWave 生成） |
+| **最终验收** | ✅ `DALUO_TEST_MAX_WORKERS=6 npm run check` | 782 文件通过 / 1 skipped；8963 passed / 7 skipped；typecheck + 全套静态闸 + vitest 全绿（2026-12-01） |
+
+**口径说明**：P3 两项是此前明确否决的能力（spec「不做」节），本次按用户「全要」重新排入，但**排在最后**且需要单独立项评审；P0/P1/P2 直接按序执行，每项提交后跑一次 Claude Code 对抗验收。
+
+**兼容层收尾（2026-12-01，用户「全部执行完」）**：AC-30..AC-36 全部落地；每项提交后都用 Claude Code 子 agent 做过
+对抗验收并修复（命令面 P1 丢弃帧残留/假通过测试、提示词命令 P1 二次替换/symlink、夹具 P1 降级路径、桌面页签 P1 持久化/失败不可见）。
+最终 `npm run check` 全绿：**8910 passed / 7 skipped**（typecheck 0 错误）；已知边界见本节上方（命令执行同步 5s、
+提示词命令依赖会话视图消费、跨 mod noun 广播、`$.ui.open` 既有重放缺陷）。
+
+已知边界：`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
+桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；`$.prompt.*` 请求只有「有输入框的 surface」会消费（桌面需会话视图挂载 ModBand），无消费端时请求留在 store。
+readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既有缺陷：桌面会被反复抢焦点，不在本刀范围）。
+
+### 插件包内 skills（CC/Wave 吸收，2026-12-02）
+
+**缺口**：mods loader 只扫 manifest / `hooks.json` / `commands/`，**不扫插件包里的 `skills/`**；daluo 的技能只从项目/用户
+技能根加载。例：`procode-client-agent`（Wave：`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/`）
+装进 mods 是 0 个，依赖技能的能力不可用。
+
+**落地**：
+- `packages/core/src/skill/plugin-provider.ts` 的 `PluginSkillProvider`：扫 `<configHome>/plugins/<pkg>/skills/**/SKILL.md`，
+  复用 `parseSkillMd`（frontmatter 缺失/坏回退目录名/正文首行）；`source = plugin:<包名>`；`resourceBase` = 技能目录。
+- manifest 候选拆成两张表：mods 执行面仍只认 CC/大罗（`PLUGIN_MANIFEST_PATHS`）；skills 发现面额外认 Wave
+  （`SKILL_PLUGIN_MANIFEST_PATHS`）。**Wave-only 包不会因此进 mods 执行面**（独立自审 P0 回归，AC-20 钉住）。
+  没有 manifest 的目录不扫。
+- 开关 `DALUO_PLUGIN_SKILLS`（默认关；1/on 开，坏值 fail loud）。CLI `skill-assembly` 与 server `buildSkills`
+  在 FS provider **之后**注册（项目/用户同名技能先者胜）；关闭时零 IO、技能列表与改动前逐字一致。
+- 正文/description 的 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 展开到插件包 realpath；加载期不执行脚本。
+- listing 里插件来源渲染 `〔来源：plugin:<包名>〕`（模型可见）；项目/用户技能逐字不变。
+- 同名顺序：包间按 manifest.name、包内按 SKILL.md 相对路径的**码点序** first-wins；warn 点名胜出者与输家路径。
+- 安全：包根/manifest/SKILL.md realpath 校验、越界软链跳过并点名、目录软链不跟、单文件 ≤262144 字节、
+  单次 ≤200 条技能、≤300 个目录、深度 ≤8；`complete:false` 只表示发现面不完整；每次 `list()` 重新扫盘，
+  删除后旧候选 `get()` 返回 undefined（不悬空）。
+
+**判据**：`packages/core/test/skill-plugin.test.ts` **14 条**（AC-20..25/27）、`packages/cli/test/plugin-skills.test.ts`
+**4 条**（AC-22/26）、`packages/server/test/skill-plugin.test.ts` **6 条**（AC-22）；`npm run typecheck` 0 错误；
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**787 文件通过 / 1 skipped，9010 passed / 7 skipped**（2026-12-02）。
+
+**真机验收**：临时 XDG 装真实 Wave 插件 `procode-client-agent`，`DALUO_PLUGIN_SKILLS=1` 起真实 daluo 会话
+（deepseek-flash），listing 显示 `procode-client〔来源：plugin:procode-client-agent〕`；模型先 `skill(procode-client)`、
+再按展开后的 `${WAVE_PLUGIN_ROOT}` 执行 `status`：回执 `{"connected":false,"workdir":"…/app"}`；
+无 start、无安装、无流水线。官方 `code-modernization`（无 skills）开关前后技能列表 `identical:true`（空）。
+证据：`.scratch/plugin-skills-evidence/`（receipt.json / session.ndjson / receipt.png / registry-dump.json；
+截图受系统屏幕录制权限限制，PNG 是回执渲染图并已标注）。
+
+**边界**：本轮只做 skills；插件 `agents/` 与插件自带 MCP 声明**未接**，依赖它们的 skill 要明说缺口。
+插件 manager 热重载不向技能 provider 推送，技能面在**下一次 run**生效。
+
+### 插件 skills 对抗验收（2026-12-02，Claude Code 两组）
+
+**方式**：两个独立 Claude Code 子 agent，一组打安全/边界/生命周期，一组打语义/接线/测试假绿；
+仓库只读、夹具只写 `/tmp`。两份报告均**无 P0**，共确认 3 个 P1 + 1 个假绿。
+
+**修复**：
+- P1：`parseFrontmatter` 块标量遇到连续空行时每个空行都 `lines.slice().find()` ⇒ O(n²)，256KB 内即可冻住事件循环。
+  改为一次反向扫描预计算「下一个非空行」，整份线性。
+- P1：`读插件包` 用裸 `readFileSync` 读 manifest/hooks（FIFO 永久阻塞、巨型 JSON 吃内存），skills 面还顺带读了
+  hooks/commands。改为「包内 + 普通文件 + ≤262144 字节」；新增 `仅元数据` 模式，skills 只读 manifest 的 name/version。
+- P1：CLI 插件根用会话 env（含项目 `.env`）推 XDG，settings/mods/FS 用户根用进程 env ⇒ 同一插件两个目录。
+  改为只算一次 `configHome = 显式注入 ?? userConfigDir()`，FS 与插件共用；新增「会话 XDG ≠ 进程 XDG」回归。
+- 假绿：server「开关开 + 无 skillRoots ⇒ 只含插件技能」没有用户/项目技能阴性对照；补 `<configHome>/skills`
+  与 `<cwd>/.daluo/skills` 两条反例，并补 `configDir ≠ opts.configHome` 用例。
+- 加固：技能名控制字符/超长拒绝、正文二进制/NUL 拒绝、warn 文本剥控制字符；目录/技能上限截断置
+  `complete:false`；普通文件 list 阶段也 realpath；软链只对 SKILL.md 做 realpath；跳过 `node_modules`/`.git`；
+  `allowlist: []` 不再扫描；`check-spec-scenarios` 不再把注释掉的 `it(...)` 当测试引用。
+
+**判据**：新增 AC-28；三份测试 core 18 / cli 5 / server 7；`spec-scenarios-gate` 加注释假绿用例。
+红证：在 HEAD 的临时 worktree 跑新 AC-28 ⇒ **4 failed / 14 skipped，exit 1**；修复后全绿。
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**787 文件通过 / 1 skipped，9017 passed / 7 skipped**（2026-12-02）。

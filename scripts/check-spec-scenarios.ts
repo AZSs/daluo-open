@@ -30,6 +30,29 @@ import { join, relative } from 'node:path'
  * 满足它——「引用」就成了自污染的假绿。绑到「这份 spec 的测试」之后，引用才真的指向它自己的验收。
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
+  { spec: 'spec/mods-cc.md', 测试: ['packages/core/test/mods-cc.test.ts', 'packages/core/test/mods-cc-manager.test.ts', 'packages/cli/test/tui-mods-command.test.ts', 'packages/cli/test/chat-mods-command.test.ts', 'packages/core/test/mods-command-md.test.ts', 'packages/core/test/skill-plugin.test.ts', 'packages/cli/test/plugin-skills.test.ts', 'packages/server/test/skill-plugin.test.ts'] },
+  {
+    spec: 'spec/mods-isolation.md',
+    测试: [
+      'packages/core/test/mods-isolated.test.ts',
+      'packages/server/test/mods-isolated.test.ts',
+      'packages/cli/test/chat-mods-command.test.ts',
+      'packages/cli/test/tui-mods-command.test.ts',
+    ],
+  },
+  { spec: 'spec/channel.md', 测试: ['packages/channel/test/channel.test.ts', 'packages/plugin-popo-channel/test/channel-adapter.test.ts'] },
+  {
+    spec: 'spec/remote-client.md',
+    测试: [
+      'packages/web/test/dropPaths.test.ts',
+      'packages/web/test/desktopBridge.test.ts',
+      'packages/web/test/remoteWindow.test.ts',
+      'packages/desktop/test/window-slot.test.ts',
+      'packages/desktop/test/remote-mode.test.ts',
+      'packages/desktop/test/projects.test.ts',
+      'packages/desktop/test/remote-host.test.ts',
+    ],
+  },
   { spec: 'spec/repl-tool.md', 测试: ['packages/core/test/agent/repl-tool.test.ts', 'packages/core/test/agent/repl-wiring.test.ts'] },
   { spec: 'spec/onboarding.md', 测试: ['packages/cli/test/onboarding-input.test.ts', 'packages/cli/test/onboarding.test.ts'] },
   /**
@@ -60,7 +83,24 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   },
   {
     spec: 'spec/mods.md',
-    测试: ['packages/cli/test/mods.test.ts'],
+    // 判据分三层：内核（沙箱/树/加载/ModManager）、TUI 渲染面、桌面端 server 装配
+    //（2026-11-30 加载器下沉 core 后拆开；只绑 CLI 会让 AC-1/2/3/5 变成「没有测试引用」）。
+    测试: [
+      'packages/core/test/mods.test.ts',
+      'packages/core/test/mods-packages.test.ts',
+      'packages/core/test/mods-multifile.test.ts',
+      'packages/core/test/mods-hot-reload.test.ts',
+      'packages/core/test/agent/mods-tool-call.test.ts',
+      'packages/cli/test/mods.test.ts',
+      'packages/cli/test/chat-mods-command.test.ts',
+      'packages/cli/test/mod-pane.test.ts',
+      'packages/server/test/mods.test.ts',
+      'packages/server/test/mods-routes.test.ts',
+      'packages/server/test/chat-mods.test.ts',
+      'packages/web/test/modBand.test.ts',
+      'packages/web/test/modCommands.test.ts',
+      'packages/desktop/test/smoke-mods-wiring.test.ts',
+    ],
   },
   {
     spec: 'spec/subtask.md',
@@ -68,11 +108,22 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   },
   {
     spec: 'spec/llm-protocols.md',
-    测试: ['packages/core/test/llm/protocol-anthropic.test.ts', 'packages/cli/test/user-config.test.ts'],
+    测试: [
+      'packages/core/test/llm/protocol-anthropic.test.ts',
+      'packages/cli/test/user-config.test.ts',
+      'packages/core/test/llm/loopback-keyless.test.ts',
+      'packages/cli/test/doctor.test.ts',
+    ],
   },
   {
     spec: 'spec/tool-result-data.md',
-    测试: ['packages/core/test/agent/tool-result-data.test.ts', 'packages/cli/test/tui-tool-data.test.ts'],
+    测试: [
+      'packages/core/test/agent/tool-result-data.test.ts',
+      'packages/cli/test/tui-tool-data.test.ts',
+      'packages/core/test/session/thread.test.ts',
+      'packages/core/test/agent/tool-data-summary.test.ts',
+      'packages/web/test/toolDigest.test.ts',
+    ],
   },
   {
     spec: 'spec/observability.md',
@@ -144,6 +195,61 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/support/cleanup.test.ts',
       'packages/web/test/desktopBridge.test.ts',
       'packages/web/test/desktopBridge.test.ts',
+    ],
+  },
+  {
+    spec: 'spec/remote-execution.md',
+    测试: ['packages/core/test/scripts/remote-execution-decision.test.ts'],
+  },
+  {
+    spec: 'spec/tool-groups.md',
+    测试: ['packages/core/test/agent/tool-groups.test.ts'],
+  },
+  {
+    spec: 'spec/doc-retrieval.md',
+    测试: ['packages/core/test/docs/doc-index.test.ts', 'packages/core/test/agent/tools/docs-search.test.ts'],
+  },
+  {
+    spec: 'spec/im-channels.md',
+    测试: [
+      'packages/core/test/scripts/im-channels-decision.test.ts',
+      'packages/plugin-feishu-channel/test/plugin.test.ts',
+      'packages/plugin-feishu-channel/test/sender.test.ts',
+      'packages/plugin-feishu-channel/test/bridge.test.ts',
+    ],
+  },
+  {
+    spec: 'spec/verify.md',
+    // 端类型判定（纯函数）+ 两个内置技能的正文与调用面。
+    测试: ['packages/core/test/skill/verify-surface.test.ts', 'packages/core/test/skill/verify-skill.test.ts'],
+  },
+  {
+    spec: 'spec/code-review.md',
+    // 四处判据：工具校验（core）／正文与钩子（core）／TUI 文本行（cli）／Web 卡片（web）。
+    测试: [
+      'packages/core/test/agent/report-findings.test.ts',
+      'packages/core/test/skill/code-review-skill.test.ts',
+      'packages/cli/test/tui-findings.test.ts',
+      'packages/web/test/findingsCard.test.ts',
+    ],
+  },
+  {
+    spec: 'spec/skill-hooks.md',
+    // 判据集中在「参数分支 / 平台事实 / 来源隔离 / 占位替换」四处；一个文件足够，绑多文件反而稀释引用。
+    测试: ['packages/core/test/skill/skill-hooks.test.ts'],
+  },
+  {
+    spec: 'spec/builtin-skills.md',
+    // 本 spec 自己那五处判据（来源、调用面、授权、插值、端云一致），每处绑自己的测试文件——
+    // 绑成一个大文件会让「某个 AC 没有任何断言」也能被兄弟用例的引用蒙过去。
+    // 钩子 / 结构化输出属 `spec/skill-hooks.md` / `spec/code-review.md`，**不登记在这**（否则闸会去等
+    // 别的 spec 的测试文件，出现「清单里写了它但文件不存在」的假红）。
+    测试: [
+      'packages/core/test/skill/builtin-skills.test.ts',
+      'packages/core/test/skill/skill-allowed-tools.test.ts',
+      'packages/core/test/skill/skill-interpolation.test.ts',
+      'packages/cli/test/builtin-skills.test.ts',
+      'packages/server/test/builtin-skills.test.ts',
     ],
   },
 ]
@@ -229,7 +335,11 @@ export function 扫一份spec(文本: string): {
  * AC 也过关——而模板里写的是「写在注释里等于没有」。限定到标题行，口径才与模板一致。
  */
 export function 标题行s(测试文本: string): string[] {
-  return 测试文本.split('\n').filter((行) => /\b(?:it|test|describe)\s*\(/u.test(行))
+  return 测试文本.split('\n').filter((行) => {
+    // 先剥行注释：`// it('[AC-20] ...')` 不是测试标题（否则注释掉的用例仍算「被引用」）
+    const 代码 = 行.replace(/\/\/.*$/u, '').trim()
+    return /^(?:it|test|describe)(?:\.\w+)?\s*\(/u.test(代码)
+  })
 }
 
 /** 仓里所有测试文件的内容（一次读齐；只扫 `packages/<pkg>/test/`）。 */

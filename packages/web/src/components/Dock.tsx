@@ -25,6 +25,8 @@ import { RewindPanel } from './dock/RewindPanel.tsx'
 import { FilesTab } from './dock/FilesTab.tsx'
 import { TerminalTab } from './dock/TerminalTab.tsx'
 import { EnvironmentCard } from './dock/EnvironmentCard.tsx'
+import { ModPaneView, useModsFrame } from './ModBand.tsx'
+import { ModCommandsView } from './ModCommands.tsx'
 
 interface DockProps {
   readonly collapsed: boolean
@@ -43,11 +45,13 @@ interface DockProps {
   readonly session?: string | null
   /** 回退成功后切到新会话（App 的 openSession）。 */
   readonly onOpenSession?: (name: string) => void
+  /** 当前是否在会话视图（提示词命令的交付依赖它，AC-44）。 */
+  readonly inConversation?: boolean
 }
 
 /** Dock 页签类型：三种面板 + **「开始」启动页**（对齐用户 2026-11-20 截图）。 */
-type 页签类型 = 面板tab | 'start' | 'rewind'
-const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更', rewind: '回退' }
+type 页签类型 = 面板tab | 'start' | 'rewind' | 'mod' | 'cmd'
+const 类型标签: Record<页签类型, string> = { start: '开始', files: '文件', term: '终端', diff: '变更', rewind: '回退', mod: '面板', cmd: '命令' }
 
 /** 一个 Dock 页签（动态列表：可新增/关闭；同一类型允许多个）。 */
 interface 页签 {
@@ -74,7 +78,7 @@ function 读取页签s(): 页签[] {
       if (typeof item !== 'object' || item === null) continue
       const 记 = item as Record<string, unknown>
       if (typeof 记.id !== 'string') continue
-      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff' && 记.type !== 'rewind') continue
+      if (记.type !== 'start' && 记.type !== 'files' && 记.type !== 'term' && 记.type !== 'diff' && 记.type !== 'rewind' && 记.type !== 'mod' && 记.type !== 'cmd') continue
       出.push({ id: 记.id, type: 记.type })
     }
     return 出.length === 0 ? [...缺省页签s] : 出
@@ -128,6 +132,14 @@ function TabIcon({ tab }: { readonly tab: 页签类型 }) {
       <svg className="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <path d="M14 2v6h6" />
+      </svg>
+    )
+  }
+  if (tab === 'cmd') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="m4 7 5 5-5 5" />
+        <path d="M12 17h8" />
       </svg>
     )
   }
@@ -233,7 +245,7 @@ function DockStart({
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot, inConversation = false }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -250,10 +262,41 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
   const [termStats, setTermStats] = useState({ running: 0, total: 0 })
   const [terminalSignal, setTerminalSignal] = useState(0)
   const [新增菜单, set新增菜单] = useState(false)
+  /** 桌面端 mod 面板：状态带在输入框上方，**面板进右栏页签**（对齐 wave/CC）。 */
+  const { frame: modsFrame, 事件: mod事件, 跑命令 } = useModsFrame()
+  const mod自动开过 = useRef(false)
   const 新增菜单容器 = useRef<HTMLSpanElement>(null)
   const 关新增菜单 = useCallback(() => { set新增菜单(false) }, [])
   用外点与Esc关闭({ 打开: 新增菜单, 关闭: 关新增菜单, 容器: 新增菜单容器 })
   const 新增序号 = useRef(0)
+
+  // `$.ui.open`：mod 显式请求开/聚焦面板（与「有 pane 就自动开」并存）
+  useEffect(() => {
+    const 处理 = (): void => {
+      if (!页签s.some((页签) => 页签.type === 'mod')) {
+        const next: readonly 页签[] = [...页签s, { id: 'mod', type: 'mod' }]
+        set页签s(next)
+        保存页签s(next)
+      }
+      set激活id('mod')
+      保存激活('mod')
+    }
+    window.addEventListener('daluo:mods-open', 处理)
+    return () => window.removeEventListener('daluo:mods-open', 处理)
+  }, [页签s])
+
+  useEffect(() => {
+    const 数量 = modsFrame?.panes?.length ?? 0
+    if (数量 === 0 || mod自动开过.current) return
+    mod自动开过.current = true
+    if (!页签s.some((页签) => 页签.type === 'mod')) {
+      const next: readonly 页签[] = [...页签s, { id: 'mod', type: 'mod' }]
+      set页签s(next)
+      保存页签s(next)
+    }
+    set激活id('mod')
+    保存激活('mod')
+  }, [modsFrame, 页签s])
 
   const 激活页签 = 页签s.find((页签) => 页签.id === 激活id) ?? 页签s[0]
   const tab: 页签类型 = 激活页签?.type ?? 'files'
@@ -509,6 +552,20 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
     if (which === 'rewind') {
       return <RewindPanel session={session} {...(onOpenSession === undefined ? {} : { onReverted: onOpenSession })} />
     }
+    if (which === 'mod') {
+      return (
+        <div className="dock-body mod">
+          <ModPaneView frame={modsFrame} onEvent={mod事件} />
+        </div>
+      )
+    }
+    if (which === 'cmd') {
+      return (
+        <div className="dock-body mod">
+          <ModCommandsView frame={modsFrame} onRun={跑命令} 会话视图={inConversation ?? false} />
+        </div>
+      )
+    }
     if (which === 'files') {
       return (
         <div className="dock-body files">
@@ -623,7 +680,7 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
           >＋</button>
           {新增菜单 ? (
             <span className="dock-add-menu">
-              {(['start', 'files', 'term', 'diff', 'rewind'] as const).map((type) => (
+              {(['start', 'files', 'term', 'diff', 'rewind', 'mod', 'cmd'] as const).map((type) => (
                 <button key={type} className="dock-add-item" onClick={() => { 新增页签(type) }}>
                   <TabIcon tab={type} />{类型标签[type]}
                 </button>

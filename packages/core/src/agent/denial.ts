@@ -131,3 +131,31 @@ export function denialLoopActive(
   return counts.consecutive >= (limits.maxConsecutive ?? DEFAULT_MAX_CONSECUTIVE_DENIALS)
     || counts.total >= (limits.maxTotal ?? DEFAULT_MAX_TOTAL_DENIALS)
 }
+
+/**
+ * 「没有交互通道、已按拒绝收尾」的**单点标记**（`L-01` 飞书渠道要用它判断"这一轮是不是因为
+ * 没法审批而被拒")。
+ *
+ * 为什么是常量：文案改一处、判定就静默失联（本文件开头记的正是这类漂移）。产出方
+ * `permission-ask-flow.ts` 与识别方（服务端 `/chat` 的计数）都引用它。
+ */
+export const 无通道拒绝标记 = '无交互通道，已拒绝——fail-safe'
+
+/**
+ * 判断一条工具结果是不是「无通道拒绝」。
+ *
+ * 结果形状有两种：`dispatch` 的 error 正文（string），或 `tool/result.output`（可能包一层对象）。
+ * 只认标记串，不做前缀猜测——`POLICY_DENY_PREFIX` 那条教训（正常结果恰好长得像前缀）在这里同样成立。
+ */
+export function 是无通道拒绝(output: unknown): boolean {
+  if (typeof output === 'string') return output.includes(无通道拒绝标记)
+  if (output === null || typeof output !== 'object') return false
+  const 记录 = output as Record<string, unknown>
+  if (typeof 记录.output === 'string') return 记录.output.includes(无通道拒绝标记)
+  if (typeof 记录.error === 'string') return 记录.error.includes(无通道拒绝标记)
+  try {
+    return JSON.stringify(output).includes(无通道拒绝标记)
+  } catch {
+    return false
+  }
+}

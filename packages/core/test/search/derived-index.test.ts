@@ -231,13 +231,15 @@ describe('DerivedIndex fail-soft（不可用 → ensure 返回 false）', () => 
     idx.close()
   })
 
-  it('ensure 失败后 sync 不抛（静默降级，调用方据 query 空结果回落）', async () => {
+  it('ensure 失败后 sync 不抛、但**返回 false**（调用方据此回落，不再靠 query 空结果猜）', async () => {
     const dir = await tempDir()
     const blocker = join(dir, 'blocker')
     await writeFile(blocker, 'x', 'utf8')
     const idx = new DerivedIndex(join(blocker, 'sub', 'i.sqlite'))
-    await expect(idx.sync([src('a.jsonl', 'f1', [row('a.jsonl', '2', '内容')])])).resolves.toBeUndefined()
+    // 静默降级的前提变了：不抛，但必须把「没写成」告诉调用方——否则「索引是旧的」会被读成「没有」
+    await expect(idx.sync([src('a.jsonl', 'f1', [row('a.jsonl', '2', '内容')])])).resolves.toBe(false)
     expect(idx.query(['内容'])).toEqual([])
+    expect(idx.最近错误()).toBeTruthy()
     idx.close()
   })
 })

@@ -31,6 +31,7 @@ import {
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
   解析权限规则, type PermissionRule,
+  SkillGrants,
   // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
   校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
 } from '@daluo/core/internal'
@@ -196,6 +197,11 @@ export interface SessionSetup {
   confirm?: (question: string) => Promise<boolean>
   /** 技能注册表（spec/skill.md）：调用方传给 runner，由 runner 列候选 + 装配 skill 工具。 */
   skills: SkillRegistry
+  /**
+   * 本次会话的技能运行时（`spec/builtin-skills.md` §3/§4）：授权集合随技能加载累积，run 开始清空。
+   * 调用方交给 runner 的 `skillRuntime`，**同一个对象**也是 policy `rules` 取值函数的来源。
+   */
+  skillGrants: SkillGrants
   /**
    * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）——
    * 会话建立时读一次，**每个 runner.run 都要带上它**（`spec/system-prompt.md` 决策 6：
@@ -544,6 +550,11 @@ export async function setupSession(input: {
    */
   const 权限规则 = 解析权限规则(设置.values[SETTING_PERMISSION_RULES])
   /**
+   * 本次会话的**技能授权**（`spec/builtin-skills.md` §3）：技能加载时往里声明 `allowed-tools`，
+   * policy 每次判定现取。交给 policy 的是**函数**而不是快照——否则技能加载后声明的规则永远不生效。
+   */
+  const 技能授权 = new SkillGrants()
+  /**
    * 会话授权账本（刀67）：**这里建一份**，装配方把同一实例既递给壳（写门）又递给 runner（读门）。
    * 建在装配层而不是各入口：两处各建一份的话，「本会话总是允许」会变成一句空承诺
    * （批了只写进其中一份，判定看另一份）。
@@ -583,7 +594,7 @@ export async function setupSession(input: {
       profile,
       getProfile,
       readOnlyRoots: 可读根,
-      rules: 权限规则,
+      rules: () => [...权限规则, ...技能授权.snapshot()],
       /**
        * **追加的只读安全程序**（`P1-11`）：设置里的 `permission.readOnlyPrograms`。
        *
@@ -637,7 +648,7 @@ export async function setupSession(input: {
   const goalMode = goalModeFromEnv(env)
   const ts = Date.now()
   // 技能注册表（spec/skill.md §5）：装配整块在 `skill-assembly.ts`（先者胜的根顺序 + `DALUO_SKILL_USER` 门）。
-  const skills = 技能注册表(cwd, 技能根, env)
+  const skills = 技能注册表(cwd, 技能根, env, input.configHome)
   // 定价表（spec/pricing.md，G7-31）：成本预算要用它。坏配置 ⇒ 出声 + 不带——随后 runner 若发现
   // 「设了 maxCost 却没有可用定价」会明确报错（那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
   let pricing: PricingTable | undefined
@@ -669,6 +680,7 @@ export async function setupSession(input: {
     sessionId: input.sessionId,
     ...(对外confirm !== undefined ? { confirm: 对外confirm } : {}),
     skills,
+    skillGrants: 技能授权,
     // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 五处候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
     ...(() => {

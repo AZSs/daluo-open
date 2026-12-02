@@ -35,9 +35,11 @@
     "access": "public"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.66.0",
     "@standard-schema/spec": "^1.1.0",
     "@xterm/headless": "^6.0.0",
     "chalk": "^5.6.2",
+    "esbuild": "^0.28.2",
     "highlight.js": "^11.12.0",
     "ink": "^7.1.1",
     "marked": "^18.1.1",
@@ -47,9 +49,9 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@daluo/computer-use": "*",
-    "@daluo/cordis": "*",
     "@daluo/core": "*",
+    "@daluo/cordis": "*",
+    "@daluo/computer-use": "*",
     "@daluo/lsp": "*",
     "@daluo/memory": "*",
     "@daluo/server": "*",

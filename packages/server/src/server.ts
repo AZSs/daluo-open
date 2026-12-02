@@ -9,12 +9,14 @@
  * 每个请求先过两关（spec/web-transport.md §2/§3）：**信任围栏**（Host 必须 loopback、Origin 同源、
  * 拒 `Sec-Fetch-Site: cross-site`）→ **会话 cookie**（`/auth` 用 launch token 换，`/health` 与 `/auth` 除外）。
  */
+import type { ModsActionManager } from '@daluo/core/internal'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, basename, sep, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createLazyModsService } from './mods.ts'
 
 import { applicationRoots, launchDetached, launchSpecFor, listApplications } from './open-external.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -100,12 +102,13 @@ import { settingsRoutes } from './settings-routes.ts'
 import { sessionRoutes } from './session-routes.ts'
 import { pluginManagementRoutes } from './plugin-management.ts'
 import { goalRoutes } from './goal-routes.ts'
+import { modsRoutes } from './mods-routes.ts'
 import { writerBusyReason } from './writer-guard.ts'
 import { 搜索响应 } from './search-route.ts'
 import { webRoutes, webShell, type WebServerOptions } from './web.ts'
 import { isWithinDir, liveWriterPid, readRepairs, writerBusyMessage } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
-import type { DiagnosticsProbeFn } from '@daluo/core/internal'
+import type { DiagnosticsProbeFn, ModManager } from '@daluo/core/internal'
 import { Context } from '@daluo/cordis'
 import { buildThread, buildTrajectory, createAskChannel, createSessionGrants, estimateTokens, liveAsks, measureSessionTokens, type AskChannel, type SessionGrants } from '@daluo/core/internal'
 import { computeTurnChanges, undoLastTurn } from './turn-changes.ts'
@@ -236,6 +239,11 @@ export interface DaluoFetchHandle {
    */
   runs: RunRegistry
   /**
+   * **mod 管理器**（`X-03`）：桌面端画 mod 面的唯一来源，与 CLI 共用 core 的加载器 / 限额。
+   * 惰性：没访问不读 `<configHome>/plugins`（接线见 `./mods.ts`）。
+   */
+  readonly mods: ModsActionManager
+  /**
    * **这条 (方法, 路径) 的请求体上限**（R4；`spec/web-transport.md` §7）。
    *
    * 为什么要有它：body 是在**派发（含路由匹配）之前**读进来的，所以 node:http 适配器必须能自己问出
@@ -333,6 +341,10 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * （沿用凭证那条先例；2026-09-17 的事故见 `shouldAutoRegister` 的注释）。
    */
   const configDir = (): string => opts.configHome ?? userConfigDir(process.env)
+  /** mods 服务（惰性；目录 `<configHome>/plugins`，与 CLI 同一约定）。 */
+  const modsBridge = createLazyModsService(configDir, () => activeRoot, opts.env ?? process.env)
+  const modsServiceOf = () => modsBridge.get()
+  const modsOf = () => modsServiceOf().manager
   /**
    * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
    * 每次 `/chat` 开头按**这个请求的会话日志**刷新（fold 的 `profile`）——
@@ -413,8 +425,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // **唯一活动会话的通道**（issue #70）：工具装配按根缓存、不认会话；并发时给 undefined 让
     // Guardian 的 review 确认 fail-safe 偏拒，而不是落到「最后开跑的那个」通道上串台。
     singleActiveChannel: () => (channels.size === 1 ? [...channels.values()][0] : undefined),
+    mods: modsServiceOf,
   })
-  const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, serveStatic } = 工具
+  const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, skillGrants, serveStatic } = 工具
 
   /**
    * 切换活动工作区根（spec/settings.md 决策 3）：**作废并关闭缓存的工具装配**——
@@ -499,11 +512,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       effectiveProfile: { set: (value) => { effectiveProfile = value } },
       buildTools,
       buildSkills,
+      skillGrants,
       decisionFor,
       modelFor,
       activeProviderCfg,
       compact,
       newLogFile,
+      mods: modsServiceOf,
       compactForModelResolver,
     }),
     // 页面外壳与插件 UI 面板三条（拆 `server.ts` 第 20 刀）：`GET /` 与 `GET|POST /plugin-ui`。
@@ -611,6 +626,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       ensureActiveRootRegistered: () => ensureActiveRootRegistered(activeRoot, configDir()),
       maxExportBytes: opts.maxExportBytes ?? DEFAULT_MAX_EXPORT_BYTES,
     }),
+    // mods 面（桌面端渲染用；拉取式，树不进事件流）
+    ...modsRoutes({ mods: modsOf }),
   ]
 
   /**
@@ -641,6 +658,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     routes: endpointRoutes.list(),
     // R10：装配方直接查/验注册表（诊断、测试断言、产品自己做进度面板）
     runs,
+    // mods：惰性建，首次访问才读 `<configHome>/plugins`（见 `modsOf`）
+    get mods() { return modsOf() },
     // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
     maxBodyBytesFor,
     close: async () => {
@@ -653,7 +672,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       // 三份进程级资源（工具/CUA/插件装配）：派生索引的 sqlite 句柄在 Windows 上会锁住
       // `.daluo/index/*.sqlite`；插件 `ctx.effect` 里可能 spawn 子进程/开监听/挂 watcher。
       // 装配失败的 promise 直接吞掉：半路抛错时资源未建成（或已由调用方善后），close 不该再抛。
-      await 工具.close()
+      // mods 服务是私有 Context 的进程内资源：即使工具装配 close 抛错也要收
+      try {
+        await 工具.close()
+      } finally {
+        modsBridge.dispose()
+      }
       // 后台任务同样是进程内运行态；**只停自己的**（`D-18`：不加归属会杀掉别的窗口的活，实测过）。
       backgroundRegistry().shutdown({ owner: hostOwner })
       // 终端是本进程起的长驻 shell：**必须一起收**，否则服务关了、shell 还挂着（孤儿进程；

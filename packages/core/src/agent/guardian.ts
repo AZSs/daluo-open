@@ -8,6 +8,8 @@ import { resolve } from 'node:path'
 
 import { z } from 'zod'
 
+import { POLICY_DENY_PREFIX, 无通道拒绝标记 } from './denial.ts'
+
 import type { LlmClient } from '../llm/client.ts'
 import { parseStructured } from '../llm/structured.ts'
 import type { ToolOutcome } from './tool.ts'
@@ -274,6 +276,14 @@ export async function 动作要点(toolName: string, input: unknown): Promise<st
  * 没有通道（`run`/`server` 的既有装配、headless）时行为**逐字不变**：review → error。
  * 这不是 fail-open——`confirm` 抛错同样落到下面的 catch（fail-closed 拒绝）。
  */
+/** `confirm` 抛这个 ⇒ Guardian 按「没有审批通道」收尾（不是「用户拒绝」——那对 IM 是假话）。 */
+export class 无审批通道错误 extends Error {
+  constructor() {
+    super('本 run 没有审批通道')
+    this.name = '无审批通道错误'
+  }
+}
+
 export function createGuardianListener(
   llm: LlmClient,
   opts: {
@@ -334,7 +344,16 @@ export function createGuardianListener(
       // **问句 = 事实 + 疑虑**（`动作要点` 的注释里记了改前的现场）：第一段从入参取「要批的是哪个动作」，
       // 审查模型那句自然语言排在最后一行。只看理由不看对象，等于让人觉得在批一个没有对象的问题。
       const 行 = await 动作要点(exec.toolName, exec.input)
-      const 允许 = await opts.confirm(`${行.join('\n')}\nGuardian 的疑虑：${assessment.reasoning}`)
+      let 允许: boolean
+      try {
+        允许 = await opts.confirm(`${行.join('\n')}\nGuardian 的疑虑：${assessment.reasoning}`)
+      } catch (error) {
+        // 没有审批 UI 的渠道（IM）用这个错误把我们打回来：这是「没人可问」，不是「问了被拒」
+        if (error instanceof 无审批通道错误) {
+          return { kind: 'error', message: `${POLICY_DENY_PREFIX}${无通道拒绝标记}（Guardian：${assessment.reasoning}）` }
+        }
+        throw error
+      }
       return 允许
         ? next()
         : { kind: 'error', message: `Guardian review：用户拒绝执行（${assessment.reasoning}）` }

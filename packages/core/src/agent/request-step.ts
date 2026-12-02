@@ -43,6 +43,7 @@ import type { ChatMessage, LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 import { assembleSystemPrompt } from './system-prompt.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
+import { contextPressureBand, contextPressureEnabled, contextPressurePart } from './context-pressure.ts'
 import { nestedDocParts } from './nested-docs.ts'
 import { backgroundNoticeParts } from './background-notice.ts'
 import { backgroundRegistry } from './background.ts'
@@ -143,7 +144,12 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       }
 
       // 从注册表取工具集（scope 可见面）——循环时 LLM 能看上下文
-      const toolsList = ctx.tools?.list() ?? []
+      // **工具组过滤**（`V-07`）：未配置 ⇒ 恒 true（零变化）；配置了 ⇒ 所属组全部未激活的工具不可见。
+      // 激活态来自 fold（`log.state.activatedToolGroups`）——与 dispatch 门读同一份。
+      const 激活组 = new Set(log.state.activatedToolGroups)
+      const 组配置 = ctx.tools?.toolGroups
+      const 工具可见 = (name: string): boolean => 组配置 === undefined || 组配置.可见(name, 激活组)
+      const toolsList = (ctx.tools?.list() ?? []).filter((t) => 工具可见(t.name))
       // 记忆行为指引（spec/a4-memory.md）：装配 memory capability 时追加
       const hasMemory = toolsList.some((t) => t.capability === 'memory')
       // 待办行为指引（spec/todo.md）：装配 todo capability 时追加
@@ -200,7 +206,9 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         },
       })
       const systemMessage: ChatMessage = { role: 'system', content: systemContent }
-      let tools: LlmToolDef[] = ctx.tools?.schemas() ?? toolsList.map(toolToDef)
+      // `schemas()` 与 `list()` 都来自同一个 ToolRegistry；这里仍按名过滤一次，保证工具组门对
+      // **模型面**（发给 LLM 的 schema 数组）本身生效，而不只作用于 list().
+      let tools: LlmToolDef[] = (ctx.tools?.schemas() ?? toolsList.map(toolToDef)).filter((t) => 工具可见(t.function.name))
       // kick 轮（spec/plan-mode.md 演进节）：**收走探索工具**——只留 concludesTurn 的工具（exit_plan_mode），
       // 逼模型产出文本/计划。消费即清（只 kick 一轮，下轮满血）。
       if (ctx.planKick) {
@@ -370,6 +378,49 @@ if (log.state.planMode) {
             type: 'context/injected',
             content: block,
           })
+        }
+      }
+      /**
+       * **上下文压力档位**（`V-02`，spec/system-prompt.md 演进「上下文压力档位」）——**独立小事件**，
+       * 不并进主 parts 块（P1 审查修复）：主块是 date/skill/workspace/记忆的合成体，把压力并进去，
+       * 跨 60→80 时新块与旧块不是前缀关系 ⇒ 会**整段重新追加**（静态块每跨一档重发一次，最多 3 次）。
+       * 独立事件只有档位+建议几十字，跨档的增量就真的只是这几十字。
+       *
+       * 口径与发送前压缩**同一套**：`measureContextTokens().promptTokens`（历史 + 静态 system + 工具定义）
+       * 比 `contextThresholdTokens`。没给 `compactBudget` = 窗口未知 ⇒ 零注入（不拿缺省窗口编档位）。
+       * 开关**先校验**（坏值一律 fail loud），与有没有预算无关。
+       */
+      const 压力开着 = contextPressureEnabled(process.env)
+      if (压力开着 && ctx.compactBudget !== undefined) {
+        const 压力预算 = ctx.compactBudget
+        const 首条系统 = chatMessages[0]
+        const systemChars = 首条系统?.role === 'system' && typeof 首条系统.content === 'string' ? 首条系统.content.length : 0
+        const 压力锚点 = contextAnchorTokens(log.snapshot())
+        const 压力账 = measureContextTokens({
+          messages: chatMessages,
+          ...(压力锚点 === undefined ? {} : { lastPromptTokens: 压力锚点 }),
+          // 开销字符 = 静态 system + 工具定义 JSON（与下面发送前预算那段同一算式）
+          overheadChars: systemChars + 工具面字符数,
+          estimateChars: (chars) => (ctx.tokenEstimator ? ctx.tokenEstimator.estimateChars(chars) : estimateTokens(chars)),
+        })
+        const 压力档 = contextPressureBand(压力账.promptTokens, contextThresholdTokens(压力预算))
+        if (压力档 !== undefined) {
+          const 压力块 = buildContextBlock([contextPressurePart(压力档, contextThresholdTokens(压力预算))])
+          if (压力块 !== undefined) {
+            // 去重沿用既有逐字窗口（同一档+同一阈值 ⇒ 同文本 ⇒ 不重复追加）
+            const 历史 = log.state.messages
+              .filter((m) => m.role === 'user' && m.source === 'context')
+              .map((m) => (m as { content: string }).content)
+            if (shouldInjectContext(历史, 压力块)) {
+              await log.append({
+                sessionId: log.state.sessionId ?? '',
+                seq: log.nextSeq(),
+                ts: new Date().toISOString(),
+                type: 'context/injected',
+                content: 压力块,
+              })
+            }
+          }
         }
       }
       // 无论追加与否都从日志重建一次：追加了就是「块进历史」，没追加就是原样（幂等）。

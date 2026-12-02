@@ -10,6 +10,7 @@ import type { FoldedSession } from './fold.ts'
 export function emptySession(): FoldedSession {
   return {
     messages: [],
+    activatedToolGroups: [],
     toolCalls: new Map(),
     toolFailures: [],
     todos: [],

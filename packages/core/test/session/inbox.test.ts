@@ -99,7 +99,7 @@ describe('inbox 助手：写入与校验（唯一入口）', () => {
     const item = nextPendingInput(log, 'steering')!
     await deliverInput(log, item)
     expect(pendingInputs(log)).toEqual([]) // 收敛
-    expect(log.state.messages.at(-1)).toEqual({ role: 'user', content: '按这个方向走', inboxId: item.id })
+    expect(log.state.messages.at(-1)).toMatchObject({ role: 'user', content: '按这个方向走', inboxId: item.id })
     await expect(deliverInput(log, item)).rejects.toThrow(/不在队列里/) // 不重复投递
   })
 
@@ -140,7 +140,7 @@ describe('fold 的拒应用（防的是绕过助手的写入）', () => {
       base(2, { type: 'message/user', content: '手写的', inboxId: 'ghost' }),
     ])
     expect(s.inbox.failures).toHaveLength(1)
-    expect(s.messages).toEqual([{ role: 'user', content: '手写的' }]) // 不带 inboxId（回执未被承认）
+    expect(s.messages).toEqual([{ role: 'user', content: '手写的', seq: 2 }]) // 不带 inboxId（回执未被承认）
   })
 
   it('重复 id / 空内容 / 空 id 的 queued → 各自拒应用', () => {

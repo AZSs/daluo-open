@@ -2,6 +2,7 @@
   "layerOrder": [
     "cosmokit",
     "protocol",
+    "channel",
     "cordis",
     "core",
     "computer-use",
@@ -11,6 +12,8 @@
     "terminal",
     "server",
     "cli",
+    "plugin-popo-channel",
+    "plugin-feishu-channel",
     "plugin-boot-animation",
     "plugin-codewave-gateway",
     "plugin-external-subagent",
@@ -56,6 +59,14 @@
     {
       "date": "2026-11-27",
       "note": "新增产品壳 @daluo/desktop（Electron 桌面端，spec/web-desktop-shell.md）：层序排在 cli 之后——它消费 cli 的 serve 装配（resolveServeRuntime/serveServerOptions）、server 的 createDaluoFetch 与 core 的类型，没有任何包反向依赖它。cli 因此新增公开子路径 ./serve（源码入口，仅供仓内 workspace 消费者；发布 tarball 的 files 只有 dist，npm 使用者不会用到）。"
+    },
+    {
+      "date": "2026-11-29",
+      "note": "新增基座包 @daluo/channel（spec/channel.md，V-05 渠道契约）：层序插在 protocol 之后、cordis 之前（同为无运行时依赖的基座层）；它是类型 + 纯函数包，src 零 @daluo/*、零 node: import。plugin-popo-channel 首次进层序（排在 cli 之后）：它的发送适配文件开始以 `import type` 依赖 @daluo/channel（类型耦合也是耦合，所以要在层序里；运行时依赖面不变——`import type` 被擦除，src 仍只有 node: 与包内文件）。测试文件里的 @daluo/core/internal 是 test-only，不进本闸的边统计。"
+    },
+    {
+      "date": "2026-11-29",
+      "note": "新增产品插件包 @daluo/plugin-feishu-channel（L-01 首片）：排在 cli 之后（与 plugin-popo-channel 同层）。src 对 @daluo/channel 只有 `import type`（擦除后零运行时依赖）；首次引入外部运行时依赖 `@larksuiteoapi/node-sdk`（长连接不是公开协议，只能走官方 SDK，见 spec/im-channels.md）。用面限定：`WSClient` 的 `start()/close()` + `onError/onReady` 回调、`EventDispatcher.register`、`Client.im.v1.message.create`；不用它的卡片构造器与缓存实现。"
     }
   ]
 }

@@ -99,6 +99,16 @@ describe('renderSkillListing（阶段一）', () => {
 })
 
 describe('装配技能面（发现 + 档白名单 + 造工具，三个出口同源）', () => {
+  it('★ `[]` 不扫描：list 都不该调用（插件 200 条 × 256KB 的扫描是白付）', async () => {
+    let called = 0
+    const 假 = {
+      list: async () => { called += 1; return [] },
+    } as unknown as SkillRegistry
+    const r = await 装配技能面(假, process.cwd(), [])
+    expect(r).toEqual({ candidates: [] })
+    expect(called).toBe(0)
+  })
+
   it('★ 三态：省略 ⇒ 全量且工具在；`[]` ⇒ 一条候选都没有、**不造工具**；数组 ⇒ 只留名单内', async () => {
     const cwd = await tempDir()
     const reg = await registryWithMany(cwd, 'a', 'b')

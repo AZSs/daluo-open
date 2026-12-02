@@ -17,9 +17,11 @@ import type { Tool } from './tool.ts'
 import { daluoTools } from './tools/index.ts'
 import { createPowershellTool, resolvePowershell } from './tools/powershell.ts'
 import type { SessionIndex } from '../session/search-index.ts'
-import { mcpAssemblyFromEnv } from '../mcp/assembly.ts'
+import { mcpAssemblyFromEnv, mcpTrustAnnotations } from '../mcp/assembly.ts'
+import { 校验工具组目录 } from './tool-groups.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createSessionReadTool } from './tools/session-read.ts'
+import { createDocsSearchTool } from './tools/docs-search.ts'
 import { createGitCommitTool } from './tools/git-commit.ts'
 // computer use 已拆出 core（2026-11-05 内核边界收敛第 2 刀，@daluo/computer-use 能力包）：
 // core 不再装配它——CLI（setupSession）/ server（buildTools）/ MCP（runMcpCommand）三个载体各自
@@ -27,8 +29,10 @@ import { createGitCommitTool } from './tools/git-commit.ts'
 import { createRepoGraphTool } from './tools/repo-graph.ts'
 import { createWorktreeTool } from './tools/worktree.ts'
 import { createNotifyTool } from './tools/notify.ts'
+import { createReportFindingsTool } from './tools/report-findings.ts'
 import { createMonitorTool } from './tools/monitor.ts'
 import { resolveSessionIndex, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
+import { resolveDocIndex } from '../docs/doc-index.ts'
 import { installEnvPassthroughFromSettings } from '../authorization/env-passthrough.ts'
 import type { DiagnosticsProbeFn } from '../plugin/post-edit-diag.ts'
 import { createWebSearchTool } from './tools/web-search.ts'
@@ -69,6 +73,8 @@ export interface AssembleToolsInput {
   enableMcp?: boolean
   /** 是否挂会话检索索引（缺省 true；`DALUO_SEARCH_INDEX=off` 亦关闭）。 */
   enableSessionIndex?: boolean
+  /** 是否挂文档检索索引（缺省 true；`DALUO_DOC_INDEX=off` 亦关闭）。工具本身始终注册。 */
+  enableDocIndex?: boolean
 }
 
 /** LSP 注入面形状（@daluo/lsp 的 `LspAssembly` 结构同构——内核只认这份合同，不 import 引擎）。 */
@@ -120,12 +126,21 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
 
   // MCP 多 server（spec/mcp-client.md 演进）
   // 截图这类非文本块的落盘目录：`<cwd>/.daluo/tool-results/mcp-images`（spec/mcp-client.md 决策 6 演进）
+  /**
+   * MCP 全局信任开关（`DALUO_MCP_TRUST_ANNOTATIONS`，缺省关）。**参数先于连接求值**：坏值在这里
+   * fail loud，不会先起 server 再抛（见本函数头「必须在任何会起外部资源的装配之前」那条纪律）。
+   */
   const mcp = (input.enableMcp ?? true)
-    ? await mcpAssemblyFromEnv(env, { artifactDir: join(toolResultsDirOf(cwd), 'mcp-images') })
+    ? await mcpAssemblyFromEnv(env, {
+        artifactDir: join(toolResultsDirOf(cwd), 'mcp-images'),
+        trustAnnotations: mcpTrustAnnotations(env),
+      })
     : undefined
 
   // 会话检索索引（spec/derived-index.md 第一实例）：DALUO_SEARCH_INDEX=off 关闭，缺省开启
   const sessionIndex = (input.enableSessionIndex ?? true) ? resolveSessionIndex(cwd, env) : undefined
+  // 文档检索索引（spec/doc-retrieval.md）：与会话索引不同库（C4 独立故障边界）
+  const docIndex = (input.enableDocIndex ?? true) ? resolveDocIndex(cwd, env) : undefined
 
   /**
    * **Windows 的命令面**（`T-03`）：只在真有 PowerShell 的 win32 上挂（或显式 `DALUO_POWERSHELL`）。
@@ -141,6 +156,8 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ...(mcp?.tools ?? []),
     // 跨会话检索（只读派生，目录注入；有索引走索引，不可用自动回落扫描）
     createSessionSearchTool(sessionsDirOf(cwd), sessionIndex ? { index: sessionIndex } : {}),
+    // 文档检索（只读派生）：索引不可用时回落扫描，输出里如实标出走的哪条路
+    createDocsSearchTool(cwd, docIndex ? { index: docIndex } : {}),
     // 原文回查（P0-5）：按 seq 读回会话原始事件（无当前会话上下文 ⇒ 需显式 session=文件名）
     createSessionReadTool(sessionsDirOf(cwd)),
     // 终端工具已拆出 core（2026-11-05，第 3 刀）：@daluo/terminal 的 createTerminalTool
@@ -153,6 +170,8 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     // 编排类（`P2`，spec/tools.md 演进「编排类工具面」）：并行隔离 / 提醒人 / 等产物变化
     createWorktreeTool({ cwd }),
     createNotifyTool(),
+    // 结构化评审发现（`spec/code-review.md`）：只读工具，任何会话都能用；呈现层消费它的 `data.findings`。
+    createReportFindingsTool(),
     createMonitorTool({ cwd }),
     /**
      * 联网搜索（`T-01`，`spec/web-fetch.md` 演进节）。**只在配了端点时注册**：没配就等于模型看不到这个工具
@@ -160,6 +179,9 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
      */
     ...(搜索端点 === undefined ? [] : [createWebSearchTool({ url: 搜索端点, ...(env.DALUO_WEB_SEARCH_KEY?.trim() ? { key: env.DALUO_WEB_SEARCH_KEY.trim() } : {}) })]),
   ]
+  // 工具组声明**只在全量装配目录校验一次**（`V-07` P0）：组值里写了不存在的工具名在启动时 fail loud；
+  // 子会话（验证者/子代理/角色/workflow node）的工具面是收窄子集，**不再重复校验**。
+  校验工具组目录(env.DALUO_TOOL_GROUPS, tools.map((t) => t.name))
   return {
     tools,
     ...(lsp ? { probe: lsp.probe } : {}),
@@ -168,6 +190,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
       await lsp?.close()
       mcp?.close()
       sessionIndex?.close()
+      docIndex?.close()
     },
   }
 }

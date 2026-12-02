@@ -16,12 +16,18 @@
  *    插件启停只弃决策点那份（工具装配不随插件变）。
  */
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   assembleDecisionContext,
   assembleTools,
   EventLog,
   FileSystemSkillProvider,
   loadSettingsSync,
+  BundledSkillProvider,
+  会话技能授权,
+  PluginSkillProvider,
+  内置技能开着,
+  插件技能开着,
   外部Hook配置,
   SETTING_PLUGINS_DISABLED,
   SkillRegistry,
@@ -32,6 +38,7 @@ import {
   type Tool,
   type ToolAssembly,
 } from '@daluo/core'
+import { MODS_SERVICE, type ModsService } from '@daluo/core/internal'
 import {
   activeProvider,
   globalSettingsFile,
@@ -45,6 +52,7 @@ import {
   type AskChannel,
   type DiagnosticsProbeFn,
   type SessionIndex,
+  无审批通道错误,
 } from '@daluo/core/internal'
 import { createComputerUseForWorkspace, type ComputerUseAssembly } from '@daluo/computer-use'
 import { createLspAssemblyForEnv } from '@daluo/lsp'
@@ -78,9 +86,13 @@ export interface ToolBridgeDeps {
    * 用它的是 Guardian 的 review 确认这类装配级回调；/chat 的 ask 路径按会话 logFile 从 `channels` 取。
    */
   readonly singleActiveChannel: () => AskChannel | undefined
+  /** 插件 mods（`X-03`）：装配进 decision ctx，tool-dispatch 才能派发 `tool.call`。 */
+  readonly mods?: () => ModsService
 }
 
 export interface ToolBridge {
+  /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，policy 每次判定现取。 */
+  skillGrants: 会话技能授权
   buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }>
   modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }>
   modelCatalog(
@@ -102,6 +114,11 @@ export interface ToolBridge {
 }
 
 export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
+  /**
+   * 技能授权（`spec/builtin-skills.md` §3）：**按 session 分桶**。
+   * 放在本函数作用域（不是 decision 装配里）——decision 会因切根/插件启停重建，分桶表不该跟着丢。
+   */
+  const skillGrants = new 会话技能授权()
   const enableIndex = deps.opts.enableSessionIndex ?? true
   const guardian = deps.opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? deps.opts.llm : guardian
@@ -133,6 +150,10 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    * 集中在函数顶上一个常量而不是每处 `?? process.env`：四处各写一份迟早漂（一处改了另一处忘）。
    */
   const 配置env = deps.opts.env ?? process.env
+  // 开关坏值在**构造时** fail loud（不是第一条 /chat 才 500）
+  const 插件技能 = 插件技能开着(配置env)
+  /** 内置技能（`spec/builtin-skills.md` §1）：默认开；坏值在这里就抛（启动即响）。 */
+  const 内置技能 = 内置技能开着(配置env)
   /**
    * **记忆面总闸**（`spec/a4-memory.md` 演进「env 门」，2026-11-13）：显式 `opts.enableMemory` 优先，
    * `DALUO_MEMORY` 作进程级兜底（与 `requireGoalCompletion: goalModeFromEnv(...) || 设置` 同一口径）。
@@ -270,6 +291,9 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
         // **技能目录自动进只读白名单**（R16）：技能根与策略根是同一份事实——分两处写必然漂，
         // 所以在这里并入，产品只写一次 `skillRoots`。显式给的 `readOnlyRoots` 与技能根合并（去重）。
         ...(只读可及根().length > 0 ? { readOnlyRoots: 只读可及根() } : {}),
+        // 技能声明的 `allowed-tools`：按**本次 pre-execution 的 sessionId** 现取（服务端多会话并发，
+        // 共用一份就会串权限）。CLI 单会话，取值函数忽略参数。
+        rules: (sessionId?: string) => skillGrants.snapshot(sessionId),
       },
       ...(guardianLlm
         ? {
@@ -283,12 +307,26 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
             // `review` 这一态**必须有人可问**（`spec/permission-response.md` 刀58 的教训：
             // 「需人工 review」若没有人工通道，就等于一条 error）。低档（workspace/read-only）下
             // Guardian 照审，拿不准时走页面已有的审批通道问人：允许 → 执行，拒绝/超时 → error（fail-safe 不破）。
-            guardianConfirm: (question: string) =>
-              (deps.opts.askUser ?? ((q: string) => deps.singleActiveChannel()?.askUser(q) ?? Promise.resolve(false)))(question),
+            guardianConfirm: (question: string) => {
+              // IM 渠道（`noApprovalChannel`）没有审批 UI：立即按拒绝收尾，不挂 5 分钟
+              const 通道 = deps.singleActiveChannel()
+              // IM 渠道：抛带类型的错误，让 Guardian 用「没有审批通道」收尾（而不是假称"用户拒绝"），
+              // 服务端据此计数、渠道据计数回投「需在本机批准」
+              if (通道?.noApproval === true) throw new 无审批通道错误()
+              return (deps.opts.askUser ?? ((q: string) => 通道?.askUser(q) ?? Promise.resolve(false)))(question)
+            },
           }
         : {}),
       ...((deps.opts.afterEditDiag ?? probe) ? { afterEditDiag: deps.opts.afterEditDiag ?? probe } : {}),
     })
+    const 取mods = deps.mods
+    if (取mods !== undefined) {
+      // 装配完成后把 manager 挂到 ctx：tool-dispatch 才能在每次工具执行前派发 `tool.call`
+      decisionAssembly = decisionAssembly.then((a) => {
+        a.ctx.provide(MODS_SERVICE, 取mods())
+        return a
+      })
+    }
     return decisionAssembly
   }
 
@@ -324,20 +362,36 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   }
   const buildSkills = (): SkillRegistry | undefined => {
     if (deps.opts.skills !== undefined) return deps.opts.skills
-    if ((deps.opts.skillRoots?.length ?? 0) === 0) return undefined
+    /**
+     * **插件包内 skills**（`spec/mods-cc.md`）：默认关；开了以后**即使没有 skillRoots** 也要建注册表
+     *（否则 HTTP 会话永远拿不到插件技能）。关闭时先前的 `undefined` 口径逐字不变。
+     */
+    const 根数 = deps.opts.skillRoots?.length ?? 0
+    // 内置来源默认开 ⇒ **即使没有 skillRoots** 也要建注册表（否则 HTTP 会话拿不到内置技能）。
+    if (根数 === 0 && !插件技能 && !内置技能) return undefined
     const 注册表 = new SkillRegistry()
     // 每 run 新建：根要跟着**当前工作区**走（见 /chat 那处的注释）。configHome 注入进 provider，
     // 否则测试会去扫**用户真实**的 `<home>/.config/daluo/skills`（同 configDir 那条先例）。
-    注册表.registerProvider(
-      new FileSystemSkillProvider({
-        cwd: deps.root(),
-        ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
-        extraRoots: deps.opts.skillRoots,
-        // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`skillRoots` 只**加**根，挡不住家目录。
-        // 读 `配置env` 而不是 `process.env`——托管平台的 `.env` 是唯一能声明的落点（同上一条纪律）。
-        includeUserRoots: 技能用户级根开着(配置env),
-      }),
-    )
+    if (根数 > 0) {
+      注册表.registerProvider(
+        new FileSystemSkillProvider({
+          cwd: deps.root(),
+          ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
+          extraRoots: deps.opts.skillRoots,
+          // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`skillRoots` 只**加**根，挡不住家目录。
+          // 读 `配置env` 而不是 `process.env`——托管平台的 `.env` 是唯一能声明的落点（同上一条纪律）。
+          includeUserRoots: 技能用户级根开着(配置env),
+        }),
+      )
+    }
+    if (插件技能) {
+      // 与 settings / mods / 凭证用**同一个** configDir（不要拿配置 env 重算一次 XDG）
+      注册表.registerProvider(new PluginSkillProvider({ pluginsDir: join(deps.configDir(), 'plugins') }))
+    }
+    // **最后**注册：项目/用户/插件的同名技能先胜，产品自带的盖不掉用户自己写的那份。
+    if (内置技能) {
+      注册表.registerProvider(new BundledSkillProvider())
+    }
     return 注册表
   }
 
@@ -435,6 +489,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   }
 
   return {
+    skillGrants,
     buildTools,
     modelFor,
     modelCatalog,

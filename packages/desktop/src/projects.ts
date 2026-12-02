@@ -7,6 +7,7 @@
  * **真相仍只有一份**：这里只记**路径**用于「下次从哪打开」，真正的工作区登记与切换归服务端
  * （`/workspaces`、`/workspace/select`）。本地这份是**入口列表**，不是第二真相。
  */
+import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
 export const 最近项目上限 = 10
@@ -51,4 +52,15 @@ export function 窗口标题(名: string | null | undefined): string {
   const 干净 = (名 ?? '').trim()
   if (干净 === '' || 干净 === '大罗') return '大罗'
   return `${干净} — 大罗`
+}
+
+/**
+ * 只保留本机**仍存在**的项目根（`V-09` P1-2）：远端根、被删目录留在菜单里，点开会以本地 host
+ * 打开一个不存在/错误的路径。默认用 `existsSync`，判据可注入「存在」函数。
+ */
+export function 过滤仍存在(
+  list: readonly string[],
+  存在: (path: string) => boolean = existsSync,
+): string[] {
+  return list.filter((p) => p.trim() !== '' && 存在(p))
 }

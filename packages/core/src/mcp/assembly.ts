@@ -10,11 +10,34 @@ import type { McpEnvServer } from './env.ts'
 import { connectMcpServer } from './tools.ts'
 import type { McpServerHandle } from './tools.ts'
 
+/** 全局信任开关名（`scripts/config-registry.ts` 登记同一份，`check:config` 双向穷尽校验）。 */
+export const MCP_TRUST_ANNOTATIONS_ENV = 'DALUO_MCP_TRUST_ANNOTATIONS'
+
+/**
+ * 是否采信**所有** MCP server 自报的 `annotations.readOnlyHint`（缺省关）。
+ *
+ * **这是显式全局信任决定**：开了等于「我信任配进来的每一个 MCP server 的自报」——受限档会因此不再 ask。
+ * 坏值 fail loud（静默当开会做出「没开却开了」的对照）；产品入口 `agent/assembly.ts` 读它并透传。
+ */
+export function mcpTrustAnnotations(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (env[MCP_TRUST_ANNOTATIONS_ENV] ?? '').trim().toLowerCase()
+  if (raw === '' || raw === '0' || raw === 'false' || raw === 'off' || raw === 'no') return false
+  if (raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes') return true
+  throw new Error(`${MCP_TRUST_ANNOTATIONS_ENV}=${raw} 不认识：写 1/0（true/false、on/off 也认；不设 = 关）`)
+}
+
 export interface McpAssemblyHandle {
   /** 全部成功 server 的工具（mcp__<server>__<tool>）。 */
   tools: Tool[]
   /** 关所有连接（幂等）。 */
   close(): void
+  /**
+   * 轮换某个 server **后续请求**的 runtime headers（`headers === undefined` 回静态配置）。
+   * 未知 server ⇒ 明确报错（拼错名字不该静默 no-op）；stdio server ⇒ no-op（没有 header 面，不炸）。
+   */
+  setRuntimeHeaders(serverName: string, headers?: Record<string, string>): void
 }
 
 /**
@@ -29,6 +52,12 @@ export interface McpAssemblyOptions {
    * 且 `.daluo/` 已被 gitignore（产物不进库）。
    */
   artifactDir?: string | undefined
+  /**
+   * 采信 MCP server 自报的 `annotations.readOnlyHint`（缺省 false）。见 `connectMcpServer` 的同名选项：
+   * 这是**装配方级**的信任决定（对整个 env 装配出的 server 生效），不是单个 server 自报就能开的。
+   * 产品入口 `agent/assembly.ts` 用 `DALUO_MCP_TRUST_ANNOTATIONS`（`mcpTrustAnnotations`）算它。
+   */
+  trustAnnotations?: boolean
 }
 
 export async function mcpAssemblyFromEnv(
@@ -48,7 +77,13 @@ export async function mcpAssemblyFromEnv(
   const results = await Promise.all(
     parsed.servers.map(async (cfg: McpEnvServer) => {
       try {
-        return { cfg, handle: await connectMcpServer({ ...cfg, ...(opts?.artifactDir === undefined ? {} : { artifactDir: opts.artifactDir }) }) }
+        return {
+          cfg,
+          handle: await connectMcpServer(
+            { ...cfg, ...(opts?.artifactDir === undefined ? {} : { artifactDir: opts.artifactDir }) },
+            { trustAnnotations: opts?.trustAnnotations === true },
+          ),
+        }
       } catch (err) {
         console.warn(`DALUO_MCP_SERVERS server '${cfg.serverName}' 连接失败：${err instanceof Error ? err.message : String(err)}（跳过该 server）`)
         return { cfg, handle: undefined }
@@ -62,5 +97,15 @@ export async function mcpAssemblyFromEnv(
   const close = (): void => {
     for (const r of ok) r.handle.close()
   }
-  return { tools, close }
+  return {
+    tools,
+    close,
+    setRuntimeHeaders(serverName, headers) {
+      const hit = ok.find((r) => r.cfg.serverName === serverName)
+      if (hit === undefined) {
+        throw new Error(`MCP server '${serverName}' 不在本装配里（可用 server：${ok.map((r) => r.cfg.serverName).join(', ')}）`)
+      }
+      hit.handle.setRuntimeHeaders?.(headers) // stdio / 不支持 ⇒ no-op（明确不炸）
+    },
+  }
 }

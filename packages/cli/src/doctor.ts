@@ -23,6 +23,7 @@ import {
   projectMemoryFile, projectWorkflowsFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
+import { 是回环地址 } from '@daluo/core/internal'
 import type { SandboxAvailability } from '@daluo/core/internal'
 // LSP 能力包（2026-11-05 第 6 刀拆出 core）：doctor 直连「配置解析 + 探测 + PATH 查找」三件，
 // 与引擎同包——从这里改 import，行为不变。
@@ -200,13 +201,16 @@ export async function collectChecks(ctx: DoctorContext): Promise<DoctorCheck[]> 
 
   // ⑤ llm-credentials：缺 ⇒ warn（doctor 不需要它，`run`/`chat` 需要）。
   const llm = await resolveLlmEnv({ cwd: ctx.cwd, processEnv: ctx.processEnv, configHome: ctx.configHome })
-  const 凭证齐 =
-    llm.DALUO_LLM_BASE_URL !== undefined && llm.DALUO_LLM_API_KEY !== undefined && llm.DALUO_LLM_MODEL !== undefined
+  // `V-03`：**本机回环端点可以没有 key**（Ollama / 本地 vLLM）——与 `loadLlmConfig` 同一判定。
+  const 有key = (llm.DALUO_LLM_API_KEY ?? '').trim() !== ''
+  const 基础齐 = llm.DALUO_LLM_BASE_URL !== undefined && llm.DALUO_LLM_MODEL !== undefined
+  const 本机端点 = llm.DALUO_LLM_BASE_URL !== undefined && 是回环地址(llm.DALUO_LLM_BASE_URL)
+  const 凭证齐 = 基础齐 && (有key || 本机端点)
   checks.push({
     id: 'llm-credentials',
     status: 凭证齐 ? 'ok' : 'warn',
     detail: 凭证齐
-      ? `已配置（模型 ${llm.DALUO_LLM_MODEL}）`
+      ? `已配置（模型 ${llm.DALUO_LLM_MODEL}${有key ? '' : '，本机端点无 key'}）`
       : '未配置（daluo run/chat 需要；doctor 本身不需要）',
   })
 

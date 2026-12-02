@@ -11,6 +11,7 @@
  *   `skill provider "X" skipped: ...`）。
  * - **候选归属校验**：provider 返回的候选 provider 字段必须等于自己的名字（防串）。
  */
+import { BundledSkillProvider } from './bundled-provider.ts'
 import { skillDeclarationsOf, 别名表Of } from './provider.ts'
 import type {
   SkillCandidate,
@@ -50,6 +51,11 @@ export class SkillRegistry {
     this.providers.push(provider)
   }
 
+  /** 已注册的来源名（注册顺序）。诊断与装配判据用——看不到「装了哪些来源」，漏装就只能靠现象猜。 */
+  providerNames(): readonly string[] {
+    return this.providers.map((p) => p.name)
+  }
+
   /**
    * 合并全部 provider 的候选（first-wins）。单 provider 失败 → warn 跳过（隔离）。
    * 结果按 name 排序——listing 输出稳定，不随 provider/readdir 顺序漂。
@@ -69,16 +75,20 @@ export class SkillRegistry {
       }
       const candidates = isObservation(result) ? result.candidates : result
       if (isObservation(result) && !result.complete) 不完整.push(provider.name)
+      // **信任盖章**：只认注册表自己认得的 provider 实例（`instanceof`），不认 `source` 字符串。
+      const 可盖章 = provider instanceof BundledSkillProvider
       for (const c of candidates) {
         if (c.provider !== provider.name) {
           this.warn(`skill "${c.name}" 的 provider 字段 "${c.provider}" 与来源 "${provider.name}" 不符，已跳过`)
           continue
         }
-        if (merged.has(c.name)) {
-          this.warn(`skill "${c.name}" from ${c.source} 被忽略：同名技能已由更高优先级来源提供`)
+        const 已有 = merged.get(c.name)
+        if (已有 !== undefined) {
+          // 点名**胜出者**：只说「更高优先级」等于让人猜是项目技能还是另一个 provider
+          this.warn(`skill "${c.name}" from ${c.source} 被忽略：同名技能已由 ${已有.source} 提供`)
           continue
         }
-        merged.set(c.name, c)
+        merged.set(c.name, 可盖章 ? { ...c, trustedBundled: true } : c)
       }
     }
     if (不完整.length > 0) {
@@ -143,7 +153,10 @@ export class SkillRegistry {
     const opts = options ?? this.lastOptions
     if (!opts) return undefined
     try {
-      return await provider.get(candidate, opts)
+      const def = await provider.get(candidate, opts)
+      // 盖章跟着定义走：调用方据 `trustedBundled` 决定要不要执行代码钩子。
+      if (def !== undefined && provider instanceof BundledSkillProvider) return { ...def, trustedBundled: true }
+      return def
     } catch (error) {
       this.warn(`skill "${name}" 加载失败: ${error instanceof Error ? error.message : String(error)}`)
       return undefined

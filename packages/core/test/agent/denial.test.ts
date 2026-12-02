@@ -136,3 +136,16 @@ describe('前缀耦合：dispatch 渲染 ↔ 计数识别同源', () => {
     expect(isDeniedToolResult(deniedByUser.output), `用户拒绝实际：${JSON.stringify(deniedByUser.output)}`).toBe(true)
   })
 })
+
+describe('[L-01] 无通道拒绝的产出与识别', () => {
+  it('[L-01] 标记串经预览后仍被认出（产出方写的就是识别方认的）', async () => {
+    const { 无通道拒绝标记, 是无通道拒绝 } = await import('../../src/agent/denial.ts')
+    const { 结果展示预览 } = await import('../../src/agent/tool-result-budget.ts')
+    const 产出 = `权限拒绝：${无通道拒绝标记}（npm install？）`
+    expect(是无通道拒绝(产出)).toBe(true)
+    expect(是无通道拒绝({ output: 产出 })).toBe(true)
+    // 关键一跳：服务端数的是 tool 事件的 `preview`，不是原始 output
+    expect(是无通道拒绝(结果展示预览({ ok: false, output: 产出 }, 'bash'))).toBe(true)
+    expect(是无通道拒绝('普通失败：ECONNREFUSED')).toBe(false)
+  })
+})

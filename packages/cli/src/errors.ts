@@ -105,7 +105,17 @@ function zodIssuesToUserMessage(error: unknown): string | undefined {
   if (!Array.isArray(issues) || issues.length === 0) return undefined
   const missing: string[] = []
   const invalid: string[] = []
+  /**
+   * `custom` issue 的**可读文案**（`V-03` P2）：`superRefine` 写的是一句人话（如「缺 DALUO_LLM_API_KEY：
+   * … 不是本机回环端点」），而旧实现只读 `issue.path`、把它归成「非法值 DALUO_LLM_API_KEY」——
+   * 恰好把「没填」说成「填错了」。这里原样采用 message（并已由 env 侧去掉 baseUrl 的 userinfo）。
+   */
+  const custom: string[] = []
   for (const issue of issues as { path?: unknown[]; message?: unknown; code?: unknown }[]) {
+    if (issue.code === 'custom' && typeof issue.message === 'string' && issue.message.trim() !== '') {
+      custom.push(issue.message.trim())
+      continue
+    }
     const key = Array.isArray(issue.path) ? issue.path.join('.') : ''
     if (!key) continue
     // zod 的 code：invalid_type + received undefined = 没配；其余 = 配了但非法
@@ -116,6 +126,7 @@ function zodIssuesToUserMessage(error: unknown): string | undefined {
   const parts: string[] = []
   if (missing.length > 0) parts.push(`未配置 ${missing.join(' / ')}`)
   if (invalid.length > 0) parts.push(`非法值 ${invalid.join(' / ')}`)
+  if (custom.length > 0) parts.push(custom.join('；'))
   return parts.length > 0 ? `配置有误：${parts.join('；')}` : undefined
 }
 
@@ -185,7 +196,7 @@ function classifyKind(error: unknown): Omit<ClassifiedCliError, 'retryable'> {
       kind: 'config',
       exitCode: EXIT.config,
       ...(userMessage ? { message: userMessage } : {}),
-      hint: '配 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL 三项：放进项目根 .env、环境变量，或运行 `daluo config` 写入用户级配置（见 README「配置」）。',
+      hint: '配 DALUO_LLM_BASE_URL / DALUO_LLM_API_KEY / DALUO_LLM_MODEL 三项：放进项目根 .env、环境变量，或运行 `daluo config` 写入用户级配置（见 README「配置」）。本机 endpoint（Ollama 等，baseUrl 为 localhost / 127.0.0.1 / [::1]）可不填 key。',
     }
   }
   // corrupt：会话/记忆日志损坏或版本过高（EventLog/loadEvents restore throw）

@@ -7,8 +7,8 @@
  *
  * 与提交分离（同 `npm run test:smoke` 的理由）：要 GUI，非 CI 确定性环境。
  */
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -47,6 +47,10 @@ interface 冒烟结果 {
   接口状态: Record<string, number>
   /** `D-08`：本轮现场结论（`ok` = 三条端点都取到且形状对）。 */
   现场结论: string
+  /** `AC-45`：mods 真窗口证据（`--mods` 时非 null）。 */
+  mods: { 面板: boolean; 命令页签: boolean; 命令数: number; 有冒烟命令?: boolean; 诊断?: unknown } | null
+  /** CC 官方插件真机证据（`--cc` 时非 null）。 */
+  cc: { 命令?: { ok?: boolean; error?: string }; 面板: boolean; 面板文本?: string | null } | null
   /** `D-24`：`--shot` 时的截图路径（UI 改动的前后证据）。 */
   截图: string
   /** `--shot-run`：运行中那一张（收尾那张在 `截图`）。 */
@@ -148,6 +152,8 @@ async function 准备桩模型(): Promise<{ home: string; workspace: string; clo
 }
 
 async function main(): Promise<void> {
+  // 前端产物是桌面端读的那一份；不先重建会跑到旧 UI（P2-1 实测：Dock 新页签没进 dist）
+  execFileSync('npm', ['run', 'build', '--workspace=@daluo/web'], { cwd: 仓根, stdio: 'inherit' })
   await buildDesktop()
 
   const 可执行 = join(仓根, 'node_modules', '.bin', 'electron')
@@ -172,7 +178,62 @@ async function main(): Promise<void> {
     mkdirSync(干净工作区, { recursive: true })
   }
   let 桩: Awaited<ReturnType<typeof 准备桩模型>> | null = null
-  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace')
+  /**
+   * **mods 夹具通道（AC-45）**：`--mods` 时把 XDG_CONFIG_HOME 指到临时目录并写一个插件包，
+   * 真窗口里断言「面板自动进 Dock + 命令页签列得出命令」；不碰用户 `~/.config/daluo`。
+   */
+  const 要冒烟mods = process.argv.includes('--mods')
+  /** 官方 CC 插件真机：`--cc`（默认 /tmp/cc-official 的 code-modernization，可用 DALUO_CC_PLUGIN 覆盖）。 */
+  const 要cc = process.argv.includes('--cc')
+  const 要隔离 = process.argv.includes('--isolate')
+  if (要隔离) env.DALUO_MODS_ISOLATE = '1'
+  if (要冒烟mods && process.argv.includes('--shot-run')) {
+    throw new Error('--mods 与 --shot-run 不能同时用：前者用 XDG 夹具、后者用临时 HOME，配置根会互相覆盖')
+  }
+  let 临时配置根: string | null = null
+  const 透传 = process.argv.slice(2).filter((a) => a.startsWith('--') && a !== '--shot-run' && a !== '--clean-workspace' && a !== '--mods' && a !== '--isolate' && a !== '--cc')
+  if (要隔离) process.stdout.write('[mods] 隔离模式：DALUO_MODS_ISOLATE=1（子进程执行）\n')
+  if (要冒烟mods) {
+    const 根 = mkdtempSync(join(tmpdir(), 'daluo-smoke-xdg-'))
+    临时配置根 = 根
+    env.XDG_CONFIG_HOME = join(根, 'config')
+    const 配置 = join(根, 'config', 'daluo')
+    mkdirSync(配置, { recursive: true })
+    // 最小 provider：冒烟不调模型，但宿主要求有配置；指向本地死端口，真发也只会立刻失败
+    // 环境里的 DALUO_LLM_* 优先于配置；不删掉夹具 provider 就被旁路
+    delete env.DALUO_LLM_BASE_URL
+    delete env.DALUO_LLM_API_KEY
+    delete env.DALUO_LLM_MODEL
+    writeFileSync(join(配置, 'config.json'), JSON.stringify({
+      providers: [{ id: 'smoke', name: 'Smoke', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', model: 'smoke-model', models: [{ name: 'smoke-model', contextWindowTokens: 128000 }] }],
+      activeProviderId: 'smoke',
+    }), 'utf8')
+    const 包 = join(配置, 'plugins', 'smoke')
+    mkdirSync(join(包, 'commands'), { recursive: true })
+    writeFileSync(join(包, 'plugin.json'), JSON.stringify({ name: 'smoke', mods: ['pane.js'] }), 'utf8')
+    writeFileSync(join(包, 'pane.js'), `module.exports.register = function ($) {
+  $.ui.设面板({ type: 'Text', text: 'SMOKE-PANE' })
+  $.ui.status("smoke-status")
+}
+`, 'utf8')
+    writeFileSync(join(包, 'commands', 'plan.md'), '---\ndescription: 冒烟命令\nargument-hint: <目标>\n---\n按 $ARGUMENTS 做计划\n', 'utf8')
+    透传.push('--desktop-smoke-mods')
+  }
+  if (要cc) {
+    const 根 = mkdtempSync(join(tmpdir(), 'daluo-smoke-cc-'))
+    临时配置根 = 根
+    env.XDG_CONFIG_HOME = join(根, 'config')
+    const 配置 = join(根, 'config', 'daluo')
+    mkdirSync(配置, { recursive: true })
+    writeFileSync(join(配置, 'config.json'), JSON.stringify({
+      providers: [{ id: 'smoke', name: 'Smoke', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', model: 'smoke-model', models: [{ name: 'smoke-model', contextWindowTokens: 128000 }] }],
+      activeProviderId: 'smoke',
+    }), 'utf8')
+    const 源 = process.env.DALUO_CC_PLUGIN ?? '/tmp/cc-official/plugins/code-modernization'
+    if (!existsSync(源)) throw new Error(`缺官方插件：${源}（先 sparse clone，或设 DALUO_CC_PLUGIN）`)
+    cpSync(源, join(配置, 'plugins', 'code-modernization'), { recursive: true })
+    透传.push('--desktop-smoke-cc')
+  }
   if (要运行截图) {
     桩 = await 准备桩模型()
     env.HOME = 桩.home
@@ -182,28 +243,42 @@ async function main(): Promise<void> {
   }
   // **工作区**：会话落在 `<cwd>/.daluo/sessions`。`--clean-workspace` 走「从零建 .daluo」的启动路径；
   // 其余用仓根（截图/冒烟需要稳定环境）。`detached` = 自成进程组，超时时整组收掉（只杀主进程会留 GPU/渲染 helper）。
-  const 子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
-    env,
-    cwd: 要干净工作区 ? 干净工作区 : 仓根,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
-  })
+  let 子进程: ReturnType<typeof spawn> | undefined
   let 输出 = ''
-  子进程.stdout.setEncoding('utf8')
-  子进程.stderr.setEncoding('utf8')
-  子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
-  子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
-
   let 超时了 = false
-  const 超时 = setTimeout(() => {
-    超时了 = true
-    // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
-    try { process.kill(-子进程.pid!, 'SIGKILL') } catch { 子进程.kill('SIGKILL') }
-  }, 90_000)
-  const 退出码 = await new Promise<number | null>((resolve退出) => { 子进程.on('exit', resolve退出) })
-  clearTimeout(超时)
-  await 桩?.close()
-  if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
+  let 退出码: number | null = null
+  try {
+    子进程 = spawn(可执行, [应用, '--desktop-smoke', ...透传], {
+      env,
+      cwd: 要干净工作区 ? 干净工作区 : 仓根,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    })
+    子进程.stdout.setEncoding('utf8')
+    子进程.stderr.setEncoding('utf8')
+    子进程.stdout.on('data', (块: string) => { 输出 += 块; process.stdout.write(块) })
+    子进程.stderr.on('data', (块: string) => { 输出 += 块; process.stderr.write(块) })
+
+    const 超时 = setTimeout(() => {
+      超时了 = true
+      // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
+      try { process.kill(-子进程!.pid!, 'SIGKILL') } catch { 子进程!.kill('SIGKILL') }
+    }, 90_000)
+    退出码 = await new Promise<number | null>((resolve退出) => {
+      子进程!.once('exit', (码) => { resolve退出(码) })
+      // spawn 失败（不可执行等）不保证发 exit；不接会挂住并漏临时目录
+      子进程!.once('error', (e) => { 输出 += `\nspawn 失败：${e instanceof Error ? e.message : String(e)}\n`; resolve退出(null) })
+    })
+    clearTimeout(超时)
+    await 桩?.close()
+  } finally {
+    // 所有退出路径都清：临时 XDG（夹具/配置）、干净工作区、Electron 的临时 userData
+    if (子进程?.pid !== undefined) {
+      try { rmSync(join(tmpdir(), `daluo-desktop-smoke-${String(子进程.pid)}`), { recursive: true, force: true }) } catch { /* 已清 */ }
+    }
+    if (临时配置根 !== null) rmSync(临时配置根, { recursive: true, force: true })
+    if (要干净工作区) rmSync(干净工作区, { recursive: true, force: true })
+  }
   const 尾部 = 输出.trim().split('\n').slice(-30).join('\n')
   if (要运行截图) {
     const 删了 = 清理测试会话()
@@ -219,13 +294,29 @@ async function main(): Promise<void> {
     )
   }
   const 结果 = JSON.parse(结果行.slice('DESKTOP_SMOKE '.length)) as 冒烟结果
+  // **传了 --mods 就必须真有探针结果**：否则断言被清空、静默判绿（正是「不断言=没闸」）
+  if (要cc && 结果.cc === null) throw new Error('传了 --cc 但主进程没跑 CC 探针（--desktop-smoke-cc 没生效/产物旧）')
+  if (要冒烟mods && 结果.mods === null) {
+    throw new Error('传了 --mods 但主进程没跑 mods 探针（--desktop-smoke-mods 没生效 / 桌面产物是旧的）')
+  }
 
   /**
    * **断言而不是打印**（`U-32` 审查指出的问题：原来 `托盘`/`接口状态`/`现场样本` 只打印，
    * 于是「坏了」和「一切正常」看起来一样）。这里把 D-08/D-09/D-10 的真机证据全部升成断言。
    */
   const 接口们 = Object.entries(结果.接口状态 ?? {})
+  const cc断言: readonly (readonly [boolean, string])[] = 结果.cc === null ? [] : [
+    [结果.cc.命令?.ok === true, `CC：modernize-panel 命令失败：${String(结果.cc.命令?.error)}`],
+    [结果.cc.面板, 'CC：官方插件面板没有出现在 Dock'],
+  ]
+  const mods断言: readonly (readonly [boolean, string])[] = 结果.mods === null ? [] : [
+    [结果.mods.面板, 'mods：mod 面板没有自动出现在 Dock'],
+    [结果.mods.命令页签, 'mods：Dock「命令」页签没有列出「冒烟命令」'],
+    [结果.mods.有冒烟命令 === true, 'mods：GET /mods 里没有 smoke/plan（commands/*.md 没进命令面）'],
+  ]
   const 断言: readonly (readonly [boolean, string])[] = [
+    ...mods断言,
+    ...cc断言,
     [结果.origin === 'app://daluo', `origin 应为 app://daluo，实际 ${String(结果.origin)}`],
     [结果.挂载节点 > 0, `React 没挂载（#root 子节点数 ${String(结果.挂载节点)}）`],
     [结果.健康 === 200, `/health 应 200，实际 ${String(结果.健康)}`],

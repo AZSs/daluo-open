@@ -95,8 +95,11 @@ anthropic 分支与 openai 分支**同一份过滤**。
   非流式与流式都拿到同形的 `LlmResponse`（含流式 **tool_use**）；`listModels()` 如实拒绝；
   **非 2xx 走同一段处置**（429 ⇒ `LlmHttpError`，会被重试/换模型）；结构化输出档 **fail loud**；
   非 SSE 回退按各自协议解析；缺省仍走 OpenAI 面。
-- AC-6：假设 `DALUO_LLM_PROTOCOL`（哪怕只写在项目 `.env` 里），当调 `resolveLlmEnv`，则把它带出来 —— 否则 TUI 切模型
-  会静默丢协议。
+- AC-6：假设 `DALUO_LLM_PROTOCOL`（哪怕只写在项目 `.env` 里），当调 `resolveLlmEnv`，则把它带出来 —— 否则 TUI 切模型会静默丢协议。
+- AC-7：假设 `baseUrl` 指向 `127.0.0.1`/`localhost`/`[::1]`，当不设 `DALUO_LLM_API_KEY`，则配置校验通过且客户端请求**没有** `Authorization` 头。
+- AC-8：假设 `baseUrl` 指向非 loopback 主机，当不设（或设空）`DALUO_LLM_API_KEY`，则配置校验失败并点名缺的是 key。
+- AC-9：假设 loopback 端点同时给了 key，当发请求，则仍带 `Authorization: Bearer <key>`（放宽不等于禁用）。
+- AC-10：假设 `daluo doctor` 在 loopback 无 key 的环境，则「llm-credentials」判 `ok`；非 loopback 无 key 仍 `warn`。
 
 ## 不做（明确否决）
 
@@ -122,3 +125,25 @@ anthropic 分支与 openai 分支**同一份过滤**。
 - 工具参数不是合法 JSON 时，塞进 `{__raw: "<原文>"}`——**这是我们的选择**，不是协议要求；
   目的是让上游看到原文而不是被我们伪造的结构。
 - `max_tokens` 缺省 8192：小窗口模型可能直接拒（400），大回复可能被截断（`length`）。两者都如实报。
+
+## 演进：本机无密钥端点与兼容面接入（`V-03`，2026-11-29）
+
+**量出来的事实（先量后加）**：三家都能从**同一张 OpenAI 兼容面**够到，不需要第三种协议——
+Ollama `http://127.0.0.1:11434/v1`、DashScope `https://dashscope.aliyuncs.com/compatible-mode/v1`、
+Gemini `https://generativelanguage.googleapis.com/v1beta/openai/`。**Gemini 原生不做**（维持本文
+「不做第三、第四种协议」的裁定：没有触发条件，不铺空壳）。
+
+**唯一真缺口是密钥必填**：`DALUO_LLM_API_KEY` 是 `z.string().min(1)`，本机 Ollama 根本没有 key
+⇒ 被挡在配置校验之外。这不是协议问题，是校验问题。
+
+**决策**：
+1. **密钥可选，但只对 loopback 放宽**：`baseUrl` 的 hostname ∈ `localhost` / `127.0.0.1` / `::1`
+   （含 `[::1]`）时允许缺 key；其它任何 host **仍强制**（缺/空 ⇒ fail loud）。
+   为什么不更宽：key 是远端端点的唯一身份；对非 loopback 放宽等于把「没配好」变成「匿名请求」。
+2. **无密钥时不发 `Authorization`**（不是发一个 `Bearer ` 空值）：请求头里干脆没有这个键。
+   自定义头仍在前、协议头在后（既有顺序不变）。
+3. `daluo doctor` 的「已配置」判定同步：baseUrl + model 齐，且（有 key 或 loopback）。
+4. 文档给出三个兼容端点的接入示例；**DashScope/Gemini 未真连**（本轮无 key），如实标注。
+
+**边界（如实记）**：`x-api-key` **不在** `RESERVED_EXTRA_HEADERS` —— 用户可用自定义头显式设置它
+（那是用户自己选择的凭证，不算客户端伪造身份）；本切片只保证「key 为空时客户端**不自动发空凭证**」。

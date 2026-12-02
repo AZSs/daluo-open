@@ -8,6 +8,7 @@
  * 为什么不做流式增量：`assistant/delta` 在 fold 里被忽略（它是渲染侧消费的），
  * thread 视图也就不假装自己拼 delta——页面侧的「流式中」由它自己消费 delta 帧，落地后以本投影为准。
  */
+import { 数据摘要简短 } from '../agent/tool-data-summary.ts'
 import type { AskRequest } from './fold.ts'
 import type { ContentPart, Goal, SessionEvent, Todo, UserImage } from './event/schema.ts'
 import { isReasoningPart, isTextPart, isToolCallPart } from './event/schema.ts'
@@ -19,6 +20,10 @@ export interface ThreadToolCall {
   readonly toolName: string
   readonly input: unknown
   readonly output?: unknown
+  /** 结构化载荷（`X-01`，`spec/tool-result-data.md`）：给渲染层，不进 `to-llm`。 */
+  readonly data?: unknown
+  /** 由 `data` 算好的一行摘要（`数据摘要` 单点）；认不出形状时不给。 */
+  readonly 摘要?: string
   readonly state: 'running' | 'done' | 'error'
 }
 
@@ -138,9 +143,12 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
     if (event.type === 'tool/result') {
       const call = calls.get(event.toolCallId)
       if (call === undefined) continue
+      const 摘要 = 数据摘要简短(event.data)
       call.turn.toolCalls[call.index] = {
         ...call.turn.toolCalls[call.index]!,
         output: event.output,
+        ...(event.data === undefined ? {} : { data: event.data }),
+        ...(摘要 === undefined ? {} : { 摘要 }),
         state: 错误输出(event.output) ? 'error' : 'done',
       }
     }

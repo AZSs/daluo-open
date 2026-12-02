@@ -63,7 +63,18 @@ describe('G1-53 保留窗口的 token 预算（叠加在条数之上）', () => 
     }
     await 追加({ type: 'session/created' })
     // 先来很多小轮（这些会被摘要折掉）
-    for (let i = 0; i < 10; i += 1) for (const e of round(sessionId, seq, `小${i}`)) { seq += 1; await log.append(e) }
+    for (let i = 0; i < 10; i += 1) {
+      const 批 = round(sessionId, seq, `小${i}`)
+      /**
+       * 折叠省下的量必须**明显大于摘要正文 + 边界行**：`V-01` 起边界行还带 `seq a..b` 与
+       * 读回参数（多几十字符）。这批小轮原本只比摘要多出几个字符，回收量恰好卡在 0 附近——
+       * 文案一长就会被 reclaim 闸以「回收 ≤ 0」拒掉，这条用例就从「测 keepTokens」变成「测闸」。
+       * 给工具输出加长是让**被测语义**（保留窗口按 token 预算收缩）有稳定余量。
+       */
+      const 结果 = 批[2]
+      if (结果 !== undefined && 结果.type === 'tool/result') (结果 as { output: string }).output += 'z'.repeat(200)
+      for (const e of 批) { seq += 1; await log.append(e) }
+    }
     // **最近一轮**是一条 8_000 字符的 tool result（≈2k token）：8_000 **低于** `PRUNE_MIN_CHARS`(8192)
     // ⇒ 分级回收（P0-4 第一阶段保护当前这一步；P1-e 第二阶段也只收 >8192 的）不碰它，
     // 这里走的确实是 keepTokens 的保留窗口逻辑。

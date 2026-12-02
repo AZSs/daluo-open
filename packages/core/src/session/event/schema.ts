@@ -256,6 +256,19 @@ export const PromptSystemSchema = BaseEventSchema.extend({
 })
 
 /**
+ * `tools/activated`（`V-07`，spec/tool-groups.md）：模型经 `load_tools` 显式激活的工具组。
+ *
+ * **为什么必须进日志**：激活改变**下一请求的工具面**（前缀的一部分）。进程内存开关会让
+ * 「为什么这轮它没调 X」无法重放（违「可见即已记录」）⇒ 激活态必须是 `fold` 的纯函数。
+ * `groups` 记的是**本次新增**的组（fold 做并集去重保序；只增不减）。
+ */
+export const ToolsActivatedSchema = BaseEventSchema.extend({
+  type: z.literal('tools/activated'),
+  // 契约层禁止空事件：`groups` 至少一个（空增量不写事件）。
+  groups: z.array(z.string().min(1)).min(1),
+})
+
+/**
  * memory/extract（演进 2026-09-22，spec/a4-memory.md 演进「闸的裁决留痕」，G4-01 自审中项）：
  * **自动提取这一轮的裁决结果**——写了哪些、拒了哪些、为什么。
  *
@@ -920,6 +933,7 @@ export const SessionEvent = z.discriminatedUnion('type', [
   CompactionSummarySchema, CompactionPruneSchema,
   PolicyProfileSchema,
   PromptSystemSchema,
+  ToolsActivatedSchema,
   PromptCacheBreakSchema,
   ContextReportSchema,
   MemoryExtractSchema,

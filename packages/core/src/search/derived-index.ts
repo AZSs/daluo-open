@@ -85,12 +85,21 @@ export class DerivedIndexBoundaryError extends Error {
 
 export class DerivedIndex {
   private readonly file: string
+  /** 本族索引的库归属标记（C4「独立 application_id」：会话与文档不共用）。 */
+  private readonly appId: number
   private db: SqliteDb | undefined
   private opening: Promise<boolean> | undefined
   private broken = false
+  private failure: string | undefined
 
-  constructor(file: string) {
+  constructor(file: string, opts: { appId?: number } = {}) {
     this.file = file
+    this.appId = opts.appId ?? APPLICATION_ID
+  }
+
+  /** 能力性失败的原因（`ensure()` 返回 false 时；边界违规走抛，不在这里）。AC-8 要把它说给用户。 */
+  最近错误(): string | undefined {
+    return this.failure
   }
 
   /**
@@ -107,6 +116,7 @@ export class DerivedIndex {
       (e: unknown) => {
         if (e instanceof DerivedIndexBoundaryError) throw e
         this.broken = true
+        this.failure = e instanceof Error ? e.message : String(e)
         return false
       },
     )
@@ -134,19 +144,19 @@ export class DerivedIndex {
   private initSchema(db: SqliteDb): void {
     const appId = (db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
-    if (appId !== 0 && appId !== APPLICATION_ID) {
+    if (appId !== 0 && appId !== this.appId) {
       throw new DerivedIndexBoundaryError(`derived index at "${this.file}" belongs to another application`)
     }
     if (appId === 0 && tables.length > 0) {
       throw new DerivedIndexBoundaryError(`derived index at "${this.file}" is not an empty or recognized derived index`)
     }
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    if (appId === APPLICATION_ID && version !== SCHEMA_VERSION) {
+    if (appId === this.appId && version !== SCHEMA_VERSION) {
       db.exec('DROP TABLE IF EXISTS docs')
       db.exec('DROP TABLE IF EXISTS sources')
     }
     db.exec('PRAGMA journal_mode = WAL')
-    db.exec(`PRAGMA application_id = ${APPLICATION_ID}`)
+    db.exec(`PRAGMA application_id = ${this.appId}`)
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
     db.exec(`CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL) STRICT`)
     db.exec(
@@ -206,8 +216,8 @@ export class DerivedIndex {
    * 同步（C2/C3）：指纹未变的源跳过；变的源整体替换；不在 `entries` 里的源清除。
    * 全程单事务，失败回滚。索引不可用（fail-soft）→ 静默返回；边界违规（C4）→ 上抛。
    */
-  async sync(entries: readonly SourceEntry[]): Promise<void> {
-    if (!(await this.ensure())) return
+  async sync(entries: readonly SourceEntry[], opts: { 保留未出现的源?: boolean } = {}): Promise<boolean> {
+    if (!(await this.ensure())) return false
     const db = this.db!
     try {
       db.exec('BEGIN')
@@ -215,11 +225,15 @@ export class DerivedIndex {
         .prepare('SELECT path, fingerprint FROM sources')
         .all() as { path: string; fingerprint: string }[]
       const next = new Map(entries.map((e) => [e.path, e.fingerprint]))
-      // 消失的源 → 清除其 docs 与记录
-      for (const s of stale) {
-        if (next.has(s.path)) continue
-        db.prepare('DELETE FROM docs WHERE source = ?').run(s.path)
-        db.prepare('DELETE FROM sources WHERE path = ?').run(s.path)
+      // 消失的源 → 清除其 docs 与记录。
+      // 但「本次扫描不完整」（预算截断 / 目录读失败）时**不能**删：没扫到 ≠ 消失，
+      // 否则一次截断就会把阈值外的已索引文件清掉（构建期过滤，与 C2 精神冲突）。
+      if (opts.保留未出现的源 !== true) {
+        for (const s of stale) {
+          if (next.has(s.path)) continue
+          db.prepare('DELETE FROM docs WHERE source = ?').run(s.path)
+          db.prepare('DELETE FROM sources WHERE path = ?').run(s.path)
+        }
       }
       // 变化的源 → 先清后插**全部**文档（C2：绝不写子集）
       for (const e of entries) {
@@ -236,12 +250,16 @@ export class DerivedIndex {
         ).run(e.path, e.fingerprint)
       }
       db.exec('COMMIT')
-    } catch {
+      return true
+    } catch (e) {
       try {
         db.exec('ROLLBACK')
       } catch {
         /* 回滚失败无补救，保持索引落后于真相（不抛，fail-soft） */
       }
+      // 写失败必须让调用方知道：否则「索引是旧的」会被当成「文档里没有」（C3 的假信息入口）
+      this.failure = e instanceof Error ? e.message : String(e)
+      return false
     }
   }
 

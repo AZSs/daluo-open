@@ -18,6 +18,7 @@ import type { 导出结果 } from './export.ts'
 import type { 复制请求 } from './copy.ts'
 import type { ModelChoice, ModelChoices, ModelTarget } from './models.ts'
 import type { FileIndex } from './file-index.ts'
+import type { ModPromptRequest, ModTreeNode } from '@daluo/core/internal'
 import type { ModelSwitchResult, SwitchResult, SwitchTarget, ThemeSwitchResult } from './panels.ts'
 import type { SessionCompactBudget } from '@daluo/core'
 import type { PromptBridge, 确认选项 } from './prompt.ts'
@@ -125,6 +126,37 @@ export interface TuiAppProps {
    * 宿主没装 mod 时整块不给 ⇒ 与改动前逐字一致。
    */
   modBand?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+  /**
+   * **mod 面板**（`X-03`，spec/mods.md）：桌面端已经能画面板；TUI 先只读显示第一块，
+   * 焦点/Enter 交互下一刀。快照按 id 排序，**同版本同引用**（`useSyncExternalStore` 要求）。
+   */
+  modStatus?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+  modToast?: { subscribe: (f: () => void) => () => void; getSnapshot: () => readonly string[] }
+  modPane?: {
+    subscribe: (f: () => void) => () => void
+    getSnapshot: () => readonly { id: string; tree: ModTreeNode }[]
+    /** 触发按钮（`Ctrl+P` 进面板、`Enter` 触发）。TUI 进程内直接调 manager，不走 HTTP。 */
+    press?: (id: string, kind: 'press' | 'submit' | 'select', key: string, value?: string) => { readonly 错误?: string } | void | Promise<{ readonly 错误?: string }>
+  }
+  /**
+   * **mod 命令面**（`spec/mods.md` AC-32）：`/mods` 的列表与执行。
+   * 没有 mod 面的入口不传——`/mods` 会如实说没有命令面。
+   */
+  modCommands?: {
+    list: () => readonly { id: string; commands: Record<string, { description: string; argumentHint?: string; prompt?: boolean }> }[]
+    /** 已装载的 mod id（含零命令的 mod）。 */
+    ids?: () => readonly string[]
+    run: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 文本?: string } | Promise<{ readonly 错误?: string; readonly 文本?: string }>
+  }
+  /**
+   * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill/submit` 的一次性请求。
+   * 壳按序消费（fill 设 editor；submit 提交当前输入），消费后调 `take(seq)`。
+   */
+  modPrompt?: {
+    subscribe: (f: () => void) => () => void
+    getSnapshot: () => readonly ModPromptRequest[]
+    take: (seq: number) => void
+  }
 
   meta: TuiMeta
   info: TuiSessionInfo
