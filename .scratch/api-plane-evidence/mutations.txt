@@ -1,0 +1,16 @@
+# 跨源 API 面 变异记录  HEAD=f4e1b781（叠本次未提交改动）  2026-12-02T04:41:34.140Z
+✓ M1 受信列表形同虚设（声明过就放行任何 Origin）  exit=1  Tests  2 failed | 10 passed (12)  红=[AC-5,AC-9]  还原后md5一致=true
+✓ M2 放行但不标 API 面（plane 丢了）  exit=1  Tests  6 failed | 6 passed (12)  红=[AC-1,AC-13,AC-2,AC-3,AC-4,AC-6]  还原后md5一致=true
+✓ M3 派发层不忽略 cookie  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-2]  还原后md5一致=true
+✓ M4 cross-site 对受信源让路  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-5]  还原后md5一致=true
+✓ M5 Host 判据被 API 面绕过  exit=1  Tests  3 failed | 9 passed (12)  红=[AC-10,AC-5,AC-9]  还原后md5一致=true
+✓ M6 预检不认 Access-Control-Request-Method  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-4]  还原后md5一致=true
+✓ M7 /auth 在 API 面不被拦  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-6]  还原后md5一致=true
+✓ M8 401 不带 CORS 头  exit=1  Tests  3 failed | 9 passed (12)  红=[AC-2,AC-3,AC-4]  还原后md5一致=true
+✓ M9 服务间（无 Origin）也不认 cookie  exit=1  Tests  2 failed | 10 passed (12)  红=[AC-11,AC-9]  还原后md5一致=true
+✓ M10 设了 Allow-Credentials  exit=1  Tests  5 failed | 7 passed (12)  红=[AC-13,AC-2,AC-3,AC-4,AC-6]  还原后md5一致=true
+✓ M11 预检没有 Max-Age  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-4]  还原后md5一致=true
+✓ M12 命令层不把受信源交给策略解析  exit=1  Tests  2 failed | 56 passed (58)  红=[AC-8]  还原后md5一致=true
+✗ M13 启动行不接受信源  exit=0  Tests  58 passed (58)  红=[]  还原后md5一致=true
+✓ M14 声明不校验形态（带路径/含 * 也收）  exit=1  Tests  1 failed | 11 passed (12)  红=[AC-8]  还原后md5一致=true
+结论：有不符预期项，见上

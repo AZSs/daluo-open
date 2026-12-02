@@ -2518,3 +2518,31 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 `packages/cli/test/serve-public-e2e.test.ts`（新，真起进程）。
 `npm run check` 全绿：**789 文件通过 / 1 skipped，9031 passed / 7 skipped**，typecheck 0 错误（2026-12-02；数字取自在 `7a545d3f`
 叠加本改动的那次实测——同日另一笔提交 `e3921008` 在其之后落地，实现提交经 pre-commit 全量检查放行）。本条目先行入库：另一会话按路径提交 `18f6de36` 时带走了当时暂存的 `TODO.md`，实现与判据在紧随其后的提交里。
+
+### 跨源 API 面（Bearer-only，2026-12-02，`spec/web-transport-api-plane.md`）
+
+**缺口**：下游平台的主链路是**浏览器直连沙箱**（前端 `qtp.<ingress>`、沙箱 `qtp-sandbox-<id>.<ingress>`，同站子域 ⇒ 浏览器标的是
+`Sec-Fetch-Site: same-site`），而对外模式要求 `Origin` 严格等于那一个公开源 ⇒ 列会话 / 发 prompt / 订阅事件流整条 403（seam 实测；
+挡住它的是 Origin 判据，不是 cross-site 那条）。平台后端只负责下发地址、不转发对话流（转发的代价：SSE 长连接 × 用户数）。
+
+**落地**：
+- `DALUO_SERVE_TRUSTED_ORIGINS`（逗号分隔的**精确源**，不做后缀/通配）：`Origin` 在列表里 ⇒ **API 面**。
+  只声明它不声明公开源 ⇒ 启动时抛；非法项（带路径/查询、非 http(s)、含 `*`、等于公开源本身）⇒ 抛并点名那个值。
+- 围栏（`trust.ts`）：API 面放行并标 `plane: 'api'`；Host 判据不放宽；`Sec-Fetch-Site: cross-site` **原样保留**
+  （用户口径：真跨站页面必须挡 ⇒ 受信源必须与公开源同站，跨注册域的前端走后端转发）。
+- 派发层（`server-handle.ts`）：API 面**只认 Bearer**——验证器认出的 cookie / local 一律当没认出来（落点在派发层：`decideAuth` 与四档语义
+  一行不动，装配方自己注入的验证器也自动受约束）；预检 `OPTIONS` + `Access-Control-Request-Method` 免认证回 204
+  （`Allow-Methods` / `Allow-Headers` 回显或缺省清单 / `Max-Age: 600`）；每个响应（含 401/403/404/500）带 `Allow-Origin` +
+  `Vary: Origin` + `Expose-Headers: x-daluo-bytes, x-daluo-excluded`，不设 `Allow-Credentials`；`/auth` 标 `plane: 'ui'`（API 面 403）；
+  `/mods` 两条 cookie 档路由在 API 面自然 401（spec 写明，不是缺陷）。
+- 命令层：`runServeCommand` 把旋钮交给策略解析；启动行多一行「跨源 API 面（只认 Bearer、不认 cookie）：…」。
+- 前端契约（写在 spec 里）：SSE 用 `fetch` 读流（`EventSource` 带不了 `Authorization`），重连要手写、用 `?since=<seq>` 续传；
+  `x-accel-buffering: no` 已有，nginx 类 Ingress 不用额外关缓冲。
+
+**判据**（先红后绿）：`packages/server/test/api-plane.test.ts` 12 条（seam + 真 HTTP 裸 socket 预检）+ `serve.test.ts` 2 条 +
+`serve-public-e2e.test.ts` 1 条；修前 **11 红 / 4 绿**（四条阴性对照修前修后都绿：未声明源 403、本机模式不变、界面面不变、无 Origin 不变）
+→ 修后 **59 绿**。变异 **14 处全红**（`.scratch/api-plane-evidence/mutations.txt`、`mutations-m13-recheck.txt`）：受信列表形同虚设 /
+不标 API 面 / 不忽略 cookie / cross-site 让路 / Host 判据被绕过 / 预检不认标志 / `/auth` 不拦 / 401 不带 CORS / 服务间也不认 cookie /
+设了 Allow-Credentials / 没有 Max-Age / 命令层不交旋钮 / 启动行不接受信源 / 不校验形态。其中「启动行不接受信源」第一轮**没红**
+（只钉了纯函数，没钉 `runServeCommand` 的接线），补源码级接线判据后复验红——与 `收尾兜底` 那次同一个形状。
+`npm run check` 全绿：**790 文件通过 / 1 skipped，9056 passed / 7 skipped**，typecheck 0 错误（2026-12-02；同一天与另一会话的重活叠跑时，同一份代码曾因负载让 `mods-hot-reload` 的两条轮询用例超时，此为之后一轮的全绿）。。

@@ -98,6 +98,12 @@ export interface RouteDef {
    * （建表时抛），且只在对外模式下生效——本机形态逐字不变。
    */
   fence?: RouteFence
+  /**
+   * **只在界面面可达**的路由（`spec/web-transport-api-plane.md`）：`'ui'` = 来自受信浏览器源（API 面）的请求
+   * 打到它一律 403。目前只有 `/auth`——它是种 cookie 的入口，而 API 面上 cookie 不被认（`/health` 不在此列）。
+   * 不写 = 两个面都可达（API 面上仍须 Bearer）。
+   */
+  plane?: 'ui'
   /** 端点体。返回值直接作为响应——**基座不包装响应体**（响应信封是产品层的事，R3）。 */
   run: (request: Request, ctx: RouteCtx) => Promise<Response> | Response
 }

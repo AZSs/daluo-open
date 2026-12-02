@@ -61,6 +61,13 @@
 **不做**的事：不解析 User-Agent、不做 CSP——围栏只回答「这个请求是不是来自本机同源页面」。路径只在
 **路由自己声明的例外**上有意义（上面那一条），围栏本身仍不认路径。
 
+**第二个例外是 API 面**（2026-12-02，`spec/web-transport-api-plane.md`）：对外模式下，`Origin` 落在
+`DALUO_SERVE_TRUSTED_ORIGINS`（逗号分隔的**精确源**）里的请求放行并标记为 API 面——派发层对它**只认 Bearer、
+cookie 一律不算**，每个响应带 CORS 头，预检免认证回 204。它不破坏「环境凭据不跨源」：同站子域之间
+`SameSite=Strict` 的 cookie 其实会跟着发，所以放行的是「声明过的调用方 + 它自己的凭据」，不是 cookie。
+`Sec-Fetch-Site: cross-site` 那条**原样保留**（受信源必须与公开源同站）；Host 判据不因 API 面放宽；
+`/auth`（种 cookie 的入口）只在界面面（路由上声明 `plane: 'ui'`）。全部规则与判据见那份 spec。
+
 ### 3. launch token → 签名 Cookie（`HttpOnly; SameSite=Strict; Path=/`）
 
 - 进程启动生成**随机 launch token**（32 字节 hex），由 bin 打印在启动行（本机用户可见 → 粘进浏览器）。
@@ -281,6 +288,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 |---|---|---|
 | `DALUO_SERVE_PUBLIC_ORIGIN` | **浏览器眼里**的源（`https://daluo.app.workbuddy.host`） | ① 对外模式的**唯一开关**；② `Origin` 头必须**严格等于**它 |
 | `DALUO_SERVE_TRUST_HOST_SUFFIX` | 反代转发时 `Host` 落在哪个后缀下（`.sandbox.cloudstudio.club`） | Host 允许集额外放行该后缀（**可选**：反代保留 Host 的部署不需要它） |
+| `DALUO_SERVE_TRUSTED_ORIGINS` | **受信的浏览器源**（`https://qtp.example.com`，逗号分隔的精确源；`spec/web-transport-api-plane.md`） | `Origin` 在列表里 ⇒ API 面：只认 Bearer、cookie 不算、响应带 CORS 头（**可选**：不给 = 没有 API 面） |
 
 - **不删 Host 判据**：删了 rebinding 立刻重新成立。换成一个**声明的允许集**
   （loopback + 声明的公开主机 + 声明的后缀），判据形状不变（白名单 → 白名单），§2 的三条理由一条没少。
@@ -358,7 +366,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 
   | 来源 | 项 |
   |---|---|
-  | env（merged） | `DALUO_PROFILE` / `DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` / `DALUO_PORT` / `DALUO_SERVE_HOST` / `DALUO_SERVE_PUBLIC_ORIGIN` / `DALUO_SERVE_TOKEN` / `DALUO_SERVE_TRUST_HOST_SUFFIX`（CLI 侧就地解析，再经 `opts` 交给服务端） |
+  | env（merged） | `DALUO_PROFILE` / `DALUO_PLAN_MODE` / `DALUO_SKILL_ROOTS` / `DALUO_PORT` / `DALUO_SERVE_HOST` / `DALUO_SERVE_PUBLIC_ORIGIN` / `DALUO_SERVE_TOKEN` / `DALUO_SERVE_TRUST_HOST_SUFFIX` / `DALUO_SERVE_TRUSTED_ORIGINS`（CLI 侧就地解析，再经 `opts` 交给服务端） |
   | 服务端经 `opts.env` 读 | `DALUO_MCP_SERVERS` / `DALUO_PLUGINS(_FILE)` / `DALUO_LSP_SERVERS` / `DALUO_SEARCH_INDEX` / `DALUO_AUTO_RECALL` / `DALUO_GOAL` / `DALUO_INVARIANTS` / 压缩预算那几项（只列族，全表以 `scripts/config-registry.ts` 为准） |
   | 只能代码传（**不做落点**） | `skills`（整条接管）/ `verifier` / `subagentRoles` |
 
@@ -406,10 +414,11 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 **对外形态的已知边界**（2026-12-02 下游审查 #3–#7、#9，`postmortem/0017`）。这几条**不是 bug**，是「单操作员、
 同源、单进程」这个形态的墙——如实记在这里，免得下一个人把它当悬案从零查起。**没有修**：每一条都要先在本节
 立决策（改判据形状 / 加端点 / 改根的维度），不属于「补一个 fail loud」那一类。
+同日补充：第 3 行已由 API 面处理（立了决策、改了判据形状，见 `spec/web-transport-api-plane.md`）；其余五条仍未修。
 
 | # | 边界 | 证据（本仓符号） | 对下游意味着什么 |
 |---|---|---|---|
-| 3 | **不支持跨源**：`Sec-Fetch-Site: cross-site` 直接 403；公开模式下 `Origin` 必须严格等于 `policy.origin`，不给 loopback 例外 | `trust.ts` 的 `evaluateTrust`（判据二/三） | 浏览器从 A 域打开、请求 B 域的 daluo，cookie / Bearer 都进不来（前端脚本发起的跨源请求会带 `Sec-Fetch-Site: cross-site`）。对外形态假设**同源部署**；要跨源得自己在前面放同源反代 |
+| 3 | **不支持跨源**（2026-09-20 立对外模式时的边界）→ **同日由 API 面处理**（`spec/web-transport-api-plane.md`）：受信浏览器源（`DALUO_SERVE_TRUSTED_ORIGINS`，精确声明）只认 Bearer 直连；`cross-site` 仍拒、cookie 不跨源 | `trust.ts` 的 `evaluateTrust`（判据二/三 + `plane: 'api'`） | 同站子域的前端可以直连了；**跨注册域**的前端仍进不来（`Sec-Fetch-Site: cross-site`，用户 2026-12-02 明确保留）——那种部署走后端转发，或先回到「cross-site 是否对声明的源让路」这个决策 |
 | 4 | **公开源是单值**：`DALUO_SERVE_PUBLIC_ORIGIN` 只有一个，Origin 侧没有 Host 侧 `DALUO_SERVE_TRUST_HOST_SUFFIX` 那样的后缀/白名单 | `trust.ts` 的 `PublicTrustPolicy` / `hostInPublicAllowlist` | N 个不同域名的实例要 N 份配置 |
 | 5 | **会话级并发无闸**：只限子代理并发，`POST /chat` 入口没有并发上限、没有信号量 | `packages/core/src/agent/async-agent.ts` 的 `DEFAULT_MAX_CONCURRENT_SUBAGENTS` | 多任务控制面直接打 `/chat`，要自己在宿主侧限流 |
 | 6 | **`maxDurationMs` 是回合边界判据，不是闹钟**：只在发下一轮请求之前检查，实测超限约 +14.5%，工具密集任务要留 20–30% 余量；故意不中途打断（避免改了一半的文件不一致） | `packages/core/src/agent/budget.ts`（`budgetExceeded` 的调用时机） | 按字面设成硬超时会出现「软停还没到就被外杀」 |
@@ -506,6 +515,10 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   **一次空红的教训**：建表校验那条第一轮的「红」不算数——测试辅助函数会重摆字段、把 `fence` 丢掉，根本没走到
   校验（`expect(...).toThrow` 对一个没抛的函数当然红，但红的原因是「字段没送到」）；是变异 M3 抓出来之后
   才改成直接构造 `RouteDef`。「先红后绿」里的红必须是**因为缺了那行实现**而红。
+- **跨源 API 面**（2026-12-02，`spec/web-transport-api-plane.md`）：判据与变异记录在那份 spec 与
+  `.scratch/api-plane-evidence/`，本节只记一条教训——**纯函数会印、命令不传 = 假绿**：变异「启动行不接受信源」
+  第一轮没红（只钉了 `serveStartupLines`，没钉 `runServeCommand` 的接线），补了源码级接线判据后才红。
+  与上面 `收尾兜底` 那次是同一个形状（函数测得很细，产品没调它）。
 
 ## Out of Scope
 
