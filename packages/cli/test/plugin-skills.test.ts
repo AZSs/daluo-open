@@ -73,15 +73,48 @@ describe('插件包内 skills：CLI 装配开关（AC-22）', () => {
     expect(list[0]!.resourceBase).toBe(join(插件, 'skills', 'procode-client'))
   })
 
-  it('[AC-22] ★ 不传 configHome 时按 XDG 规则算插件根（与 settings/凭证同一规则）', async () => {
+  it('[AC-22] ★ 不传 configHome 时按**进程 env** 的 XDG（settings/mods 同一目录），不跟会话 env 漂', async () => {
+    const 进程Xdg = await 临时目录()
+    const 会话Xdg = await 临时目录()
+    const 进程家 = join(进程Xdg, 'daluo')
+    const 会话家 = join(会话Xdg, 'daluo')
+    const cwd = join(进程Xdg, 'proj')
+    await mkdir(cwd, { recursive: true })
+    await 写Wave插件(进程家, 'process-xdg', 'console.log(JSON.stringify({ connected: false }))\n')
+    await 写Wave插件(会话家, 'session-xdg', 'console.log(JSON.stringify({ connected: false }))\n')
+
+    const 原 = process.env.XDG_CONFIG_HOME
+    try {
+      process.env.XDG_CONFIG_HOME = 进程Xdg
+      // 会话 env 故意指向另一个 XDG（模拟项目 .env）；插件根必须跟进程 env 走
+      const 注册表 = 技能注册表(cwd, [], {
+        XDG_CONFIG_HOME: 会话Xdg,
+        DALUO_SKILL_USER: '0',
+        DALUO_PLUGIN_SKILLS: '1',
+      })
+      const list = await 注册表.list({ cwd })
+      expect(list.map((c) => c.source)).toEqual(['plugin:process-xdg'])
+    } finally {
+      if (原 === undefined) delete process.env.XDG_CONFIG_HOME
+      else process.env.XDG_CONFIG_HOME = 原
+    }
+  })
+
+  it('[AC-21] ★ 项目技能同名时先者胜：插件 provider 排在 FS provider 之后', async () => {
     const xdg = await 临时目录()
     const configHome = join(xdg, 'daluo')
     const cwd = join(xdg, 'proj')
-    await mkdir(cwd, { recursive: true })
-    await 写Wave插件(configHome, 'by-xdg', 'console.log(JSON.stringify({ connected: false }))\n')
+    await mkdir(join(cwd, '.daluo', 'skills', 'same'), { recursive: true })
+    await writeFile(join(cwd, '.daluo', 'skills', 'same', 'SKILL.md'), '---\nname: same\ndescription: 项目版\n---\nP\n', 'utf8')
+    const { 插件 } = await 写Wave插件(configHome, 'plug', 'console.log(JSON.stringify({ connected: false }))\n')
+    // 插件里的技能名固定是 procode-client；再放一个同名技能以命中冲突
+    const 插件技能 = join(插件, 'skills', 'same')
+    await mkdir(插件技能, { recursive: true })
+    await writeFile(join(插件技能, 'SKILL.md'), '---\nname: same\ndescription: 插件版\n---\nX\n', 'utf8')
 
-    const 注册表 = 技能注册表(cwd, [], { XDG_CONFIG_HOME: xdg, DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1' })
-    expect((await 注册表.list({ cwd })).map((c) => c.name)).toEqual(['procode-client'])
+    const 注册表 = 技能注册表(cwd, [], { DALUO_SKILL_USER: '0', DALUO_PLUGIN_SKILLS: '1' }, configHome)
+    const same = (await 注册表.list({ cwd })).find((c) => c.name === 'same')
+    expect(same?.source).toBe('project')
   })
 
   it('[AC-22] ★ 坏值 fail loud（不把 abc 当关，也不静默当开）', async () => {

@@ -67,12 +67,13 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 
 | 项 | 口径 |
 |---|---|
-| 开关 | `DALUO_PLUGIN_SKILLS`：不设 / `0` / `false` / `off` / `no` = **关（默认）**；`1` / `true` / `on` / `yes` = 开；其它值 **fail loud** |
+| 开关 | `DALUO_PLUGIN_SKILLS`：不设 / `0` / `false` / `off` / `no` = **关（默认）**；`1` / `true` / `on` / `yes` = 开（大小写与首尾空白容忍）；其它值 **fail loud** |
+| 项目 `.env` | **可以开**（per-repo opt-in，与 `DALUO_SKILL_ROOTS` 同款）；它不能设 `DALUO_DANGER`，但能设本开关——这是有意的项目级配置，不是静默默认 |
 | 关闭 | 不注册 provider、不读插件目录；技能列表与改动前**逐字一致**（不悄悄改系统提示） |
 | CLI | `run` / `chat` / `tui` 共用 `技能注册表`：先注册 `FileSystemSkillProvider`，开关开时**再**注册 `PluginSkillProvider` |
 | server | `buildSkills`：开关坏值**任何分支都 fail loud**；显式 `skills` 整条接管（不追加）；否则 `skillRoots` 非空时建 FS provider；开关开时**即使没有 skillRoots** 也建注册表并只加插件 provider。插件根用 `deps.configDir()`（与 settings/mods/凭证同一目录） |
 | 优先级 | 现有 FS 根（项目/用户/`.claude`）**先**，插件包**后**；注册顺序即 first-wins。项目里的同名技能不会被插件静默覆盖 |
-| 包间/包内同名 | 包间按 **manifest.name**、包内按 **SKILL.md 相对路径**的**码点序** first-wins（不用 localeCompare，避免跨机 ICU 漂）；被忽略项逐条 warn，**点名胜出者与输家（含路径）** |
+| 包间/包内同名 | 包间按 **manifest.name**、包内按 **SKILL.md 相对路径**的**码点序** first-wins（不用 localeCompare，避免跨机 ICU 漂）；manifest.name 相同 ⇒ 目录名码点序 tie-break（罕见）；被忽略项逐条 warn，**点名胜出者与输家（含路径）** |
 
 ### 路径变量与脚本
 
@@ -91,6 +92,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - 单文件 ≤ `PLUGIN_SKILL_MAX_BYTES`（262144 字节，stat 与读后各校验一次防 TOCTOU）；
   单次发现最多 `PLUGIN_SKILL_MAX_SKILLS`（200）条技能、最多遍历 `PLUGIN_SKILL_MAX_DIRS`（300）个目录
   （与技能数分开记账，防「十万个空目录」的无界 IO）。
+- manifest/hooks.json 也要求**包内普通文件 + ≤262144 字节**（FIFO/设备/巨型 JSON 拒绝；skills 面只读 manifest 元数据，不碰 hooks/commands）；manifest 的 `name` 长度 ≤128 且不含控制字符（这条同时保护 mods 面）。
 - 超限/读不了/空文件/越界都**点名到插件包与相对路径**，其余技能照常列出。
 - `complete:false` 只表示**发现面不完整**（目录/manifest 读不了）；单个坏文件只点名，不把「列表其实完整」
   说成「可能不全」。
@@ -190,6 +192,7 @@ XDG_CONFIG_HOME="$ROOT/xdg" DALUO_PLUGIN_SKILLS=1 DALUO_SKILL_USER=0 \
 - AC-25：假设先 `list()` 到一个插件技能，随后删除技能文件/整个插件，当再次 `list()`，则该技能不再出现；对上一次候选调 `get()` 返回 `undefined`（不悬空）；重新放回后下一次 `list()` 又出现。
 - AC-26：假设临时 XDG 安装**与 procode-client-agent 同形状**的 Wave 插件（`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/manage-client.cjs`），当用 CLI 同款装配建立技能注册表并调用 `skill` 工具的加载路径，则 listing 含 `procode-client`、正文里的 `${WAVE_PLUGIN_ROOT}` 展开为真实插件根；执行该脚本的 `status --workdir <临时目录>` 得到 `connected:false`，且**不启动流水线、不打印连接文件/凭证**。真实插件的同款验收回执见「真机证据」。
 - AC-27：假设开关开启但官方 `code-modernization` 插件没有 `skills/`，当列出技能，则结果与开关关闭时**完全一致**（官方插件不会因为开关而多/少任何技能）；插件包只有 `hooks/commands/mods` 时零变化。
+- AC-28：假设插件 `SKILL.md` 是 256KB 内、含大量空行的块标量（或 manifest 是 FIFO/超大文件），当 `list()`，则 frontmatter 解析**线性完成**、不阻塞事件循环；skills 路径**只读 manifest 元数据**、不打开 hooks/commands；FIFO/超大 manifest 被拒绝并点名。
 
 ## 真机翻新实战（2026-12-02）
 
@@ -207,3 +210,18 @@ XDG_CONFIG_HOME="$ROOT/xdg" DALUO_PLUGIN_SKILLS=1 DALUO_SKILL_USER=0 \
 
 **边界**：这是 443 KSLOC 系统的「评估 + 一个垂直切片」；全量 rearchitect/transform 是多阶段工程，
 不在本会话内假装完成。`transform` 的计划门需要人批准（本轮用 `--resume` 明确批准了四个决策）。
+
+## 对抗验收：插件包内 skills（2026-12-02）
+
+两个独立 Claude Code 子 agent（安全/边界组、语义/接线组）对 `7a545d3f` 做只读对抗测试；均**无 P0**，
+确认 3 个 P1 + 1 个测试假绿，已修并补回归：
+
+| 级别 | 发现 | 修法 | 判据 |
+|---|---|---|---|
+| P1 | `parseFrontmatter` 块标量的连续空行分支是 O(n²)（256KB 内可冻住事件循环） | 反向扫描预计算「下一个非空行」，整份线性 | AC-28；旧 HEAD worktree 4 failed / exit 1 |
+| P1 | `读插件包` 裸 `readFileSync` 读 manifest/hooks：FIFO 永久阻塞、巨型 JSON 吃内存；skills 面还顺带读 hooks/commands | 「包内 + 普通文件 + ≤262144 字节」；新增 `仅元数据`，skills 只读 manifest name/version | AC-28 |
+| P1 | CLI 插件根用会话 env（含项目 `.env`）推 XDG，settings/mods/FS 用户根用进程 env | 只算一次 `configHome = 显式注入 ?? userConfigDir()`，FS 与插件共用 | CLI 回归「会话 XDG ≠ 进程 XDG」 |
+| 假绿 | server「开关开 + 无 skillRoots ⇒ 只含插件技能」没有用户/项目技能阴性对照 | 补 `<configHome>/skills` 与 `<cwd>/.daluo/skills` 反例 + `configDir ≠ opts.configHome` | server AC-22 |
+| 加固 | 技能名控制字符/超长、正文二进制/NUL、warn 文本 ESC 注入、上限截断未置 `complete:false`、普通文件未 list 期 realpath、空 allowlist 仍扫描、闸把注释 `it(...)` 当引用 | 逐条收口 | core AC-24/28 + `spec-scenarios-gate` |
+
+**红证**：在 `7a545d3f` 的临时 worktree 里跑新 AC-28 ⇒ `4 failed | 14 skipped`，`exit 1`；修复后全绿。

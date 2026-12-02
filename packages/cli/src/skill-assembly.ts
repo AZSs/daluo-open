@@ -19,15 +19,17 @@ export function 技能注册表(
   cwd: string,
   extraRoots: readonly SkillRoot[],
   env: Record<string, string | undefined>,
-  /** 用户配置目录（测试/宿主注入；缺省按 XDG 规则从同一个 env 推）。 */
+  /** 用户配置目录（测试/宿主注入；缺省按**进程 env** 的 XDG 规则，与 settings/mods/凭证同一目录）。 */
   configHome?: string,
 ): SkillRegistry {
+  // 只算一次：FS 用户根与插件根必须同一个 <configHome>。
+  // 不能用会话 env（含项目 .env）推——否则 mods 从进程 XDG 读、skills 从项目 .env 的 XDG 读。
+  const 配置根 = configHome ?? userConfigDir()
   const 注册表 = new SkillRegistry()
   注册表.registerProvider(
     new FileSystemSkillProvider({
       cwd,
-      // 只在调用方**显式注入**时覆盖：缺省仍走 provider 自己的 XDG 规则（与改动前逐字一致）。
-      ...(configHome !== undefined ? { configHome } : {}),
+      configHome: 配置根,
       ...(extraRoots.length > 0 ? { extraRoots } : {}),
       // 两个用户级根可整块摘掉：`DALUO_SKILL_ROOTS` 只**加**根、挡不住 `~/.claude/skills`，
       // 「本项目独占」需要一个能**减**的口子（判定在 core 的 `skill/roots-knob.ts`）。
@@ -39,7 +41,6 @@ export function 技能注册表(
    * 排在 FS provider **之后**——项目/用户技能同名时先者胜，插件不静默覆盖。
    */
   if (插件技能开着(env)) {
-    const 配置根 = configHome ?? userConfigDir(env)
     注册表.registerProvider(new PluginSkillProvider({ pluginsDir: join(配置根, 'plugins') }))
   }
   return 注册表

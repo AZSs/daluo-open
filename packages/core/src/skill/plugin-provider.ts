@@ -95,8 +95,25 @@ interface 技能定位 {
 }
 
 function 单行(s: string, max = 240): string {
-  const t = s.replace(/\s+/g, ' ').trim()
+  // 控制字符（含 ESC）先压成空格：warn 会进 stderr/TUI，不能把终端序列原样写出去
+  const t = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max)}…` : t
+}
+
+function 净化文本(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f]/g, ' ')
+}
+
+/** frontmatter 的别名/描述等也会进 listing：统一剥控制字符（只对插件来源做）。 */
+function 净化元数据(
+  metadata: Record<string, string | readonly string[]> | undefined,
+): Record<string, string | readonly string[]> | undefined {
+  if (metadata === undefined) return undefined
+  const out: Record<string, string | readonly string[]> = {}
+  for (const [k, v] of Object.entries(metadata)) {
+    out[k] = typeof v === 'string' ? 净化文本(v) : v.map((x) => 净化文本(x))
+  }
+  return out
 }
 
 /**
@@ -134,8 +151,17 @@ export class PluginSkillProvider implements SkillProvider {
       发现不完整 = true
       this.warn(message)
     }
-    /** 码点序（不用 localeCompare：跨机器 ICU 不同会让「谁赢」漂）。 */
-    const 码点 = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+    /** 真 Unicode 码点序（`<` 是 UTF-16 code unit；不用 localeCompare，跨机器 ICU 不同会让「谁赢」漂）。 */
+    const 码点 = (a: string, b: string): number => {
+      const A = Array.from(a)
+      const B = Array.from(b)
+      for (let i = 0; i < Math.min(A.length, B.length); i += 1) {
+        const x = A[i]!.codePointAt(0)!
+        const y = B[i]!.codePointAt(0)!
+        if (x !== y) return x - y
+      }
+      return A.length - B.length
+    }
 
     let 目录s: string[]
     try {
@@ -162,7 +188,10 @@ export class PluginSkillProvider implements SkillProvider {
       let 包状态
       try {
         包状态 = await lstat(包目录)
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          记不完整(`插件包 ${单行(目录名)} 读不了（跳过）：${单行(String(error))}`)
+        }
         continue
       }
       if (包状态.isSymbolicLink()) {
@@ -174,7 +203,7 @@ export class PluginSkillProvider implements SkillProvider {
       let pkg
       try {
         // skills 发现面额外认 Wave manifest；mods 执行面仍走 PLUGIN_MANIFEST_PATHS
-        pkg = 读插件包(包目录, { manifestPaths: SKILL_PLUGIN_MANIFEST_PATHS })
+        pkg = 读插件包(包目录, { manifestPaths: SKILL_PLUGIN_MANIFEST_PATHS, 仅元数据: true })
       } catch (error) {
         记不完整(`插件包 ${目录名} 读不了（跳过）：${单行(error instanceof Error ? error.message : String(error))}`)
         continue
@@ -224,7 +253,7 @@ export class PluginSkillProvider implements SkillProvider {
         if (已访问目录 > PLUGIN_SKILL_MAX_DIRS) {
           if (!已报目录满) {
             已报目录满 = true
-            记(
+            记不完整(
               `插件技能目录数超过 ${PLUGIN_SKILL_MAX_DIRS}，后续不再遍历：` +
                 `${单行(relative(包.包目录, dir))}`,
             )
@@ -250,6 +279,8 @@ export class PluginSkillProvider implements SkillProvider {
           }
           const abs = join(dir, entry.name)
           if (entry.isSymbolicLink()) {
+            // 先判名字再 realpath：任意名字的软链都做 realpath/stat 会被一个目录里的 N 个软链放大
+            if (entry.name !== 'SKILL.md') continue
             let real: string
             try {
               real = await realpath(abs)
@@ -277,10 +308,25 @@ export class PluginSkillProvider implements SkillProvider {
             continue
           }
           if (entry.isDirectory()) {
+            if (entry.name === 'node_modules' || entry.name === '.git') continue
             await 走(abs, depth + 1)
             continue
           }
-          if (entry.isFile() && entry.name === 'SKILL.md') 文件s.push({ mdPath: abs, realMd: abs })
+          if (entry.isFile() && entry.name === 'SKILL.md') {
+            // 普通文件也要在 list 阶段 realpath：walk 后、stat/read 前可能被换成包外软链
+            let real: string
+            try {
+              real = await realpath(abs)
+            } catch (error) {
+              记(`插件 ${包.name} 的 ${单行(relative(包.包目录, abs))} 读不了（跳过）：${单行(String(error))}`)
+              continue
+            }
+            if (越界(relative(包.包根, real))) {
+              记(`插件 ${包.name} 的 ${单行(relative(包.包目录, abs))} 越界（realpath 不在插件包内，跳过）`)
+              continue
+            }
+            文件s.push({ mdPath: abs, realMd: real })
+          }
         }
       }
 
@@ -293,7 +339,7 @@ export class PluginSkillProvider implements SkillProvider {
         if (out.length >= PLUGIN_SKILL_MAX_SKILLS) {
           if (!已报技能满) {
             已报技能满 = true
-            记(
+            记不完整(
               `插件技能数超过 ${PLUGIN_SKILL_MAX_SKILLS}，后续文件不再加载：` +
                 `${单行(relative(包.包目录, mdPath))}`,
             )
@@ -334,14 +380,25 @@ export class PluginSkillProvider implements SkillProvider {
           记(`插件 ${包.name} 的 ${rel} 过大（>${PLUGIN_SKILL_MAX_BYTES} 字节，跳过）`)
           continue
         }
+        // 二进制（NUL）不是技能正文；避免把随机字节当 description 送进 listing
+        if (content.includes('\u0000')) {
+          记(`插件 ${包.name} 的 ${rel} 是二进制/NUL（跳过）`)
+          continue
+        }
         // 用技能目录名做回退（与 FileSystemSkillProvider 同一份解析）
         const parsed = parseSkillMd(content, basename(dirname(mdPath)))
         if (parsed === undefined) {
           记(`插件 ${包.name} 的 ${rel} 是空技能（没有 frontmatter 也没有正文，跳过）`)
           continue
         }
+        // name 会进 listing/warn：与 manifest.name 同一道门（控制字符/超长拒绝）
+        const 名 = parsed.name.trim()
+        if (名 === '' || 名.length > 128 || /[\u0000-\u001f\u007f]/.test(名)) {
+          记(`插件 ${包.name} 的 ${rel} 技能名非法（控制字符或超过 128 字符，跳过）`)
+          continue
+        }
         const source = `plugin:${包.name}`
-        const 已有 = seen.get(parsed.name)
+        const 已有 = seen.get(名)
         if (已有 !== undefined) {
           if (已有.source === source) {
             记(`插件技能 "${parsed.name}" 在 ${source} 被忽略：同名技能已由同包的 ${已有.rel} 提供（本次是 ${rel}）`)
@@ -353,8 +410,8 @@ export class PluginSkillProvider implements SkillProvider {
           }
           continue
         }
-        seen.set(parsed.name, { source, rel })
-        this.paths.set(parsed.name, {
+        seen.set(名, { source, rel })
+        this.paths.set(名, {
           mdPath,
           dir: dirname(mdPath),
           pkgRoot: 包.包根,
@@ -362,12 +419,12 @@ export class PluginSkillProvider implements SkillProvider {
           rel,
         })
         out.push({
-          name: parsed.name,
-          description: 展开插件根(parsed.description, 包.包根),
+          name: 名,
+          description: 展开插件根(净化文本(parsed.description), 包.包根),
           provider: this.name,
           source,
           resourceBase: dirname(mdPath),
-          metadata: parsed.metadata,
+          metadata: 净化元数据(parsed.metadata),
         })
       }
     }
@@ -414,7 +471,7 @@ export class PluginSkillProvider implements SkillProvider {
     if (parsed === undefined) return undefined
     return {
       ...candidate,
-      description: 展开插件根(parsed.description, loc.pkgRoot),
+      description: 展开插件根(净化文本(parsed.description), loc.pkgRoot),
       content: 展开插件根(parsed.body, loc.pkgRoot),
       resourceBase: loc.dir,
     }

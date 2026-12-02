@@ -140,6 +140,8 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    * 集中在函数顶上一个常量而不是每处 `?? process.env`：四处各写一份迟早漂（一处改了另一处忘）。
    */
   const 配置env = deps.opts.env ?? process.env
+  // 开关坏值在**构造时** fail loud（不是第一条 /chat 才 500）
+  const 插件技能 = 插件技能开着(配置env)
   /**
    * **记忆面总闸**（`spec/a4-memory.md` 演进「env 门」，2026-11-13）：显式 `opts.enableMemory` 优先，
    * `DALUO_MEMORY` 作进程级兜底（与 `requireGoalCompletion: goalModeFromEnv(...) || 设置` 同一口径）。
@@ -344,8 +346,6 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
     console.warn('[daluo] skills 与 skillRoots 同时给了：用 skills（整条接管优先于加根）')
   }
   const buildSkills = (): SkillRegistry | undefined => {
-    // 开关坏值在任何分支都 fail loud（哪怕调用方用 `skills` 整条接管，也不许静默吞掉配置错误）
-    const 插件技能 = 插件技能开着(配置env)
     if (deps.opts.skills !== undefined) return deps.opts.skills
     /**
      * **插件包内 skills**（`spec/mods-cc.md`）：默认关；开了以后**即使没有 skillRoots** 也要建注册表

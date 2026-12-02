@@ -2458,3 +2458,25 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 
 **边界**：本轮只做 skills；插件 `agents/` 与插件自带 MCP 声明**未接**，依赖它们的 skill 要明说缺口。
 插件 manager 热重载不向技能 provider 推送，技能面在**下一次 run**生效。
+
+### 插件 skills 对抗验收（2026-12-02，Claude Code 两组）
+
+**方式**：两个独立 Claude Code 子 agent，一组打安全/边界/生命周期，一组打语义/接线/测试假绿；
+仓库只读、夹具只写 `/tmp`。两份报告均**无 P0**，共确认 3 个 P1 + 1 个假绿。
+
+**修复**：
+- P1：`parseFrontmatter` 块标量遇到连续空行时每个空行都 `lines.slice().find()` ⇒ O(n²)，256KB 内即可冻住事件循环。
+  改为一次反向扫描预计算「下一个非空行」，整份线性。
+- P1：`读插件包` 用裸 `readFileSync` 读 manifest/hooks（FIFO 永久阻塞、巨型 JSON 吃内存），skills 面还顺带读了
+  hooks/commands。改为「包内 + 普通文件 + ≤262144 字节」；新增 `仅元数据` 模式，skills 只读 manifest 的 name/version。
+- P1：CLI 插件根用会话 env（含项目 `.env`）推 XDG，settings/mods/FS 用户根用进程 env ⇒ 同一插件两个目录。
+  改为只算一次 `configHome = 显式注入 ?? userConfigDir()`，FS 与插件共用；新增「会话 XDG ≠ 进程 XDG」回归。
+- 假绿：server「开关开 + 无 skillRoots ⇒ 只含插件技能」没有用户/项目技能阴性对照；补 `<configHome>/skills`
+  与 `<cwd>/.daluo/skills` 两条反例，并补 `configDir ≠ opts.configHome` 用例。
+- 加固：技能名控制字符/超长拒绝、正文二进制/NUL 拒绝、warn 文本剥控制字符；目录/技能上限截断置
+  `complete:false`；普通文件 list 阶段也 realpath；软链只对 SKILL.md 做 realpath；跳过 `node_modules`/`.git`；
+  `allowlist: []` 不再扫描；`check-spec-scenarios` 不再把注释掉的 `it(...)` 当测试引用。
+
+**判据**：新增 AC-28；三份测试 core 18 / cli 5 / server 7；`spec-scenarios-gate` 加注释假绿用例。
+红证：在 HEAD 的临时 worktree 跑新 AC-28 ⇒ **4 failed / 14 skipped，exit 1**；修复后全绿。
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**787 文件通过 / 1 skipped，9017 passed / 7 skipped**（2026-12-02）。

@@ -301,7 +301,11 @@ export function 扫一份spec(文本: string): {
  * AC 也过关——而模板里写的是「写在注释里等于没有」。限定到标题行，口径才与模板一致。
  */
 export function 标题行s(测试文本: string): string[] {
-  return 测试文本.split('\n').filter((行) => /\b(?:it|test|describe)\s*\(/u.test(行))
+  return 测试文本.split('\n').filter((行) => {
+    // 先剥行注释：`// it('[AC-20] ...')` 不是测试标题（否则注释掉的用例仍算「被引用」）
+    const 代码 = 行.replace(/\/\/.*$/u, '').trim()
+    return /^(?:it|test|describe)(?:\.\w+)?\s*\(/u.test(代码)
+  })
 }
 
 /** 仓里所有测试文件的内容（一次读齐；只扫 `packages/<pkg>/test/`）。 */

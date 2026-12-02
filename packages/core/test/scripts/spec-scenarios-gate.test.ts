@@ -116,6 +116,8 @@ describe('第一轮审查 P1', () => {
     const 行s = 标题行s('// [AC-1]\nit("[AC-2] x")\nconst y = 1\ndescribe("[AC-3]")\n')
     expect(行s).toHaveLength(2)
     expect(行s.join('')).not.toContain('[AC-1]')
+    // 注释掉的 `it(` 也不能算标题（本次对抗测试抓到的假绿）
+    expect(标题行s("// it('[AC-9] x')\n")).toEqual([])
   })
 
   it('★ 下限不是恒真式：`MIN_SPECS` 必须 ≥1 且清单里每一项都要存在', () => {
