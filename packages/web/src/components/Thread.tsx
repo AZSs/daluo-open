@@ -170,13 +170,19 @@ export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadT
   // 不能把可交互元素塞进去（HTML 内容模型）——那种行不放胶囊。
   const 摘要 = 摘要文案(call)
   const 目标 = pathOfInput(call.input)
-  const 有输出 = call.state !== 'running' && 时间是终端(call.toolName) && outputText.trim() !== ''
+  const 发现 = 发现们OfCall(call)
+  /**
+   * 能展开的正文：终端类工具（stdout）**或**卡片回落（`report_findings` 校验失败时没有 data，
+   * 错误原文只在 output 里——不展示就等于静默失败）。
+   */
+  const 有输出 =
+    call.state !== 'running' &&
+    ((时间是终端(call.toolName) && outputText.trim() !== '') || (发现 === undefined && outputText.trim() !== ''))
   // 原始输出默认收起（用户定稿：不该铺一面 stdout 在消息流里）；失败时默认展开——错误信息不看会误判。
   const [open, setOpen] = useState(() => call.state === 'error')
   useEffect(() => {
     if (call.state === 'error') setOpen(true)
   }, [call.state])
-  const 发现 = 发现们OfCall(call)
   const 行 = (
     <>
       <span className={态 === 'running' ? 'ic g g-run' : 态 === 'err' ? 'ic g g-err' : 态 === 'interrupted' ? 'ic g g-dim' : 'ic g g-ok'}>
@@ -225,7 +231,7 @@ export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadT
         <div className="tool-row">{行}</div>
       )}
       {发现 === undefined ? null : <FindingsCard findings={发现} {...(onOpenFile === undefined ? {} : { onOpenFile })} />}
-      {发现 === undefined && 有输出 && open ? (
+      {有输出 && open ? (
         <div className="terminal">
           <div className="bar">
             <span className="dot" />

@@ -56,8 +56,18 @@ export function 解析发现(输入: unknown): { ok: true; findings: Finding[] }
     if (typeof 项.title !== 'string' || 项.title.trim() === '') {
       return { ok: false, message: `report_findings: ${位}.title 缺失或为空——整批未提交` }
     }
+    /**
+     * `file`/`title` 里的换行与控制符一律拒：呈现层按「一行一条」排版，换行能撕出**伪造的发现行**
+     * （比如把 `[critical] ...` 藏进 title，读起来像另一条更高危的发现）。这是数据完整性，不是风格。
+     */
+    if (/[\u0000-\u001f\u007f]/.test(项.file) || /[\u0000-\u001f\u007f]/.test(项.title)) {
+      return { ok: false, message: `report_findings: ${位}.file/title 不能含换行或控制字符——整批未提交` }
+    }
     if (项.line !== undefined && (typeof 项.line !== 'number' || !Number.isInteger(项.line) || 项.line < 1)) {
       return { ok: false, message: `report_findings: ${位}.line 必须是从 1 起的整数（结构性发现可以不填）` }
+    }
+    if (项.detail !== undefined && typeof 项.detail !== 'string') {
+      return { ok: false, message: `report_findings: ${位}.detail 必须是字符串（不填就别给这个字段）` }
     }
     const confidence = 项.confidence
     if (confidence !== undefined && (typeof confidence !== 'string' || !(FINDING_CONFIDENCES as readonly string[]).includes(confidence))) {

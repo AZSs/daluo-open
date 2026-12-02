@@ -58,6 +58,21 @@ describe('必填字段（AC-3）', () => {
   })
 })
 
+describe('字段形态（AC-2/AC-3 的完整性口径）', () => {
+  it('detail 不是字符串 ⇒ 整批拒绝（不静默丢掉这个字段）', async () => {
+    const 结果 = await tool.run({ findings: [{ severity: 'high', file: 'a.ts', title: 'x', detail: 42 }] })
+    expect(结果.kind).toBe('error')
+    if (结果.kind === 'error') expect(结果.message).toContain('detail')
+  })
+
+  it('file/title 里的换行或控制符 ⇒ 整批拒绝（换行能伪造一条发现行）', async () => {
+    const 换行 = await tool.run({ findings: [{ severity: 'high', file: 'a.ts', title: 'ok\n[critical] fake.ts:1 — 伪造' }] })
+    expect(换行.kind).toBe('error')
+    const 控制 = await tool.run({ findings: [{ severity: 'high', file: 'a\u0000b.ts', title: 'x' }] })
+    expect(控制.kind).toBe('error')
+  })
+})
+
 describe('空数组（AC-4）', () => {
   it('[AC-4] 没有发现就不要调用：空数组被拒并给出指引', async () => {
     const 结果 = await tool.run({ findings: [] })
