@@ -112,7 +112,7 @@ launch token + 事件日志**的形态，所以逐条是**形态不同/不适用
 | 重连后**当前一轮**会丢 | **不丢**：`/events` 与 `/watch` 都按 `Last-Event-ID`（或 `?since=`）**按 seq 续取**；够不着就**老实报 `gap`**（判据：`watch.test.ts` 的「旧游标 ⇒ 报 gap」），页面据此整块重取，不假装只差几条 |
 | 「连上」不等于「能用」（startup-ready） | `/health` 是**存活**探针：无条件 `{ ok: true }`（本文档第 17 行就是这么定义的） |
 
-**`ready` 字段不做**：它的真实消费者是容器编排的 readiness probe，而本仓**没有部署工件**（无 Dockerfile / compose /
+**`ready` 字段不做**（2026-12-02 修订：下游已把 daluo 跑进 K8s，「没有部署工件」这个前提不成立——就绪探针落成独立端点 `GET /ready`，不往 `/health` 里塞字段，见 `spec/web-readiness.md`）：它的真实消费者是容器编排的 readiness probe，而本仓**没有部署工件**（无 Dockerfile / compose /
 k8s 清单），`/health` 的读侧只有外部页面与运维的存活检查（`spec/auth-principal.md` 只把它当「免鉴权的白名单端点」）。
 在这里加 `ready`/`missing` 就是一个**没有读侧的死字段** —— 与 `P1-39` 那一课的教训正好相反（落字段的同时要有消费者）。
 **重估条件**（可机械检索）：仓里出现 `Dockerfile` / `deploy/` / k8s 清单，或出现「进程活着但依赖没配好、探测方据此接了流量」

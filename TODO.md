@@ -2550,3 +2550,23 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 设了 Allow-Credentials / 没有 Max-Age / 命令层不交旋钮 / 启动行不接受信源 / 不校验形态。其中「启动行不接受信源」第一轮**没红**
 （只钉了纯函数，没钉 `runServeCommand` 的接线），补源码级接线判据后复验红——与 `收尾兜底` 那次同一个形状。
 `npm run check` 全绿：**790 文件通过 / 1 skipped，9056 passed / 7 skipped**，typecheck 0 错误（2026-12-02；同一天与另一会话的重活叠跑时，同一份代码曾因负载让 `mods-hot-reload` 的两条轮询用例超时，此为之后一轮的全绿）。。
+
+### 就绪探针 `GET /ready`（下游 2026-12-02 清单 #7；`spec/web-readiness.md`）
+
+**缺口**：`/health` 恒返 `{ok:true}`，只表达存活；下游跑进 K8s 后，readiness probe 只能打 `/health`，等于没有——实例「起来了但干不了活」
+（工作区没了、只读挂载、凭据不全）要等第一条 `/chat` 500 才暴露。`spec/b3-server-history.md` 的 `P1-77` 当时不做就绪探针的理由是
+「没有部署工件」，前提已变，已在其原文上加了修订注记。
+
+**落地**（参考 LiteLLM 的三层：存活不查依赖 / 就绪免认证低细节 / 「模型通不通」另有要认证的端点）：
+- `packages/server/src/readiness.ts`：纯函数 `evaluateReadiness`（根存在可读 / `.daluo/sessions` 建得出来可写 / 配置目录可写 / 凭据齐全），
+  四项全过 200 `{status:'ready',checks}`，否则 **503** `{status:'not_ready',checks,code:'service-unavailable'}`；**不打模型**、不带绝对路径与凭据。
+- 路由 `GET /ready`：`auth: 'public'` + `fence: 'readiness'`（kubelet 直连 Pod IP 同样不判 Host）；API 面照常带 CORS 头。
+- `RouteFence` 增 `readiness`；`TrustOptions.liveness` 改名 **`probe`**（存活与就绪共用一个豁免，叫 liveness 名不副实）。
+- 错误码词表新增 503 的缺省码 `service-unavailable`（基座第一次用 503；`json()` 对 503 没缺省码会抛成 500——这条是补 503 对照判据时抓到的）。
+- `/health` 一个字不动。路由表判据：`public` 恰好三条、`fence` 恰好两条、内建路由 107 条。
+
+**判据**（先红后绿）：`packages/server/test/readiness.test.ts` 10 条（纯函数直喂 + seam + 本地 mock 上游证明 `/provider/test` 真打而 `/ready` 不打）；
+变异 10 处全红（`.scratch/api-plane-evidence/readiness-mutations*.txt`）：丢围栏例外 / 把缺失的根建出来 / 文件当目录 / 用户配置不算 / 永远 ready /
+永远 200 / 503 缺省码拿掉 / 泄漏绝对路径 / `/health` 多字段 / 派发层只认 liveness。其中两处教训：AC-8 第一版把「装配建配置目录」错归给 `/health`
+（对照点改到装配之后）；M8 第一版变异落在仓库根没打中（换打响应形状后复验红）。
+`npm run check` 全绿：803 文件通过 / 1 skipped，9143 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。

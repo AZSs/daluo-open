@@ -150,15 +150,15 @@ describe('端点表接线（迁移进度闸）', () => {
     expect(src, '顶层派发里没有端点 if').not.toMatch(/^ {6}if \(.*url\.pathname ===/m)
   })
 
-  it('★ `public` 档**恰好两条**：多一条就是多一条免认证端点（上面只证了那两条是 public，不证「没有第三条」）', async () => {
+  it('★ `public` 档**恰好三条**（/health、/ready、/auth）：多一条就是多一条免认证端点', async () => {
     const { routes, close } = await 内建路由表()
     try {
       const public数 = routes.filter((r) => r.auth === 'public').length
-      expect(public数, '`public` = 免认证：冒出第三条就是一条裸奔端点，少一条则免认证面缩了').toBe(2)
+      expect(public数, '`public` = 免认证：冒出第四条就是一条裸奔端点，少一条则免认证面缩了（/ready 是 2026-12-02 新增的第三条，spec/web-readiness.md）').toBe(3)
       // **围栏例外恰好一条**（2026-12-02 下游审查 issue #2，`postmortem/0017`）：`fence: 'liveness'` =
       // 对外模式下不判 Host 允许集。多一条就是多一条「任意 Host 可达」的端点，少一条则 kubelet 探活又 403。
       const 豁免 = routes.filter((r) => r.fence !== undefined)
-      expect(豁免.map((r) => `${r.method} ${r.path}`), '`fence` 只有存活探针一条').toEqual(['GET /health'])
+      expect(豁免.map((r) => `${r.method} ${r.path}`), '`fence` 只有存活与就绪两条探针').toEqual(['GET /health', 'GET /ready'])
       expect(豁免.every((r) => r.auth === 'public'), '豁免只许挂在免认证路由上').toBe(true)
     } finally {
       await close()
@@ -209,7 +209,7 @@ describe('端点表接线（迁移进度闸）', () => {
       //   + 4 `D-16` 提醒（`GET/POST/DELETE /reminders` + `POST /reminders/ack` —— 到点只提醒、不自动跑）
       //   + 1 `D-27` 建空会话（`POST /sessions` —— /chat 阻塞到整轮结束才给 logFile，
       //       有了它前端先建会话、立刻开标签，新会话的流式增量才接得上）
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(106)
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(107) // 2026-12-02：+1 = GET /ready（就绪探针，spec/web-readiness.md）
     } finally {
       await close()
     }

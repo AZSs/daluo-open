@@ -30,6 +30,7 @@ import { join, relative } from 'node:path'
  * 满足它——「引用」就成了自污染的假绿。绑到「这份 spec 的测试」之后，引用才真的指向它自己的验收。
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
+  { spec: 'spec/web-readiness.md', 测试: ['packages/server/test/readiness.test.ts'] },
   {
     spec: 'spec/web-transport-api-plane.md',
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],

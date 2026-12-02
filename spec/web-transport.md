@@ -48,7 +48,7 @@
 ⇒ `/health` 403、Pod 永远 NotReady。`auth: 'public'` 只免认证、不免围栏，存活端点成了空话。
 修法是**按路由声明**而不是在派发里写 if：`RouteDef.fence: 'liveness'`（`routes.ts`，目前只有 `/health` 一条，
 且**只许挂在 `auth: 'public'` 上**——建表时抛），派发先查表（纯函数，只读声明、不提前返回）再把声明转交给
-`evaluateTrust(input, policy, { liveness: true })`。规则本身在 `trust.ts`（围栏判据的单一来源），三条边界：
+`evaluateTrust(input, policy, { probe: true })`（同日就绪探针 `/ready` 复用这一个豁免，`fence: 'readiness'`，`spec/web-readiness.md`）。规则本身在 `trust.ts`（围栏判据的单一来源），三条边界：
 
 - **只在对外模式成立**（`policy` 非空）。本机模式下 Host 是 rebinding 唯一伪造不了的 header，没有任何豁免——
   **本机形态逐字不变**（本机形态的 Docker healthcheck 用容器内 loopback 探即可）。
@@ -78,8 +78,9 @@ cookie 一律不算**，每个响应带 CORS 头，预检免认证回 204。它�
 - 之后**所有端点**（含将来的 SSE）都要求有效 Cookie；`/auth` 与 `/health` 除外（`/` 是**带 cookie 才可见**的落地页——`/auth` 的 302 落点，如实写明「这一版是 API 载体、前端在里程碑 3」）：
   - `/auth` 是拿 cookie 的唯一入口，当然不能要求 cookie；
   - `/health` 只是 `{ok:true}`（存活探针，供 bin/外部探活）。**它照旧过围栏**（缺 Host / Origin /
-    `Sec-Fetch-Site` 三条一条不少），只在**对外模式**下不判 Host 允许集——§2 的唯一例外（2026-12-02）。
-    不泄漏任何会话内容；它只表达**存活**、不表达**就绪**（见 §8「对外形态的已知边界」）。
+    `Sec-Fetch-Site` 三条一条不少），只在**对外模式**下不判 Host 允许集——§2 的例外之一（2026-12-02）。
+    不泄漏任何会话内容；它只表达**存活**。**就绪**由 `GET /ready` 表达（2026-12-02，`spec/web-readiness.md`：
+    查四件本地事实、不打模型、免认证低细节、同款探针豁免；「模型通不通」归要认证的 `POST /provider/test`）。
 - **故意不加 `Secure`**：loopback 是 HTTP，加了浏览器不会回送（dsh `client/connection/src/browser-auth.ts:121` 同做法）。
 - **请求体上限 1 MiB，按字节计**（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符却约 1.2MB），
   超限**立刻**回 **413**（不等 body drain 完；也不像旧实现那样 `req.destroy()` 掐连接——那让客户端只看到连接被拆）。
@@ -422,7 +423,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 | 4 | **公开源是单值**：`DALUO_SERVE_PUBLIC_ORIGIN` 只有一个，Origin 侧没有 Host 侧 `DALUO_SERVE_TRUST_HOST_SUFFIX` 那样的后缀/白名单 | `trust.ts` 的 `PublicTrustPolicy` / `hostInPublicAllowlist` | N 个不同域名的实例要 N 份配置 |
 | 5 | **会话级并发无闸**：只限子代理并发，`POST /chat` 入口没有并发上限、没有信号量 | `packages/core/src/agent/async-agent.ts` 的 `DEFAULT_MAX_CONCURRENT_SUBAGENTS` | 多任务控制面直接打 `/chat`，要自己在宿主侧限流 |
 | 6 | **`maxDurationMs` 是回合边界判据，不是闹钟**：只在发下一轮请求之前检查，实测超限约 +14.5%，工具密集任务要留 20–30% 余量；故意不中途打断（避免改了一半的文件不一致） | `packages/core/src/agent/budget.ts`（`budgetExceeded` 的调用时机） | 按字面设成硬超时会出现「软停还没到就被外杀」 |
-| 7 | **`/health` 只表达存活，不表达就绪**：恒返 `{ok:true}`，不探 LLM 连通、不看技能装配、不试跑 | `auth-routes.ts`（`/health` 那条） | 编排侧判「能不能干活」没有对应端点 |
+| 7 | **`/health` 只表达存活**（2026-09-20 立对外模式时的边界）→ **同日补了就绪探针** `GET /ready`（`spec/web-readiness.md`）：查工作区/会话目录/配置目录/凭据四件本地事实，不打模型 | `auth-routes.ts`（`/health`）、`readiness.ts`（`/ready`） | 编排侧：liveness 打 `/health`、readiness 打 `/ready`；「模型通不通」用 `POST /provider/test`（要认证、真打一次） |
 | 9 | **活动根是进程级的**：`POST /workspace` 一次全进程换根，没有 per-session 维度；在跑的那一轮是长事务、不会被打断 | `server.ts` 的 `switchRoot`（`activeRoot` 是装配闭包里的 `let`） | 一个进程里同时跑 A、B 两个工单，任一方切工作区后，另一方的后续轮次就换到新根（白名单/检索索引/结构图按新根重建），同一会话前后半段跨了两个根。要么一任务一进程，要么宿主保证永不调 `POST /workspace` |
 
 ## Testing Decisions

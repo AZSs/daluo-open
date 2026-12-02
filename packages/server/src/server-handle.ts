@@ -3,7 +3,7 @@
  *
  * 这段顺序是**判据钉过的语义**，不是随手排的（`server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」）：
  * - 关一：`evaluateTrust` 每个请求都过（spec/web-transport.md §2），缺 Host 直接拒。**唯一的例外**是路由上
- *   声明了 `fence: 'liveness'` 的存活探针（`/health`）：对外模式下不判 Host 允许集（2026-12-02 下游审查
+ *   声明了 `fence` 的探针（`/health` 存活、`/ready` 就绪）：对外模式下不判 Host 允许集（2026-12-02 下游审查
  *   issue #2，`postmortem/0017`——kubelet 直连 Pod IP 的探活 Host 不带域，修前 403、Pod 永远 NotReady）。
  *   为此**先查表再过围栏**：查表是纯函数、无副作用，只读声明，不因查表结果提前返回任何东西 ⇒ 关二的顺序不变；
  *   表里没有的路径拿不到任何豁免（与改动前逐字一致）。
@@ -132,7 +132,7 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
         host: request.headers.get('host') ?? undefined,
         origin: request.headers.get('origin') ?? undefined,
         secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
-      }, deps.trust, 命中?.route.fence === 'liveness' ? { liveness: true } : undefined) // 规则（只在对外模式成立）在 trust.ts
+      }, deps.trust, 命中?.route.fence !== undefined ? { probe: true } : undefined) // 规则（只在对外模式成立）在 trust.ts
       if (!trust.ok) return json(trust.status, { error: trust.reason })
       if (trust.plane === 'api') 请求源 = request.headers.get('origin') ?? undefined
       // 预检：只认「受信源 + Host 合法 + 浏览器声明了 Access-Control-Request-Method」；其余 OPTIONS 照旧往下走

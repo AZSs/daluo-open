@@ -127,34 +127,34 @@ describe('evaluateTrust：每个请求都过的围栏', () => {
  * ⇒ 判据一把 `/health` 挡在门外，而 `auth: 'public'` 只免认证、不免围栏——存活端点成了空话。
  * `{ok:true}` 不携带任何会话内容，围栏的威胁模型（rebinding）对它无物可失。
  *
- * 三条边界一起钉：①豁免不是默认（不声明 `liveness` 照拒）；②**只豁免判据一**——缺 Host /
+ * 三条边界一起钉：①豁免不是默认（不声明 `probe` 照拒）；②**只豁免判据一**——缺 Host /
  * `Sec-Fetch-Site: cross-site` / 非公开源 Origin 照旧；③**本机模式不认**这条豁免（那里 Host 是 rebinding
  * 唯一伪造不了的 header，而探活用 loopback 就够——本机形态逐字不变）。
  */
-describe('evaluateTrust：存活探针豁免（options.liveness，只在对外模式成立）', () => {
+describe('evaluateTrust：存活探针豁免（options.probe，只在对外模式成立）', () => {
   const 对外 = resolvePublicTrust({ origin: 'https://daluo.example.com' })!
   const kubelet = { host: '10.244.0.7:3000' }
 
-  it('★ 对外模式 + liveness：Host 不在允许集也放行（kubelet 形态）', () => {
-    expect(evaluateTrust(kubelet, 对外).ok, '不声明 liveness ⇒ 判据一照拒（豁免不是默认）').toBe(false)
-    expect(evaluateTrust(kubelet, 对外, { liveness: true })).toEqual({ ok: true })
-    // 公开主机 / loopback 原本就放行，带上 liveness 不变
-    expect(evaluateTrust({ host: 对外.host }, 对外, { liveness: true })).toEqual({ ok: true })
-    expect(evaluateTrust({ host: '127.0.0.1:3000' }, 对外, { liveness: true })).toEqual({ ok: true })
+  it('★ 对外模式 + probe：Host 不在允许集也放行（kubelet 形态）', () => {
+    expect(evaluateTrust(kubelet, 对外).ok, '不声明 probe ⇒ 判据一照拒（豁免不是默认）').toBe(false)
+    expect(evaluateTrust(kubelet, 对外, { probe: true })).toEqual({ ok: true })
+    // 公开主机 / loopback 原本就放行，带上 probe 不变
+    expect(evaluateTrust({ host: 对外.host }, 对外, { probe: true })).toEqual({ ok: true })
+    expect(evaluateTrust({ host: '127.0.0.1:3000' }, 对外, { probe: true })).toEqual({ ok: true })
   })
 
   it('★ 只豁免判据一：缺 Host / cross-site / 非公开源 Origin 照样拒', () => {
-    expect(evaluateTrust({ host: undefined }, 对外, { liveness: true }).ok, '缺 Host 仍拒').toBe(false)
-    expect(evaluateTrust({ ...kubelet, secFetchSite: 'cross-site' }, 对外, { liveness: true }).ok).toBe(false)
-    expect(evaluateTrust({ ...kubelet, origin: 'https://evil.com' }, 对外, { liveness: true }).ok).toBe(false)
+    expect(evaluateTrust({ host: undefined }, 对外, { probe: true }).ok, '缺 Host 仍拒').toBe(false)
+    expect(evaluateTrust({ ...kubelet, secFetchSite: 'cross-site' }, 对外, { probe: true }).ok).toBe(false)
+    expect(evaluateTrust({ ...kubelet, origin: 'https://evil.com' }, 对外, { probe: true }).ok).toBe(false)
     expect(
-      evaluateTrust({ ...kubelet, origin: 'http://127.0.0.1:3000' }, 对外, { liveness: true }).ok,
-      '对外模式不给 loopback Origin 例外——这条也不因 liveness 松动',
+      evaluateTrust({ ...kubelet, origin: 'http://127.0.0.1:3000' }, 对外, { probe: true }).ok,
+      '对外模式不给 loopback Origin 例外——这条也不因 probe 松动',
     ).toBe(false)
   })
 
   it('★ 本机模式不认这条豁免（没有策略时 Host 判据一条不让）', () => {
-    expect(evaluateTrust(kubelet, undefined, { liveness: true }).ok).toBe(false)
+    expect(evaluateTrust(kubelet, undefined, { probe: true }).ok).toBe(false)
     expect(evaluateTrust(kubelet, undefined).ok).toBe(false)
   })
 })
