@@ -23,7 +23,8 @@
 
 **独立测试**：`packages/core/test/skill/verify-surface.test.ts`（端类型判定）、
 `packages/core/test/skill/verify-skill.test.ts`（两个内置技能的正文与调用面）、
-`packages/core/test/agent/web-verify.test.ts`（按需 Playwright 的缺失路径与参数校验）。
+`packages/core/test/agent/web-verify.test.ts`、`packages/core/test/agent/desktop-verify.test.ts`
+（按需 Playwright 的缺失路径、参数校验与 `external` 声明）。
 
 ## 验收场景
 
@@ -36,6 +37,7 @@
 - AC-7：假设调用 `verify` 时把改动路径作为参数（如 `packages/web/src/a.tsx`），当加载技能，则正文追加「本改动的面」并给出 `web`；假设只给文档路径，则结论处提示 `SKIP`。
 - AC-8：假设本机没装 Playwright，当调用 `web_verify`，则返回**可行动的安装命令**而不是假装验证过；假设动作序列里有坏 `kind`/缺选择器/`fill` 缺值，则点名第几条；装了 Playwright 时驱动 url → 动作序列 → 截图并回结构化 `data`。
 - AC-9：假设调用 `desktop_verify` 却没给 `appPath`，则直接报错；没装 Playwright 则回含 `electron` 前置说明的安装提示；动作序列坏 `kind` 点名第几条；装了 Playwright + Electron 时启动窗口 → 动作 → 截图并回结构化 `data`。
+- AC-10：假设权限档是 `read-only`/`workspace`，当模型调用 `web_verify` 或 `desktop_verify`，则 policy 判为 `ask`（两者都声明了 `external`），不得静默放行任意 executablePath/args。
 
 ## 机制
 
@@ -81,6 +83,8 @@
   可能是占位，或用户要指定别的版本）。
 - **必须剥掉 `ELECTRON_RUN_AS_NODE`**：从 Electron 应用（如 daluo 桌面端）里起的子进程会继承它，
   Electron 会退化成 node，Playwright 传的调试端口参数被当成未知选项——实跑踩过，报错只有一句 `bad option`。
+- **两者都必须声明 `external: true`**：它们会启动本机进程 / 读任意 `file://` 并写截图。不声明时 policy 会走到
+  「非路径工具放行」——read-only/workspace 档下等于不经确认执行任意程序（P0 审查发现）。
 - 真浏览器/真 Electron 驱动属**冒烟**，不进 pre-commit；pre-commit 钉的是缺失依赖与参数校验。
   冒烟判据：`packages/core/test/agent/web-verify.smoke.test.ts`（本地页 → 点击 → 文本 → 截图 → 控制台错误）、
   `packages/core/test/agent/desktop-verify.smoke.test.ts`（最小 Electron 窗口 → 点击 → 文本 → 截图）。

@@ -31,7 +31,7 @@ import {
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
    解析权限规则, type PermissionRule,
-  建技能命令执行器,
+  建技能命令执行器, dispatchPreExecute,
   SkillGrants,
   // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
   校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
@@ -205,6 +205,8 @@ export interface SessionSetup {
   skillGrants: SkillGrants
   /** 技能正文插值的执行器（policy 判 allow 才跑；低档不跑）。 */
   skillExec: import('@daluo/core').SkillCommandExecutor
+  /** 当前 run 的会话事实（sessionId / plan 档）：入口开跑前写入，执行器判定用。 */
+  skillRunContext: { sessionId?: string; mode?: 'plan' | 'normal' }
   /**
    * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）——
    * 会话建立时读一次，**每个 runner.run 都要带上它**（`spec/system-prompt.md` 决策 6：
@@ -568,12 +570,32 @@ export async function setupSession(input: {
    * 且只在全权档跑（低档没有沙箱通道，直接不跑并说明原因）。
    * 用的是**装配层那一份** `plugins.policy`——载体不再自己 `createPolicy` 第二套（结构门在拦的就是这个）。
    */
+  /**
+   * 本次 run 的会话事实（`sessionId` / plan 档）：执行器判定时要带进 `dispatchPreExecute`——
+   * 不带的话会话授权规则（按 sessionId 分桶）恒为空，plan 档也被当成 normal（bash 已拒、插值却放行）。
+   * CLI/TUI 是串行 run，所以一份可变上下文足够；入口在开跑前写。
+   */
+  const 技能run上下文: { sessionId?: string; mode?: 'plan' | 'normal' } = {}
   const 技能执行器 = 建技能命令执行器({
     cwd,
     profile: () => getProfile(),
-    decide: (command: string) => {
-      const 判 = plugins.policy({ toolCallId: 'skill-interp', toolName: 'bash', input: { command }, meta: { shell: true, readOnly: false }, 工作目录: cwd })
-      return 判.kind === 'allow' ? { kind: 'allow' } : { kind: 判.kind === 'deny' ? 'deny' : 'ask', reason: 'reason' in 判 ? 判.reason : undefined }
+    decide: async (command: string) => {
+      /**
+       * **走完整 pre-execute 链**（`dispatchPreExecute`）：用户插件 deny、external hooks、policy 一个都不少。
+       * 只直接调 `plugins.policy` 会跳过插件与 hooks（P0 审查发现：同样的命令走 bash 会被拦、走技能插值不会）。
+       */
+      const 判 = await dispatchPreExecute(plugins.ctx, {
+        toolCallId: 'skill-interp',
+        toolName: 'bash',
+        input: { command },
+        meta: { shell: true, readOnly: false },
+        工作目录: cwd,
+        ...(技能run上下文.sessionId === undefined ? {} : { sessionId: 技能run上下文.sessionId }),
+        mode: 技能run上下文.mode ?? 'normal',
+      })
+      return 判.kind === 'allow'
+        ? { kind: 'allow' as const }
+        : { kind: 判.kind === 'deny' ? ('deny' as const) : ('ask' as const), reason: 'reason' in 判 ? 判.reason : undefined }
     },
   })
   /**
@@ -698,6 +720,7 @@ export async function setupSession(input: {
     skills,
     skillGrants: 技能授权,
     skillExec: 技能执行器,
+    skillRunContext: 技能run上下文,
     // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 五处候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
     ...(() => {
