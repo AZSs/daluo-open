@@ -100,9 +100,9 @@
   插值文本层与**CLI 执行器**（AC-6/7：`建技能命令执行器` 只在 policy 判 allow 且全权档时 `sh -lc`，
   结构化返回 `{code,stdout,stderr}`；ask/deny 只注记「未授权」）、`${DALUO_SKILL_DIR}`（AC-8）、
   CLI/server 装配一致（AC-9）、开关关闭（AC-10）。
+- **已接（执行器）**：CLI 与 server 的每 run 都注入 `建技能命令执行器`（server 复用 `DecisionAssembly.policy`，
+  与插件链同一份判据）；ask/deny 与低档只注记「未执行」。
 - **未接**：
-  - **server 侧插值执行器**：server 的 policy 与沙箱装配在 `tool-assembly` 里，还没建同款执行器 ⇒
-    HTTP 会话里 `!`cmd`` 仍是「原样保留」。接线时必须走同一判据（allow + 全权档），不得直连 spawn。
   - **Web 输入框的斜杠**：前端 `/` 菜单仍是静态表；接入要先把技能清单下发到前端。
 - **已知风险（按 CC 原义接受）**：`allowed-tools` 对**任何来源**的技能都生效，包括项目里第三方写进
   `.claude/skills` 的 SKILL.md。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），

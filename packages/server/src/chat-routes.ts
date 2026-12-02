@@ -68,7 +68,7 @@ import {
   type UserImage,
   是无通道拒绝,
 } from '@daluo/core/internal'
-import { 自动召回开着 } from '@daluo/core/internal'
+import { 建技能命令执行器, 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
 import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
@@ -116,6 +116,8 @@ export interface ChatRoutesDeps {
   readonly llm: () => LlmClient
   /** 会话内权限档（按这个请求的日志 fold 出来，设置面板也读它）。 */
   readonly effectiveProfile: { set(value: PolicyProfile | undefined): void }
+  /** 当前生效档（`effectiveProfile ?? 启动档`）：技能插值执行器只在全权档执行。 */
+  readonly currentProfile: () => PolicyProfile
   /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
   readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
   /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
@@ -520,8 +522,23 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                     本轮授权会话 = 日志会话id ?? sessionId
                     const grants = deps.skillGrants.for(本轮授权会话)
                     grants.clear()
-                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面
-                    return { grants, facts: 技能事实Of(deps.root(), true) }
+                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面。
+                    // 插值执行器复用**装配层那一份 policy**（`plugins.policy`），只跑 allow + 全权档。
+                    const exec = 建技能命令执行器({
+                      cwd: deps.root(),
+                      profile: deps.currentProfile,
+                      decide: (command: string) => {
+                        const 判 = plugins.policy({
+                          toolCallId: 'skill-interp',
+                          toolName: 'bash',
+                          input: { command },
+                          meta: { shell: true, readOnly: false },
+                          工作目录: deps.root(),
+                        })
+                        return 判.kind === 'allow' ? { kind: 'allow' } : { kind: 判.kind === 'deny' ? 'deny' : 'ask' }
+                      },
+                    })
+                    return { grants, facts: 技能事实Of(deps.root(), true), exec }
                   })(),
                 }),
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
