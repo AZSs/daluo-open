@@ -96,25 +96,17 @@
 
 ## 落地状态（2026-12-02，与实现同步）
 
-- **已接**：内置来源（AC-1/2）、调用面开关（AC-3）、CLI 与 server 授权链（AC-4/5；server 用
-  `会话技能授权` 按 `exec.sessionId` 分桶，policy 是装配级缓存也不会串会话）、插值的文本层（AC-6/7）、
-  `${DALUO_SKILL_DIR}`（AC-8）、CLI/server 装配一致（AC-9）、开关关闭（AC-10）。
+- **已接**：内置来源（AC-1/2）、调用面开关与斜杠映射（AC-3/11）、CLI 与 server 授权链（AC-4/5）、
+  插值文本层与**CLI 执行器**（AC-6/7：`建技能命令执行器` 只在 policy 判 allow 且全权档时 `sh -lc`，
+  结构化返回 `{code,stdout,stderr}`；ask/deny 只注记「未授权」）、`${DALUO_SKILL_DIR}`（AC-8）、
+  CLI/server 装配一致（AC-9）、开关关闭（AC-10）。
 - **未接**：
-  - **插值执行器**：core 只做文本层，CLI/server 都还没注入 `exec` ⇒ 产品行为是「独立成行的 `!`cmd`` 原样保留」。
-    接入时必须走「policy 判 allow 才真跑，ask/deny 只注记不执行」，不得直连 `child_process`。
+  - **server 侧插值执行器**：server 的 policy 与沙箱装配在 `tool-assembly` 里，还没建同款执行器 ⇒
+    HTTP 会话里 `!`cmd`` 仍是「原样保留」。接线时必须走同一判据（allow + 全权档），不得直连 spawn。
+  - **Web 输入框的斜杠**：前端 `/` 菜单仍是静态表；接入要先把技能清单下发到前端。
 - **已知风险（按 CC 原义接受）**：`allowed-tools` 对**任何来源**的技能都生效，包括项目里第三方写进
-  `.claude/skills` 的 SKILL.md。也就是说「克隆一个仓库 = 它的技能可以在你批准前扩大自己的放行面」。
-  这不是本仓引入的：CC 的语义就是「加载即追加授权」。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
-  想连这条也不接受的话，得给技能加来源信任门（未做，也不在本 spec）。
-
-### 5. 技能作为斜杠命令
-
-- CLI（readline）与 TUI：`/code-review --fix` 被**改写成提示词**（「使用 code-review 技能…参数：--fix」）
-  并进入模型回合——技能要加载正文、跑钩子，不能当宿主动作吞掉。
-- **宿主命令优先**：`/model`、`/help` 这类即使有同名技能也不改写（用户敲 `/help` 不是要加载叫 help 的技能）。
-- 命令名冲突的判定在入口处做（CLI 查 `CommandRegistry.has`，TUI 查 `lookupCommand`）。
-- **Web 输入框尚未接**：它现在的 `/` 菜单是静态表，不是技能命令表；接入需要先把技能清单发到前端，
-  与本 spec 的契约无关（本 spec 只定义「斜杠行→提示词」的语义）。
+  `.claude/skills` 的 SKILL.md。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
+  要连这条也不接受，得给技能加来源信任门（未做，也不在本 spec）。
 
 ## 边界情况
 

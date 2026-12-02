@@ -146,6 +146,8 @@ export interface ChatLoopOptions {
   skills?: import('@daluo/core').SkillRegistry
   /** 本次会话的技能运行时授权（`spec/builtin-skills.md`）：run 开始清空、加载技能时累积。 */
   skillGrants?: import('@daluo/core').SkillGrants
+  /** 插值执行器（policy 判 allow 才跑；缺省 = 不执行，正文原样保留）。 */
+  skillExec?: import('@daluo/core').SkillCommandExecutor
   /** 运行预算（spec/budget.md「产品入口缺省」）：缺省取 `DALUO_SESSION_MAX_TURNS`（默认 200 轮）。 */
   budget?: import('@daluo/core').RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省取 `DALUO_PLAN_MODE`（默认 auto）。 */
@@ -249,6 +251,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           skillRuntime: {
             ...(opts.skillGrants ? { grants: (opts.skillGrants.clear(), opts.skillGrants) } : {}),
             facts: 技能事实Of(turnCwd, opts.enableSubagent ?? true),
+            ...(opts.skillExec === undefined ? {} : { exec: opts.skillExec }),
           },
           logFile: opts.logFile,
           llm: opts.llm,
@@ -581,6 +584,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       sessionId,
       skills: s.skills,
       skillGrants: s.skillGrants,
+      skillExec: s.skillExec,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
