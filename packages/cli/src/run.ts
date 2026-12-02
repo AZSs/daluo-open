@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import { AgentRunner, 技能事实Of } from '@daluo/core'
+import { 技能提示词Of, 是技能命令, 解析技能行 } from '@daluo/core/internal'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
@@ -479,11 +480,23 @@ async function main() {
       try { await Promise.resolve(模组.manager.钩子('turn.start', { session: logFile, cwd: process.cwd() })) } catch { /* 同上 */ }
       try { await Promise.resolve(模组.manager.钩子('prompt.submit', { session: logFile, cwd: process.cwd(), text: prompt ?? '' })) } catch { /* 同上 */ }
     }
+    /**
+     * **技能斜杠行**（`spec/builtin-skills.md` §2）：`daluo run -p '/code-review --fix'` 与 chat/TUI/Web
+     * 同一套语义——改写成「使用 code-review 技能…」，否则模型只收到一个字面量 `/code-review`。
+     */
+    let 本轮提示 = prompt ?? ''
+    if (本轮提示.startsWith('/')) {
+      const 解析 = 解析技能行(本轮提示)
+      if (解析 !== undefined) {
+        const 候选 = await s.skills.list({ cwd: process.cwd() })
+        if (是技能命令(候选, 本轮提示) !== undefined) 本轮提示 = 技能提示词Of(解析.name, 解析.args)
+      }
+    }
     // enableSubagent：daluo run 是主会话，可派子代理（spec/a3-subagent.md）
     const result = await runner.run({
       // 直跑（`--workflow`）没有模型能读的 prompt：传空串（runner 据此跳过 `message/user`），
       // 入口已保证它与 prompt 互斥 —— 这里不做「空 prompt 也照发一次请求」的静默降级。
-      prompt: prompt ?? '',
+      prompt: 本轮提示,
       sessionId, logFile, llm, decision, tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
       requireGoalCompletion: s.goalMode, // 目标模式（缺省关，DALUO_GOAL=1 开）
       skills: s.skills, // 技能注册表（spec/skill.md）
