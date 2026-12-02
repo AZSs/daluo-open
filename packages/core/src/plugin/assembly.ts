@@ -27,7 +27,7 @@
 import { Context } from '@daluo/cordis'
 import type { DiagnosticsProbeFn } from './post-edit-diag.ts'
 import type { LlmClient } from '../llm/client.ts'
-import type { PolicyConfig } from '../agent/policy.ts'
+import { createPolicy, type PolicyConfig, type ToolPolicy } from '../agent/policy.ts'
 import { resolvePluginConfig, type ResolvePluginConfigInput } from './config.ts'
 import { decisionEntries } from './builtins.ts'
 import { EXTERNAL_HOOKS_SERVICE, type ExternalHookConfig } from '../hooks/external.ts'
@@ -106,6 +106,12 @@ export interface DecisionAssembly {
    * （R24；`spec/plugin-tools.md` 决策 4'）。合并只在本函数里做一次，撞名照旧抛错。
    */
   tools: readonly Tool[]
+  /**
+   * **这一份装配的策略实例**（与插件那条 `tools/pre-execute` 用同一份配置建出来）。
+   * 给需要「只判一次某个动作」的载体用（技能插值执行器要问「这条命令允许吗」），
+   * 载**不要**再自己 `createPolicy` 第二套（那正是结构门 `wiring.test.ts` 在拦的漂移）。
+   */
+  policy: ToolPolicy
   /** 实际装载的条目（内置在前 + 用户在后，按序）。 */
   entries: PluginEntry[]
   /** 用户插件配置来源（人话，空数组 = 没有配置文件）。 */
@@ -191,5 +197,8 @@ export async function assembleDecisionContext(input: DecisionAssemblyInput): Pro
   const page = ctx.pluginPage
   // **合并只有这一处**（R24；决策 4'）：内置 + 插件，撞名抛错。载体直接拿 `tools` 用。
   const tools: readonly Tool[] = mergeTools(input.builtinTools, ctx.pluginTools.list())
-  return { ctx, entries, sources, audit, ui, page, tools, dispose: () => ctx.fiber.dispose() }
+  // 与插件那条 `tools/pre-execute` 同一份配置（`enableBashSandbox` 缺省 true，见 builtins）：
+  // 两个实例都是纯函数、读同一份 readOnlyRoots/rules 引用，判定结果一致。
+  const policy = createPolicy({ enableBashSandbox: true, ...input.policy, cwd: input.cwd })
+  return { ctx, entries, sources, audit, ui, page, tools, policy, dispose: () => ctx.fiber.dispose() }
 }

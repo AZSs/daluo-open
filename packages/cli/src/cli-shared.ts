@@ -30,7 +30,8 @@ import {
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
-  解析权限规则, type PermissionRule,
+   解析权限规则, type PermissionRule,
+  建技能命令执行器,
   SkillGrants,
   // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
   校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
@@ -202,6 +203,8 @@ export interface SessionSetup {
    * 调用方交给 runner 的 `skillRuntime`，**同一个对象**也是 policy `rules` 取值函数的来源。
    */
   skillGrants: SkillGrants
+  /** 技能正文插值的执行器（policy 判 allow 才跑；低档不跑）。 */
+  skillExec: import('@daluo/core').SkillCommandExecutor
   /**
    * 工作区自带的规范（`AGENTS.md` / `CLAUDE.md` / 用户级 `~/.claude/CLAUDE.md`）——
    * 会话建立时读一次，**每个 runner.run 都要带上它**（`spec/system-prompt.md` 决策 6：
@@ -561,6 +564,19 @@ export async function setupSession(input: {
    */
   const sessionGrants = createSessionGrants()
   /**
+   * 技能正文 `!`cmd`` 的执行器（`spec/builtin-skills.md` §4）：**只跑 policy 判 allow 的命令**，
+   * 且只在全权档跑（低档没有沙箱通道，直接不跑并说明原因）。
+   * 用的是**装配层那一份** `plugins.policy`——载体不再自己 `createPolicy` 第二套（结构门在拦的就是这个）。
+   */
+  const 技能执行器 = 建技能命令执行器({
+    cwd,
+    profile: () => getProfile(),
+    decide: (command: string) => {
+      const 判 = plugins.policy({ toolCallId: 'skill-interp', toolName: 'bash', input: { command }, meta: { shell: true, readOnly: false }, 工作目录: cwd })
+      return 判.kind === 'allow' ? { kind: 'allow' } : { kind: 判.kind === 'deny' ? 'deny' : 'ask', reason: 'reason' in 判 ? 判.reason : undefined }
+    },
+  })
+  /**
    * escalate 工具（G4）：低档 + 有通道才暴露（无通道时模型看不到，免空转）。
    *
    * **必须在合并之前加进来**（R24 顺带修的一处既有缺陷）：它原先 `push` 在
@@ -681,6 +697,7 @@ export async function setupSession(input: {
     ...(对外confirm !== undefined ? { confirm: 对外confirm } : {}),
     skills,
     skillGrants: 技能授权,
+    skillExec: 技能执行器,
     // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 五处候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
     ...(() => {
