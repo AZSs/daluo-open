@@ -44,6 +44,7 @@
 - AC-8：假设技能正文引用 `${DALUO_SKILL_DIR}/examples/x.md`，当加载技能，则替换成该技能目录的绝对路径。
 - AC-9：假设同一份内置技能表，当分别经 CLI 的 `技能注册表` 与 server 的 `buildSkills` 装配，则两处列出的内置技能名集合完全相同。
 - AC-10：假设 `DALUO_BUILTIN_SKILLS=0`，当列出技能，则与未接入内置来源时**逐字一致**（不悄悄改变系统提示）。
+- AC-11：假设某技能可斜杠触发（未声明 `user-invocable: false`），当在 CLI/TUI 输入 `/code-review --fix`，则这一行被改写成「使用 code-review 技能…参数：--fix」并进入模型回合；假设名字与宿主命令相同（如 `/help`），则宿主命令优先、不改写。
 
 ## 机制
 
@@ -70,6 +71,7 @@
 | frontmatter | 缺省 | 效果 |
 |---|---|---|
 | `disable-model-invocation` | `false` | 为 `true` 时**不进模型侧清单**，显式按名调用仍可加载 |
+| `user-invocable` | `true` | 为 `false` 时**不进斜杠命令表**（消费者：`skill/slash.ts` 的 `技能命令们`）；模型侧不受影响 |
 
 该字段进 `SkillCandidate.metadata`（声明面已存在，不新增字段类型）；由 listing 的消费者各自过滤——
 注册表本身不做取舍，避免把「谁能调」的知识分散进 provider。
@@ -104,6 +106,15 @@
   `.claude/skills` 的 SKILL.md。也就是说「克隆一个仓库 = 它的技能可以在你批准前扩大自己的放行面」。
   这不是本仓引入的：CC 的语义就是「加载即追加授权」。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
   想连这条也不接受的话，得给技能加来源信任门（未做，也不在本 spec）。
+
+### 5. 技能作为斜杠命令
+
+- CLI（readline）与 TUI：`/code-review --fix` 被**改写成提示词**（「使用 code-review 技能…参数：--fix」）
+  并进入模型回合——技能要加载正文、跑钩子，不能当宿主动作吞掉。
+- **宿主命令优先**：`/model`、`/help` 这类即使有同名技能也不改写（用户敲 `/help` 不是要加载叫 help 的技能）。
+- 命令名冲突的判定在入口处做（CLI 查 `CommandRegistry.has`，TUI 查 `lookupCommand`）。
+- **Web 输入框尚未接**：它现在的 `/` 菜单是静态表，不是技能命令表；接入需要先把技能清单发到前端，
+  与本 spec 的契约无关（本 spec 只定义「斜杠行→提示词」的语义）。
 
 ## 边界情况
 

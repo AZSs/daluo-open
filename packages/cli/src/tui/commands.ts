@@ -14,6 +14,7 @@
  * `/vim` 在刀24（两态按键真的闭环、偏好写进设置）登记；
  * `/export` 在刀26（真落盘 + 不覆盖 + 回执说清它**不是**字节备份）登记——**到此命令表没有待做的了**。
  */
+import { 技能提示词Of } from '@daluo/core/internal'
 import { GUTTER } from './layout.ts'
 import { wrapToWidth } from './text-width.ts'
 
@@ -182,4 +183,18 @@ export function helpLines(内容宽?: number): string[] {
   const 通则 = `${缩进}（命令名可只打前缀：唯一时直接执行，如 \`/res\` = \`/resume\`；不唯一时点名候选）`
   const 行 = ['命令：', ...命令, 通则, '', '键位：', ...键位]
   return 内容宽 === undefined ? 行 : 行.flatMap((l) => wrapToWidth(l, 内容宽, GUTTER * 2))
+}
+
+/**
+ * 技能斜杠行的**改写**（`spec/builtin-skills.md` §2）：`/code-review --fix` → 一句让模型调用该技能的提示词。
+ *
+ * 返回 `undefined` = 不是技能行（交给宿主动作/普通输入）。**宿主命令优先**：`/model` 这类即使有同名技能
+ * 也不改写——用户敲 `/model` 期望换模型。
+ */
+export function 技能斜杠改写(text: string, 技能名们: readonly string[]): string | undefined {
+  const cmd = parseCommand(text)
+  if (cmd === null) return undefined
+  if (!技能名们.includes(cmd.name)) return undefined
+  if (lookupCommand(cmd.name).kind !== 'none') return undefined
+  return 技能提示词Of(cmd.name, cmd.args)
 }
