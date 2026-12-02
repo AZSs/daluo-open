@@ -217,10 +217,24 @@ export { TokenEstimator } from './session/token-estimator.ts'
 // ── 技能 ──
 // 技能供给方是插件形态（自带 provider 注册进 registry）。
 export { FileSystemSkillProvider, parseSkillMd, skillRootsFromEnv, SKILL_ROOTS_ENV } from './skill/fs-provider.ts'
+export { PluginSkillProvider, PLUGIN_ROOT_TOKENS, PLUGIN_SKILLS_ENV, PLUGIN_SKILL_MAX_BYTES, PLUGIN_SKILL_MAX_DEPTH, PLUGIN_SKILL_MAX_DIRS, PLUGIN_SKILL_MAX_SKILLS, 插件技能开着 } from './skill/plugin-provider.ts'
 export { 技能用户级根开着, 技能用户级根旋钮 } from './skill/roots-knob.ts'
+export { BUNDLED_SKILLS, BundledSkillProvider, 内置技能开着 } from './skill/bundled-provider.ts'
+export { skillInvocationFlagsOf, 模型可见的 } from './skill/invocation-flags.ts'
+export type { BundledSkillProviderOptions, BundledSkillSource } from './skill/bundled-provider.ts'
+export type { SkillInvocationFlags } from './skill/invocation-flags.ts'
 export type { FileSystemSkillProviderOptions, SkillRoot } from './skill/fs-provider.ts'
+export type { PluginSkillProviderOptions } from './skill/plugin-provider.ts'
 export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderObservation, SkillSource } from './skill/provider.ts'
 export { SkillRegistry } from './skill/registry.ts'
+export { SkillGrants, 会话技能授权, 解析允许工具 } from './skill/grant.ts'
+export type { SkillRuntime } from './skill/runtime.ts'
+// 只放**装配方真的要用**的那一件：托管方探测结果给 CLI/server 组装 `SkillFacts`。
+// 其余（钩子表、应用函数、URL 解析）是内部管道件，走 `@daluo/core/internal`——尤其**可变的钩子表
+// 不该出现在 SDK 契约里**（那等于把「谁能挂代码钩子」公开成 import 级能力）。
+export { 技能事实Of } from './skill/repo-host.ts'
+export type { RepoHost } from './skill/repo-host.ts'
+export type { SkillCommandExecutor, SkillCommandResult } from './skill/interpolate.ts'
 
 // ── 会话检索与派生索引 ──
 // 检索是消费者会用的能力面；语法/internal 结构（grams、扫描打分、派生表结构）不公开。
@@ -265,6 +279,12 @@ export type { DecisionAssembly, DecisionAssemblyInput } from './plugin/assembly.
 export { PLUGIN_UI_SERVICE, PluginUiNotFoundError, PluginUiRegistry, PluginUiValueError, rowProblem, normalizeValue, pluginUiProvider, PLUGIN_UI_TEXT_MAX } from './plugin/ui.ts'
 export type { PluginUiRow, PluginUiRowView } from './plugin/ui.ts'
 export { mergeTools, PLUGIN_TOOLS_SERVICE, PluginToolError, PluginToolRegistry, pluginToolsProvider, toolProblem } from './plugin/tools.ts'
+
+// ── 插件 mods（声明式界面，spec/mods.md） ──
+// **不进策展面**：编译层依赖 esbuild，而策展面的闭包只许 `@daluo/cordis/cosmokit/zod`
+// （`check:sdk-surface` 的白名单）。注意：esbuild 仍是 core 的**安装依赖**（编译层要用），
+// 这里挡的是「策展面闭包」把编译层拉进每个宿主的构建图，不是安装清单。
+// 跨包在用的部分（CLI / server）从 `@daluo/core/internal` 拿，与其余内部 API 同一条纪律。
 
 // ── 网络安全工具（SSRF 安全网） ──
 // 安全相关的基础件，公开比让每个嵌入方各写一遍更安全。

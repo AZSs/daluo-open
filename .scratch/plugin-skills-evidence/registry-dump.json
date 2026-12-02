@@ -1,0 +1,11 @@
+{
+  "candidates": [
+    {
+      "name": "procode-client",
+      "source": "plugin:procode-client-agent",
+      "resourceBase": "/tmp/daluo-plugin-skill-accept/xdg/daluo/plugins/procode-client-agent/skills/procode-client"
+    }
+  ],
+  "bodyHasExpandedRoot": true,
+  "bodyHasUnresolvedToken": false
+}

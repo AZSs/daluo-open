@@ -364,3 +364,28 @@ listing 展示别名 / no-op 出声）+ `packages/core/test/agent/skill-tool.tes
 **变异验证 12 处**逐个变红后还原：别名不解析 · 别名可抢真名 · 冲突静默 · 禁用工具不渲染 · hooks 假装执行 ·
 别名在白名单处失效 · allowlist 不认别名 · listing 不展示别名 · no-op 不出声 · 模型看到「policy 不拦」·
 `narrowSkills` 不认别名 · 别名表顺序随输入漂。
+
+# 演进（2026-12-02）：插件包内 skills 来源（默认关，`DALUO_PLUGIN_SKILLS`）
+
+**缺口**：技能此前只有文件系统来源（项目/用户/`.claude`）。CC/Wave 插件把 `skills/<name>/SKILL.md`
+随包分发；不扫它们，装了插件也拿不到插件自带技能。契约与验收场景在 `spec/mods-cc.md`
+（「插件包内 skills」+ AC-20..27），这里只记它对 skill 分层的影响。
+
+**落法**：新增 `PluginSkillProvider`（`skill/plugin-provider.ts`），实现既有 `SkillProvider` 契约；
+注册表与 `skill` 工具**一行都不用改**——这正是 `spec/skill.md` 决策 1「来源抽象」的价值。
+
+- **来源**：`<configHome>/plugins/<pkg>/skills/<name>/SKILL.md`（`skills/` 下可递归，深度 ≤ 8）；
+  `source = plugin:<manifest.name>`；`resourceBase` = 技能目录。
+- **manifest**：skills 面认 CC `.claude-plugin/plugin.json`、Wave `.wave-plugin/plugin.json`、大罗 `plugin.json`；
+  **mods 执行面不跟着扩**（Wave-only 包不进 mods loader）。
+- **开关**：默认关；`DALUO_PLUGIN_SKILLS=1` 才在 FS provider **之后**注册（项目/用户同名技能先者胜）。
+  关闭时零 IO、技能列表与改动前逐字一致。
+- **路径**：正文/description 的 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 展开到包根 realpath；
+  加载期不执行脚本。
+- **listing**：插件来源渲染 `〔来源：plugin:<包名>〕`；项目/用户技能保持逐字不变（不替所有技能付这段 token）。
+- **限额**：单文件 262144 字节、单次 200 条技能、300 个目录、深度 8；越界软链/manifest/坏文件点名跳过；
+  `complete:false` 只表示发现面不完整（目录/manifest 读不了或上限截断），单个坏文件不冒充「列表不全」。
+  256KB 是安全上限，不是完整性承诺：`skill` 工具单次结果 60k 字符，接近上限的正文会被工具层截断。
+- **边界**：插件 `agents/` 与插件自带 MCP 声明未接；依赖它们的技能在验收时显式报缺口。
+  插件技能目录不在默认 `readOnlyRoots` 里：`bash` 绝对路径脚本可跑，`read_file` 读插件模板可能走跨根 ask
+  （与用户级技能同款的既有边界）。

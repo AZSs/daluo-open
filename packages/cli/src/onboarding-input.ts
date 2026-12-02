@@ -17,6 +17,8 @@
  */
 import { z } from 'zod'
 
+import { 是回环地址 } from '@daluo/core/internal'
+
 export type 引导字段 = 'baseUrl' | 'apiKey' | 'model'
 
 /** 三个字段与 `llm/env.ts` 的 zod 口径**同源**（同一份规则，不许两处各写一套）。 */
@@ -33,7 +35,12 @@ const 规则 = {
  * - API 地址里出现 `sk-` 开头 ⇒ 明确说「这看起来是 API Key」；
  * - API Key 里出现 `http://`/`https://` ⇒ 明确说「这看起来是地址」。
  */
-export function 校验引导输入(字段: 引导字段, 值: string): { ok: true } | { ok: false; 原因: string } {
+export function 校验引导输入(
+  字段: 引导字段,
+  值: string,
+  /** 同一份向导里已填的地址（`apiKey` 是否可空要按它判定：本机回环端点可以没有 key）。 */
+  上下文: { baseUrl?: string } = {},
+): { ok: true } | { ok: false; 原因: string } {
   const 值去空 = 值.trim()
   if (字段 === 'baseUrl') {
     if (值去空 === '') return { ok: false, 原因: '地址不能为空' }
@@ -46,7 +53,13 @@ export function 校验引导输入(字段: 引导字段, 值: string): { ok: tru
     if (!规则.baseUrl.safeParse(值去空).success) return { ok: false, 原因: `这不是一个合法 URL：${值去空}` }
     return { ok: true }
   }
-  if (值去空 === '') return { ok: false, 原因: 字段 === 'apiKey' ? 'API Key 不能为空' : '模型名不能为空' }
+  if (值去空 === '') {
+    if (字段 !== 'apiKey') return { ok: false, 原因: '模型名不能为空' }
+    // `V-03`：本机 endpoint（Ollama 等）可不填 key；其它地址仍必填。
+    const 地址 = (上下文.baseUrl ?? '').trim()
+    if (地址 !== '' && 是回环地址(地址)) return { ok: true }
+    return { ok: false, 原因: 'API Key 不能为空（只有本机 endpoint 如 Ollama 可留空）' }
+  }
   if (字段 === 'apiKey' && /^https?:\/\//iu.test(值去空)) {
     return { ok: false, 原因: '这看起来是**地址**，不是 API Key —— 地址填在上一行' }
   }

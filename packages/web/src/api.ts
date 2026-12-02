@@ -234,6 +234,10 @@ export interface ThreadToolCallData {
   readonly toolName: string
   readonly input: unknown
   readonly output?: unknown
+  /** 结构化载荷（`X-01`）：给渲染层，不是给模型读的（`spec/tool-result-data.md`）。 */
+  readonly data?: unknown
+  /** 服务端按 `data` 算好的一行结论（`exit 0 · 12 行输出` 之类）；形状不认识时没有。 */
+  readonly 摘要?: string
   readonly state: 'running' | 'done' | 'error'
 }
 

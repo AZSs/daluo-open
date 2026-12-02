@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { 全局槽位注册表 } from '../pluginClient/registry.ts'
 
 import {
-  fetchModels, fetchPlugins, fetchProviders, fetchSettings, providerOp, saveSettings, setModel, testProvider,
-  type ModelsData, type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
+  fetchPlugins, fetchProviders, fetchSettings, providerOp, saveSettings, testProvider,
+  type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
 } from '../api.ts'
 import { fetchPluginUi, type PluginUiRowData } from '../pluginUiApi.ts'
 import { 插件设置分区s } from '../pluginSections.ts'
@@ -16,18 +16,30 @@ type Section = 'appearance' | 'providers' | 'plugins' | 'about'
 interface SettingsPageProps {
   /** 返回会话（设置是整页视图，不是弹层）。 */
   readonly onClose: () => void
-  /** 当前打开的会话（`/session-model` 用）；null = 还没选会话。 */
-  readonly session: string | null
   readonly onTheme: (theme: 'light' | 'dark') => void
 }
 
 /** 设置（模块 7）：整页 + 左分节导航；**多套提供方**各自可配、可切、可测。 */
-export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
-  const [section, setSection] = useState<Section>('appearance')
+export function SettingsPage({ onClose, onTheme }: SettingsPageProps) {
+  /**
+   * 小节深链（2026-11-30）：`?view=settings&section=providers` / `&plugin=custom:<pluginId>/<id>`。
+   * 为什么加：设置是整页、分节在客户端状态里，之前**没法直接打开某一节**（截图与"把这个设置页发我"都做不到）。
+   * 非法值一律回落到外观（不猜、不报错）。
+   */
+  const 深链 = new URLSearchParams(location.search)
+  const 深链分区 = 深链.get('section')
+  const 深链插件 = 深链.get('plugin')
+  const [section, setSection] = useState<Section>(
+    深链分区 === 'providers' || 深链分区 === 'plugins' || 深链分区 === 'about' || 深链分区 === 'appearance'
+      ? 深链分区
+      : 'appearance',
+  )
   /** 插件注册的设置分区（客户端插件经 `settings.section` 槽位提供自己的页面）。 */
   const 分区版本 = useSyncExternalStore(全局槽位注册表.subscribe, 全局槽位注册表.getVersion)
   const 插件分区s = useMemo(() => 全局槽位注册表.componentsOf('settings.section'), [分区版本])
-  const [插件分区, set插件分区] = useState<string | null>(null)
+  const [插件分区, set插件分区] = useState<string | null>(
+    深链插件 !== null && 深链插件.startsWith('custom:') ? 深链插件 : null,
+  )
   /**
    * 通用插件分区（2026-11-20 用户口径：**插件都要有自己的独立分区**，不只是 POPO/皮肤那种自定义页）：
    * 数据来自既有 `GET /plugin-ui`（设置行，id 前缀 = 插件 id）+ `GET /plugins`（插件展示名）；
@@ -59,18 +71,14 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
   )
   const [settings, setSettings] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProvidersData | null>(null)
-  const [models, setModels] = useState<ModelsData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const 刷新 = async (): Promise<void> => {
     try {
-      const [nextSettings, nextProviders, nextModels] = await Promise.all([
-        fetchSettings(), fetchProviders(), fetchModels(session ?? undefined),
-      ])
+      const [nextSettings, nextProviders] = await Promise.all([fetchSettings(), fetchProviders()])
       setSettings(nextSettings)
       setProviders(nextProviders)
-      setModels(nextModels)
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -153,7 +161,7 @@ export function SettingsPage({ onClose, session, onTheme }: SettingsPageProps) {
         ) : section === 'appearance' ? (
           <外观节 p={{ settings, 保存设置, onTheme }} />
         ) : section === 'providers' ? (
-          <提供方节 p={{ providers, models, session, 刷新, setError, setNotice }} />
+          <提供方节 p={{ providers, 刷新, setError, setNotice }} />
         ) : section === 'plugins' ? (
           <PluginSettings />
         ) : (
@@ -210,8 +218,6 @@ function 外观节({ p }: {
 
 interface 提供方节Props {
   readonly providers: ProvidersData | null
-  readonly models: ModelsData | null
-  readonly session: string | null
   readonly 刷新: () => Promise<void>
   readonly setError: (value: string | null) => void
   readonly setNotice: (value: string | null) => void
@@ -229,7 +235,7 @@ interface 表单 {
 const 空表单: 表单 = { name: '', baseUrl: '', apiKey: '', clearApiKey: false, contextWindowTokens: '' }
 
 function 提供方节({ p }: { readonly p: 提供方节Props }) {
-  const { providers, models, session, 刷新, setError, setNotice } = p
+  const { providers, 刷新, setError, setNotice } = p
   const [form, setForm] = useState<表单>(空表单)
   const [busy, setBusy] = useState(false)
   const [测试结果, set测试结果] = useState<Record<string, string>>({})
@@ -433,7 +439,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
             ))}
           </div>
         )}
-        <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——默认模型只显示已添加的。</div>
+        <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——列表只显示已添加的。</div>
         <div className="hint">配置文件：{providers.configFile}</div>
       </div>
 
@@ -457,36 +463,6 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
         </div>
       </div>
 
-      <div className="card">
-        <h3>默认模型</h3>
-        <div className="sub">
-          当前：{models?.current ?? '—'}（{models?.currentSource ?? '—'}）· 新会话默认：{models?.default ?? '—'}
-          {session === null ? '' : ' · 改的是这个会话'}
-        </div>
-        <div className="pills">
-          {(providers.providers.find((p) => p.id === providers.activeProviderId)?.models ?? [])
-            .filter((model) => model.enabled !== false)
-            .map((model) => (
-              <button
-                key={model.name}
-                className={models?.current === model.name ? 'pill on' : 'pill'}
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true)
-                  void setModel(model.name, session ?? undefined)
-                    .then(async () => { await 刷新(); setNotice(`已切到 ${model.name}`) })
-                    .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : String(cause)) })
-                    .finally(() => { setBusy(false) })
-                }}
-              >
-                {model.name}
-              </button>
-            ))}
-        </div>
-        {(providers.providers.find((p) => p.id === providers.activeProviderId)?.models ?? []).length === 0 ? (
-          <div className="hint">当前提供方还没有模型：先在它那一行点「获取模型」，勾选要用的模型保存。</div>
-        ) : null}
-      </div>
     </>
   )
 }

@@ -21,9 +21,10 @@ import { 允许导航, 该交给系统浏览器 } from './lifecycle.ts'
 import { 可揭示 } from './file-ops.ts'
 import { 关闭确认文案, 需要确认关闭 } from './close-guard.ts'
 import { 关窗该怎么做 } from './close-policy.ts'
-import { 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from './projects.ts'
+import { 记入最近, 解析最近, 序列化最近, 过滤仍存在, 窗口标题, 项目名 } from './projects.ts'
+import { 主窗口附加参数, 可切换本机项目, 可记录本机最近, 解析远程入口, 远程模式 } from './remote-mode.ts'
 import { 构造菜单 } from './menu.ts'
-import { 造窗口槽 } from './window-slot.ts'
+import { 可揭示本机项目, 造窗口槽 } from './window-slot.ts'
 import { 造远程Host } from './remote-host.ts'
 import { 检查清单权限, 读远程清单, type 远程条目 } from './remotes.ts'
 import { 借编号, 还编号, 解析分区登记, 序列化分区登记, type 分区登记 } from './partitions.ts'
@@ -44,6 +45,13 @@ protocol.registerSchemesAsPrivileged([
 // 冒烟开关是**命令行参数**，不是 env 旋钮：它只在 `npm run desktop:smoke` 里出现，
 // 不该进入配置面（配置闸会要求每个 DALUO_* 都登记，而这不是给用户的开关）。
 const 冒烟 = process.argv.includes('--desktop-smoke')
+// 隔离宿主：构建产物与 main.cjs 同级（CJS 里 import.meta.url 为空，必须显式注入）
+process.env.DALUO_MODS_HOST = join(__dirname, 'mods-host.mjs')
+// 桌面 Dock 的 mod 面板是窄栏：按栏宽给 CC 视口，别用 120 列把内容硬塞（否则长行被截断/地图挤爆）
+process.env.DALUO_CC_COLUMNS = process.env.DALUO_CC_COLUMNS ?? '44'
+process.env.DALUO_CC_ROWS = process.env.DALUO_CC_ROWS ?? '34'
+const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
+const 冒烟cc = process.argv.includes('--desktop-smoke-cc')
 
 // 冒烟用独立 userData：否则会与用户正在跑的桌面端抢单实例锁（第二个实例直接退出，冒烟拿不到结果）。
 if (冒烟) {
@@ -65,6 +73,8 @@ interface 槽记录 {
   释放: () => Promise<void>
   /** 关窗后是否已收掉 host（幂等标记）。 */
   已收: boolean
+  /** 这个窗口连的是远端（`V-09`）：本机路径入口（Finder 等）据此禁用。 */
+  远程: boolean
 }
 const 槽们: 槽记录[] = []
 /** 分区编号的借还登记（`D-18` 技术债：不回收会攒出 `win-1..win-999`）。 */
@@ -193,19 +203,13 @@ async function 启动(): Promise<void> {
    * 本地不造 host（「本地只是客户端」）。**临时入口**（UI 待做），但它是真的：
    * 隧道 + 换 cookie + 带 cookie 请求都走 `remote-host.ts`，判据对着真 server 验过。
    */
-  const 远程配置 = ((): { 目标: string; 远端端口: number; 令牌: string } | null => {
-    const 原文 = process.env['DALUO_REMOTE'] ?? ''
-    if (原文 === '') return null
-    const 段 = 原文.split(':')
-    if (段.length !== 3) return null
-    const 端口 = Number(段[1])
-    if (!Number.isInteger(端口) || 端口 <= 0) return null
-    return { 目标: 段[0]!, 远端端口: 端口, 令牌: 段[2]! }
-  })()
+  // **单源**（`V-09` P1）：解析与「是不是远端模式」都走 `remote-mode.ts`，避免主窗口漏标/半态。
+  const 远程入口 = 解析远程入口(process.env)
+  const 远程 = 远程模式(process.env)
   let host: Awaited<ReturnType<typeof createDesktopHost>> | Awaited<ReturnType<typeof 造远程Host>>
   try {
-    host = 远程配置 !== null
-      ? await 造远程Host({ 配置: { ...远程配置, 本地端口: 0 } })
+    host = 远程入口 !== null
+      ? await 造远程Host({ 配置: { ...远程入口, 本地端口: 0 } })
       : await createDesktopHost({
       cwd: 启动目录,
       env: process.env,
@@ -284,6 +288,8 @@ async function 启动(): Promise<void> {
       sandbox: true,
       // 最小桥：只有原生目录选择（见 preload.ts 与 web/desktopBridge.ts 的形状校验）。
       preload: 资源.预加载,
+      // `DALUO_REMOTE` 的首个窗口**也是远端窗口**：同样带标记，页面关掉本机路径入口（`V-09` P1-1）。
+      ...(主窗口附加参数(远程).length > 0 ? { additionalArguments: [...主窗口附加参数(远程)] } : {}),
     },
   })
   窗口 = 主窗口
@@ -311,6 +317,15 @@ async function 启动(): Promise<void> {
    * **`will-redirect` 也要拦**（`U-32` 审查）：规格里写的是「`will-navigate` / `will-redirect` 只放行本应用」，
    * 而实现只挂了 `will-navigate` —— 服务端 302 到外站就绕过了导航锁。两者用同一个判定。
    */
+  if (冒烟) {
+    // 冒烟诊断：渲染进程的报错默认只进 DevTools，拿不到就无法解释「白屏但 /health 200」
+    主窗口.webContents.on('console-message', (_e, level, message, line, source) => {
+      process.stderr.write(`[renderer:${String(level)}] ${message} (${source}:${String(line)})\n`)
+    })
+    主窗口.webContents.on('render-process-gone', (_e, details) => {
+      process.stderr.write(`[renderer-gone] ${JSON.stringify(details)}\n`)
+    })
+  }
   主窗口.webContents.on('will-redirect', (event, url) => {
     if (允许导航(url)) return
     event.preventDefault()
@@ -351,6 +366,15 @@ async function 启动(): Promise<void> {
      * 注意：**单个文件**的「在 Finder 中显示」页面侧已有通道（`/open-external`），不在这里重复实现。
      */
     在Finder中显示: () => {
+      // **聚焦窗口是远端 ⇒ 拒绝并说明**（`V-09` AC-3）：远端项目在远端机器上，
+      // 本机 `showItemInFolder` 揭示的是本机（错的）路径。判定是纯函数（`可揭示本机项目`）。
+      const 目标 = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+      const 槽 = 目标 === null ? undefined : 槽们.find((s) => s.窗口 === 目标)
+      const 判 = 可揭示本机项目(槽)
+      if (!判.ok) {
+        void dialog.showMessageBox(目标 ?? 主窗口, { type: 'info', message: 判.message })
+        return
+      }
       const 根 = 工作区根
       if (根 === null) return
       const 检 = 可揭示(根, 根)
@@ -388,7 +412,7 @@ async function 启动(): Promise<void> {
   let 允许关闭 = false
   // 首个窗口登记为槽 1（它的 host 就是上面那个，跑 defaultSession 分区）
   // 主窗口走 `defaultSession`，**不占分区序号**（第一版让它占掉 1，于是 `persist:win-1` 永远没人用）
-  槽们.push({ 序号: 0, 窗口: 主窗口, host, 释放: () => host.dispose(), 已收: false })
+  槽们.push({ 序号: 0, 窗口: 主窗口, host, 释放: () => host.dispose(), 已收: false, 远程 })
 
   /**
    * **开一个追加窗口**（`D-18`）：它有自己的 `session` 分区与自己的 host ⇒ 能开另一个项目。
@@ -434,7 +458,7 @@ async function 启动(): Promise<void> {
       return
     }
     const 新窗口 = 槽.窗口
-    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false }
+    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false, 远程: false }
     槽们.push(记)
     const 收掉 = (): void => {
       if (记.已收) return
@@ -479,6 +503,8 @@ async function 启动(): Promise<void> {
         序号,
         webDir,
         资源: { 图标Icns: 资源.图标Icns, 图标Png: 资源.图标Png, preload: 资源.预加载 },
+        // 远端标记：preload 据此把 `远程: true` 暴露给页面，页面关掉本机路径入口（`V-09`）。
+        远程: true,
         造host: () => 造远程Host({ 配置: { 目标: 条.目标, 远端端口: 条.端口, 令牌: 条.令牌, 本地端口: 0 } }),
         造窗: (opts: Electron.BrowserWindowConstructorOptions) => new BrowserWindow({ ...opts, title: `${条.名称}（远程）`, icon: 资源.图标Icns }),
         窗口选项: { width: 1280, height: 860, show: false },
@@ -488,7 +514,7 @@ async function 启动(): Promise<void> {
       return
     }
     const 新窗口 = 槽.窗口
-    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false }
+    const 记: 槽记录 = { 序号, 窗口: 新窗口, host: 槽.host, 释放: () => 槽.dispose(), 已收: false, 远程: true }
     槽们.push(记)
     新窗口.on('closed', () => {
       if (记.已收) return
@@ -596,7 +622,8 @@ async function 启动(): Promise<void> {
   const 最近文件 = 拼路径(应用数据目录, 'recent-projects.json')
   const 读最近 = (): string[] => {
     try {
-      return 解析最近(existsSync(最近文件) ? readFileSync(最近文件, 'utf8') : undefined)
+      // 只保留本机仍存在的目录（`V-09` P1-2）：远端根/被删目录点开会起一个错误工作区。
+      return 过滤仍存在(解析最近(existsSync(最近文件) ? readFileSync(最近文件, 'utf8') : undefined))
     } catch {
       return []
     }
@@ -640,6 +667,9 @@ async function 启动(): Promise<void> {
     void session.fromPartition(分区名).clearStorageData().catch(() => undefined)
   }
   const 存最近 = (list: string[]): void => {
+    // **远端模式不写本机最近项目**（`V-09` P1-2）：远端根在本机不存在，记下来会让下次本地启动
+    // 去打开一个错误路径（菜单点开会起本地 host）。
+    if (!可记录本机最近(远程)) return
     最近列表 = list
     try {
       mkdirSync(dirname(最近文件), { recursive: true })
@@ -651,6 +681,16 @@ async function 启动(): Promise<void> {
   }
   /** 服务端「按路径切」：成功后重载窗口，让前端拿新工作区重画。 */
   const 切到项目 = async (根: string): Promise<void> => {
+    // 远端模式：本机路径不能发给远端（菜单最近项目、Dock 拖目录都走这里；`V-09` P1-2/P1-3）。
+    const 判 = 可切换本机项目(远程)
+    if (!判.ok) {
+      await dialog.showMessageBox(主窗口, {
+        type: 'info',
+        message: 判.message,
+        detail: '本机路径对远端没有意义；请在远端自己的工作区里选择项目。',
+      })
+      return
+    }
     try {
       const r = await host.fetch(内部请求('/workspace', {
         method: 'POST',
@@ -835,6 +875,12 @@ async function 启动(): Promise<void> {
       new Promise<void>((r) => { setTimeout(() => { r() }, 8000) }),
     ])
     const 结果 = await 主窗口.webContents.executeJavaScript(`(async () => {
+      const 睡 = (ms) => new Promise((r) => setTimeout(r, ms))
+      const 等 = async (判据, 毫秒 = 6000) => {
+        const 起 = Date.now()
+        while (Date.now() - 起 < 毫秒) { const v = 判据(); if (v) return v; await 睡(100) }
+        return 判据()
+      }
       const 起 = Date.now()
       while (Date.now() - 起 < 8000) {
         const 根 = document.querySelector('#root')
@@ -851,7 +897,66 @@ async function 启动(): Promise<void> {
           new Promise((r) => { setTimeout(() => { r(-3) }, 3000) }),
         ])
       } catch (e) { 健康 = -2 }
+      /**
+       * **mods 真窗口证据**（AC-45，仅在带夹具启动时）：面板自动进 Dock、命令页签列得出命令。
+       * 不做点击执行（执行面已有 core/server/web 判据；这里只证明「真窗口里画出来了」）。
+       */
+      const 冒烟mods结果 = ${JSON.stringify(冒烟mods)} ? await (async () => {
+        const 面板 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('SMOKE-PANE') ? el.textContent : null
+        }, 10000)
+        // 切到「命令」页签：＋ 菜单 → 命令
+        document.querySelector('[aria-label="新增页签"]')?.click()
+        // 只找「新增页签」菜单里的项（命令行共用 .dock-add-item，不能全页 find）
+        const 命令项 = await 等(() => [...document.querySelectorAll('.dock-add-menu .dock-add-item')].find((b) => (b.textContent ?? '').trim() === '命令'), 10000)
+        命令项?.click()
+        const 命令文本 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('冒烟命令') ? el.textContent : null
+        }, 10000)
+        const 命令s = await fetch('/mods').then((r) => r.json()).then((j) => j.commands ?? []).catch(() => [])
+        const 命令数 = 命令s.reduce((n, c) => n + Object.keys(c.commands ?? {}).length, 0)
+        const 有冒烟命令 = 命令s.some((c) => c.id === 'smoke' && c.commands && c.commands.plan !== undefined)
+        return {
+          面板: 面板 !== null,
+          命令页签: 命令文本 !== null,
+          命令数,
+          有冒烟命令,
+          诊断: {
+            新增按钮: document.querySelector('[aria-label="新增页签"]') !== null,
+            菜单项s: [...document.querySelectorAll('.dock-add-item')].map((b) => b.textContent),
+            tabs: [...document.querySelectorAll('.dock-tab')].map((b) => b.textContent),
+          },
+        }
+      })() : null
+      const 冒烟cc结果 = ${JSON.stringify(冒烟cc)} ? await (async () => {
+        // 先打一轮 /chat 触发 session.start（provider 是死端点，失败无妨）
+        await fetch('/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: 'smoke: 触发 session.start', sessionId: 'smoke-' + String(Date.now()) }),
+        }).catch(() => undefined)
+        await 睡(800)
+        const 命令 = await fetch('/mods/event', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'command', id: 'register.ts', key: 'modernize-panel', value: '' }),
+        }).then((r) => r.json()).catch(() => null)
+        window.dispatchEvent(new CustomEvent('daluo:mods-changed'))
+        await 睡(500)
+        document.querySelector('[aria-label="新增页签"]')?.click()
+        const 面板项 = await 等(() => [...document.querySelectorAll('.dock-add-menu .dock-add-item')].find((b) => (b.textContent ?? '').trim() === '面板'), 10000)
+        面板项?.click()
+        const 面板文本 = await 等(() => {
+          const el = document.querySelector('.dock-body.mod')
+          return el && el.textContent && el.textContent.includes('Modernization') ? el.textContent : null
+        }, 10000)
+        return { 命令, 面板: 面板文本 !== null, 面板文本: 面板文本 === null ? null : 面板文本.slice(0, 160) }
+      })() : null
       return {
+        cc: 冒烟cc结果,
+        mods: 冒烟mods结果,
         origin: location.origin, 挂载节点: 根 ? 根.childElementCount : -1, 标题: document.title, 健康,
         href: location.href, ready: document.readyState, 脚本数: document.scripts.length,
         html: document.documentElement.outerHTML.slice(0, 160),

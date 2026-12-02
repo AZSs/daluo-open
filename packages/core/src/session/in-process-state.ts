@@ -25,7 +25,7 @@ export interface InProcessStateEntry {
 /**
  * 全仓模块级可变进程内状态（逐条声明豁免）。
  *
- * 基线 **34 条**（2026-11-25 按本表**实际条目数**重算——这次又漂过：注释停在 32，实际 34，`T-01` 加 `web_search` 的探测缓存时才发现；判据不认这个数，它是纯散文，所以历史上有过漂
+ * 基线 **35 条**（2026-11-25 按本表**实际条目数**重算——这次又漂过：注释停在 32，实际 34，`T-01` 加 `web_search` 的探测缓存时才发现；判据不认这个数，它是纯散文，所以历史上有过漂
  * ——2026-10-15 那次实测 27 条时本行还写着「26 条」，2026-10-22 又实测到本行写着 29、实际 30 条，本刀入册后 31）。历史：
  * 2026-10-10 实测 19 条；2026-10-12 `G3-13` 的按键串行链入册；2026-10-15 TUI 刀2/刀6 的 markdown 渲染
  * 缓存入册；2026-10-20 TUI 刀70 的两级行缓存入册；2026-10-22 read-first 凭据按会话存活（`file-gate.ts`
@@ -38,6 +38,13 @@ export interface InProcessStateEntry {
  * （它们不是状态）。类 / 实例字段不在本表射程（见 spec「边界」）。
  */
 export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
+  {
+    file: 'packages/core/src/skill/hooks.ts',
+    symbol: '钩子表',
+    kind: 'seam',
+    why: '内置技能的代码钩子表（`spec/skill-hooks.md`）：随包发布的**静态配置**，不是会话真相；'
+      + '测试会临时注册/删除条目以钉住参数分支与来源隔离，进程死即灭、无需冷恢复。',
+  },
   {
     file: 'packages/core/src/agent/file-gate.ts',
     symbol: '会话文件态表',

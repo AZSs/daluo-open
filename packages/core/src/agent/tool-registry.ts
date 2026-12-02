@@ -14,6 +14,11 @@ export interface RegisteredTool {
 }
 
 export class ToolRegistry {
+  /**
+   * 工具组声明（`V-07`，spec/tool-groups.md）：`undefined` = 未配置（request/dispatch 都不过滤）。
+   * 由 runner 在注册完成后经 `装配工具组` 设置；**激活态不在这里**（来自 `log.state` 的 fold）。
+   */
+  toolGroups?: import('./tool-groups.ts').ToolGroupsConfig
   private readonly tools = new Map<string, RegisteredTool>()
   private restriction: ((tool: Tool) => boolean) | undefined
   private readonly parent: ToolRegistry | undefined

@@ -13,6 +13,7 @@ import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
 import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
+import { ModBand } from './ModBand.tsx'
 import { GoalBar } from './GoalBar.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
@@ -57,6 +58,30 @@ const 页大小 = 12
 export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onExport, onMore, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  /**
+   * `$.prompt.*`（AC-33）：`fill` 填草稿、`submit` 提交。**监听器不能因每次敲键重挂**，
+   * 所以用 ref 拿最新草稿（submit 单独来时没有自带文本）；消费由服务端 `?prompt=1` 读后即清。
+   */
+  const draftRef = useRef('')
+  useEffect(() => { draftRef.current = draft }, [draft])
+  useEffect(() => {
+    const 处理 = (e: Event): void => {
+      const req = (e as CustomEvent<{ kind?: unknown; text?: unknown }>).detail
+      if (req === null || typeof req !== 'object') return
+      if (req.kind === 'fill') {
+        setDraft(typeof req.text === 'string' ? req.text : '')
+        return
+      }
+      if (req.kind !== 'submit') return
+      const text = (typeof req.text === 'string' ? req.text : draftRef.current).trim()
+      if (text === '') return
+      setDraft('')
+      setSending(true)
+      void onSend(text).finally(() => { setSending(false) })
+    }
+    window.addEventListener('daluo:mods-prompt', 处理)
+    return () => window.removeEventListener('daluo:mods-prompt', 处理)
+  }, [onSend])
   // 拖拽投递：整个会话页都是投递区；文件交给输入卡（附件状态只在那边存一份）。
   const composerRef = useRef<ComposerHandle>(null)
   const drop = useFileDrop(
@@ -421,6 +446,9 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             </span>
           </div>
         ) : null}
+
+        {/* 插件 mod 带（`X-03`）：与 TUI 的输入框上方状态带同位置 */}
+        <ModBand />
 
         <PluginSlot name={页面槽位.输入卡Dock} />
 

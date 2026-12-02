@@ -56,6 +56,14 @@ export interface McpToolDecl {
   name: string
   description?: string
   inputSchema?: Record<string, unknown>
+  /**
+   * MCP 的 **per-tool annotations**（协议可选字段，`readOnlyHint` 之类）。
+   *
+   * **它是 server 的自报，不是装配方声明**：第三方 server 说「我这是只读工具」并不能作为放宽权限的依据
+   * （受限档会因此不再 ask）。所以只有装配方显式 `trustAnnotations: true` 时，`readOnlyHint === true`
+   * 才被采信（见 `tools.ts` 的 `mcpTool`）；其余字段原样保留给调用方自行读取。
+   */
+  annotations?: { readOnlyHint?: boolean } & Record<string, unknown>
 }
 
 /**
@@ -67,6 +75,11 @@ export interface McpRpcClient {
   listTools(): Promise<McpToolDecl[]>
   callTool(name: string, args: Record<string, unknown>): Promise<McpToolText>
   close(): void
+  /**
+   * 整体替换**后续请求**的运行时 header（可选能力：stdio 没有 header 面，故意不实现——
+   * 不为它造一个空方法）。在途请求用发起时的快照，见 `McpHttpClient`。
+   */
+  setRuntimeHeaders?(headers?: Record<string, string>): void
 }
 
 /**

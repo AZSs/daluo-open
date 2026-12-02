@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { asPolicyDenied, POLICY_DENY_PREFIX } from './denial.ts'
 import { resolvePermissionAsk, 会话已授予 } from './permission-ask-flow.ts'
 import { dispatchPreExecute, dispatchExecute, dispatchPostExecute } from '../hooks/decision-points.ts'
+import { MODS_SERVICE } from '../mods/service.ts'
 import { 当前工作目录 } from '../session/working-directory.ts'
 import { replContextFor } from './repl-session.ts'
 import type { PermissionAnswer, PermissionRequest } from '../session/ask-channel.ts'
@@ -24,7 +25,7 @@ import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type ExpectedWriteStamp, type FileState, type ReadSlice } from './file-gate.ts'
 import { normalizePath } from './path-identity.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
-import { BASH } from './tools/names.ts'
+import { BASH, LOAD_TOOLS } from './tools/names.ts'
 import { 整份查看的文件, 输出完整 } from './shell-views.ts'
 import { ToolRegistry } from './tool-registry.ts'
 import { 建命令通道 } from './command-stream.ts'
@@ -169,6 +170,42 @@ export async function mapWithConcurrency<T, R>(
  * 所以 policy / 文件门 / 去重 / 结果预算对两条入口一致——MCP 侧绕不过策略。
  */
 
+/**
+ * **mods 的 `tool.call` 观察钩子**（spec 决策 10）：只读 + **可选 deny**，不改 input。
+ * 返回拒绝原话（第一条带 `deny` 的结果）；没有就 `undefined`。
+ */
+/** `tool.call` 的 payload 输入上限（字节级近似：JSON 字符数）。 */
+export const MOD_TOOL_INPUT_MAX = 64 * 1024
+
+/**
+ * **把工具 input 变成可安全交给 mod 的数据**：过大截断、循环/不可序列化给标记。
+ * 不这样做的话，一个 10MB 的 write_file content 会被逐 handler JSON 化 + 进 context，拖慢真正的执行。
+ */
+export function mod钩子输入(input: unknown): unknown {
+  let 文本: string
+  try {
+    文本 = JSON.stringify(input)
+  } catch {
+    return { unserializable: true }
+  }
+  if (typeof 文本 !== 'string') return null
+  if (文本.length > MOD_TOOL_INPUT_MAX) {
+    return { truncated: true, bytes: 文本.length, preview: 文本.slice(0, 2048) }
+  }
+  return input
+}
+
+export function mod工具拒绝(结果s: readonly { 结果s?: readonly unknown[]; 错误?: string }[]): string | undefined {
+  for (const r of 结果s) {
+    for (const v of r.结果s ?? []) {
+      if (typeof v === 'object' && v !== null && typeof (v as { deny?: unknown }).deny === 'string' && (v as { deny: string }).deny !== '') {
+        return (v as { deny: string }).deny
+      }
+    }
+  }
+  return undefined
+}
+
 export async function executeCall(
   decision: import('@daluo/cordis').Context,
   tools: ToolRegistry,
@@ -238,7 +275,29 @@ export async function executeCall(
    * 有几十处调用点盯着，追加一位就是零破坏）。不传 ⇒ 用 `hookContext.sessionId`，再没有就 `'no-session'`。
    */
   会话id?: string,
+  /**
+   * 工具组激活态（`V-07`，spec/tool-groups.md）：**组门的唯一实现就在本函数入口**。
+   * 主路径与 REPL 内层都走同一个 `executeCall` ⇒ REPL 脚本不能绕过组门。
+   * 不传 ⇒ 空激活集（未配置工具组时无影响）。
+   */
+  激活组?: ReadonlySet<string>,
 ): Promise<ToolCallResult> {
+  // **工具组门**（P1-1：下沉到 executeCall，单一实现）：未激活 ⇒ 在 policy/文件门/工具 run 之前拒。
+  const 组配置 = tools.toolGroups
+  if (组配置 !== undefined) {
+    const 激活 = 激活组 ?? new Set<string>()
+    if (!组配置.可见(call.toolName, 激活)) {
+      const 组们 = 组配置.组们(call.toolName)
+      return {
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        output: {
+          error: `工具 ${call.toolName} 属于组 ${组们.join(' / ')}，但该组尚未激活：先调用 ${LOAD_TOOLS} 激活它（下一轮才能调用）。`,
+          code: 'tool-group-inactive',
+        },
+      }
+    }
+  }
   const registered = tools.get(call.toolName)
   const meta = toolMetaOf(registered)
   const budgetMeta = { toolName: call.toolName, maxResultSizeChars: registered?.maxResultSizeChars }
@@ -339,6 +398,8 @@ export async function executeCall(
               progress, askPermission, sessionGrants, permissionOrigin, 工作目录, 会话日志,
               undefined, // **不传 onIntent**：内层不落 tool/intent
               hookContext,
+              undefined, // 会话 id：沿用 hookContext.sessionId（不另造）
+              激活组,
             )
             return r.output !== undefined && typeof r.output === 'object' && r.output !== null && 'error' in r.output
               ? { ok: false, output: (r.output as { error: unknown }).error }
@@ -362,6 +423,29 @@ export async function executeCall(
   if (pre.kind === 'deny') {
     // 前缀用共享常量（denial.ts）：拒绝计数靠它识别，两处各写字面量必然漂移
     return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}${pre.reason}`, pre.reason)) // 结构 + 人读文案（G10-25）
+  }
+  /**
+   * **mods `tool.call` 钩子**（spec 决策 10）：在策略放行/询问之后、真正执行之前观察。
+   * 只允许 `deny`（更严格），不允许改 input/替策略放行——mods 不该成为绕过策略的通道。
+   */
+  {
+    const mods = decision.get(MODS_SERVICE) as
+      | { 钩子?: (名: string, payload?: unknown) => readonly { 结果s?: readonly unknown[]; 错误?: string }[] | Promise<readonly { 结果s?: readonly unknown[]; 错误?: string }[]> }
+      | undefined
+    if (typeof mods?.钩子 === 'function') {
+      try {
+        const 结果s = await Promise.resolve(mods.钩子('tool.call', {
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          input: mod钩子输入(带脚本面),
+          ...(hookContext?.sessionId === undefined ? {} : { sessionId: hookContext.sessionId }),
+        }))
+        const deny = mod工具拒绝(结果s)
+        if (deny !== undefined) return finish(asPolicyDenied(`${POLICY_DENY_PREFIX}mod:${deny}`, deny))
+      } catch {
+        // 钩子面坏了不该让工具执行失败
+      }
+    }
   }
   if (pre.kind === 'ask' && 会话已授予(pre, sessionGrants, call.toolName)) {
     // 本会话此前批过「总是允许」这个工具 ⇒ 不再打断（兑现的正是那个按钮的字面承诺）
@@ -696,6 +780,9 @@ export function createToolDispatchStep(config: {
         return 意图尾巴
       }
       const 本批写过的 = new Set<string>()
+      // 工具组激活态（与 request 过滤同一份 fold）：组门本身在 `executeCall` 入口（单一实现，
+      // REPL 内层同样受它约束）；这里只把状态传下去。
+      const 激活组 = new Set(log.state.activatedToolGroups)
       /** 一条调用的执行体（含批内重复写拒）；只读并行 / 副作用串行两条调度路径共用。 */
       const 执行一条 = (call: { toolCallId: string; toolName: string; input: unknown }): Promise<ToolCallResult> => {
         const 目标s = 本批写目标s(call, tools)
@@ -725,7 +812,9 @@ export function createToolDispatchStep(config: {
         // 外部 hook 幂等回执（`P1-j`）：本批共享一份（同一 tool-call 的重检/重放认得出副作用已发生）
         { sessionId, receipts: hookReceiptsFor(log, config.annotate) },
         // `R-01`：REPL 的会话级 vm 以它为键
-        sessionId)
+        sessionId,
+        // 工具组激活态（V-07）：组门在 executeCall 入口统一判
+        激活组)
       }
       /**
        * **副作用串行 + exec 失败屏障**（`P1-a`，spec/parallel-tools.md 演进「副作用串行」）。

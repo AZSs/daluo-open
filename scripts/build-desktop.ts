@@ -29,7 +29,7 @@ const 产物 = join(桌面包, 'dist')
 const 前端产物 = join(仓根, 'packages', 'web', 'dist')
 
 /** 不进 bundle 的模块：electron 由运行时提供；原生依赖留 external（加载不到会自行降级）。 */
-const 外部 = ['electron', 'node-pty', '@trycua/cua-driver', 'fsevents']
+const 外部 = ['electron', 'node-pty', '@trycua/cua-driver', 'fsevents', 'esbuild', '@esbuild/*']
 
 export async function buildDesktop(): Promise<void> {
   await rm(产物, { recursive: true, force: true })
@@ -46,6 +46,34 @@ export async function buildDesktop(): Promise<void> {
     external: 外部,
     logLevel: 'warning',
   })
+
+  // **mods 隔离宿主**：单独打包成 ESM（main.cjs 是 CJS，不能指望 import.meta.url 定位源码）。
+  await build({
+    entryPoints: [join(仓根, 'packages', 'core', 'scripts', 'mods-host.ts')],
+    outfile: join(产物, 'mods-host.mjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    external: 外部,
+    logLevel: 'warning',
+  })
+
+  /**
+   * **esbuild 必须 external + 随产物带**（对抗审查 P0-1）：
+   * 它的 JS API 不能被打包（CJS 里 `require("fs")`，进 ESM 产物就是
+   * `Dynamic require of "fs" is not supported`），且 `generateBinPath()` 依赖自身包内路径。
+   * 复制到 `dist/node_modules/`，dev 与打包态都由 host.mjs 就近解析。
+   */
+  const 平台包 = `@esbuild/${process.platform}-${process.arch}`
+  for (const 包 of ['esbuild', 平台包]) {
+    const 源 = join(仓根, 'node_modules', ...包.split('/'))
+    if (!existsSync(源)) {
+      throw new Error(`缺 ${包}：${源} —— esbuild 是桌面宿主的运行时依赖，缺了会产出「启动即坏」的 app`)
+    }
+    const 目标 = join(产物, 'node_modules', ...包.split('/'))
+    await cp(源, 目标, { recursive: true, verbatimSymlinks: true })
+  }
 
   // 主进程：CJS（Electron 主进程入口）。同样把纯 JS 依赖 inline，只 external electron。
   await build({
@@ -92,7 +120,7 @@ export async function buildDesktop(): Promise<void> {
     optionalDependencies: { 'node-pty': '^1.1.0' },
   }, null, 2)}\n`, 'utf8')
 
-  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / splash.html / icon）')
+  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / mods-host.mjs / splash.html / icon）')
 }
 
 

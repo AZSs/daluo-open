@@ -19,6 +19,7 @@ import { ToolRegistry, assembleDecisionContext, executeCall, mergeTools, serveMc
 import type { ToolOutcome } from '@daluo/core'
 import { assembleProductTools, parseProfileEnv, restoreMemoryStores } from './cli-shared.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
+import { 无会话暴露面, 解析工具组 } from '@daluo/core/internal'
 // computer use 能力包（2026-11-05 拆出 core）：**暴露面同源**不变式要求 MCP 面与 agent 面一致——
 // agent（CLI setupSession）装配了 CUA，这里同样装配（env 门在能力包里，缺省 off）。
 import { createComputerUseForWorkspace } from '@daluo/computer-use'
@@ -67,7 +68,15 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
     policy: { profile: parseProfileEnv(cmd.env) },
   })
   const decision = plugins.ctx
+  /**
+   * **工具组**（`V-07` 审查 P1-3 的决定）：MCP 服务**没有会话**、没有 `load_tools` 的激活通道
+   * ⇒ 配置了分组时**不暴露分组内工具**（暴露 = 永远不可用，是谎报）。未分组工具照常暴露。
+   * 组声明也挂到 registry：客户端若硬调一个没暴露的分组工具，`executeCall` 的组门同样拒绝。
+   */
+  const 工具组 = 解析工具组(cmd.env.DALUO_TOOL_GROUPS)
+  const 暴露工具 = 无会话暴露面(assembly.tools, 工具组)
   const registry = new ToolRegistry()
+  registry.toolGroups = 工具组
   // 工具面：**已经是内置 + 插件的合并结果**（R24；撞名判定只有一份，见 mergeTools）
   registry.registerMany(plugins.tools)
   // 服务生命周期内共用（见文件头：否则 read-first 门对外部客户端不可通过）
@@ -87,7 +96,7 @@ export async function runMcpCommand(cmd: McpCommandInput): Promise<void> {
       {
         // run_agent **无条件入册**：它 `readOnly: false`，默认只读收窄自动把它挡在外面，
         // `--all-tools` 才暴露——边界复用既有语义，不新增开关，也不让清单两处维护。
-        tools: [...assembly.tools, createRunAgentTool({ cwd: cmd.cwd, env: cmd.env, tools: assembly.tools, decision, memory })],
+        tools: [...暴露工具, createRunAgentTool({ cwd: cmd.cwd, env: cmd.env, tools: assembly.tools, decision, memory })],
         callTool: async (name, args, ctx) => {
           if (name === RUN_AGENT) {
             // run_agent 不在 registry 里（也不该走 policy 路径门——它自己要跑完整会话）；

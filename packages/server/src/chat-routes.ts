@@ -46,7 +46,9 @@ import {
   type RunHandle,
   type Tool,
   type 遥测,
+  技能事实Of,
 } from '@daluo/core'
+import type { ModsService } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
 import {
   createAskChannel,
@@ -64,6 +66,7 @@ import {
   type DiagnosticsProbeFn,
   type SessionGrants,
   type UserImage,
+  是无通道拒绝,
 } from '@daluo/core/internal'
 import { 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
@@ -117,6 +120,8 @@ export interface ChatRoutesDeps {
   readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
   /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
   readonly buildSkills: () => SkillRegistry | undefined
+  /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，与 policy 的 `rules` 取值函数同一份。 */
+  readonly skillGrants: import('@daluo/core').会话技能授权
   /** 决策点装配（spec/plugin-system.md 决策 6）：按根缓存，与页面侧同一份。 */
   readonly decisionFor: (probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]) => Promise<DecisionAssembly>
   /** 会话生效模型：日志里的 model-changed ?? 设置默认 ?? 客户端自带。 */
@@ -128,11 +133,60 @@ export interface ChatRoutesDeps {
   /** 新会话文件名（`s-<毫秒>.jsonl`，同毫秒不撞名）：占号在载体侧的那个模块级集合里。 */
   readonly newLogFile: (root: string, ts: number) => string
   /** 子运行的按模型预算（`G5-57`）：角色/成员/席位换了模型时窗口要跟着换。 */
+  /** 插件 mods（`X-03`）：派发 `session.start` / `turn.start`。 */
+  readonly mods: () => ModsService
   readonly compactForModelResolver: (
     provider: Parameters<typeof compactBudgetForModel>[0],
     compact: Parameters<typeof compactBudgetForModel>[2],
     env: Record<string, string | undefined>,
   ) => (model: string) => Parameters<typeof compactBudgetForModel>[2]
+}
+
+/** 每个会话只派发一次 `session.start`（进程内运行态；进程死即灭）。 */
+const 已派发会话 = new Set<string>()
+
+/**
+ * 派发 mod 生命周期钩子：`session.start` 每会话一次、`turn.start` 每轮一次。
+ * **失败不影响会话**：钩子是扩展面，不能把一次 /chat 拖死。
+ */
+export function 派发mod钩子(
+  mods: Pick<ModsService, '钩子'>,
+  logFile: string,
+  cwd: string,
+  已派发: Set<string> = 已派发会话,
+  收当前轮?: (reason: string) => void,
+): void {
+  const 钩子选项 = 收当前轮 === undefined ? undefined : { 收当前轮 }
+  // 去重键要带 root：不同工作区可能有同名会话文件
+  const 键 = `${cwd}\u0000${logFile}`
+  if (!已派发.has(键)) {
+    try {
+      mods.钩子('session.start', { session: logFile, cwd }, 钩子选项)
+      // **成功后再记**：一次瞬时失败不该让这个会话永远收不到 session.start
+      已派发.add(键)
+    } catch {
+      // session.start 失败不跳过这一轮的 turn.start
+    }
+  }
+  try {
+    mods.钩子('turn.start', { session: logFile, cwd }, 钩子选项)
+  } catch {
+    // 钩子面坏了不该影响这一轮会话
+  }
+}
+
+/** 用户提交：`prompt.submit` 每轮一次（只观察，不改写 prompt）。 */
+export function 派发prompt提交(mods: Pick<ModsService, '钩子'>, 文本: string, logFile: string, cwd: string, 收当前轮?: (reason: string) => void): void {
+  try { mods.钩子('prompt.submit', { prompt: 文本, session: logFile, cwd }, 收当前轮 === undefined ? undefined : { 收当前轮 }) } catch { /* 观察面失败不影响 */ }
+}
+
+/** 一轮结束：`turn.complete` 每轮一次；失败不影响收尾。 */
+export function 派发turn完成(mods: Pick<ModsService, '钩子'>, logFile: string, cwd: string, ok: boolean): void {
+  try {
+    mods.钩子('turn.complete', { session: logFile, cwd, ok })
+  } catch {
+    // 钩子面坏了不该影响收尾
+  }
 }
 
 export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
@@ -150,6 +204,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
         // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
         let 本run: RunHandle | undefined
+        /** 本轮技能授权桶键（finally 里要按它清桶；声明在 try 外，理由同 chatLogFile）。 */
+        let 本轮授权会话: string | undefined
         // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
         // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
         try {
@@ -214,6 +270,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             }
           }
           streamed = chat.stream === true
+          // IM 渠道明确「没有审批通道」⇒ 三个 ask 面都不装，让 fail-safe 立即命中（而不是等 5 分钟超时）
+          const 无审批通道 = chat.noApprovalChannel === true
           const ts = Date.now()
           const sessionId = chat.sessionId ?? `s-${ts}`
           // logFile 门与 /events 的 session 同构（spec/b3-server.md）：用户可控的文件名必须走
@@ -290,9 +348,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           // R14：顺手在这一趟里取**开跑那一刻的会话标签**（`labelsOf` 是独立投影，不碰 fold）——
           // run 的 meta 缺省快照它。多读一次日志只为取标签是不必要的 IO，两者共用这一次 restore。
           let 会话标签: Readonly<Record<string, string>> = {}
+          /**
+           * **日志里的会话 id**（policy 的 `exec.sessionId` 就是它，见 tool-dispatch 取 `log.state.sessionId`）。
+           * 技能授权桶必须用同一个键——用请求里的 `chat.sessionId` 会错位：缺省请求 id 是服务端现造的
+           * `s-${ts}`，而 policy 读的是日志 id，两边不是同一个值，结果就是「加载了不生效 + 旧规则不回收」。
+           */
+          let 日志会话id: string | undefined
           try {
             const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
             deps.effectiveProfile.set(恢复.state.profile)
+            日志会话id = 恢复.state.sessionId
             会话标签 = labelsOf(恢复.snapshot())
           } catch {
             deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
@@ -413,7 +478,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(runMeta !== undefined ? { meta: runMeta } : {}),
           })
           const abort = 本run.abort
+          let 无通道拒绝数 = 0
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
+          // mods 生命周期（session.start 每会话一次 / turn.start 每轮一次）——在真正开跑之前
+          // `deps.mods()` 也包在 try 里：服务已关闭时 get() 会抛，观察面不该拖垮这一轮
+          try {
+            // `$.turn.abort`（AC-34）：桌面只有钩子内知道「当前轮」是哪个 run，就把它的 abort 递进去
+            const 收本轮 = (reason: string): void => { if (!abort.signal.aborted) abort.abort(reason) }
+            派发mod钩子(deps.mods(), chatLogFile, deps.root(), undefined, 收本轮)
+            派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root(), 收本轮)
+          } catch { /* 观察面失败不影响这一轮 */ }
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)
@@ -437,6 +511,19 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(档?.tools !== undefined ? { toolAllowlist: [...档.tools, ...档可提名] } : {}),
             // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
             ...(runSkills === undefined ? {} : { skills: runSkills }),
+            // 技能运行时（`spec/builtin-skills.md` §3）：按**日志会话 id** 分桶（policy 的 `exec.sessionId`
+            // 就是它），开跑前清掉本会话上一轮的规则；**没有技能面就不建桶**（否则每个请求都留一个空桶）。
+            ...(runSkills === undefined
+              ? {}
+              : {
+                  skillRuntime: (() => {
+                    本轮授权会话 = 日志会话id ?? sessionId
+                    const grants = deps.skillGrants.for(本轮授权会话)
+                    grants.clear()
+                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面
+                    return { grants, facts: 技能事实Of(deps.root(), true) }
+                  })(),
+                }),
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
             // 这里只把名单交给 runner 做**过滤**——listing / 工具 description / 加载面三处同源。
             ...(档?.skills !== undefined ? { skillAllowlist: 档.skills } : {}),
@@ -469,6 +556,10 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onToolResult: (event) => {
               deps.telemetry?.endTool(event.toolCallId, { status: event.ok ? 'ok' : 'error' })
               if (event.agent === undefined) deps.toolActivity.finished(logFile, event.toolCallId)
+              // `L-01`：外部渠道（IM）拿不到审批通道，被 fail-safe 拒了几次要让调用方知道——
+              // 否则渠道侧只能看到一条「模型说要批准」的正文，分不清是真的被拒了还是模型在说教。
+              // 子代理/verify/teammate 里的拒绝也算：主代理常把活派下去，漏算会让群里少报关键事实
+              if (!event.ok && 是无通道拒绝(event.preview)) 无通道拒绝数++
             },
             // 主循环结束、只剩 turn 边界段（记忆提取/上下文上报）：`/running` 的 `phase='post'`
             // 让界面在这 10–20 秒里显示「收尾中」，而不是靠"最后一条助手消息有没有正文"去猜。
@@ -524,7 +615,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 用「当前通道」间接引用：通道要挂在 run 内部建的 EventLog 上（单写者），而它在 run 开始后才存在。
             // **按本会话 logFile 取通道**（issue #70）：通道是每 run 一个的，不能用「当前那一个」——
             // 并发会话会互相覆盖，且任一 run 收尾清空会掐断别人的询问。
-            askUser: deps.opts.askUser ?? ((question: string) => deps.channels.get(logFile)?.askUser(question) ?? Promise.resolve(false)),
+            ...(无审批通道
+              ? {}
+              : { askUser: deps.opts.askUser ?? ((question: string) => deps.channels.get(logFile)?.askUser(question) ?? Promise.resolve(false)) }),
             // 结构化权限确认（spec/permission-response.md）：**优先于** askUser —— 它带请求方给的选项
             // （允许一次 / 本会话总是允许 / 改后批准 / 拒绝）与「改后批准」；UI 经 `/answer` 回 `optionId`。
             // **但显式注入的 `askUser` 不许被内建通道顶掉**：那条接缝（嵌入方与既有判据在用）一旦被内建的
@@ -532,17 +625,21 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // 实测踩到：`server-assembly.test.ts` 的 askUser 接缝用例从断言失败变成 30s 超时。
             // 「显式传入则覆盖（显式优先）」这条既有约定必须逐字遵守，覆盖不了就**不装**。
             // 通道尚未就绪（理论上工具执行前一定就绪）⇒ deny：fail-safe 偏拒，不放行。
-            ...(deps.opts.askPermission !== undefined
-              ? { askPermission: deps.opts.askPermission }
-              : deps.opts.askUser === undefined
-                ? {
-                    askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
-                      deps.channels.get(logFile)?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
-                  }
-                : {}),
+            ...(无审批通道
+              ? {}
+              : deps.opts.askPermission !== undefined
+                ? { askPermission: deps.opts.askPermission }
+                : deps.opts.askUser === undefined
+                  ? {
+                      askPermission: (req: import('@daluo/core/internal').PermissionRequest) =>
+                        deps.channels.get(logFile)?.askPermission(req) ?? Promise.resolve({ kind: 'deny' as const }),
+                    }
+                  : {}),
             // 授予的**读门**：与本会话通道同一个账本（写门在通道）——「批了就不再问」靠这一行兑现
             sessionGrants: deps.grantsFor(logFile),
-            askQuestion: deps.opts.askQuestion ?? ((question) => deps.channels.get(logFile)?.askQuestion(question) ?? Promise.resolve({ answer: '' })),
+            ...(无审批通道
+              ? {}
+              : { askQuestion: deps.opts.askQuestion ?? ((question) => deps.channels.get(logFile)?.askQuestion(question) ?? Promise.resolve({ answer: '' })) }),
             // 流式（spec/streaming.md 演进节）：**由入口选择**（`stream: true`），增量经临时通道 /live 出、
             // **不落日志**（用户拍板过的既决：增量是渲染过程态）。
             // **为什么不把缺省改成流式**（我第一版那么做了，被 5 条既有装配判据当场拦下）：缺省一变，
@@ -560,6 +657,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onSessionLog: (sessionLog) => {
               const 本会话通道 = createAskChannel(sessionLog, {
                 ...(deps.opts.askTimeoutMs !== undefined ? { timeoutMs: deps.opts.askTimeoutMs } : {}),
+                // IM 渠道没有审批 UI：让 Guardian / doom-loop 的 confirm 看到标记就立即按拒绝收尾
+                ...(无审批通道 ? { noApproval: true } : {}),
                 // 与 `sessionGrants`（下面喂给 dispatch 的读门）**同一个实例**：批了就生效
                 grants: deps.grantsFor(logFile),
                 // issue #60：提问没有 per-request 信号 ⇒ 通道级 run signal 兜底（中断后提问一个 tick 内收尾）
@@ -573,6 +672,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
+          try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), true) } catch { /* 观察面失败不影响结果 */ }
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
           // 被中断时**如实说**（探针可证：abort 不会抛，`runner.run` 正常返回、reply 为空——
@@ -587,8 +687,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { agentProfile: { name: 档.name, scope: 档.scope } }
               : {}),
             ...(abort.signal.aborted ? { interrupted: true } : {}),
+            // 只有真的发生过才出现（缺省不出现 = 零行为变化）
+            ...(无通道拒绝数 > 0 ? { deniedWithoutChannel: 无通道拒绝数 } : {}),
           })
         } catch (error) {
+          if (chatLogFile !== undefined) { try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), false) } catch { /* 同上 */ } }
           // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
           // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里
           // 那条 `cancelled` 也救不回来）。所以先看信号，再按错误收尾。
@@ -613,6 +716,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             deps.live.dropped.delete(chatLogFile)
             if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
+          /**
+           * 技能授权是 run 级：收尾时**删掉本会话的桶**（不只是清规则）。不删的话长跑服务里
+           * 每个新 sessionId 都会在 Map 里留下一份永不使用的空桶。
+           */
+          if (本轮授权会话 !== undefined) deps.skillGrants.clear(本轮授权会话)
           // R10：正常/被取消的收尾（取消不特殊，它只是另一个终止原因）
           if (本run !== undefined) deps.runs.finish(本run.id, { status: 本run.abort.signal.aborted ? 'cancelled' : 'done' })
           // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），

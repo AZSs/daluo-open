@@ -16,6 +16,11 @@ export interface 桌面桥 {
   拖入路径?(uriList: string): string[]
   /** 拖入主通道：真 `File` → 路径（Electron 32 起 `File.path` 已移除）。 */
   pathForFile?(file: File): string
+  /**
+   * 这个桌面窗口连的是**远端**（`V-09`）：由 preload 从 `--daluo-remote` 得出，**只读布尔**。
+   * 远端窗口的本机路径入口（拖入绝对路径 / 选择目录 / Finder）必须关掉。
+   */
+  远程?: boolean
 }
 
 export function 取桌面桥(scope: unknown): 桌面桥 | null {
@@ -27,7 +32,13 @@ export function 取桌面桥(scope: unknown): 桌面桥 | null {
   const 候选2 = 候选 as Record<string, unknown>
   const 拖入 = 候选2['拖入路径']
   const 取路径 = 候选2['pathForFile']
+  /**
+   * 远端标记：**形状校验别把它当未知键丢掉**（`V-09`）。只认布尔值——
+   * `'true'`/`1` 之类的垃圾值当作没有（缺省 = 本地），避免误关本地入口。
+   */
+  const 远程 = 候选2['远程']
   return {
+    ...(typeof 远程 === 'boolean' ? { 远程 } : {}),
     ...(typeof 拖入 === 'function'
       ? {
         拖入路径: (uriList: string): string[] => {

@@ -210,6 +210,50 @@ describe('runDoctorCommand', () => {
     expect(r.code).toBe(0)
   })
 
+  it('[AC-10] 本机 loopback 无 key ⇒ llm-credentials ok；非 loopback 无 key 仍 warn', async () => {
+    const { cwd, configHome } = await world()
+    // 本机端点（Ollama）：有 baseUrl+model、没 key ⇒ ok（与 loadLlmConfig 同一判定）
+    const 本机 = await run([], {
+      cwd,
+      configHome,
+      sandbox: 有沙箱,
+      processEnv: {
+        DALUO_LLM_BASE_URL: 'http://127.0.0.1:11434/v1',
+        DALUO_LLM_MODEL: 'llama3.1',
+      },
+    })
+    expect(检查项(本机.out).get('llm-credentials')).toBe(OK)
+    expect(本机.out.join('\n')).toContain('本机端点无 key')
+
+    // 非 loopback：同样的「无 key」⇒ warn（run/chat 会 fail loud）
+    const 远端 = await run([], {
+      cwd,
+      configHome,
+      sandbox: 有沙箱,
+      processEnv: {
+        DALUO_LLM_BASE_URL: 'https://api.example.com/v1',
+        DALUO_LLM_MODEL: 'm',
+      },
+    })
+    expect(检查项(远端.out).get('llm-credentials')).toBe(WARN)
+  })
+
+  it('[P2] doctor 边界：有 baseUrl+key 但无 model ⇒ warn；loopback 有 key ⇒ detail 不出现「本机端点无 key」', async () => {
+    const { cwd, configHome } = await world()
+    const 无模型 = await run([], {
+      cwd, configHome, sandbox: 有沙箱,
+      processEnv: { DALUO_LLM_BASE_URL: 'https://api.example.com/v1', DALUO_LLM_API_KEY: 'sk-test' },
+    })
+    expect(检查项(无模型.out).get('llm-credentials'), '缺 model 不算已配置').toBe(WARN)
+
+    const 本机有key = await run([], {
+      cwd, configHome, sandbox: 有沙箱,
+      processEnv: { DALUO_LLM_BASE_URL: 'http://127.0.0.1:11434/v1', DALUO_LLM_API_KEY: 'sk-local', DALUO_LLM_MODEL: 'llama3.1' },
+    })
+    expect(检查项(本机有key.out).get('llm-credentials')).toBe(OK)
+    expect(本机有key.out.join('\n'), '有 key 时不该说「本机端点无 key」').not.toContain('本机端点无 key')
+  })
+
   it('给位置参数 / 未知选项 ⇒ 退出码 42（EXIT.input）+ usage，不静默忽略', async () => {
     const { cwd, configHome } = await world()
     for (const argv of [['extra'], ['--fix']]) {

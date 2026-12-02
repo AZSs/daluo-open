@@ -10,7 +10,10 @@
  * **不做**（后续切片）：webhook 回调、会话指令（/new /model /history…）、审批转发、图片/文件、
  * 访问控制。状态面按运行时如实标阶段，不假装已连接。
  *
- * **零跨包依赖**：运行时只 import `node:` 内置模块与包内文件（`scripts/check-module-hygiene.ts` 的 P1）；
+ * **运行时零跨包依赖**：运行时只 import `node:` 内置模块与包内文件；渠道契约 `@daluo/channel`
+ * 只以 `import type` 出现在发送适配文件里（类型擦除，不改变运行时依赖面）。`check:module-hygiene`
+ * 认声明全集（`dependencies` / `devDependencies` / `peerDependencies` / `optionalDependencies`）；
+ * 本包按 `dependencies` 记（类型耦合也是耦合，且契约包随产品一起可用）。
  * 宿主接缝用结构类型声明，真装配集成用例兜底（`test/seam.integration.test.ts`）。
  */
 import {
@@ -29,12 +32,17 @@ import { PopoBridge } from './bridge.ts'
 import { PopoLongConnection, DEFAULT_LONG_CONNECTION, type Timers, type WebSocketLike } from './long-connection.ts'
 import { 安全日志, type PopoLogger } from './logger.ts'
 import { PopoApi } from './popo-api.ts'
+import { PopoChannelAdapter } from './channel-adapter.ts'
+import type { ChannelAdapter } from '@daluo/channel'
 import { acquireInstanceLock } from './instance-lock.ts'
 import { ChatStateStore, loadState, stateFilePath } from './state.ts'
 import { STATUS_JSON_NAME, buildStatus, type PopoChannelStatus, type RuntimeSnapshot } from './status.ts'
 
 /** 插件在配置/审计里的身份（`daluo.plugins.ts` 的条目 id 也用这个）。 */
 export const PLUGIN_NAME = 'popo-channel'
+
+/** 渠道契约的 POPO 发送面适配（V-05 首片；`@daluo/channel` 只作 type-only 依赖）。 */
+export { PopoChannelAdapter, type PopoSender } from './channel-adapter.ts'
 
 /** 插件 `config:`（`daluo.plugins.ts` 里的 `config`）——字段都可省，非法值告警回退。 */
 export type PopoChannelConfig = PopoConfigPatch
@@ -81,6 +89,11 @@ export interface PopoApplyOverrides {
   timers?: Timers
   now?: () => Date
   maxChats?: number
+  /**
+   * 渠道契约的出站适配器（判据/多实现注入；缺省 = `new PopoChannelAdapter(api)`）。
+   * 换掉它即可验证「回复路径真的走契约的 `send`」而不依赖 POPO 网络。
+   */
+  channelAdapter?: ChannelAdapter
 }
 
 function 日志(ctx: PopoChannelHostContext, level: 'debug' | 'info' | 'warn', message: string): void {
@@ -227,9 +240,12 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
         ...(overrides.fetchImpl === undefined ? {} : { fetchImpl: overrides.fetchImpl }),
         ...(ctx.logger === undefined ? {} : { logger: ctx.logger }),
       })
+      // 回复路径**真接到渠道契约**（V-05）：PopoBridge 的 sendText 依赖 → 契约 ChannelAdapter.send。
+      // 映射与改动前逐字一致（receiver→conversationId、content→text），因此既有 POPO 判据行为不变。
+      const 渠道 = overrides.channelAdapter ?? new PopoChannelAdapter(api)
       bridge = new PopoBridge({
         chat: (prompt, logFile) => daluo.chat(prompt, logFile),
-        sendText: (input) => api.sendText({ receiver: input.receiver, content: input.content }),
+        sendText: (input) => 渠道.send({ conversationId: input.receiver, text: input.content }),
         state: stateStore,
         interrupt: (session) => daluo.interrupt(session),
         answer: (session, id, payload) => daluo.answer(session, id, payload),

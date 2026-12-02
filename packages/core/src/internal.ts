@@ -12,6 +12,8 @@
  * 内容 = 收窄前的原 `export *` 清单（逐字保留，确保没有符号在收窄中丢失）。
  */
 export { Context, Service } from '@daluo/cordis'
+export { 是回环地址 } from './llm/env.ts'
+export * from './agent/tool-groups.ts'
 export * from './session/event/schema.ts'
 export * from './session/fold.ts'
 export * from './session/storage/jsonl.ts'
@@ -171,6 +173,7 @@ export * from './agent/tools/edit-core.ts'
 export * from './agent/tools/multiedit.ts'
 export * from './agent/tools/session-search.ts'
 export * from './agent/tools/plan.ts'
+export * from './agent/tools/report-findings.ts'
 export * from './agent/tools/goal.ts'
 export * from './agent/tools/working-directory.ts'
 export * from './agent/tools/subagent.ts'
@@ -179,7 +182,15 @@ export * from './agent/tools/ask-user-question.ts'
 export * from './agent/tools/skill.ts'
 export * from './skill/provider.ts'
 export * from './skill/registry.ts'
+export * from './skill/grant.ts'
+export * from './skill/bundled-provider.ts'
+export * from './skill/invocation-flags.ts'
+export * from './skill/repo-host.ts'
+export * from './skill/hooks.ts'
+export * from './skill/interpolate.ts'
+export * from './skill/runtime.ts'
 export * from './skill/fs-provider.ts'
+export * from './skill/plugin-provider.ts'
 // 用户级技能根门（`DALUO_SKILL_USER`）：判定只此一处，装配点（CLI 系与 serve）不许各写一遍。
 // 与 `agent/memory-knob.ts` / `agent/profile-roots.ts` 同形状；策展面也导出（宿主自建装配时要传 includeUserRoots）。
 export * from './skill/roots-knob.ts'
@@ -249,3 +260,16 @@ export * from './session/storage/log-io.ts'
 export * from './agent/tools/sandbox.ts'
 export { permissionStats, permissionSuggestion, renderPermissionStats, type ToolPermissionStat } from './session/permission-stats.ts'
 export { 释放Repl会话, replContextFor, MAX_REPL_SESSIONS } from './agent/repl-session.ts'
+
+export { 数据摘要, 数据摘要简短, 字节文本, type BashData, type ReadFileData, type GrepData } from './agent/tool-data-summary.ts'
+
+export { 无通道拒绝标记, 是无通道拒绝 } from './agent/denial.ts'
+
+export { 无审批通道错误 } from './agent/guardian.ts'
+
+// mods（`X-03` 演进）：**只走内部面**。编译层依赖 esbuild，进策展面会让 `check:sdk-surface` 的
+// 「宿主只需白名单三依赖」失效；CLI / server 都从这里拿 `createModManager`（与其余内部 API 同一纪律）。
+export * from './mods/manager.ts'
+export * from './mods/isolated/client.ts'
+export * from './mods/plugin.ts'
+export * from './mods/tree.ts'

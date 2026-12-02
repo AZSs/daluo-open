@@ -21,6 +21,24 @@ describe('InterruptController', () => {
     expect(exit).not.toHaveBeenCalled() // 未退出
   })
 
+  it('abort()：只收进行中的轮，幂等、不退出（$.turn.abort 的宿主口）', () => {
+    const exit = vi.fn()
+    const onInterrupt = vi.fn()
+    const ctrl = new InterruptController({ exit, onInterrupt })
+
+    expect(ctrl.abort('idle'), '空闲时 no-op').toBe(false)
+
+    const s = ctrl.beginTurn()
+    expect(ctrl.abort('mod-abort')).toBe(true)
+    expect(s.aborted).toBe(true)
+    expect(s.reason).toBe('mod-abort')
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+
+    expect(ctrl.abort('again'), '同一轮重复调用幂等').toBe(false)
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+    expect(exit).not.toHaveBeenCalled()
+  })
+
   it('turn 进行中第二次 SIGINT → 退出', () => {
     const exit = vi.fn()
     const ctrl = new InterruptController({ exit })

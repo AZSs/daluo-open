@@ -101,3 +101,46 @@ describe('[AC-51] 隧道端口：自己挑，不交给 ssh', () => {
     }
   })
 })
+
+/**
+ * `V-09` AC-6：**远端 host 转发请求体必须按字节**。
+ *
+ * 缺陷对象（对抗审查 P2）：原实现用 `request.text()` 读体再转发，图片/octet-stream 会被当 UTF-8 文本
+ * 解码（非法字节变 U+FFFD）⇒ 字节损坏。V-09 让远端拖入都走上传后，上传成了主路径。
+ */
+describe('[AC-6] 远端 host：二进制上传按字节转发', () => {
+  it('★ 图片/octet-stream 的 body 字节与 content-type 原样到达远端', async () => {
+    const 原始 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x10, 0x80, 0xc3, 0x28])
+    let 收到: { 字节: Uint8Array; contentType: string | null; cookie: string | null } | undefined
+    const 转发fetch = (async (input: string | URL | Request): Promise<Response> => {
+      const 请求 = input as Request
+      收到 = {
+        字节: new Uint8Array(await 请求.arrayBuffer()),
+        contentType: 请求.headers.get('content-type'),
+        cookie: 请求.headers.get('cookie'),
+      }
+      return new Response('ok')
+    }) as typeof fetch
+
+    const 远端 = await 造远程Host({
+      配置: { 目标: 'me@box', 远端端口: 3901, 令牌: 't', 本地端口: 5099 },
+      起进程: () => ({ kill: () => true }) as unknown as ChildProcess,
+      等就绪: async () => undefined,
+      换cookie: async () => 'daluo_session=x',
+      转发fetch,
+    })
+    try {
+      const r = await 远端.fetch(new Request('http://127.0.0.1/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: 原始,
+      }))
+      expect(r.status).toBe(200)
+      expect(收到!.contentType, 'content-type 原样保留').toBe('application/octet-stream')
+      expect(收到!.cookie, '认证 cookie 仍带上').toBe('daluo_session=x')
+      expect([...收到!.字节], '字节逐一相同（不是文本解码后的替换字符）').toEqual([...原始])
+    } finally {
+      await 远端.dispose()
+    }
+  })
+})

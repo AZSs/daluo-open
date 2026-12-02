@@ -13,6 +13,10 @@
  */
 import type { Tool } from '../tool.ts'
 import type { SkillRegistry } from '../../skill/registry.ts'
+import { 模型可见的 } from '../../skill/invocation-flags.ts'
+import { 插值命令, 替换技能变量 } from '../../skill/interpolate.ts'
+import { DEFAULT_SKILL_FACTS, 应用技能钩子, 替换参数占位 } from '../../skill/hooks.ts'
+import type { SkillRuntime } from '../../skill/runtime.ts'
 import { skillDeclarationsOf } from '../../skill/provider.ts'
 import type { SkillCandidate } from '../../skill/provider.ts'
 import { SKILL } from './names.ts'
@@ -53,7 +57,10 @@ export function renderSkillListing(candidates: readonly SkillCandidate[]): strin
      * 模型根本不知道别名存在——那 `aliases` 就成了只给配置层看的死能力。
      */
     const 别名 = skillDeclarationsOf(s.metadata, s.name).aliases
-    return `- ${s.name}${别名.length > 0 ? `（别名：${别名.join('、')}）` : ''}: ${d}`
+    // 插件来源要可发现：同名技能在多插件/项目技能之间谁生效，listing 里得看得出来源。
+    // 只标 `plugin:`，项目/用户技能保持逐字不变（不拿所有技能去付这段 token）。
+    const 来源 = s.source.startsWith('plugin:') ? `〔来源：${s.source}〕` : ''
+    return `- ${s.name}${来源}${别名.length > 0 ? `（别名：${别名.join('、')}）` : ''}: ${d}`
   })
   const 全部 = (): string => `${头}\n${行.join('\n')}`
   const 截到 = (取: number): string =>
@@ -84,8 +91,11 @@ export async function 装配技能面(
   skills: SkillRegistry | undefined,
   cwd: string,
   allowlist: readonly string[] | undefined,
+  runtime?: SkillRuntime,
 ): Promise<{ candidates: readonly SkillCandidate[]; tool?: Tool; listing?: string }> {
   if (skills === undefined) return { candidates: [] }
+  // `[]` = 这个档没有技能面：连 list 都不该跑（插件 200 条 × 256KB 的扫描/解析是白付）
+  if (allowlist !== undefined && allowlist.length === 0) return { candidates: [] }
   const 全部 = await skills.list({ cwd })
   /**
    * 白名单过滤**认别名**（第一轮审查 P1-1）：用户在 `skills:` 里写 `a1`（某技能的别名）也该生效。
@@ -94,15 +104,18 @@ export async function 装配技能面(
   const candidates = allowlist === undefined
     ? 全部
     : 全部.filter((c) => allowlist.includes(c.name) || skills.aliasesOf(c.name).some((a) => allowlist.includes(a)))
-  const listing = renderSkillListing(candidates)
-  if (candidates.length === 0 || listing === undefined) return { candidates }
+  const listing = renderSkillListing(模型可见的(candidates))
+  if (candidates.length === 0) return { candidates }
   return {
     candidates,
-    listing,
+    ...(listing === undefined ? {} : { listing }),
     tool: createSkillTool({
       registry: skills,
       cwd,
       ...(allowlist === undefined ? {} : { allowed: candidates.map((c) => c.name) }),
+      // 工具说明里的「可用技能」只列**模型侧可见**的；`allowed` 仍是全量（显式调用不受影响）。
+      listed: 模型可见的(candidates).map((c) => c.name),
+      ...(runtime === undefined ? {} : { runtime }),
     }),
   }
 }
@@ -113,6 +126,11 @@ export interface SkillToolOptions {
   /** 当前查询上下文（传给 registry.get）。 */
   cwd: string
   /**
+   * 本次 run 的技能运行时：授权面（`allowed-tools`）与插值执行器。
+   * 缺省 = 两者都不做（逐字同改动前：不声明规则、正文原样返回）。
+   */
+  runtime?: SkillRuntime
+  /**
    * **这个 agent 可见的技能名**（`spec/agent-profiles.md` 的 `skills` 白名单）。
    *
    * 给了一切以它为准：description 只列它、run 只加载它。缺省 = 全量（逐字同改动前）。
@@ -122,10 +140,21 @@ export interface SkillToolOptions {
    * 模型从 description 或历史里知道名字，照样能加载那个「不该存在」的技能。
    */
   allowed?: readonly string[]
+  /**
+   * **说明里列出的技能名**（`spec/builtin-skills.md` §2 的模型侧清单）。
+   *
+   * 与 `allowed` 分开是刻意的：`disable-model-invocation` 只该让「模型自己挑不到」，
+   * 不该让「显式按名加载」失效。缺省 = `allowed`（或全量），逐字同改动前。
+   */
+  listed?: readonly string[]
 }
 
 export function createSkillTool(opts: SkillToolOptions): Tool {
   const names = opts.allowed ?? opts.registry.names()
+  const 说明名单 = opts.listed ?? names
+  /** 说明用的名字清单（模型侧可见的那部分）。 */
+  const 描述清单 = (): string => (说明名单.length > 0 ? 说明名单.join(', ') : '无')
+  /** 报错用的名字清单（真正可加载的那部分——报错要指路，不能把禁用的也列出来当可选）。 */
   const 可用清单 = (): string => (names.length > 0 ? names.join(', ') : '无')
   return {
     name: SKILL,
@@ -133,12 +162,13 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
     capability: 'skill', // 装配行为指引（SKILL_PROMPT）
     description:
       '加载并执行一个技能（skill）——技能是预写的领域指令集，加载后按其中步骤行事。' +
-      (names.length > 0 ? `可用技能：${可用清单()}。` : '当前无可用技能。') +
+      (说明名单.length > 0 ? `可用技能：${描述清单()}。` : '当前无可用技能。') +
       '仅当任务与某技能描述匹配时调用；不要猜测技能名。',
     parameters: {
       type: 'object',
       properties: {
         name: { type: 'string', description: '技能名（须是列出的可用技能之一）' },
+        args: { type: 'string', description: '技能参数（原样传给技能；正文里的 $ARGUMENTS 会被替换成它）' },
       },
       required: ['name'],
     },
@@ -199,7 +229,41 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
         ? `本技能声明了 hooks（${声明.hooks.join('、')}）——本版**不执行**它们（只做解析与告知）\n`
         : ''
       const 别名 = 声明.aliases.length > 0 ? `（别名：${声明.aliases.join('、')}）` : ''
-      return { kind: 'success', output: `[技能：${def.name}${别名}]\n${dirNote}${约束}${钩子}\n${def.content}` }
+      /**
+       * **授权面落地**（`spec/builtin-skills.md` §3）：加载即声明，run 结束由宿主 `clear()`。
+       * 声明失败（没有运行时）不改行为——技能照常加载，只是不追加放行规则。
+       */
+      // 无条件声明：同一技能的正文被改成「不再声明 allowed-tools」时，要能把上一次的规则撤掉
+      //（`SkillGrants.declare` 对空声明是 delete，不是「什么都不做」）。
+      opts.runtime?.grants?.declare(def.name, 声明.allowedTools)
+      /**
+       * **正文替换**（§4）：先换 `${DALUO_SKILL_DIR}`，再执行独立成行的 `` !`cmd` ``。
+       * 没有注入执行器时插值原样保留（core 不自己 spawn，理由见 `skill/interpolate.ts` 头注）。
+       */
+      const rawArgs = typeof input.args === 'string' ? input.args : ''
+      /**
+       * 顺序是刻意的：**先**替换 `$ARGUMENTS`（逐行、跳过插值命令行），**再**跑命令插值。
+       * 这样命令输出里的字面 `$ARGUMENTS` 不会被二次替换，用户参数也不会被拼进要执行的命令里。
+       */
+      let 正文 = 替换技能变量(def.content, def.resourceBase)
+      正文 = 替换参数占位(正文, rawArgs)
+      正文 = await 插值命令(正文, opts.runtime?.exec)
+      /**
+       * **代码钩子**（`spec/skill-hooks.md`）：**只对内置来源**生效——第三方技能正文可能来自任意仓库，
+       * 让它挂可执行代码等于「克隆一个仓库 = 允许它执行代码」。
+       */
+      let 告警段 = ''
+      // 信任判定看**注册表盖章**（provider 实例），不看 `source` 字符串——后者是自报的，任何 provider
+      // 都能写 'bundled'。代码钩子是可执行面，不能被一个字符串打开。
+      if (def.trustedBundled === true) {
+        const 钩子结果 = 应用技能钩子(def.name, { rawArgs, facts: opts.runtime?.facts ?? DEFAULT_SKILL_FACTS })
+        if (钩子结果.failure !== undefined) {
+          告警段 = `[钩子失败：${钩子结果.failure}——内置钩子故障，按正文继续，无需重试]\n`
+        }
+        else if (钩子结果.warning !== undefined) 告警段 = `${钩子结果.warning}\n`
+        if (钩子结果.sections !== '') 正文 = `${正文}\n\n${钩子结果.sections}`
+      }
+      return { kind: 'success', output: `${告警段}[技能：${def.name}${别名}]\n${dirNote}${约束}${钩子}\n${正文}` }
     },
   }
 }

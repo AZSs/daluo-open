@@ -109,21 +109,30 @@ export default {
         }
       }
 
+      // 与「通道设置」的行**同构**（2026-11-30 用户要求对齐）：
+      // 标签行 = 粗体名 + 行 id；下面一行 flex 包住输入框。
+      // 为什么不能直接把 input 放进纵向 flex：`.plug-input { flex: 1 }` 在纵向容器里会把输入框**拉高**，
+      // 于是凭据三行看起来比下面的控件高一截——这是截图上不一致的真实原因。
       const 字段 = (suffix) => {
         const 行 = 按id.get(`popo-channel:${suffix}`)
         if (行 === undefined) return null
         const secret = 行.kind === 'secret'
         const 已设置 = 行.configured === true
-        return h('label', { key: suffix, style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
-          h('span', { style: { fontSize: '12.5px', color: 'var(--text-2)' } }, 显示名[suffix]),
-          h('input', {
-            className: 'plug-input',
-            type: secret ? 'password' : 'text',
-            value: 草稿[行.id] ?? (secret ? '' : (行.value ?? '')),
-            placeholder: secret && 已设置 ? '已设置（留空不修改）' : (secret ? '未设置' : ''),
-            autoComplete: 'off',
-            onChange: (event) => { set草稿((current) => ({ ...current, [行.id]: event.target.value })) },
-          }),
+        return h('div', { key: suffix, style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            h('b', { style: { fontSize: '12.5px', fontWeight: 500 } }, 显示名[suffix]),
+            h('code', { style: { fontSize: '10.5px', color: 'var(--text-3)' } }, `popo-channel:${suffix}`),
+          ),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            h('input', {
+              className: 'plug-input',
+              type: secret ? 'password' : 'text',
+              value: 草稿[行.id] ?? (secret ? '' : (行.value ?? '')),
+              placeholder: secret && 已设置 ? '已设置（留空不修改）' : (secret ? '未设置' : ''),
+              autoComplete: 'off',
+              onChange: (event) => { set草稿((current) => ({ ...current, [行.id]: event.target.value })) },
+            }),
+          ),
         )
       }
 

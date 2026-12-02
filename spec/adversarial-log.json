@@ -514,6 +514,221 @@
       "fixed": 7,
       "verdict": "fixed",
       "evidence": "提问文件 .scratch/w-03-bounds-adversarial.md（四个已知边界收口复审，claude-code adv-bounds，静态推演）。B1 spec 旧文与新节矛盾（已回改）；B2 末波门整批连坐（改为按命令归属，补一红一绿判据）；B3 resume node 被末波门误翻红（本次执行集合过滤，补判据）；N1 hasActivity 收紧并如实记收益；N2 verification-missing 例外补判据；N3 fatal catch 扩到 resumeFrom/末波门（补判据）；N5 wave 编号、N6 abort 守卫已修；N4 in-flight sibling、N7 非验证形状命令记边界"
+    },
+    {
+      "id": "V-01",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/session/fold.ts",
+        "packages/core/src/session/summary-mark.ts"
+      ],
+      "rounds": 1,
+      "findings": 9,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v01（静态推演：其沙箱 don't-ask 拒跑命令）+ 实现者 7 项真变异（M1–M6 红，含边界 tool/result 漏区间 M4a）；未修 2 条：跨层超集（spec/compaction.md 边界节登记）、SDK 手搓缺 seq 的右界回落（无测试，真实重放不会缺）"
+    },
+    {
+      "id": "V-02",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/request-step.ts",
+        "packages/core/src/agent/context-pressure.ts",
+        "scripts/config-registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 7,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v02（静态推演，沙箱拒绝执行）：P1 跨档整段快照重发、P2×7；实现者改为独立 context 小事件并补 AC-5..8，10 项真变异全红（含 P1 的『静态块只追加一次』）。留存：压缩后旧档位小文本靠静态提醒兜底，不回撤。"
+    },
+    {
+      "id": "V-04",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/mcp/http.ts",
+        "packages/core/src/mcp/tools.ts",
+        "packages/core/src/mcp/assembly.ts",
+        "packages/core/src/agent/assembly.ts",
+        "scripts/config-registry.ts"
+      ],
+      "rounds": 1,
+      "findings": 10,
+      "fixed": 9,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v04：P1 stateless 的 initialized 通知无超时可挂死 + P2×7（listTools 无测、装配面不可达、会话头无测等）；修复后 9 项真变异全红（含 30s 超时真挂）。留存：stateless 不发 DELETE（session 清理归 server），全局信任开关无 per-server 覆盖（spec 已写明）。"
+    },
+    {
+      "id": "V-06",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/remote-execution.md",
+        "scripts/check-spec-scenarios.ts",
+        "packages/core/test/scripts/remote-execution-decision.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 14,
+      "fixed": 12,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v06：P1×7（TUI 非客户端、拖拽本地路径、远端 recents 起本地 host、凭证不隔离、A2 容器丢日志、多客户端实为单操作员、A2 被写成团队）+ P2×7；文档按证据降级并新增已知缺陷表。未修 2 条：三条客户端缺陷转 V-09、令牌轮换待立 spec。"
+    },
+    {
+      "id": "V-05",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/channel/src/index.ts",
+        "packages/plugin-popo-channel/src/index.ts",
+        "packages/plugin-popo-channel/src/channel-adapter.ts",
+        "scripts/architecture-policy.json",
+        "scripts/check-spec-scenarios.ts"
+      ],
+      "rounds": 1,
+      "findings": 11,
+      "fixed": 10,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v05：P1×2（契约键 direct:id 与 POPO 1:id 不等价且 spec 写反；POPO 适配未接生产路径）+ P2×9（在飞去重/队列清理/空串/默认文件名/AST 扫描/control 边界等）。修复后 10 项真变异全红（在飞去重失效以 30s 超时暴露）。留存：入站未迁、ChatStateStore↔BindingStore 薄适配未做（spec 非目标）。"
+    },
+    {
+      "id": "V-09",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/desktop/src/main.ts",
+        "packages/desktop/src/preload.ts",
+        "packages/desktop/src/window-slot.ts",
+        "packages/desktop/src/remote-host.ts",
+        "packages/desktop/src/remote-mode.ts",
+        "packages/web/src/dropPaths.ts",
+        "packages/web/src/desktopBridge.ts",
+        "packages/web/src/remoteWindow.ts"
+      ],
+      "rounds": 1,
+      "findings": 13,
+      "fixed": 10,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v09：P1×2（DALUO_REMOTE 主窗口未标记；「远端根不进最近项目」的核查结论被推翻——主窗口 host 在远端模式下是远端）+ P2×6（Dock 拖目录、远端上传按 text 解码损坏二进制、接线无测等）。修复后 8 项真变异全红（含 DALUO_REMOTE 三入口、最近项目过滤、二进制字节逐一相同）。留存：main.ts 接线无 Electron 级测试、preload 只测纯函数。"
+    },
+    {
+      "id": "V-03",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/llm/env.ts",
+        "packages/core/src/llm/client.ts",
+        "packages/core/src/llm/protocol-anthropic.ts",
+        "packages/cli/src/onboarding-input.ts",
+        "packages/cli/src/onboarding.ts",
+        "packages/cli/src/errors.ts",
+        "packages/cli/src/doctor.ts"
+      ],
+      "rounds": 1,
+      "findings": 6,
+      "fixed": 6,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v03：无 P0/P1（回环判定对 127.0.0.1.evil.com / localhost@evil.com / IPv6 负例均 fail-closed）；P2×6（CLI 把「缺 key」说成「非法值」、daluo config 拒无 key 的 Ollama、listModels 空 key 无测、回环负例不全、spec 断行）。修复后 7 项真变异全红。留存：DashScope/Gemini 未真连（无 key）、x-api-key 可被用户 extraHeaders 显式设置（不算伪造）。"
+    },
+    {
+      "id": "V-07",
+      "date": "2026-11-29",
+      "scope": [
+        "packages/core/src/agent/tool-groups.ts",
+        "packages/core/src/agent/tool-dispatch.ts",
+        "packages/core/src/agent/request-step.ts",
+        "packages/core/src/agent/runner.ts",
+        "packages/core/src/agent/tools/load-tools.ts",
+        "packages/core/src/session/event/schema.ts",
+        "packages/core/src/session/fold.ts",
+        "packages/cli/src/mcp.ts",
+        "packages/core/src/agent/workflow/command-runner.ts"
+      ],
+      "rounds": 1,
+      "findings": 13,
+      "fixed": 11,
+      "verdict": "fixed",
+      "evidence": "Claude Code 敌对审查 adv-v07：P0（组校验按每个收窄子会话的工具面重跑 ⇒ 验证者/子代理启动即抛）+ P1×4（REPL 内层绕过组门、lint 未用 import、spec 边界缺失、TODO）+ P2×8（MCP 无会话暴露、workflow runCommand 绕过、空事件契约、fold 事件内重复等）。修复后 7 项真变异全红。留存：daluo mcp 纯函数层验证未跑真 stdio E2E、并发 load_tools 窗口未测（fold 去重无害，spec 已记）。"
+    },
+    {
+      "id": "V-08",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/doc-retrieval.md",
+        "spec/tools.md",
+        "scripts/config-registry.ts",
+        "packages/core/src/docs/doc-index.ts",
+        "packages/core/src/agent/tools/docs-search.ts",
+        "packages/core/src/agent/tools/names.ts",
+        "packages/core/src/agent/assembly.ts",
+        "packages/core/src/search/text-score.ts",
+        "packages/core/src/search/derived-index.ts",
+        "packages/core/test/docs/doc-index.test.ts",
+        "packages/core/test/agent/tools/docs-search.test.ts"
+      ],
+      "rounds": 2,
+      "findings": 23,
+      "fixed": 23,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-v08-r1：P0×1（指纹用 mtimeMs:size，同毫秒同字节数改写会命中「文件里已不存在的内容」，违反 C3——会话索引正因此改用 mtimeNs:size:ino，我在注释里却写成「同款」）+ P1×5（ensure 的能力性失败不报 indexError、spec 写 docs.db 而代码是 docs.sqlite、预算截断/目录读失败会让 sync 把没扫到的源当「已删除」清掉、AC-2 只测未接线的纯函数而真实路径每次全量读盘、零召回一律加「索引可能落后」的假告警且 via 标错）+ P2×9（application_id 与会话共用、Number(docKey)||0 产生打不开的行号、localeCompare 排序不可复现、硬链接重复、预算只记第一个触发项、目录读失败=空目录、off 时每次全量读盘、无索引文案猜原因、TODO 的 AC/测试数失真）。已修 15：指纹改纳秒+inode、sync 返回成败且支持「保留未出现的源」、ensure 暴露 最近错误、via/零召回语义改正、application_id 参数化（文档用独立值）、行号 ≥1 校验、字节序排序、inode 去重、目录读失败单列、spec 文件名与决策 4 改成事实、TODO 数改准。红证：三次变异（指纹恒定→AC-2 红、单文件预算失效→AC-6 红、吞边界错→AC-8 红）还原后 14 条全绿。另：新增配置旋钮 DALUO_DOC_INDEX 已登记 config-registry 并重生成 knob-names.generated.ts；无索引时输出不再猜「off」。 追加（2026-11-29）：补 `path` 目录前缀（AC-15）——只做查询期过滤（C2），目录语义（`spec/agent` 不匹配 `spec/agent-runner.md`），绝对路径/`..` 一律报错；两次变异各自打红 AC-15。 第二轮 adv-path-r1（`path` 前缀）：P1×2（归一化只长在工具层⇒core 直接调用传 `./spec` 会静默零命中；path 不校验目录存在⇒拼错前缀等于「没找到」）+ P2×6（截断时仍说「缩小目录」在 C2 下不可操作、截断下零命中是绝对断言、C2 判据靠下次 sync 自愈、spec 残留 docs.db、大小写敏感未文档化、纯防御分支未测）。已修 8：`解析路径前缀` 下沉到 core 单点（去空段/`.`/`\\`、拒绝对与 `..`），`命中路径前缀` 自身也归一；工具层校验目录存在（不存在 fail loud）并写明大小写敏感；截断文案改成「调大预算/减少文件数（path 不减少扫描）」、零命中改「已扫描部分里没找到」；C2 判据改成**直接读库**证明非前缀行仍在；spec 的 docs.db 改回 docs.sqlite 并补 AC-16。审查同时核实正确项：过滤在 limit 截断之前（不漏结果）、path 不影响 sync 写入/删除、目录语义确实不用裸 startsWith。"
+    },
+    {
+      "id": "X-01",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/tool-result-data.md",
+        "packages/core/src/agent/tool-data-summary.ts",
+        "packages/core/src/internal.ts",
+        "packages/core/src/session/thread.ts",
+        "packages/cli/src/tui/tool-data.ts",
+        "packages/web/src/api.ts",
+        "packages/web/src/toolDigest.ts",
+        "packages/web/src/components/Thread.tsx",
+        "packages/web/src/styles/app-cards.css",
+        "scripts/check-spec-scenarios.ts",
+        "TODO.md",
+        "packages/core/test/session/thread.test.ts",
+        "packages/core/test/agent/tool-data-summary.test.ts",
+        "packages/web/test/toolDigest.test.ts"
+      ],
+      "rounds": 1,
+      "findings": 8,
+      "fixed": 8,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-x01-r1：P1×2（spec 的「不做」里仍写着「不做 web 侧的消费」，与新增 AC-6/7 和决策 6 自相矛盾；AC-6/7 只测了 buildThread 与转发函数，删掉 Thread.tsx 里画摘要的 JSX 测试仍全绿——正是「纯函数判据管不到接线」）+ P2×6（摘要重复 path/pattern、窄屏 flex 会把状态挤出、TODO 详细条目未同步、决策 6 落在边界节之下、转发函数测试有重复且没真传 data、摘要文案每帧算三次）。已修 8：spec 那条改成「演进：web 侧已接」并把决策 6 移回决策节；web 测试改为 renderToStaticMarkup 渲**真实工具行**（读 `toolDigest.test.ts`）并加「只有 data 不画」的反向判据；摘要拆 `数据摘要`（TUI 带 path/pattern）与 `数据摘要简短`（网页不带，共用 `判定形状` 单点）；`.tool-digest` 改 `flex:0 1 auto; min-width:0`；TODO 详细条目补本轮；`摘要文案` 每帧只算一次。红证：删掉画摘要的接线 ⇒ AC-6 变红、还原后 3 条绿。零回归核对（审查给出）：TUI 导入路径不变、`数据摘要` 与 HEAD 逐字一致、`data` 仍未进 to-llm、data 从落盘到网页各跳都不丢。"
+    },
+    {
+      "id": "L-01",
+      "date": "2026-11-29",
+      "scope": [
+        "spec/im-channels.md",
+        "spec/channel.md",
+        "scripts/check-spec-scenarios.ts",
+        "TODO.md",
+        "packages/core/test/scripts/im-channels-decision.test.ts",
+        "packages/plugin-feishu-channel/src/config.ts",
+        "packages/plugin-feishu-channel/src/event.ts",
+        "packages/plugin-feishu-channel/src/bindings.ts",
+        "packages/plugin-feishu-channel/src/long-connection.ts",
+        "packages/plugin-feishu-channel/src/index.ts",
+        "packages/plugin-feishu-channel/README.md",
+        "packages/plugin-feishu-channel/package.json",
+        "packages/plugin-feishu-channel/test/event.test.ts",
+        "packages/plugin-feishu-channel/test/config.test.ts",
+        "packages/plugin-feishu-channel/test/bindings.test.ts",
+        "packages/plugin-feishu-channel/test/long-connection.test.ts",
+        "scripts/architecture-policy.json",
+        "packages/core/src/agent/denial.ts",
+        "packages/core/src/agent/guardian.ts",
+        "packages/core/src/agent/permission-ask-flow.ts",
+        "packages/core/src/internal.ts",
+        "packages/core/src/session/ask-channel.ts",
+        "packages/server/src/server-types.ts",
+        "packages/server/src/tool-assembly.ts",
+        "packages/server/test/no-approval-channel.test.ts",
+        "packages/plugin-feishu-channel/src/daluo-client.ts",
+        "packages/plugin-feishu-channel/src/bridge.ts"
+      ],
+      "rounds": 3,
+      "findings": 44,
+      "fixed": 39,
+      "verdict": "fixed",
+      "evidence": "Claude Code 对抗审查 adv-l01-r1（立项文档，不是实现）：P0×2——①「身份」前置把落点写成 `allowFrom`，而仓库里根本没有这个字段（`spec/channel.md:93` 把访问控制列为非目标、`PopoConfig` 也没有），还按它写了验收；②「IM 不提供审批 / fail-closed / 现有路径直接覆盖」与事实相反——POPO 已经在 IM 里做文字审批转发（`bridge.ts:149-188`），而 fail-closed 的真实行为只给模型回 tool error、不调 `adapter.send`。P1×6：webhook 形态被静默丢掉（`ChannelAdapter` 无入站推送接口，走 webhook 就是被否决的「每平台一个 server」）；@ 提及既写进验收 #1 又写进边界「不做」，且被拒形态的触发条件在立项当天已自我满足；白名单「拒绝」与「多人共享上下文无法兜住」两句互斥；验收 #2/#3 测的是已绿的契约原语（`channel.test.ts` 已有）且 dedupe 是进程内；`BindingStore` 没有枚举、状态页做不到；验收 #1/#5 只能 smoke 却写成底线。P2×4：TODO 新增「对应历史裁定」列制造第二口径且 V-08 的 AC 数漂移（15 vs 16）；绑定落 `.daluo/`（项目级）与 POPO 的 userConfigDir 不一致且归类错（不可从日志重建）；飞书平台字段无取源；重开触发条件无判据。已修 12：重写立项——`allowFrom` 明确标为 L-01 **首次引入**并同批推翻 `channel.md` 的非目标；审批口径写死为「首片 fail-closed + 新写一条拒绝回投」，并承认与 POPO 不同及原因、承认是新代码；首片限定飞书长连接、webhook 列入不做并给出判据；@ 过滤移到适配器内部；白名单生效后删掉自相矛盾的多人共享段；验收拆成「确定性（vitest）」与「真实冒烟（smoke，结论记 TODO）」；绑定改用户级并归类为进程外运行态；平台字段标「未核实」并给出取源要求；触发条件给出可判的「判据：」。判据测试重写：加「引用路径必须真实存在」（变异：塞一条幻影路径 ⇒ AC-3 红）与「每条前置必须有结论+落点」。 第二轮 adv-feishu-r1（首片纯逻辑实现）：**P0×2**——①事件映射按「原始 webhook 信封 `{schema,header,event}`」解析，而 SDK 的 `EventDispatcher` 交付的是**拍平对象**（header/event 字段合并到顶层），生产会 100% 忽略每条消息；②测试样本恰是这个错误信封，19 条全绿是假绿。P1×6：`event_id` 冒充 `messageId`（契约要的是消息 id）、发送者取 `event.sender`（真实在顶层）且 allowFrom 的 open_id/user_id 口径混用会「配了却不生效」、群里白名单用户每句闲聊都会变 prompt（无触发闸）、`close()` 空实现且 `start()` 失败被吞、绑定整表 JSON 跨进程后写覆盖先写、allowFrom 不校验 id 形态。P2×9：坏绑定文件被静默覆盖、写队列中毒+临时名撞、无 LRU、无 `defaultConfigDir`、README 缺失、SDK 被提升进 CLI 增加安装体积、3 秒纪律类型管不住 async handler、时间戳越界抛 RangeError、文档数字漂移。已修 17：事件层改吃拍平载荷并用**SDK 类型**（`EventHandles['im.message.receive_v1']`）做测试夹具 `satisfies`；`messageId` 取 `message.message_id`、`eventId` 独立；发送者从顶层取且 `allowFromIdType` 显式 + id 形态校验；新增 `groupTrigger`（缺省 `prefix`，另可 `mention`/`all`）；`close()` 转交 SDK、`onError`/`onReady` 接出、appId 形态校验（SDK 只打日志不建连）；绑定改**一键一文件**（跨进程不互相覆盖）+ 坏文件先备份 + `最多会话` LRU；补 `defaultConfigDir`、README、thenable 运行时闸、时间区间校验。 第三轮 adv-feishu-r2（桥）：**P0×2**——①`deniedWithoutChannel` 在生产 `/chat` 上不可达：服务端永远装 askUser/askPermission，`permission-ask-flow` 的「无通道」分支根本不触发，真机上会挂 5 分钟再记成「用户拒绝」；②提交版的桥没有序列化（并发两条各建一个会话、互相覆盖绑定）。P1×6：子代理里的拒绝被 `event.agent===undefined` 过滤掉；超时被报成「连不上」且客户端 abort 不终止服务端 run；产出方与识别方之间没有链路测试；HEAD 的 AC-6 文档闸必红（放宽版没提交）；`put`/`send` 失败静默丢回复且无 messageId 去重；桥的 rejection 无人 catch（未处理拒绝会打崩进程）。P2×7：`includes` 字符串识别、mention 拿 allowFromIdType 查机器人 id、user_id 正则能吃 ou_、失败响应无 logFile、baseUrl 不校验、拒绝文案暴露 senderId、失败重试策略未写死。已修 10：`noApprovalChannel` 请求标记（服务端不装三个 ask 面）+ `AskChannel.noApproval` + Guardian/doom-loop 的 confirm 见到就抛**带类型**的 `无审批通道错误`（Guardian 用它写共享标记，不再假称「用户拒绝」）+ 真 server 集成测试（159ms 返回、命令未执行、计数 >0）；桥按会话串行 + `DedupeWindow` 去重 + put 失败回投；long-connection 给 thenable 挂 catch；计数不再过滤子代理；mention 固定用 open_id；`user_id` 正则排除 `ou_/on_`；补链路测试（deny → 结果展示预览 → 是无通道拒绝）。**仍未修 5**（如实记，见 TODO 后续）：客户端超时与「连不上」未区分且不调 `/interrupt`、失败响应不带 logFile、`baseUrl` 构造期不校验、拒绝文案暴露 senderId、失败重试策略未写死。"
     }
   ]
 }

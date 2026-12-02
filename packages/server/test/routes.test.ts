@@ -193,7 +193,7 @@ describe('端点表接线（迁移进度闸）', () => {
       //   + 4 `D-16` 提醒（`GET/POST/DELETE /reminders` + `POST /reminders/ack` —— 到点只提醒、不自动跑）
       //   + 1 `D-27` 建空会话（`POST /sessions` —— /chat 阻塞到整轮结束才给 logFile，
       //       有了它前端先建会话、立刻开标签，新会话的流式增量才接得上）
-      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(104)
+      expect(routes.length, '内建路由条数：加端点写明新增能力，删端点写明退役理由；拆文件不动它').toBe(106)
     } finally {
       await close()
     }

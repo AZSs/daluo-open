@@ -41,7 +41,8 @@ import {
   type EditorState, type 编辑区图片,
 } from './editor.ts'
 import { 贴图能力 } from './paste-image.ts'
-import { 界面交付流 } from '@daluo/core/internal'
+import { 界面交付流, type ModTreeNode } from '@daluo/core/internal'
+import { 渲染面板行s, 移动选中, 夹光标, 移动输入光标, 插入输入, 退格输入在, 换选项 } from './mod-pane.ts'
 import { helpLines, parseCommand } from './commands.ts'
 import { panelWindow, scrollPanel } from './panel.ts'
 import { matchHistory, searchHint, searchPreview, type SearchState } from './history-search.ts'
@@ -220,8 +221,60 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
   }, [stdout])
   const termRows = 终端.rows
   const termCols = 终端.cols
+  const [modPaneFocus, setModPaneFocus] = useState(false)
+  const [modPaneSelected, setModPaneSelected] = useState(0)
+  const [modError, setModError] = useState<string | null>(null)
+  /** 面板里正在编辑的本地值（Input 草稿 / Select 当前项）；key 是控件 key。 */
+  const [modDrafts, setModDrafts] = useState<Record<string, string>>(() => Object.create(null) as Record<string, string>)
+  /** mod Input 的光标（每个 key 一份；缺省 = 末尾）。AC-11：光标编辑（左/右/中间插入/退格）。 */
+  const [modCursors, setModCursors] = useState<Record<string, number>>(() => Object.create(null) as Record<string, number>)
+  const modPanes = useSyncExternalStore(
+    props.modPane?.subscribe ?? 常量订阅,
+    props.modPane?.getSnapshot ?? 空面板快照,
+    props.modPane?.getSnapshot ?? 空面板快照,
+  )
+  const modStatus = useSyncExternalStore(
+    props.modStatus?.subscribe ?? 常量订阅,
+    props.modStatus?.getSnapshot ?? 空快照,
+    props.modStatus?.getSnapshot ?? 空快照,
+  )
+  const modToast = useSyncExternalStore(
+    props.modToast?.subscribe ?? 常量订阅,
+    props.modToast?.getSnapshot ?? 空快照,
+    props.modToast?.getSnapshot ?? 空快照,
+  )
   /** 内容区宽（终端列数 - 左右页边距，刀18）：状态栏裁剪、表头硬裁、面板开窗共用这一个数。 */
   const 内容宽 = contentWidth(termCols)
+  /**
+   * **TUI 面板**（`X-03`）：先只读显示第一块面板（按 id 排序由 core 的 `面板树s` 保证）。
+   * 高度封顶 6 行——面板与状态带合计仍要守「不把消息区挤出去」。
+   */
+  /**
+   * **草稿只活在「当前这一帧 + 焦点在面板」里**：树一更新（mod 跑了 handler / 其它事件）就丢，
+   * 否则旧的半截输入会一直压过 mod 新报的 value（复核 P1）。非焦点时也用树值渲染。
+   */
+  useEffect(() => { setModDrafts(Object.create(null) as Record<string, string>) }, [modPanes])
+  const 草稿值s = modPaneFocus ? modDrafts : (Object.create(null) as Record<string, string>)
+  const 面板行s = modPanes.length === 0
+    ? []
+    : modPanes.length === 1
+      ? 渲染面板行s(modPanes[0]!.tree, 内容宽, MOD_PANE_MAX_ROWS, 草稿值s).map((r) => ({ ...r, 面板: modPanes[0]!.id }))
+      : modPanes.flatMap((p) => {
+          const 行s = 渲染面板行s(p.tree, Math.max(1, 内容宽 - 2), Math.max(1, Math.floor(MOD_PANE_MAX_ROWS / modPanes.length)), 草稿值s)
+          return [{ 文本: `〔${p.id}〕`, 面板: p.id }, ...行s.map((r) => ({ ...r, 面板: p.id }))]
+        })
+  const 面板交互行s = 面板行s.filter((l) => l.键 !== undefined && l.控件 !== undefined)
+  const 选中索引 = 面板交互行s.length === 0 ? 0 : Math.min(modPaneSelected, 面板交互行s.length - 1)
+  const 选中行 = 面板交互行s[选中索引]
+  const 选中键 = 选中行?.键
+  useEffect(() => {
+    // 面板变成无按钮/空时焦点必须退出，否则可打印键会被吞掉、用户按 Esc 才能出来
+    if (面板交互行s.length === 0) { setModPaneFocus(false); setModError(null) }
+  }, [面板交互行s.length])
+  /** 焦点在面板时用 `❯` 标出选中按钮；不在焦点时**不加前缀**（与改动前逐字一致）。 */
+  const 面板显示行s = 面板行s.map((l) =>
+    modPaneFocus ? `${l.键 !== undefined && l.键 === 选中键 && l.控件 !== undefined ? '❯' : ' '} ${l.文本}` : l.文本,
+  )
   /**
    * **待用户回答的那一层**（刀58）：权限确认（policy ask / Guardian `review`）与模型提问
    * （`ask_user_question`）共用一条通道。
@@ -363,7 +416,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
    * store 侧还有总行数封顶（`MOD_BAND_MAX_LINES`），两处一起才闭合。
    */
   const 状态带行数 = modBand.length
-  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
+  // 状态/提示与桌面一致：各只占 1 行（多个 mod 时不堆高）
+  const 状态显示 = modStatus.slice(0, 1)
+  const 提示显示 = modToast.slice(0, 1)
+  const 面板总行 = 面板显示行s.length + (modError === null ? 0 : 1) + 状态显示.length + 提示显示.length
+  const height = bodyHeight(termRows, editorRows + menuRows + 提问行数 + (队列行 === null ? 0 : 1) + agentLines(model.agents, Date.now(), formatTokens).length + 状态带行数 + 面板总行) // 末项两类 = 子执行体活动面板行数（2026-11-25）+ mod 状态带行数（X-03）
   // 右侧预览栏（issue #89）：模型 open_file 请求 → 非模态侧栏；输入区与消息区滚动状态都不动。
   const 预览 = use预览({ 会话文件: 会话.logFile, 高: height })
   const 会话文件Ref = useRef(会话.logFile)
@@ -574,6 +631,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       清屏: () => { setModel((m) => clearMessages(m)); set静态世代((g) => g + 1) },
       打开状态面板: () => setDialog(openDialog('info', '会话状态', 会话状态条目())),
       帮助正文: () => helpBody(内容宽, helpLines),
+      ...(props.modCommands === undefined ? {} : { mods: props.modCommands }),
     })
   }
 
@@ -664,19 +722,23 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     发出(r.next)
   }
 
-  const submit = (): void => {
-    const text = expandPastes(editor).trim() // 折叠的粘贴块在此展开回原文
-    const 图 = 取图片(editor)
+  /**
+   * 提交当前输入。`指定文本` = mod 的同帧 fill+submit 合并请求（AC-33）：直接用那段文本，
+   * 不再读 editor（它此刻可能还没渲染成新草稿），也不带图片（mod 不能绑图）。
+   */
+  const submit = (指定文本?: string): void => {
+    const text = (指定文本 ?? expandPastes(editor)).trim() // 折叠的粘贴块在此展开回原文
+    const 图 = 指定文本 === undefined ? 取图片(editor) : undefined
     if (!text) return
     // 历史回填/手打的 `[图片 #N]` 没有绑定（`editorFromText` 只还原文本）：**如实警告**，别让两边都以为有图。
-    if (图.遗留.length > 0) {
+    if (图 !== undefined && 图.遗留.length > 0) {
       setModel((m) => pushSystem(m, `⚠ ${图.遗留.join(' ')} 没有绑定图片（历史里回填的占位符）：这一句不会带图`))
     }
     // **回合跑着的时候回车 = 排队**（刀60）。改前这里是 `if (!text || busy) return`：
     // 用户说了一句话、按了回车，屏上什么都没发生——比拒绝更糟，他会以为键没生效。
     if (busy) {
       // 队列项是**字符串**，带图排队会把图丢掉：不排也不发，草稿留在输入区并说清原因（比少一张图诚实）。
-      if (图.附件.length > 0) {
+      if (图 !== undefined && 图.附件.length > 0) {
         setModel((m) => pushSystem(m, '⏸ 这一轮还在跑：带图的这句先留在输入区（排队只保留文字），等它跑完再回车'))
         return
       }
@@ -692,8 +754,26 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       return
     }
     setEditor(emptyEditor())
-    发出(text, 图.附件)
+    发出(text, 图?.附件 ?? [])
   }
+
+  /**
+   * **mod 的输入框请求**（`spec/mods.md` AC-33）：`$.prompt.fill` 填 editor、`$.prompt.submit` 提交。
+   * **一次只消费一条**：fill 之后下一帧才 submit，才拿得到新草稿（同帧 fill+submit 已被 store 合并成
+   * 一条带 text 的 submit，不会踩这个时序）。消费后 take(seq) 把它摘掉，不会重放。
+   */
+  const modPrompt = useSyncExternalStore(
+    props.modPrompt?.subscribe ?? 常量订阅,
+    props.modPrompt?.getSnapshot ?? 空prompt快照,
+    props.modPrompt?.getSnapshot ?? 空prompt快照,
+  )
+  useEffect(() => {
+    const 请求 = modPrompt[0]
+    if (请求 === undefined) return
+    if (请求.kind === 'fill') setEditor(editorFromText(请求.text))
+    else submit(请求.text)
+    props.modPrompt?.take(请求.seq)
+  }, [modPrompt])
 
   /** 搜索态每次变化：**同时**落状态与「敷到输入区的预览」（预览就是 Enter 会得到的那份）。
    *  无命中写回**草稿状态本身**——只留文本会丢掉折叠块表（见 `history-search.ts`）。 */
@@ -778,6 +858,73 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       输入原文,
       采纳: acceptItem,
     })) return
+
+    // ⑥′ mod 面板（`X-03`，AC-11）：`Ctrl+P` 进/出面板；焦点在面板时 ↑↓ 选按钮、Enter 触发、
+    // Esc 退出，其余可打印键吞掉（不漏进输入区）。**排在浮层之后**：对话框是模态，先归它。
+    if (key.ctrl && input === 'p') {
+      if (面板交互行s.length > 0) {
+        setModPaneFocus((v) => !v)
+        setModPaneSelected(0)
+      }
+      return
+    }
+    if (modPaneFocus) {
+      if (key.escape) { setModPaneFocus(false); setModError(null); setModDrafts(Object.create(null) as Record<string, string>); setModCursors(Object.create(null) as Record<string, number>); return }
+      if (面板交互行s.length > 0 && 选中行 !== undefined) {
+        if (key.upArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, -1)); return }
+        if (key.downArrow) { setModPaneSelected((i) => 移动选中(i, 面板交互行s.length, 1)); return }
+        const 键 = 选中行.键
+        const paneId = 选中行.面板 ?? modPanes[0]?.id
+        if (键 !== undefined && paneId !== undefined) {
+          const 触发 = (kind: 'press' | 'submit' | 'select', value?: string): void => {
+            const 结果 = props.modPane?.press?.(paneId, kind, 键, value)
+            // 隔离宿主是异步的：先清错，结果到了再设（store 订阅负责重绘）
+            if (结果 instanceof Promise) {
+              setModError(null)
+              void 结果.then((r) => { setModError(r.错误 === undefined ? null : r.错误) }).catch((e: unknown) => {
+                setModError(e instanceof Error ? e.message : String(e))
+              })
+              return
+            }
+            setModError(结果 !== undefined && '错误' in 结果 && 结果.错误 !== undefined ? 结果.错误 : null)
+          }
+          if (选中行.控件 === 'submit' && 选中行.节点?.type === 'Input') {
+            const 当前 = modDrafts[键] ?? 选中行.节点.value ?? ''
+            const 光标 = 夹光标(当前, modCursors[键] ?? 当前.length)
+            if (key.leftArrow || key.rightArrow) {
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: 移动输入光标(当前, 光标, key.leftArrow ? -1 : 1) }) as Record<string, number>)
+              return
+            }
+            if (key.backspace) {
+              const r = 退格输入在(当前, 光标)
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: r.文本 }) as Record<string, string>)
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: r.光标 }) as Record<string, number>)
+              return
+            }
+            if (key.return && !key.ctrl && !key.meta) { 触发('submit', 当前); return }
+            if (!key.ctrl && !key.meta && input >= ' ') {
+              const r = 插入输入(当前, 光标, input)
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: r.文本 }) as Record<string, string>)
+              setModCursors((c) => Object.assign(Object.create(null), c, { [键]: r.光标 }) as Record<string, number>)
+              return
+            }
+          } else if (选中行.控件 === 'select' && 选中行.节点?.type === 'Select') {
+            const 候选 = modDrafts[键] ?? 选中行.节点.value ?? 选中行.节点.options[0]?.value ?? ''
+            const 当前 = 选中行.节点.options.some((o) => o.value === 候选) ? 候选 : (选中行.节点.options[0]?.value ?? '')
+            if (key.leftArrow || key.rightArrow) {
+              setModDrafts((d) => Object.assign(Object.create(null), d, { [键]: 换选项(选中行.节点!, 当前, key.leftArrow ? -1 : 1) }) as Record<string, string>)
+              return
+            }
+            if (key.return && !key.ctrl && !key.meta) { 触发('select', 当前); return }
+          } else if (key.return) {
+            触发('press')
+            return
+          }
+        }
+        // 只吞**可打印键**：Ctrl+C/D/F/O/U 等控制键必须继续走到后面的壳级处理
+        if (!key.ctrl && !key.meta && input >= ' ') return
+      }
+    }
 
     // ⑥′ vim 两态（刀24）：**排在浮层之后**——浮层是模态（它占着屏，那一屏的按键就不该进输入区），
     // vim 是输入区自己的模式；浮层关掉才轮到 vim 收这一键。`consumed:false` 的照常往下走
@@ -972,7 +1119,11 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
         { flexDirection: 'column', paddingX: PAGE_MARGIN },
         ...主体,
         h(Box, { flexDirection: 'column' }, ...menu),
+        ...(面板显示行s).map((line, i) => h(Text, { key: `mp${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        ...(modError === null ? [] : [h(Text, { key: 'mp-err', color: 主题.色.工具失败 }, 裁到宽(`⚠ ${modError}`, 内容宽))]),
         ...(modBand).map((line, i) => h(Text, { key: `mb${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
+        ...(提示显示).map((line, i) => h(Text, { key: `mt${String(i)}`, color: 主题.色.强调 }, 裁到宽(line, 内容宽))),
+        ...(状态显示).map((line, i) => h(Text, { key: `ms${String(i)}`, color: 主题.色.次要 }, 裁到宽(line, 内容宽))),
         h(Box, { flexDirection: 'column' }, ...prompt),
         ...agentLines(model.agents, Date.now(), formatTokens).map((line, i) => h(Text, { key: `ag${String(i)}`, color: 主题.色.次要 }, line)),
         ...(队列行 === null ? [] : [h(Text, { key: 'queue', color: 主题.色.次要 }, 队列行)]),
@@ -982,9 +1133,21 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
       ),
     )
   }
-  return frameView({ 表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand })
+  return frameView({
+    表头, body, menu, prompt, inputRows, status, 队列行, 代理活动: model.agents, busy, 内容宽, 主题, 预览: 预览视图, modBand,
+    modPane: modError === null ? 面板显示行s : [...面板显示行s, `⚠ ${modError}`],
+    modStatus: 状态显示,
+    modToast: 提示显示,
+  })
 }
+
+/** 面板高度封顶：面板 + 状态带合计仍要守住消息区（TUI pane 第一刀只读显示）。 */
+const MOD_PANE_MAX_ROWS = 6
 
 /** 没装 mod 时的订阅器（什么都不发生）与空快照（**同一个引用**：否则每帧都被当成「变了」）。 */
 const 常量订阅 = (): (() => void) => () => {}
 const 空快照 = (): readonly string[] => []
+const 空面板快照 = (): readonly { id: string; tree: ModTreeNode }[] => []
+/** `modPrompt` 的缺省快照要**同一引用**（`useSyncExternalStore` 的契约，别每次返回新数组）。 */
+const 空prompt列表: readonly [] = []
+const 空prompt快照 = (): readonly [] => 空prompt列表

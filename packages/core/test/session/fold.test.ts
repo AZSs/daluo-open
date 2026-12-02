@@ -51,8 +51,8 @@ describe('foldSession 消息投影', () => {
 
     expect(result.sessionId).toBe('s1')
     expect(result.messages).toEqual([
-      { role: 'user', content: '帮我写个脚本' },
-      { role: 'assistant', content: [{ type: 'text', text: '我先看看' }] },
+      { role: 'user', content: '帮我写个脚本', seq: 2 },
+      { role: 'assistant', content: [{ type: 'text', text: '我先看看' }], seq: 3 },
     ])
   })
 
@@ -378,7 +378,7 @@ describe('foldSession 生命周期投影（spec/session-lifecycle.md 演进）',
     ])
     expect(s.inbox.pending).toEqual([]) // i1 已投递、i2 已移除
     expect(s.inbox.failures).toEqual([])
-    expect(s.messages).toEqual([{ role: 'user', content: '甲（改过）', inboxId: 'i1' }])
+    expect(s.messages).toEqual([{ role: 'user', content: '甲（改过）', inboxId: 'i1', seq: 1 }])
   })
 
   it('空态：title/forkedFrom undefined、archived false', () => {

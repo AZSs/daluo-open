@@ -17,7 +17,8 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
-import { interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
+import { 技能事实Of } from '@daluo/core'
+import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
 import { permissionModeOf } from './permission-mode.ts'
@@ -27,6 +28,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget } from './args.ts'
 import { InterruptController } from './interrupt.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { describeConfig } from './debug-config.ts'
+import { userConfigDir } from './user-config.ts'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
 import type { SessionEvent } from '@daluo/core'
 
@@ -67,6 +69,8 @@ export interface ChatLoopOptions {
     keepMessages?: number
     enableLlmSummary?: boolean
   }
+  /** mods/CC 桥的钩子面（chat 也派发轮次钩子，spec/mods-cc.md AC-11）。 */
+  modHooks?: { 钩子: (名: string, payload?: unknown) => unknown }
   /** 装配 subagent 工具（spec/a3-subagent.md）：chat 是主会话，可派子代理；缺省 true。 */
   enableSubagent?: boolean
   /** 装配 workflow 工具（spec/workflow.md）：声明式 DAG 编排；缺省 true。 */
@@ -139,6 +143,8 @@ export interface ChatLoopOptions {
   interrupt?: InterruptController
   /** 技能注册表（spec/skill.md）：runner 列候选 + 装配 skill 工具。 */
   skills?: import('@daluo/core').SkillRegistry
+  /** 本次会话的技能运行时授权（`spec/builtin-skills.md`）：run 开始清空、加载技能时累积。 */
+  skillGrants?: import('@daluo/core').SkillGrants
   /** 运行预算（spec/budget.md「产品入口缺省」）：缺省取 `DALUO_SESSION_MAX_TURNS`（默认 200 轮）。 */
   budget?: import('@daluo/core').RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省取 `DALUO_PLAN_MODE`（默认 auto）。 */
@@ -202,11 +208,34 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         continue
       }
       const signal = interrupt.beginTurn() // 该 turn 专用 signal
+      const turnCwd = opts.env?.cwd ?? process.cwd()
+      const turnSession = opts.sessionId ?? opts.logFile
+      // 串行、带超时地跑轮次钩子：turn.start 先于 prompt.submit；失败只进诊断（AC-5/AC-11）
+      try { await Promise.resolve(opts.modHooks?.钩子('turn.start', { session: turnSession, cwd: turnCwd })) } catch { /* 诊断面失败不影响这一轮 */ }
+      let 本轮提示 = prompt
+      try {
+        const 回 = await Promise.resolve(opts.modHooks?.钩子('prompt.submit', { session: turnSession, cwd: turnCwd, text: prompt }))
+        if (Array.isArray(回)) {
+          for (const x of 回 as { 结果s?: readonly unknown[] }[]) {
+            for (const y of x.结果s ?? []) {
+              if (typeof y === 'object' && y !== null && typeof (y as { text?: unknown }).text === 'string') 本轮提示 = (y as { text: string }).text
+            }
+          }
+        }
+      } catch { /* 同上 */ }
+      let 本轮ok = false
       try {
         const result = await runner.run({
-          prompt,
+          prompt: 本轮提示,
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
           ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
+          // 技能运行时（`spec/builtin-skills.md` §3/§4 + `spec/skill-hooks.md`）：
+          // 授权是 run 级（有 grants 就开跑前清空）；钩子事实按本工作区探测（只读 .git，不联网）。
+          // **facts 不绑在 grants 上**：没有授权集合时，钩子仍要能拿到真实的托管方与工具事实。
+          skillRuntime: {
+            ...(opts.skillGrants ? { grants: (opts.skillGrants.clear(), opts.skillGrants) } : {}),
+            facts: 技能事实Of(turnCwd, opts.enableSubagent ?? true),
+          },
           logFile: opts.logFile,
           llm: opts.llm,
           decision: opts.decision,
@@ -256,6 +285,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           ...(opts.projectDocs ? { projectDocs: opts.projectDocs } : {}), // 项目规范（静态 system）
           ...(opts.projectDocsDisabled !== undefined ? { projectDocsDisabled: opts.projectDocsDisabled } : {}),
         })
+        本轮ok = true
+        // 技能授权是 run 级：这一轮跑完就撤（下一轮开跑前还会再清一次，异常路径靠它兜底）
+        opts.skillGrants?.clear()
         // 流式：assistant 增量已实时打印（writeDelta），这里只收尾；非流式整段打印 reply
         if (opts.stream) write('\n\n')
         else write(`\n${result.reply}\n\n`)
@@ -273,6 +305,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           if (r.title !== undefined) writeDebug(`标题：${r.title}（要改：daluo session rename <文件> <名字>）\n`)
         }
       } finally {
+        // 技能授权是 run 级：**异常路径也要清**（成功路径在上面已清；这里兜住 runner.run 抛错的情况）
+        opts.skillGrants?.clear()
+        void Promise.resolve(opts.modHooks?.钩子('turn.complete', { session: turnSession, cwd: turnCwd, ok: 本轮ok })).catch(() => undefined)
         interrupt.endTurn() // 回空闲态（此后 Ctrl-C 直接退出）
       }
     }
@@ -301,6 +336,12 @@ export function createChatCommandRegistry(opts: {
     起: (prompt: string) => Promise<{ id: string; 会话: string; 文件: string }>
     列: () => string
     停: (id: string) => string
+  }
+  /** mod 面（AC-43）：readline `chat` 的 `/mods`（列表 / 状态行 / 执行）。 */
+  mods?: {
+    命令清单: () => string
+    状态行: () => string
+    运行: (id: string, name: string, args?: string) => { readonly 错误?: string; readonly 提示?: string; readonly 文本?: string } | Promise<{ readonly 错误?: string; readonly 提示?: string; readonly 文本?: string }>
   }
 } = {}): CommandRegistry {
   // **搬进 core 了**（2026-09-17）：Web 面（server 的 /commands 端点）要用同一份内置集，
@@ -341,6 +382,25 @@ export function createChatCommandRegistry(opts: {
           `日志：${t.文件}`,
           '（它在自己的会话里跑，主线一个字不动；看进度用 `/subtask list`，或直接从上面那份日志看）',
         ].join('\n')
+      },
+    })
+  }
+  if (opts.mods !== undefined) {
+    const m = opts.mods
+    registry.register({
+      name: 'mods',
+      description: '插件命令：/mods 列出 / /mods status 看状态行 / /mods <id> <命令> [参数…] 执行',
+      handler: async ({ args }) => {
+        const 原文 = args.trim()
+        if (原文 === '' || 原文 === 'list') return m.命令清单()
+        if (原文 === 'status') return m.状态行()
+        const 匹配 = /^(\S+)\s+(\S+)(?:\s+([\s\S]*))?$/.exec(原文)
+        if (匹配 === null) return '用法：/mods [list|status|<id> <命令> [参数…]]'
+        const [, id, 名, 参数] = 匹配
+        const r = await m.运行(id!, 名!, 参数)
+        if (r.提示 !== undefined) return r.提示
+        if (r.文本 !== undefined) return r.文本
+        return r.错误 === undefined ? `已执行 ${id} · ${名}` : `命令执行失败：${r.错误}`
       },
     })
   }
@@ -441,6 +501,56 @@ export async function chatMain(argv: string[]): Promise<void> {
   未识别旋钮出声((line) => process.stderr.write(`${line}\n`))
   const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, permissionMode: permissionModeOf(parsedChat.missingValues.has('permission-mode') ? '' : parsedChat.options.get('permission-mode')), ...(personaFile !== undefined ? { personaFile } : {}) })
   const { llm, decision, memory, assembly } = s
+  /**
+   * **readline `chat` 的 mod 面**（AC-43）：与 TUI/server 同一份 core 加载器/服务；
+   * 这里没有面板渲染，只提供 `/mods`（列表/状态行/执行）与启动时的一行状态输出。
+   * mod 的树/面板不画——那是 TUI/桌面的面，readline 不假装有。
+   */
+  /**
+   * **隔离模式**（spec/mods-isolation.md AC-8）：`DALUO_MODS_ISOLATE=1` 时执行搬到子进程，
+   * chat 只读镜像；不设 = 进程内（行为不变）。
+   */
+  const 隔离管理器 = process.env.DALUO_MODS_ISOLATE === '1'
+    ? createIsolatedModManager({ dir: join(userConfigDir(), 'plugins'), workspace: cwd })
+    : undefined
+  const modsService = applyMods(decision, {
+    dir: join(userConfigDir(), 'plugins'),
+    workspace: cwd,
+    ...(隔离管理器 === undefined ? { watch: true } : { manager: 隔离管理器 }),
+    日志: (level, 文本) => { if (level !== 'log') process.stderr.write(`${文本}\n`) },
+  })
+  if (隔离管理器 !== undefined) await 隔离管理器.就绪
+  // **先派发 session.start，再读状态行**：handler 里设的状态行也要出现在启动输出里
+  try { await modsService.manager.钩子('session.start', { session: sessionId, cwd }) } catch { /* 钩子面失败不影响 chat */ }
+  const 启动状态行 = modsService.manager.状态行s()
+  if (启动状态行.length > 0) process.stdout.write(`[mod] ${启动状态行.join(' / ')}\n`)
+  // readline 面也派发每轮钩子（turn.start/prompt.submit/turn.complete，AC-11）
+  const mod面 = {
+    命令清单: (): string => {
+      const 行: string[] = []
+      for (const 组 of modsService.manager.命令s()) {
+        for (const [名, meta] of Object.entries(组.commands)) {
+          行.push(`  ${组.id} · ${名}${meta.argumentHint === undefined ? '' : ` ${meta.argumentHint}`}${meta.description === '' ? '' : ` — ${meta.description}`}`)
+        }
+      }
+      return 行.length === 0 ? '（没有 mod 命令）' : ['mod 命令（/mods <id> <命令> [参数…]）：', ...行].join('\n')
+    },
+    状态行: (): string => {
+      const 行 = modsService.manager.状态行s()
+      return 行.length === 0 ? '（没有 mod 状态行）' : 行.join('\n')
+    },
+    运行: async (id: string, 名: string, 参数?: string) => {
+      const 前 = modsService.manager.prompt请求s().length
+      const r = await modsService.manager.运行命令(id, 名, 参数)
+      const 后 = modsService.manager.prompt请求s()
+      if (r.错误 === undefined && 后.length > 前) {
+        // 提示词命令（CC commands/*.md）要填输入框再提交；readline 没有输入框，不能回执「已执行」
+        for (const req of 后.slice(前)) await Promise.resolve(modsService.manager.取走prompt请求(req.seq))
+        return { 提示: '这是提示词命令：readline 面没有输入框可填充，请用 TUI 或桌面执行' }
+      }
+      return r
+    },
+  }
   const memorySession = { injected: new Set<string>(), used: 0 } // 自动相关记忆：跨轮去重 + 会话累计预算
   // 压缩阈值 token 估算：跨轮累积实测比值。**初始密度来自配置声明**（`spec/token-meter.md` §Solution 3，
   // `P1-28`）——中文密集的模型一次说清就不用等 EMA 收敛；没声明时 `charsPerTokenOf` 回缺省 4（行为逐字不变）。
@@ -456,6 +566,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       logFile,
       sessionId,
       skills: s.skills,
+      skillGrants: s.skillGrants,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
@@ -498,6 +609,7 @@ export async function chatMain(argv: string[]): Promise<void> {
           },
           造新文件: makeNewSessionLogFile,
         }))),
+        mods: mod面,
         describeConfig: () =>
           describeConfig({
             model: llm.model,
@@ -512,6 +624,7 @@ export async function chatMain(argv: string[]): Promise<void> {
             projectDocs: s.projectDocs !== undefined,
           }),
       }),
+      modHooks: { 钩子: (名, payload) => modsService.manager.钩子(名, payload) },
       llm,
       decision,
       tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
@@ -547,9 +660,12 @@ export async function chatMain(argv: string[]): Promise<void> {
      * **先停子任务，再拆资源**（第一轮审查 P1）：子任务与主线共享 `decision`/`tools`，
      * 顺序反了就是「dispose 之后还有人在用」——那会抛在一条完全无关的堆栈上。
      */
-    子任务板?.收尾()
+    // 每条清理各自兜错：一条抛不能连坐后面的 readline/LSP/ctx 拆除
+    try { 子任务板?.收尾() } catch { /* 已尽力 */ }
+    try { modsService.dispose() } catch { /* 停 watcher / 清定时器（AC-43） */ }
+    if (隔离管理器 !== undefined) { try { await 隔离管理器.关闭() } catch { /* 子进程已退 */ } }
     ask.close()
-    await assembly.close() // LSP + MCP 外部资源
-    await decision.fiber.dispose()
+    try { await assembly.close() } catch { /* LSP + MCP 外部资源 */ }
+    try { await decision.fiber.dispose() } catch { /* ctx 拆除 */ }
   }
 }

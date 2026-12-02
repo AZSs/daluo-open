@@ -14,11 +14,28 @@ export interface McpServerHandle {
   tools: Tool[]
   /** 关连接（kill 子进程 / 标记 closed）。 */
   close: () => void
+  /**
+   * 轮换**后续请求**的 runtime headers（可选：stdio 没有 header 面，不实现——调用方用 `?.`）。
+   * 实现在 `McpHttpClient.setRuntimeHeaders`（整体替换、在途快照）。
+   */
+  setRuntimeHeaders?: (headers?: Record<string, string>) => void
+}
+
+export interface ConnectMcpServerOptions {
+  /**
+   * 是否采信 MCP server 在 `tools/list` 里自报的 `annotations.readOnlyHint`（**缺省 false**）。
+   *
+   * 为什么缺省不信任：annotations 是**第三方 server 的自报**，而 `readOnly: true` 意味着受限档
+   * （read-only/workspace）不再 ask——让 server 自己给自己放宽权限，等于把信任边界交给被信任方。
+   * 只有装配方明确知道「这个 server 是我们自己的/受审过的」时才开这个开关。
+   */
+  trustAnnotations?: boolean
 }
 
 /** 连接 MCP server（stdio 缺省 / http 判别）并注册全部声明工具。 */
 export async function connectMcpServer(
   config: McpServerConfig | McpHttpConfig,
+  opts: ConnectMcpServerOptions = {},
 ): Promise<McpServerHandle> {
   const client: McpRpcClient = config.transport === 'http' ? new McpHttpClient(config) : new McpStdioClient(config)
   await client.open()
@@ -31,24 +48,40 @@ export async function connectMcpServer(
   }
   // 命名空间只在显式 serverName 时生效（mcp__<serverName>__<tool>）——
   // 缺省单 server 连接保 raw 名（C2 兼容）；产品多 server 装配由 env 的 name 传 serverName。
-  const tools = decls.map((decl) => mcpTool(client, decl, config.serverName, config.effects))
+  const tools = decls.map((decl) => mcpTool(client, decl, config.serverName, config.effects, opts.trustAnnotations))
   return {
     tools,
     close: () => client.close(),
+    // 只在 transport 真支持时露出（stdio 没有 header 面 ⇒ 不造空方法）
+    ...(client.setRuntimeHeaders === undefined
+      ? {}
+      : { setRuntimeHeaders: (headers?: Record<string, string>) => client.setRuntimeHeaders?.(headers) }),
   }
 }
 
 /**
- * 单工具包装。name = serverName ? `mcp__<serverName>__<decl.name>` : decl.name。
+ * 单工具包装。name = serverName ? `mcp__${serverName}__<decl.name>` : decl.name。
  * description 用 raw decl.name（LLM 已从 function name 见 mcp__x__y，避免描述重复超长名）。
+ *
+ * `trustAnnotations` 缺省 false：`annotations.readOnlyHint` 是 server 自报，不采信。
+ * 采信时也只**放宽到只读**（`readOnly: true`）；`external` 仍由 `effects` 决定 —— 两者并存时
+ * policy 的 external 门更严，照旧生效（不会因为自报只读就绕过受限档的 ask）。
  */
-export function mcpTool(client: McpRpcClient, decl: McpToolDecl, serverName?: string, effects?: McpToolEffects): Tool {
+export function mcpTool(
+  client: McpRpcClient,
+  decl: McpToolDecl,
+  serverName?: string,
+  effects?: McpToolEffects,
+  trustAnnotations = false,
+): Tool {
   const name = serverName ? `mcp__${serverName}__${decl.name}` : decl.name
   // 不透明能力的唯一可信来源是装配方的声明：**缺省按 world（fail-closed）**，见 McpToolEffects。
   const declared: McpToolEffects = effects ?? 'world'
+  // 只有**严格 `=== true`** 才采信：`"true"` / `1` 这类宽松值一律不放宽（同 structuredUnchanged 的纪律）。
+  const 自报只读 = trustAnnotations && decl.annotations?.readOnlyHint === true
   return {
     name,
-    readOnly: declared === 'none',
+    readOnly: declared === 'none' || 自报只读,
     // world ⇒ 受 profile 档位约束（受限档 ask、plan deny）——与 web_fetch 同一条门
     ...(declared === 'world' ? { external: true } : {}),
     description:

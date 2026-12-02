@@ -36,6 +36,11 @@ export interface 窗口槽依赖 {
   readonly 窗口选项?: BrowserWindowConstructorOptions
   /** 页面地址（缺省 `app://daluo/`）。 */
   readonly 地址?: string
+  /**
+   * 这个窗口连的是**远端**（`D-19` 远程入口 / 远端 client 的 `V-09` 边界）。
+   * 只影响「本机路径入口」的判定与 preload 的一个只读标记，不影响协议/窗口装配。
+   */
+  readonly 远程?: boolean
 }
 
 export interface 窗口槽 {
@@ -80,6 +85,8 @@ export async function 造窗口槽(依赖: 窗口槽依赖): Promise<窗口槽> 
       contextIsolation: true,
       nodeIntegration: false,
       session: 该分区,
+      // 远端窗口给 preload 一个只读标记（页面据此禁用「本机路径」入口）；本地窗口保持逐字不变。
+      ...(依赖.远程 === true ? { additionalArguments: ['--daluo-remote'] } : {}),
     },
   })
 
@@ -103,4 +110,25 @@ export async function 造窗口槽(依赖: 窗口槽依赖): Promise<窗口槽> 
       return 已收
     },
   }
+}
+
+/** 远端窗口尝试用本机 Finder 时的说明（`V-09` AC-3）。 */
+export const 远端Finder提示 = '远端项目不能在本机 Finder 中打开'
+
+/** 找不到聚焦窗口对应的槽时的说明（fail-closed：不确定就不揭示）。 */
+export const 未知窗口提示 = '无法确定这个窗口是不是远端：为安全起见不在本机 Finder 中打开'
+
+/**
+ * 聚焦窗口的槽能不能用**本机 Finder** 揭示项目（纯函数，`V-09` AC-3）。
+ *
+ * 远端窗口的项目在远端机器上，本机 `showItemInFolder` 揭示的是本机（错的）路径；
+ * 这里只做判定与文案，`main.ts` 负责弹框——可测策略不写在 Electron 分支里。
+ */
+export function 可揭示本机项目(
+  槽: { 远程?: boolean } | undefined,
+): { ok: true } | { ok: false; message: string } {
+  // **fail-closed**：找不到槽（例如聚焦的是启动窗/未知窗口）就不揭示——不确定是否远端时按远端口径拒绝。
+  if (槽 === undefined) return { ok: false, message: 未知窗口提示 }
+  if (槽.远程 === true) return { ok: false, message: 远端Finder提示 }
+  return { ok: true }
 }
