@@ -40,8 +40,8 @@
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
-| `K-04` | 内置评审闭环（`spec/code-review.md`） | P1 | 中-大 | 🚧 2026-12-02 **工具与正文已落、三端呈现待做**：`report_findings`（整批校验/空数组拒绝/`data.findings`）+ 内置 `code-review` 正文（Phase 0-4、十角度、候选门槛）+ 钩子（力度档/`--fix`/`--comment` 按 `gh`/`glab`/unknown 分段）。AC-1..8 绿；AC-9/10（TUI 折叠、Web 卡片）未做，故不记完成 |
-| `K-03` | 内置技能代码钩子（`spec/skill-hooks.md`） | P1 | 中 | 🚧 2026-12-02 **机制就绪、暂无真实用户**：钩子表按**注册表盖章**（`trustedBundled`，不信自报 `source`）只对内置生效；纯函数 + 注入 facts、抛错不炸加载、`$ARGUMENTS` 逐行替换（跳过命令行）、托管方只读 `.git`（含工作树/submodule 段）。AC-1..6 全绿，但**生产里还没有任何内置技能挂钩子**——真实钩子随 `K-04`（code-review 正文）落，届时才算能力完成 |
+| `K-04` | 内置评审闭环（`spec/code-review.md`） | P1 | 中-大 | ✅ 2026-12-02（`report_findings` 整批校验/空数组拒绝/`data.findings`；内置 `code-review` 正文 Phase 0-4 十角度 + 钩子按力度档/`--fix`/`--comment` 与 `gh`/`glab`/unknown 分段；TUI 复用工具卡折叠、Web 新增发现卡片；AC-1..10 全绿，四处测试） |
+| `K-03` | 内置技能代码钩子（`spec/skill-hooks.md`） | P1 | 中 | ✅ 2026-12-02（钩子表按**注册表盖章** `trustedBundled` 只对内置生效、不信自报 `source`；纯函数 + 注入 facts、抛错不炸、`$ARGUMENTS` 逐行替换跳过命令行；托管方只读 `.git`（含 worktree/submodule）。真实用户 = `K-04` 的 `code-review` 钩子；AC-1..6 全绿） |
 | `K-02` | 内置技能来源与技能声明面（`spec/builtin-skills.md`） | P1 | 中 | ✅ 2026-12-02（`BundledSkillProvider` 随包正文、注册在最后；`disable-model-invocation`；`allowed-tools` → `PermissionRule` 注入 policy（CLI 会话级 / server 按 `log.state.sessionId` 分桶）；`!`cmd`` 与 `${DALUO_SKILL_DIR}` 文本层；AC-1..10 全绿，两轮 Claude Code 对抗审查修掉 2 P0（桶键错位、桶无回收）+ 结构门误报） |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |

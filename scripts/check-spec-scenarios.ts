@@ -219,6 +219,16 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     ],
   },
   {
+    spec: 'spec/code-review.md',
+    // 四处判据：工具校验（core）／正文与钩子（core）／TUI 文本行（cli）／Web 卡片（web）。
+    测试: [
+      'packages/core/test/agent/report-findings.test.ts',
+      'packages/core/test/skill/code-review-skill.test.ts',
+      'packages/cli/test/tui-findings.test.ts',
+      'packages/web/test/findingsCard.test.ts',
+    ],
+  },
+  {
     spec: 'spec/skill-hooks.md',
     // 判据集中在「参数分支 / 平台事实 / 来源隔离 / 占位替换」四处；一个文件足够，绑多文件反而稀释引用。
     测试: ['packages/core/test/skill/skill-hooks.test.ts'],

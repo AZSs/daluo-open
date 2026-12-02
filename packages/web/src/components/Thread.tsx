@@ -16,6 +16,7 @@ import { 汇总工具调用 } from '../toolSummary.ts'
 import { 折叠可见, 变化量文案 } from '../toolFold.ts'
 import { 这一条在跑, 是否收尾中, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
+import { FindingsCard, 发现们Of } from './FindingsCard.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -150,6 +151,13 @@ const 工具名 = (name: string): string => {
 
 const 时间是终端 = (name: string): boolean => ['bash', 'run_command', 'shell'].includes(name)
 
+/**
+ * `report_findings` 的发现（`spec/code-review.md` §3）：卡片是这条工具结果的**唯一呈现**，
+ * 不再铺终端块——同一份事实画两遍只会让人以为有两条结果。
+ */
+const 发现们OfCall = (call: { readonly toolName: string; readonly data?: unknown }) =>
+  call.toolName === 'report_findings' ? 发现们Of(call.data) : undefined
+
 export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadToolCallData; readonly onOpenFile?: (path: string, line: number) => void; readonly 在跑: boolean }) {
   /**
    * **中断 ≠ 进行中**（`D-29` / `U-33` P1-1）：重启后最后一条 `tool/intent` 没有 `result`，
@@ -168,6 +176,7 @@ export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadT
   useEffect(() => {
     if (call.state === 'error') setOpen(true)
   }, [call.state])
+  const 发现 = 发现们OfCall(call)
   const 行 = (
     <>
       <span className={态 === 'running' ? 'ic g g-run' : 态 === 'err' ? 'ic g g-err' : 态 === 'interrupted' ? 'ic g g-dim' : 'ic g g-ok'}>
@@ -215,7 +224,8 @@ export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadT
       ) : (
         <div className="tool-row">{行}</div>
       )}
-      {有输出 && open ? (
+      {发现 === undefined ? null : <FindingsCard findings={发现} {...(onOpenFile === undefined ? {} : { onOpenFile })} />}
+      {发现 === undefined && 有输出 && open ? (
         <div className="terminal">
           <div className="bar">
             <span className="dot" />
