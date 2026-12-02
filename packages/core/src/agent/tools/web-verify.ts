@@ -70,7 +70,7 @@ function 解析动作(输入: unknown): WebAction[] | { error: string } {
   return 出
 }
 
-interface PlaywrightLike {
+export interface PlaywrightLike {
   chromium: { launch(opts?: { headless?: boolean }): Promise<{ newPage(): Promise<PageLike>; close(): Promise<void> }> }
 }
 interface PageLike {
@@ -99,7 +99,12 @@ async function 加载Playwright(): Promise<PlaywrightLike | undefined> {
   return undefined
 }
 
-export function createWebVerifyTool(): Tool {
+export interface WebVerifyToolOptions {
+  /** 覆盖 Playwright 加载（测试用：本机装了浏览器时也能钉住「缺失路径」）。 */
+  readonly load?: () => Promise<PlaywrightLike | undefined>
+}
+
+export function createWebVerifyTool(opts: WebVerifyToolOptions = {}): Tool {
   return {
     name: WEB_VERIFY,
     readOnly: false, // 会起浏览器、可能改变被测页面状态（点击/填表）
@@ -133,7 +138,7 @@ export function createWebVerifyTool(): Tool {
       if (url === '') return { kind: 'error', message: 'web_verify: 缺 url' }
       const 动作 = 解析动作(input.actions)
       if (!Array.isArray(动作)) return { kind: 'error', message: 动作.error }
-      const pw = await 加载Playwright()
+      const pw = await (opts.load ?? 加载Playwright)()
       if (pw === undefined) return { kind: 'error', message: WEB_VERIFY_INSTALL_HINT }
 
       const timeout = typeof input.timeoutMs === 'number' && input.timeoutMs > 0 ? input.timeoutMs : 15_000

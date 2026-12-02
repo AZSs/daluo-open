@@ -259,6 +259,8 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/skill/skill-slash.test.ts',
       'packages/cli/test/skill-slash.test.ts',
       'packages/cli/test/tui-skill-slash.test.ts',
+      'packages/server/test/skill-routes.test.ts',
+      'packages/web/test/slashMenuMerge.test.ts',
       'packages/cli/test/builtin-skills.test.ts',
       'packages/server/test/builtin-skills.test.ts',
     ],

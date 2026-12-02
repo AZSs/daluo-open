@@ -9,7 +9,9 @@ import { createWebVerifyTool, 动作摘要, WEB_VERIFY_INSTALL_HINT } from '../.
  * 真浏览器驱动属于冒烟（需 `npm i -D playwright && npx playwright install chromium`），不进 pre-commit。
  */
 
-const tool = createWebVerifyTool()
+// 显式给一个「加载不到」的实现：本机可能真的装了 Playwright（开发机），
+// 那样缺失路径就测不到——判据必须不依赖运行环境。
+const tool = createWebVerifyTool({ load: async () => undefined })
 
 describe('[AC-8] 参数与缺失依赖', () => {
   it('[AC-8] 没装 Playwright ⇒ 可行动的安装提示（不假装验证过）', async () => {
