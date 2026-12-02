@@ -219,10 +219,17 @@ export { TokenEstimator } from './session/token-estimator.ts'
 export { FileSystemSkillProvider, parseSkillMd, skillRootsFromEnv, SKILL_ROOTS_ENV } from './skill/fs-provider.ts'
 export { PluginSkillProvider, PLUGIN_ROOT_TOKENS, PLUGIN_SKILLS_ENV, PLUGIN_SKILL_MAX_BYTES, PLUGIN_SKILL_MAX_DEPTH, PLUGIN_SKILL_MAX_DIRS, PLUGIN_SKILL_MAX_SKILLS, 插件技能开着 } from './skill/plugin-provider.ts'
 export { 技能用户级根开着, 技能用户级根旋钮 } from './skill/roots-knob.ts'
+export { BUNDLED_SKILLS, BundledSkillProvider, 内置技能开着 } from './skill/bundled-provider.ts'
+export { skillInvocationFlagsOf, 模型可见的 } from './skill/invocation-flags.ts'
+export type { BundledSkillProviderOptions, BundledSkillSource } from './skill/bundled-provider.ts'
+export type { SkillInvocationFlags } from './skill/invocation-flags.ts'
 export type { FileSystemSkillProviderOptions, SkillRoot } from './skill/fs-provider.ts'
 export type { PluginSkillProviderOptions } from './skill/plugin-provider.ts'
 export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderObservation, SkillSource } from './skill/provider.ts'
 export { SkillRegistry } from './skill/registry.ts'
+export { SkillGrants, 会话技能授权, 解析允许工具 } from './skill/grant.ts'
+export type { SkillRuntime } from './skill/runtime.ts'
+export type { SkillCommandExecutor, SkillCommandResult } from './skill/interpolate.ts'
 
 // ── 会话检索与派生索引 ──
 // 检索是消费者会用的能力面；语法/internal 结构（grams、扫描打分、派生表结构）不公开。

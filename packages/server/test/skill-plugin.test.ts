@@ -58,10 +58,12 @@ async function 写普通技能(root: string, 名: string, 来源: string): Promi
 }
 
 describe('插件包内 skills：server 装配（AC-22）', () => {
-  it('[AC-22] ★ 开关关 + 无 skillRoots ⇒ 仍是 undefined（现状逐字不变）', async () => {
+  it('[AC-22] ★ 开关关 + 无 skillRoots ⇒ 仍是 undefined（内置来源也关掉才测得到这条现状）', async () => {
     const 家 = await 临时目录()
     await 写插件技能(家, 'p', 'from-plugin')
-    const bridge = 装配(家, {})
+    // 2026-12-02：内置来源默认开（`spec/builtin-skills.md`）——它会在无 skillRoots 时也建注册表，
+    // 所以这条「插件关掉 ⇒ undefined」的现状要用 `DALUO_BUILTIN_SKILLS=0` 才是同一个前提。
+    const bridge = 装配(家, { DALUO_BUILTIN_SKILLS: '0' })
     expect(bridge.buildSkills()).toBeUndefined()
   })
 

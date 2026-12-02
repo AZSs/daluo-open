@@ -23,7 +23,10 @@ import {
   EventLog,
   FileSystemSkillProvider,
   loadSettingsSync,
+  BundledSkillProvider,
+  会话技能授权,
   PluginSkillProvider,
+  内置技能开着,
   插件技能开着,
   外部Hook配置,
   SETTING_PLUGINS_DISABLED,
@@ -88,6 +91,8 @@ export interface ToolBridgeDeps {
 }
 
 export interface ToolBridge {
+  /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，policy 每次判定现取。 */
+  skillGrants: 会话技能授权
   buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }>
   modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }>
   modelCatalog(
@@ -109,6 +114,11 @@ export interface ToolBridge {
 }
 
 export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
+  /**
+   * 技能授权（`spec/builtin-skills.md` §3）：**按 session 分桶**。
+   * 放在本函数作用域（不是 decision 装配里）——decision 会因切根/插件启停重建，分桶表不该跟着丢。
+   */
+  const skillGrants = new 会话技能授权()
   const enableIndex = deps.opts.enableSessionIndex ?? true
   const guardian = deps.opts.guardian ?? true
   const guardianLlm = guardian === false ? undefined : guardian === true ? deps.opts.llm : guardian
@@ -142,6 +152,8 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   const 配置env = deps.opts.env ?? process.env
   // 开关坏值在**构造时** fail loud（不是第一条 /chat 才 500）
   const 插件技能 = 插件技能开着(配置env)
+  /** 内置技能（`spec/builtin-skills.md` §1）：默认开；坏值在这里就抛（启动即响）。 */
+  const 内置技能 = 内置技能开着(配置env)
   /**
    * **记忆面总闸**（`spec/a4-memory.md` 演进「env 门」，2026-11-13）：显式 `opts.enableMemory` 优先，
    * `DALUO_MEMORY` 作进程级兜底（与 `requireGoalCompletion: goalModeFromEnv(...) || 设置` 同一口径）。
@@ -279,6 +291,9 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
         // **技能目录自动进只读白名单**（R16）：技能根与策略根是同一份事实——分两处写必然漂，
         // 所以在这里并入，产品只写一次 `skillRoots`。显式给的 `readOnlyRoots` 与技能根合并（去重）。
         ...(只读可及根().length > 0 ? { readOnlyRoots: 只读可及根() } : {}),
+        // 技能声明的 `allowed-tools`：按**本次 pre-execution 的 sessionId** 现取（服务端多会话并发，
+        // 共用一份就会串权限）。CLI 单会话，取值函数忽略参数。
+        rules: (sessionId?: string) => skillGrants.snapshot(sessionId),
       },
       ...(guardianLlm
         ? {
@@ -352,7 +367,8 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
      *（否则 HTTP 会话永远拿不到插件技能）。关闭时先前的 `undefined` 口径逐字不变。
      */
     const 根数 = deps.opts.skillRoots?.length ?? 0
-    if (根数 === 0 && !插件技能) return undefined
+    // 内置来源默认开 ⇒ **即使没有 skillRoots** 也要建注册表（否则 HTTP 会话拿不到内置技能）。
+    if (根数 === 0 && !插件技能 && !内置技能) return undefined
     const 注册表 = new SkillRegistry()
     // 每 run 新建：根要跟着**当前工作区**走（见 /chat 那处的注释）。configHome 注入进 provider，
     // 否则测试会去扫**用户真实**的 `<home>/.config/daluo/skills`（同 configDir 那条先例）。
@@ -371,6 +387,10 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
     if (插件技能) {
       // 与 settings / mods / 凭证用**同一个** configDir（不要拿配置 env 重算一次 XDG）
       注册表.registerProvider(new PluginSkillProvider({ pluginsDir: join(deps.configDir(), 'plugins') }))
+    }
+    // **最后**注册：项目/用户/插件的同名技能先胜，产品自带的盖不掉用户自己写的那份。
+    if (内置技能) {
+      注册表.registerProvider(new BundledSkillProvider())
     }
     return 注册表
   }
@@ -469,6 +489,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   }
 
   return {
+    skillGrants,
     buildTools,
     modelFor,
     modelCatalog,

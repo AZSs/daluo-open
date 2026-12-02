@@ -119,6 +119,8 @@ export interface ChatRoutesDeps {
   readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
   /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
   readonly buildSkills: () => SkillRegistry | undefined
+  /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，与 policy 的 `rules` 取值函数同一份。 */
+  readonly skillGrants: import('@daluo/core').会话技能授权
   /** 决策点装配（spec/plugin-system.md 决策 6）：按根缓存，与页面侧同一份。 */
   readonly decisionFor: (probe: DiagnosticsProbeFn | undefined, builtinTools: readonly Tool[]) => Promise<DecisionAssembly>
   /** 会话生效模型：日志里的 model-changed ?? 设置默认 ?? 客户端自带。 */
@@ -201,6 +203,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
         // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
         let 本run: RunHandle | undefined
+        /** 本轮技能授权桶键（finally 里要按它清桶；声明在 try 外，理由同 chatLogFile）。 */
+        let 本轮授权会话: string | undefined
         // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
         // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
         try {
@@ -343,9 +347,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           // R14：顺手在这一趟里取**开跑那一刻的会话标签**（`labelsOf` 是独立投影，不碰 fold）——
           // run 的 meta 缺省快照它。多读一次日志只为取标签是不必要的 IO，两者共用这一次 restore。
           let 会话标签: Readonly<Record<string, string>> = {}
+          /**
+           * **日志里的会话 id**（policy 的 `exec.sessionId` 就是它，见 tool-dispatch 取 `log.state.sessionId`）。
+           * 技能授权桶必须用同一个键——用请求里的 `chat.sessionId` 会错位：缺省请求 id 是服务端现造的
+           * `s-${ts}`，而 policy 读的是日志 id，两边不是同一个值，结果就是「加载了不生效 + 旧规则不回收」。
+           */
+          let 日志会话id: string | undefined
           try {
             const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
             deps.effectiveProfile.set(恢复.state.profile)
+            日志会话id = 恢复.state.sessionId
             会话标签 = labelsOf(恢复.snapshot())
           } catch {
             deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
@@ -499,6 +510,18 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(档?.tools !== undefined ? { toolAllowlist: [...档.tools, ...档可提名] } : {}),
             // R15：技能接口（此前服务端**一个都不传** ⇒ HTTP 会话里技能工具压根不注册）
             ...(runSkills === undefined ? {} : { skills: runSkills }),
+            // 技能运行时（`spec/builtin-skills.md` §3）：按**日志会话 id** 分桶（policy 的 `exec.sessionId`
+            // 就是它），开跑前清掉本会话上一轮的规则；**没有技能面就不建桶**（否则每个请求都留一个空桶）。
+            ...(runSkills === undefined
+              ? {}
+              : {
+                  skillRuntime: (() => {
+                    本轮授权会话 = 日志会话id ?? sessionId
+                    const grants = deps.skillGrants.for(本轮授权会话)
+                    grants.clear()
+                    return { grants }
+                  })(),
+                }),
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
             // 这里只把名单交给 runner 做**过滤**——listing / 工具 description / 加载面三处同源。
             ...(档?.skills !== undefined ? { skillAllowlist: 档.skills } : {}),
@@ -691,6 +714,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             deps.live.dropped.delete(chatLogFile)
             if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
           }
+          /**
+           * 技能授权是 run 级：收尾时**删掉本会话的桶**（不只是清规则）。不删的话长跑服务里
+           * 每个新 sessionId 都会在 Map 里留下一份永不使用的空桶。
+           */
+          if (本轮授权会话 !== undefined) deps.skillGrants.clear(本轮授权会话)
           // R10：正常/被取消的收尾（取消不特殊，它只是另一个终止原因）
           if (本run !== undefined) deps.runs.finish(本run.id, { status: 本run.abort.signal.aborted ? 'cancelled' : 'done' })
           // 注意：**不在这里 dispose 决策点 ctx**——它是装配级的（插件与其注册表都挂在上面），

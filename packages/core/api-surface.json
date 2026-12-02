@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 450,
+  "count": 464,
   "exports": [
     {
       "name": "AgentProfile",
@@ -35,6 +35,22 @@
     {
       "name": "AssistantDeltaSchema",
       "kind": "value"
+    },
+    {
+      "name": "BUNDLED_SKILLS",
+      "kind": "value"
+    },
+    {
+      "name": "BundledSkillProvider",
+      "kind": "both"
+    },
+    {
+      "name": "BundledSkillProviderOptions",
+      "kind": "type"
+    },
+    {
+      "name": "BundledSkillSource",
+      "kind": "type"
     },
     {
       "name": "COMPLETION_GUARD_STEP_ID",
@@ -813,7 +829,23 @@
       "kind": "type"
     },
     {
+      "name": "SkillCommandExecutor",
+      "kind": "type"
+    },
+    {
+      "name": "SkillCommandResult",
+      "kind": "type"
+    },
+    {
       "name": "SkillDefinition",
+      "kind": "type"
+    },
+    {
+      "name": "SkillGrants",
+      "kind": "both"
+    },
+    {
+      "name": "SkillInvocationFlags",
       "kind": "type"
     },
     {
@@ -834,6 +866,10 @@
     },
     {
       "name": "SkillRoot",
+      "kind": "type"
+    },
+    {
+      "name": "SkillRuntime",
       "kind": "type"
     },
     {
@@ -1617,6 +1653,10 @@
       "kind": "value"
     },
     {
+      "name": "skillInvocationFlagsOf",
+      "kind": "value"
+    },
+    {
       "name": "skillRootsFromEnv",
       "kind": "value"
     },
@@ -1662,6 +1702,14 @@
     },
     {
       "name": "withLogLock",
+      "kind": "value"
+    },
+    {
+      "name": "会话技能授权",
+      "kind": "both"
+    },
+    {
+      "name": "内置技能开着",
       "kind": "value"
     },
     {
@@ -1729,6 +1777,10 @@
       "kind": "value"
     },
     {
+      "name": "模型可见的",
+      "kind": "value"
+    },
+    {
       "name": "用户级档目录开着",
       "kind": "value"
     },
@@ -1746,6 +1798,10 @@
     },
     {
       "name": "空读位表",
+      "kind": "value"
+    },
+    {
+      "name": "解析允许工具",
       "kind": "value"
     },
     {

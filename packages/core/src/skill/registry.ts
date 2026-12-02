@@ -50,6 +50,11 @@ export class SkillRegistry {
     this.providers.push(provider)
   }
 
+  /** 已注册的来源名（注册顺序）。诊断与装配判据用——看不到「装了哪些来源」，漏装就只能靠现象猜。 */
+  providerNames(): readonly string[] {
+    return this.providers.map((p) => p.name)
+  }
+
   /**
    * 合并全部 provider 的候选（first-wins）。单 provider 失败 → warn 跳过（隔离）。
    * 结果按 name 排序——listing 输出稳定，不随 provider/readdir 顺序漂。

@@ -44,6 +44,7 @@ export interface 非旋钮记载 {
 export const 非旋钮: readonly 非旋钮记载[] = [
   { 模式: 'DALUO_LLM_', 理由: '拼名用的裸前缀（`DALUO_LLM_<KEY>`），本身不是可设的变量——**精确匹配**，别按前缀，否则会吞掉整族 LLM 旋钮' },
   { 模式: 'DALUO_VERIFY_MAX_', 理由: '同上（`DALUO_VERIFY_MAX_TURNS` / `_MINUTES` 各自单独登记）' },
+  { 模式: 'DALUO_SKILL_DIR', 理由: '技能正文里的**模板占位**（加载时替换成技能目录绝对路径，`spec/builtin-skills.md` §1），不是环境变量——没人从 env 读它' },
   { 模式: 'DALUO_FORMAT_VERSION', 理由: '导出常量：JSONL 格式版本号（`session/storage/jsonl.ts`），不是配置' },
   { 模式: 'DALUO_THEME', 理由: '**故意没有这个旋钮**（spec/tui.md 刀19 的取舍）：主题偏好走设置项 `ui.theme`（一个偏好一个落点，与网页端同一份）——源码里只出现在 `tui/theme.ts` 那段「为什么不加它」的注释里，没人读它' },
 ]
@@ -125,6 +126,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   },
   { 名: 'DALUO_SESSION_MAX_MINUTES', 用途: '本次 run 的**墙钟**上限（分钟）。工具密集的任务里「轮数」不 bind（一轮能调上百次工具），不设就只能靠外部 kill——被 kill 时产品来不及收尾、日志里也没有「预算耗尽」', 缺省: '不设（不设 = 不限，行为与加旋钮前一致）', 落点: 'spec/budget.md' },
   { 名: 'DALUO_SESSION_MAX_TURNS', 用途: '本次 run 的轮次上限', 缺省: '200', 落点: 'spec/budget.md' },
+  { 名: 'DALUO_BUILTIN_SKILLS', 用途: '内置技能来源开关（随包发布的 SKILL.md 正文注册进技能面）；写 0 关', 缺省: '开（不设 = 开；坏值 fail loud）', 落点: 'spec/builtin-skills.md' },
   { 名: 'DALUO_SKILL_ROOTS', 用途: '技能根目录（路径分隔符分隔）', 缺省: 'cwd + `~/.daluo/skills`', 落点: 'spec/skill.md' },
   { 名: 'DALUO_SKILL_USER', 用途: '技能要不要读用户级发现根（`<configHome>/skills` 与 `<home>/.claude/skills`）；写 0 = 本项目独占', 缺省: '读（不设 = 读；坏值 fail loud）', 落点: 'spec/skill.md' },
   { 名: 'DALUO_SLOW_OP_MS', 用途: '同步热路径「慢操作探针」的阈值（ms；只在 `--debug` 下被读）', 缺省: '100', 落点: 'spec/perf-probe.md', 默认关的子系统: true },

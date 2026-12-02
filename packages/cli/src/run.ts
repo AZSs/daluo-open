@@ -487,6 +487,9 @@ async function main() {
       sessionId, logFile, llm, decision, tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
       requireGoalCompletion: s.goalMode, // 目标模式（缺省关，DALUO_GOAL=1 开）
       skills: s.skills, // 技能注册表（spec/skill.md）
+      // 技能运行时（spec/builtin-skills.md）：`allowed-tools` 的授权是 **run 级**——开跑前清空，
+      // 上一次 run 里加载的技能不会给这一次留下放行规则。
+      skillRuntime: (() => { s.skillGrants.clear(); return { grants: s.skillGrants } })(),
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget,
@@ -554,6 +557,8 @@ async function main() {
     })
     本轮ok = true
 
+    // 技能授权是 run 级：跑完就撤（异常路径由进程退出兜底，下一次 run 开跑前还会再清一次）。
+    s.skillGrants.clear()
     const durationMs = Date.now() - startedAt
     if (structured) {
       // 收尾时仍在跑的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴。
@@ -624,6 +629,8 @@ async function main() {
       }
     }
   } finally {
+    // 技能授权是 run 级：异常/中断路径同样要撤（成功路径已撤，这里幂等）
+    s.skillGrants.clear()
     // **收尾终止进程内后台任务**（GitHub issue #48，`spec/bash-background.md` 决策 8）。
     // 后台任务是进程内运行态（进程死即灭、不跨进程续跑），没有理由让任意一条后台命令的 timeout
     // 决定本进程的寿命——否则平台看到的墙钟 ≫ `duration_ms`，外部硬超时的 SIGKILL 还会跳过收尾
