@@ -31,6 +31,7 @@ import { createWorktreeTool } from './tools/worktree.ts'
 import { createNotifyTool } from './tools/notify.ts'
 import { createReportFindingsTool } from './tools/report-findings.ts'
 import { createWebVerifyTool } from './tools/web-verify.ts'
+import { createDesktopVerifyTool } from './tools/desktop-verify.ts'
 import { createMonitorTool } from './tools/monitor.ts'
 import { resolveSessionIndex, sessionsDirOf, toolResultsDirOf } from '../session/project-paths.ts'
 import { resolveDocIndex } from '../docs/doc-index.ts'
@@ -175,6 +176,8 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     createReportFindingsTool(),
     // 网页验证驱动（`spec/verify.md` §3）：Playwright 按需加载，没装就给可行动的安装提示
     createWebVerifyTool(),
+    // 桌面端验证（`spec/verify.md` §3）：Playwright `_electron`，同样按需加载
+    createDesktopVerifyTool(),
     createMonitorTool({ cwd }),
     /**
      * 联网搜索（`T-01`，`spec/web-fetch.md` 演进节）。**只在配了端点时注册**：没配就等于模型看不到这个工具
