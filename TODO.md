@@ -2480,3 +2480,41 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 **判据**：新增 AC-28；三份测试 core 18 / cli 5 / server 7；`spec-scenarios-gate` 加注释假绿用例。
 红证：在 HEAD 的临时 worktree 跑新 AC-28 ⇒ **4 failed / 14 skipped，exit 1**；修复后全绿。
 `DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**787 文件通过 / 1 skipped，9017 passed / 7 skipped**（2026-12-02）。
+
+**边界补齐（2026-12-02 追加）**：`plugins/` 条目数上限 100（`PLUGIN_SKILL_MAX_PACKAGES`，超限置
+`complete:false`）；`nlink > 1` 的硬链接拒绝（`realpath` 无法证明 inode 在包内）。对应 AC-24 两条回归。
+
+### serve 对外形态审查修复（下游 2026-12-02 清单 #1/#2/#8/#10；`postmortem/0017`）
+
+**缺口**：下游把 `daluo web` 以对外模式接进容器/K8s，审查清单十条里四条是 bug / 纪律不一致（逐条对照源码核实属实）：
+①声明了 `DALUO_SERVE_PUBLIC_ORIGIN` 却没设 `DALUO_SERVE_TOKEN` ⇒ 静默退回进程内随机 token（只打印在本机启动行，
+云端没人看得到：`/health` 200、业务调用一律 401）；②`/health` 被信任围栏挡（kubelet 直连 Pod IP 的 Host 不带域）
+⇒ Pod 永远 NotReady；③不传 `--cwd` 时工作根静默继承设置里上次的项目、零行日志；④provider 设置页的项目根走另一条链
+（`opts.cwd ?? process.cwd()`，跳过「记住的工作区」）。
+
+**落地**：
+- `resolveServeToken(raw, trust)`：trust 非空而 token 为空 ⇒ 启动时抛，报错点名两个旋钮（与 `resolveServeHost` 的
+  「非 loopback 必须先声明公开源」同级）。本机形态逐字不变；校验留在命令层，seam 不拦（嵌入方自己取 `launchToken` 是正当用法）。
+- 围栏例外**按路由声明**：`RouteDef.fence: 'liveness'`（`routes.ts`），只许挂在 `public` 上（建表时抛）；派发先查表
+  再过围栏，把声明转交 `evaluateTrust(input, policy, { liveness })`。**只在对外模式成立、只豁免判据一（Host 允许集）、
+  只有 `/health` 一条**；缺 Host / Origin / `Sec-Fetch-Site`、`/auth` 与业务面、本机模式全部照旧。
+- 句柄 `workspaceRoot()` / `workspaceRootSource()`（`'cwd' | 'settings' | 'process' | 'switched'`），`switchRoot` 记
+  `switched`；`serveStartupLines` 末尾多一行「工作区根：<路径>（<来源>）」，`runServeCommand` 接线。
+  **不做 fail loud**（静默继承是既有功能，要钉死传 `--cwd`）。
+- `providerRoutes` 的 `projectRoot` 统一到 `activeRoot`（同一个旋钮不许两个入口两套待遇）。
+- spec：`spec/web-transport.md` §2 / §3 / §4 / §8 + Testing Decisions；`spec/settings.md` 决策 3 修订补一段。
+
+**没修（形态边界，待决策）**：#3 不支持跨源、#4 公开源单值、#5 `/chat` 无并发闸、#6 `maxDurationMs` 是回合边界判据不是闹钟、
+#7 `/health` 不表达就绪、#9 活动根是进程级的——逐条带证据记在 `spec/web-transport.md` §8「对外形态的已知边界」。
+要翻哪一条先在那里立决策。
+
+**判据**（先红后绿）：修前真实进程复现三份（`postmortem/logs/0017-repro-issue1-before.txt`、`postmortem/logs/0017-repro-issue2-before.txt`、
+`postmortem/logs/0017-repro-issue8-10-before.txt`）；七个测试文件共 108 条，修前 **18 红 / 90 绿**（`postmortem/logs/0017-red.txt`）
+→ 修后 **108 绿**（`postmortem/logs/0017-green.txt`）。变异 9 处全红（`postmortem/logs/0017-mutations.txt`，各 exit=1，
+还原 md5 一致），其中 M3 抓出一次**空红**（建表校验那条判据被 `defs()` 辅助函数吃掉字段，改成直接构造 `RouteDef`）。
+新增/改动：`packages/server/test/trust.test.ts`、`packages/server/test/routes.test.ts`、
+`packages/server/test/trust-public.test.ts`（含裸 socket 真 HTTP 的 kubelet 形态）、`packages/server/test/provider-models.test.ts`、
+`packages/server/test/workspace-root-source.test.ts`（新）、`packages/cli/test/serve.test.ts`、
+`packages/cli/test/serve-public-e2e.test.ts`（新，真起进程）。
+`npm run check` 全绿：**789 文件通过 / 1 skipped，9031 passed / 7 skipped**，typecheck 0 错误（2026-12-02；数字取自在 `7a545d3f`
+叠加本改动的那次实测——同日另一笔提交 `e3921008` 在其之后落地，本提交自身经 pre-commit 全量检查放行）。

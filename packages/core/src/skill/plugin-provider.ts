@@ -39,6 +39,9 @@ export const PLUGIN_SKILL_MAX_DEPTH = 8
 /** 单次发现最多遍历多少目录（含 skills 根；与「最多收 200 条技能」分开记账）。 */
 export const PLUGIN_SKILL_MAX_DIRS = 300
 
+/** `<configHome>/plugins` 下最多扫多少个条目（防十万个空包目录逐个 lstat/读 manifest）。 */
+export const PLUGIN_SKILL_MAX_PACKAGES = 100
+
 /** 技能正文/描述里认的两个根路径变量（CC / Wave 各一个）。 */
 // 用拼接构造而不是字面量：本仓的工具名结构门会把单/双引号里的 `${大写常量}` 当成
 // 「常量插值没生效」的静默 bug；这两个是**插件契约里的字面 token**，不是本仓常量。
@@ -170,6 +173,13 @@ export class PluginSkillProvider implements SkillProvider {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
       this.warn(`插件技能目录读不了（按没有技能继续）：${单行(String(error))}`)
       return { candidates: [], complete: false }
+    }
+    if (目录s.length > PLUGIN_SKILL_MAX_PACKAGES) {
+      记不完整(
+        `plugins 目录条目数超过 ${PLUGIN_SKILL_MAX_PACKAGES}，只扫前 ${PLUGIN_SKILL_MAX_PACKAGES} 个：` +
+          `${单行(目录s[PLUGIN_SKILL_MAX_PACKAGES] ?? '')}`,
+      )
+      目录s = 目录s.slice(0, PLUGIN_SKILL_MAX_PACKAGES)
     }
 
     interface 包定位 {
@@ -364,6 +374,11 @@ export class PluginSkillProvider implements SkillProvider {
           记(`插件 ${包.name} 的 ${rel} 不是文件（跳过）`)
           continue
         }
+        if (状态.nlink > 1) {
+          // realpath 只能证明**路径**在包内，证明不了 inode 不是包外文件的硬链
+          记(`插件 ${包.name} 的 ${rel} 是硬链接（nlink=${状态.nlink}，跳过：无法保证目标在包内）`)
+          continue
+        }
         if (状态.size > PLUGIN_SKILL_MAX_BYTES) {
           记(`插件 ${包.name} 的 ${rel} 过大（>${PLUGIN_SKILL_MAX_BYTES} 字节，跳过）`)
           continue
@@ -453,6 +468,10 @@ export class PluginSkillProvider implements SkillProvider {
       return undefined
     }
     if (!状态.isFile()) return undefined
+    if (状态.nlink > 1) {
+      this.warn(`插件 ${loc.pkgName} 的 ${loc.rel} 是硬链接（nlink=${状态.nlink}），已拒绝`)
+      return undefined
+    }
     if (状态.size > PLUGIN_SKILL_MAX_BYTES) {
       this.warn(`插件 ${loc.pkgName} 的 ${loc.rel} 过大（>${PLUGIN_SKILL_MAX_BYTES} 字节），已拒绝`)
       return undefined
