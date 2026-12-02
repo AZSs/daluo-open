@@ -1,3 +1,5 @@
+import { 端类型Of, 端类型文案 } from './surface.ts'
+
 /**
  * 内置技能的**代码钩子**（`spec/skill-hooks.md`）：加载正文时按参数与运行时事实拼段落。
  *
@@ -223,8 +225,30 @@ export const codeReviewHook: BuiltinSkillHook = ({ rawArgs, facts }) => {
   }
 }
 
-// 内置技能与它的钩子一起注册（`spec/code-review.md`）。
+/**
+ * 内置 `verify` 的钩子（`spec/verify.md` §1）：把参数里的改动路径交给 `端类型Of`，把「该驱动哪一端」
+ * 拼进正文。**这是判定函数的唯一生产调用点**——只写函数不接线，等于正文与代码各一份标准。
+ */
+export const verifyHook: BuiltinSkillHook = ({ rawArgs }) => {
+  const 路径s = rawArgs
+    .split(/\s+/)
+    .map((x) => x.trim())
+    .filter((x) => x !== '' && x.includes('/'))
+  if (路径s.length === 0) return { sections: '' }
+  const plan = 端类型Of(路径s)
+  const 行s = [
+    '## 本改动的面（按参数里的路径自动判定）',
+    `- 要驱动的端：**${端类型文案(plan)}**`,
+    ...(plan.skippable
+      ? ['- 只有文档/类型声明：结论应为 `SKIP（没有运行时面）`，不要为了「有结论」硬跑一轮。']
+      : ['- 只驱动上面这些端；没覆盖到的端要在结论里明说「未覆盖」。']),
+  ]
+  return { sections: 行s.join('\n') }
+}
+
+// 内置技能与它的钩子一起注册（`spec/code-review.md` / `spec/verify.md`）。
 钩子表['code-review'] = codeReviewHook
+钩子表['verify'] = verifyHook
 
 /**
  * 对外的**只读快照**：第三方 import 不了、也改不了生产钩子表（冻结的是副本，不是内部那个表）。

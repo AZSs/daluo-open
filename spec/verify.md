@@ -31,21 +31,26 @@
 - AC-3：假设加载 `verify`，则正文要求第一次验证时把「怎么跑起来、怎么驱动」写成 `.daluo/skills/verifier-<scope>/SKILL.md` 并复用。
 - AC-4：假设改动只碰前端文件，当判定端类型，则得到 `web`；纯文档改动则 `skippable`（结论是 SKIP）。
 - AC-5：假设用默认内置表，当渲染模型侧清单，则 `run-skill-generator` 不在其中（`disable-model-invocation`），但显式按名仍能加载。
-- AC-6：假设加载 `run-skill-generator`，则正文要求产出 `SKILL.md` 与可提交的驱动脚本，且完成判据含「在干净环境里启动并驱动过」。
+- AC-6：假设加载 `run-skill-generator`，则正文要求产出 `SKILL.md` 与可提交的驱动脚本（`driver.mjs` 等），且完成判据含「在干净环境里启动并驱动过」。
+- AC-7：假设调用 `verify` 时把改动路径作为参数（如 `packages/web/src/a.tsx`），当加载技能，则正文追加「本改动的面」并给出 `web`；假设只给文档路径，则结论处提示 `SKIP`。
 
 ## 机制
 
 ### 1. 端类型判定（纯函数）
 
-`端类型Of(改动的文件路径[]) → { surfaces, skippable }`：
+`端类型Of(改动的文件路径[]) → { surfaces, skippable }`。**唯一生产调用点**：`verify` 的代码钩子
+（`skill/hooks.ts` 的 `verifyHook`）把参数里的路径交给它，并把结果拼进正文——正文只解释口径，不另写一份判定。
 
 | 改动落在 | 面 | 怎么驱动 |
 |---|---|---|
-| `packages/web/**`、`*.tsx`、样式 | `web` | Playwright：打开页面、走一遍流程、截图 |
-| `packages/cli/**`、`bin/**`、命令入口 | `terminal` | 真跑命令，抓 stdout/stderr 与退出码 |
-| `packages/desktop/**`、electron | `desktop` | 启动应用（或 mock 宿主）并驱动窗口 |
+| `packages/web/**`、`webview`、`ui`、`renderer`、`*.tsx`、样式 | `web` | Playwright：打开页面、走一遍流程、截图 |
+| `packages/cli/**`、`tui`、`bin/**`、`scripts/**` | `terminal` | 真跑命令，抓 stdout/stderr 与退出码 |
+| `packages/desktop/**`、`electron` | `desktop` | 启动应用（或 mock 宿主）并驱动窗口 |
 | 其它产品源码 | `library` | 从**包边界**调用公开导出，不在内部函数上写单元测试冒充 |
 | 只有 `.md` / `.d.ts` | —— | **SKIP**（没有运行时面） |
+
+**不参与判定**：测试与夹具（`.test.ts` / `test/` / `fixtures/`）——改测试不证明产品生效；`dist/` 产物——
+改产物不等于改行为。只剩这些路径时结论是 SKIP。顺序固定 `web → terminal → desktop`（多端并列，不合并）。
 
 **不默认成 web**：判不准时宁可 `library`。默认成 web 会产出与改动无关的「证据」，比不验证更坏。
 
@@ -56,6 +61,8 @@
 - **禁止**：跑测试/类型检查当验证、`import` 内部函数再 `console.log`（那是单元测试）、把「命令退出 0」当生效证据。
 - 结论三态：`PASS`（带证据）/ `FAIL`（带现象）/ `SKIP`（没有运行时面）。
 - 第一次生成的 `verifier-*` 技能必须写清**怎么启动**、**怎么驱动**（命令或脚本路径），供后续会话复用。
+- 发现根只扫**会话工作目录**的 `.daluo/skills`：改动在子目录时，项目技能要么放根上，要么由用户显式加技能根；
+  正文不承诺「子目录自动发现」。
 
 ### 3. `run-skill-generator` 内置技能（正文，默认不对模型可见）
 
