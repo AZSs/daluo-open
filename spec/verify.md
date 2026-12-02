@@ -22,7 +22,8 @@
 - 作为**维护者**，我要**第一次验证就把「怎么跑起来」沉淀成项目技能**，以便**下一个会话不必重新摸索启动方式**。
 
 **独立测试**：`packages/core/test/skill/verify-surface.test.ts`（端类型判定）、
-`packages/core/test/skill/verify-skill.test.ts`（两个内置技能的正文与调用面）。
+`packages/core/test/skill/verify-skill.test.ts`（两个内置技能的正文与调用面）、
+`packages/core/test/agent/web-verify.test.ts`（按需 Playwright 的缺失路径与参数校验）。
 
 ## 验收场景
 
@@ -33,6 +34,7 @@
 - AC-5：假设用默认内置表，当渲染模型侧清单，则 `run-skill-generator` 不在其中（`disable-model-invocation`），但显式按名仍能加载。
 - AC-6：假设加载 `run-skill-generator`，则正文要求产出 `SKILL.md` 与可提交的驱动脚本（`driver.mjs` 等），且完成判据含「在干净环境里启动并驱动过」。
 - AC-7：假设调用 `verify` 时把改动路径作为参数（如 `packages/web/src/a.tsx`），当加载技能，则正文追加「本改动的面」并给出 `web`；假设只给文档路径，则结论处提示 `SKIP`。
+- AC-8：假设本机没装 Playwright，当调用 `web_verify`，则返回**可行动的安装命令**而不是假装验证过；假设动作序列里有坏 `kind`/缺选择器/`fill` 缺值，则点名第几条；装了 Playwright 时驱动 url → 动作序列 → 截图并回结构化 `data`。
 
 ## 机制
 
@@ -64,7 +66,18 @@
 - 发现根只扫**会话工作目录**的 `.daluo/skills`：改动在子目录时，项目技能要么放根上，要么由用户显式加技能根；
   正文不承诺「子目录自动发现」。
 
-### 3. `run-skill-generator` 内置技能（正文，默认不对模型可见）
+### 3. 网页驱动 harness：`web_verify` 工具
+
+- 形态：**原生 Playwright API，按需加载**（`import('playwright')`，装不上再试 `playwright-core`）。
+- 为什么不选 Playwright MCP：要在用户侧配 server/端口，工具名随版本变；CLI（`npx playwright`）只能
+  打开/截图，做不了「点一下再截图」的动作序列。
+- 契约：`{ url, actions?: [{kind: 'click'|'fill'|'wait'|'text', selector, value?}], screenshot?, timeoutMs? }`
+  → 落盘截图 + `data: {url,title,screenshot,consoleErrors,动作数}`。
+- **没装 Playwright 时不静默降级**：回一段安装命令（`npm i -D playwright && npx playwright install chromium`），
+  与 `repo_graph` 的「始终注册、给可行动错误」同一条口径。
+- 真浏览器驱动属**冒烟**（需要装浏览器），不进 pre-commit；pre-commit 钉的是缺失依赖与参数校验。
+
+### 4. `run-skill-generator` 内置技能（正文，默认不对模型可见）
 
 - 目标：产出 `<unit>/.daluo/skills/run-<unit>/SKILL.md` + 驱动脚本（`driver.mjs` / `smoke.sh` / 内联 Playwright）。
 - 完成判据：**在干净环境里启动并驱动过**、驱动脚本与技能一起提交、`SKILL.md` 把驱动方式作为首选路径。
