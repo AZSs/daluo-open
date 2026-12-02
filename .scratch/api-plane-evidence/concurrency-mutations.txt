@@ -1,0 +1,7 @@
+# 并发闸 变异记录  HEAD=a04f5ecc（叠未提交改动）  2026-12-02T09:38:46.692Z
+✓ M1 闸永远放行  exit=1  Tests  6 failed | 5 passed (11)  还原后md5一致=true
+✓ M2 对外缺省不是 4  exit=1  Tests  2 failed | 9 passed (11)  还原后md5一致=true
+✓ M3 0 不是不限  exit=1  Tests  3 failed | 8 passed (11)  还原后md5一致=true
+✓ M4 非法值不抛  exit=1  Tests  1 failed | 10 passed (11)  还原后md5一致=true
+✓ M5 /runs 不报 limit  exit=1  Tests  1 failed | 10 passed (11)  还原后md5一致=true
+结论：全部变异转红、全部还原一致

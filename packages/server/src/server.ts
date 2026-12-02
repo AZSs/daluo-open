@@ -126,6 +126,7 @@ import { terminalRoutes } from './terminal-routes.ts'
 import { providerRoutes } from './provider-routes.ts'
 // 就绪探针（spec/web-readiness.md，2026-12-02）：/ready 查本地依赖、不打模型；/health 一个字不动
 import { readinessRoute } from './readiness.ts'
+import { parseMaxConcurrentRuns } from './concurrency.ts'
 // 工作区面五条路由（拆分第 4 刀）：只在「当前根 + 配置目录 + 切根动作」这条线上
 import { 切根许可, workspaceRoutes } from './workspace-routes.ts'
 import type { PolicyProfile } from '@daluo/core'
@@ -441,12 +442,15 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
    * **装配期 fail loud**（`spec/budget-duration-observability.md`、`spec/web-transport-public-deploy.md` AC-11）：
    * 这些旋钮写错了不该等到第一次 `/chat`（成 500）或第一次切根（成 500）才暴露。纯校验，返回值不缓存。
    */
-  {
-    const 配置env = opts.env ?? process.env
-    sessionBudgetFromEnv(配置env)
-    verifyBudgetFromEnv(配置env)
-    切根许可(配置env, opts.trust)
-  }
+  const 配置env = opts.env ?? process.env
+  sessionBudgetFromEnv(配置env)
+  verifyBudgetFromEnv(配置env)
+  切根许可(配置env, opts.trust)
+  /**
+   * **会话级并发闸的上限**（`spec/web-concurrency.md`）：本机缺省不限（行为逐字不变），对外模式缺省 4；
+   * `DALUO_SERVE_MAX_CONCURRENT_RUNS=0` 显式不限。在这里解析一次，装配期就把非法值炸掉。
+   */
+  const maxConcurrentRuns = parseMaxConcurrentRuns(配置env, opts.trust)
   const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
   const launchToken = opts.launchToken ?? newLaunchToken()
   const sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS
@@ -557,6 +561,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 会话生命周期一条（拆 `server.ts` 第 22 刀）：`POST /chat` —— 建 run → 装工具/技能/决策点 → 跑一轮 → 收尾。
     // 收的是那几张**跨请求共享表**的引用与一个可变量（`llmRef`）：单写者，另开一份会撞「已被外部改动」。
     ...chatRoutes({
+      maxConcurrentRuns,
       root: () => activeRoot,
       configDir,
       opts,
@@ -659,7 +664,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       busyReason: (file) => writerBusyReason({ runningOf, runningLogs, channels }, file),
     }),
     // 运行态四条（拆 `server.ts` 第 9 刀）：`/running` 与 `/runs*`（注册表由载体持有，这四条只读）。
-    ...runRoutes({ root: () => activeRoot, runs, runningOf, runningLogs, toolActivity }),
+    ...runRoutes({ maxConcurrentRuns, root: () => activeRoot, runs, runningOf, runningLogs, toolActivity }),
     // 终端面板九条路由（拆分第 2 刀搬去 `terminal-routes.ts`）：注册表由载体持有，根走 getter
     ...terminalRoutes({ terminals, root: () => activeRoot, env: opts.env ?? process.env }),
     // 授权应答面三条（拆 `server.ts` 第 8 刀）：`/answer` / `/grants` / `/grants/revoke`。

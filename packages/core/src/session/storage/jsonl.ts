@@ -299,7 +299,9 @@ async function appendLines(
   try {
     const before = await handle.stat()
     if (expected && (before.dev !== expected.dev || before.ino !== expected.ino || before.size !== expected.size)) {
-      throw new Error(
+      // **具名错误**（2026-12-02）：裸 `Error` 在 HTTP 面只能被兜成 500 `internal`，而这是「别的写者正在写」
+      // 的并发冲突——等那一轮结束就能重试。服务端据此映射 409 `busy`（见 `error-classify.ts`）。
+      throw new LogExternallyModifiedError(
         `EventLog: 日志文件 "${file}" 已被外部改动（预期 dev=${expected.dev} ino=${expected.ino} size=${expected.size}，` +
           `实际 dev=${before.dev} ino=${before.ino} size=${before.size}）——` +
           `继续写入会静默丢失已有历史并造成内存/磁盘分叉，故拒收`,
@@ -642,6 +644,17 @@ export function eventMaxBytes(type: string): number {
  * 三字段齐全是为了**如实报告**（对齐本仓 `snapshot.ts` / `tool-images.ts` 的「超限 ⇒ 拒 + 说清」风格）：
  * 消费方（CLI / 日志检视 / 未来的 HTTP 面）据此能指出「哪类事件、多大、上限多少」。
  */
+/**
+ * 日志文件在本次写入前**已被别的写者改动**（`dev/ino/size` 与预期不符）。语义是「并发写者冲突」而不是
+ * 「内部错误」：等那一轮结束就能重试，所以 HTTP 面映射 409 `busy`（与 `WriterBusyError` 同一处置）。
+ */
+export class LogExternallyModifiedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LogExternallyModifiedError'
+  }
+}
+
 export class EventTooLargeError extends Error {
   readonly type: string
   readonly bytes: number

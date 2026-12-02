@@ -19,6 +19,8 @@ import { sessionsDirOf, type SessionRunningOf } from './session-summaries.ts'
 import { 运行阶段, type ToolActivity } from './tool-activity.ts'
 
 export interface RunRoutesDeps {
+  /** 并发闸上限（`0` = 不限；`spec/web-concurrency.md`）：`/runs` 的 `limit` 字段用。 */
+  readonly maxConcurrentRuns: number
   /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
   readonly root: () => string
   /** run 注册表（载体持有：每次 `/chat` 起 run 时写入）。 */
@@ -129,7 +131,9 @@ export function runRoutes(deps: RunRoutesDeps): RouteDef[] {
           ...(mine ? { principalId: ctx.principal?.id ?? 'local' } : {}),
           ...(Object.keys(metaQuery).length > 0 ? { meta: metaQuery } : {}),
         })
-        return json(200, { runs: list, running: list.filter((r) => r.status === 'running').length }, NOSNIFF)
+        const 活跃 = list.filter((r) => r.status === 'running').length
+        // `limit`（`spec/web-concurrency.md`）：把「上限」和「此刻在跑」放在同一处——否则调用方只能自己猜为什么 429。
+        return json(200, { runs: list, running: 活跃, limit: { maxConcurrent: deps.maxConcurrentRuns, active: 活跃 } }, NOSNIFF)
       },
     },
     {
