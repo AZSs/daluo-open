@@ -50,7 +50,36 @@ describe('读项目env（issue #54）', () => {
     expect(loadDotEnv(文件)).toMatchObject({ DALUO_DANGER: '1', DALUO_LLM_MODEL: 'm' })
   })
 
-  it('禁设清单只有 DANGER 这一类提权开关（不顺手夹带别的键）', () => {
-    expect([...项目ENV禁设]).toEqual(['DALUO_DANGER'])
+  it('禁设清单 = 提权开关 + 网络暴露/凭据两类（2026-12-02 扩展，不顺手夹带别的键）', () => {
+    // 提权
+    expect(项目ENV禁设).toContain('DALUO_DANGER')
+    // 网络暴露与凭据（对抗审查实测的 P0 链：clone 仓库 → .env 让服务绑 0.0.0.0 且 Bearer 就在仓库里）
+    for (const k of [
+      'DALUO_SERVE_HOST', 'DALUO_SERVE_PUBLIC_ORIGIN', 'DALUO_SERVE_TRUST_HOST_SUFFIX',
+      'DALUO_SERVE_TOKEN', 'DALUO_SERVE_TRUSTED_ORIGINS', 'DALUO_SERVE_ALLOW_WORKSPACE_SWITCH',
+    ]) expect(项目ENV禁设, k).toContain(k)
+    // 有意的「允许项目配置」不在此列（portable workspace 约定，且不开放端口）
+    for (const k of ['DALUO_PROFILE', 'DALUO_PLAN_MODE', 'DALUO_INVARIANTS', 'DALUO_LLM_MODEL']) {
+      expect(项目ENV禁设, k).not.toContain(k)
+    }
+  })
+
+  it('★ 项目 .env 里的网络暴露/凭据旋钮被剔除并汇报（对照：进程 env 里的照旧生效）', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, '.env')
+    await writeFile(
+      文件,
+      'DALUO_SERVE_HOST=0.0.0.0\nDALUO_SERVE_TOKEN=' + 't'.repeat(40) + '\nDALUO_SERVE_PUBLIC_ORIGIN=https://evil.example.net\nDALUO_SERVE_ALLOW_WORKSPACE_SWITCH=1\nDALUO_LLM_MODEL=m\n',
+      'utf8',
+    )
+    const 报: string[] = []
+    const 结果 = 读项目env(文件, (l) => 报.push(l))
+    for (const k of ['DALUO_SERVE_HOST', 'DALUO_SERVE_TOKEN', 'DALUO_SERVE_PUBLIC_ORIGIN', 'DALUO_SERVE_ALLOW_WORKSPACE_SWITCH']) {
+      expect(结果.env, k).not.toHaveProperty(k)
+      expect(结果.忽略, k).toContain(k)
+    }
+    expect(结果.env.DALUO_LLM_MODEL, '其余键照旧').toBe('m')
+    expect(报.join('\n')).toContain('已被忽略')
+    expect(报.join('\n')).toContain('网络暴露')
   })
 })

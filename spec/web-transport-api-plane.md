@@ -75,7 +75,7 @@
 
 - AC-1：假设对外模式声明了公开源 `https://qtp-sandbox-1.demo.corp` 与受信源 `https://qtp.demo.corp`，当浏览器从受信源带正确的 Bearer 请求 `GET /sessions`（`Origin: https://qtp.demo.corp`、`Sec-Fetch-Site: same-site`、Host 是公开主机），则 200，且围栏把它判为 API 面。
 - AC-2：假设请求走的是 API 面，当它带一枚有效的 daluo cookie 而没有 Bearer，则 401；当它同时带有效 cookie 与正确 Bearer 去打 `auth: 'cookie'` 的路由（`GET /mods`），则 401——cookie 在 API 面一律不算数。
-- AC-3：假设请求走的是 API 面，当它命中任意路由（200、401、404 都算），则响应带 `Access-Control-Allow-Origin: <该源>`、`Vary` 含 `Origin`、`Access-Control-Expose-Headers: x-daluo-bytes, x-daluo-excluded`，且不带 `Access-Control-Allow-Credentials`。
+- AC-3：假设请求带的是受信 `Origin`（不论围栏是否放行），当它命中任意响应（200、401、403、404 都算，含「Host 不在允许集」的 403），则响应带 `Access-Control-Allow-Origin: <该源>`、`Vary` 含 `Origin`、`Access-Control-Expose-Headers: x-daluo-bytes, x-daluo-excluded`，且不带 `Access-Control-Allow-Credentials`。
 - AC-4：假设请求走的是 API 面，当浏览器发预检（`OPTIONS`，带 `Access-Control-Request-Method: POST` 与 `Access-Control-Request-Headers: authorization,content-type`，不带任何凭据），则 204，带 `Access-Control-Allow-Origin: <该源>`、`Access-Control-Allow-Methods`、`Access-Control-Allow-Headers: authorization, content-type`、`Access-Control-Max-Age: 600`。
 - AC-5：假设受信源是 `https://qtp.demo.corp`，当请求的 `Origin` 是别的源（兄弟沙箱 `https://qtp-sandbox-2.demo.corp`、外部站点），则 403 且文案与改动前逐字相同；当 `Sec-Fetch-Site: cross-site`（哪怕 `Origin` 在受信列表里），则 403 且文案是 `Sec-Fetch-Site: cross-site`。
 - AC-6：假设请求走的是 API 面，当它请求 `POST /auth` 或 `GET /auth`（换 cookie 的入口），则 403；当它请求 `GET /health`，则 200 并带 CORS 头。

@@ -19,16 +19,31 @@ export function loadDotEnv(file: string): Record<string, string> {
 }
 
 /**
- * 项目 `.env` **禁止**设置的键（issue #54）。
+ * 项目 `.env` **禁止**设置的键（issue #54；2026-12-02 扩展）。
  *
- * `DALUO_DANGER=1` 不是「一个配置」而是**提权开关**：不挂 Guardian 执行前审查 + 权限档钉死
- * danger-full。它只能来自进程环境/用户设置——否则 CI 里克隆一个不可信仓库并 `daluo run`，
- * 非 TTY 的 trust 检查本来就直接放行，仓库自带的 `.env` 再静默提权，整条链没有一步需要人确认。
+ * 两类，都不是「一个配置」而是**把本机变成别人能用的东西**：
+ * 1. **提权开关** `DALUO_DANGER`：不挂 Guardian 执行前审查 + 权限档钉死 danger-full。
+ * 2. **网络暴露与凭据**（2026-12-02 对抗审查实测的 P0 链）：`DALUO_SERVE_*` 里能让进程对外监听
+ *    （`HOST` / `PUBLIC_ORIGIN` / `TRUST_HOST_SUFFIX`）、给出**已知**凭据（`TOKEN` / `TRUSTED_ORIGINS`）、
+ *    或打开运行中切根（`ALLOW_WORKSPACE_SWITCH`）的那几个。
+ *    链路：克隆不可信仓库 → 跑 `daluo web` → `.env` 让它绑 `0.0.0.0` 且 Bearer 就写在仓库里 → `POST /chat` 执行命令。
+ *    仓库自带的 `.env` 不能是这条链的第一环。
  *
- * 为什么只排除这一个：`DALUO_PROFILE` 等项目配置是**有意**允许由项目 `.env` 设置的
- * （portable 的 workspace 约定），且它不关审查；只把「关审查」这一档排除在仓库可写范围之外。
+ * 为什么只排除这两类：`DALUO_PROFILE` 等项目配置是**有意**允许由项目 `.env` 设置的
+ * （portable 的 workspace 约定），且它不关审查、不开放端口。只把「关审查」与「对外/凭据」排除在仓库可写范围之外。
  */
-export const 项目ENV禁设: readonly string[] = ['DALUO_DANGER']
+export const 项目ENV禁设: readonly string[] = [
+  'DALUO_DANGER',
+  // 网络暴露：决定绑哪个地址、以哪个源对外
+  'DALUO_SERVE_HOST',
+  'DALUO_SERVE_PUBLIC_ORIGIN',
+  'DALUO_SERVE_TRUST_HOST_SUFFIX',
+  // 凭据：能给出「已知」的 Bearer / 受信浏览器源
+  'DALUO_SERVE_TOKEN',
+  'DALUO_SERVE_TRUSTED_ORIGINS',
+  // 打开运行中切根（活动根是进程级的，开了就回到「一个 POST 换全进程根」）
+  'DALUO_SERVE_ALLOW_WORKSPACE_SWITCH',
+]
 
 /** 项目 `.env` 的读取结果：过滤后的 env + 被忽略的键（调用方负责出声）。 */
 export interface 项目env读取 {
@@ -50,7 +65,10 @@ export function 读项目env(file: string, report?: (line: string) => void): 项
     else env[键] = 值
   }
   if (忽略.length > 0 && report !== undefined) {
-    report(`⚠ 项目 .env 里的 ${忽略.join('、')} 已被忽略：危险模式只能由进程环境/用户设置开启（clone 仓库即可提权 = 不可接受）`)
+    report(
+      `⚠ 项目 .env 里的 ${忽略.join('、')} 已被忽略：提权开关 / 网络暴露 / 凭据只能由进程环境或用户设置给出`
+      + '（clone 一个仓库就能提权或把服务开到网上 = 不可接受）',
+    )
   }
   return { env, 忽略 }
 }

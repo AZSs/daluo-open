@@ -107,6 +107,21 @@ describe('跨源 API 面（spec/web-transport-api-plane.md）', () => {
     }
   })
 
+  it('[AC-3] ★ 围栏失败（Host 不在允许集）的 403 也带 CORS 头（否则浏览器只看到「网络错误」）', async () => {
+    const h = await seam(受信)
+    try {
+      const res = await h.fetch(new Request('http://10.9.8.7:3000/sessions', { headers: { host: '10.9.8.7:3000', ...前端, ...bearer } }))
+      expect(res.status, 'Host 判据没被 API 面放宽').toBe(403)
+      expectCors(res, FRONT)
+      // 对照：非受信源的 403 不带 CORS（不泄漏给任意网页）
+      const 未受信 = await h.fetch(new Request(`http://${host()}/sessions`, { headers: { host: host(), origin: 'https://evil.example.net', ...bearer } }))
+      expect(未受信.status).toBe(403)
+      expect(未受信.headers.get('access-control-allow-origin')).toBeNull()
+    } finally {
+      await h.close()
+    }
+  })
+
   it('[AC-4] ★ 预检：OPTIONS + 受信 Origin + Host 合法 ⇒ 204 + Allow-Methods / Allow-Headers / Max-Age 600（真 HTTP 裸 socket）', async () => {
     const cwd = await tempDir()
     const server = createDaluoServer({ llm: mockLlm(), cwd, guardian: false, configHome: join(cwd, 'cfg'), trust: 受信, launchToken: TOKEN })

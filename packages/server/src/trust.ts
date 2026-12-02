@@ -25,7 +25,13 @@ export function isLoopbackHostname(host: string): boolean {
   if (LOOPBACK_NAMES.has(h)) return true
   if (h.startsWith('[')) {
     const end = h.indexOf(']')
-    return end !== -1 && LOOPBACK_NAMES.has(h.slice(1, end))
+    if (end === -1) return false
+    const name = h.slice(1, end)
+    // `]` 之后只允许「空」或「:端口」——`[::1]evil.com` / `[::1]@x` 都不是 loopback 主机名
+    const 余下 = h.slice(end + 1)
+    if (余下 !== '' && !/^:\d+$/.test(余下)) return false
+    // 方括号里必须是 loopback 名字本体（裸 `::1`），不能是 `::1.` 之类
+    return LOOPBACK_NAMES.has(name)
   }
   const idx = h.lastIndexOf(':')
   if (idx === -1) return false
@@ -95,6 +101,11 @@ export function resolvePublicTrust(input: {
   const rawOrigin = input.origin?.trim() ?? ''
   // 公开源：逗号分隔多值（spec/web-transport-public-deploy.md）；空项当没写
   const 源们 = rawOrigin.split(',').map((x) => x.trim()).filter((x) => x !== '')
+  // 写了非空原文、却只有逗号/空白 ⇒ 这是坏声明（2026-12-02 对抗审查）：静默回落成「本机模式」会让
+  // 「我明明配了公开源」变成查不出的悬案。其它非法值一律 fail loud，这里同理。
+  if (rawOrigin !== '' && 源们.length === 0) {
+    throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 给了非空值却没有一个源（只有逗号/空白）`)
+  }
   const rawSuffix = input.hostSuffix?.trim().toLowerCase() ?? ''
   // 受信源：逗号分隔、逐项归一；空项当没写（`a,,b` 与 `a,b` 等价）
   const 受信源们 = (input.apiOrigins ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
@@ -200,6 +211,10 @@ export function hostInPublicAllowlist(name: string, policy: PublicTrustPolicy): 
   if ((policy.hosts ?? [policy.host]).includes(name)) return true
   const suffix = policy.hostSuffix
   if (suffix === undefined) return false
+  // **形状在这里再校一次**（2026-12-02 对抗审查）：`PublicTrustPolicy` 是导出类型，嵌入方可手写策略；
+  // 漏了前导点的 `demo.corp` 会让 `endsWith` 命中 `evildemo.corp`。`resolvePublicTrust` 建出来的一定合格，
+  // 但这条判据不能依赖「调用方走了解析函数」。
+  if (!HOST_SUFFIX_RE.test(suffix)) return false
   return name === suffix.slice(1) || name.endsWith(suffix)
 }
 
@@ -279,6 +294,30 @@ function hostPort(value: string): { name: string; port: string | undefined } {
 }
 
 /**
+ * 这条 `Origin` 是否一个**受信的 API 面源**（精确匹配，`spec/web-transport-api-plane.md`）。
+ * 给了就返回浏览器发来的**原始串**（CORS 回显必须逐字回原值，不能回归一化后的）；不是受信源返回 `undefined`。
+ *
+ * 为什么派发层需要它、而不是等 `evaluateTrust` 的 `plane`：围栏**失败**时（例如 Host 不在允许集）也要把 CORS 头
+ * 加在那个 403 上——否则浏览器只看得到「网络错误」，读不到原因（2026-12-02 对抗审查发现的排障盲区）。
+ * 它不参与放行判定，只回答「这个响应该不该能被这个源读到」。
+ */
+export function trustedApiOriginOf(origin: string | undefined, policy?: PublicTrustPolicy | undefined): string | undefined {
+  if (origin === undefined || policy?.apiOrigins === undefined) return undefined
+  const raw = origin.trim()
+  if (raw === '') return undefined
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return undefined
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined
+  if (u.username !== '' || u.password !== '') return undefined
+  if ((u.pathname !== '' && u.pathname !== '/') || u.search !== '' || u.hash !== '') return undefined
+  return policy.apiOrigins.includes(`${u.protocol}//${u.host}`) ? raw : undefined
+}
+
+/**
  * 信任围栏（每个请求都过）：本机同源页面来的请求才放行。
  *
  * 三条判据与理由（dsh `client/connection/src/api-request-trust.ts:1-16` 的原理同样适用）：
@@ -324,6 +363,11 @@ export function evaluateTrust(
       parsed = new URL(origin)
     } catch {
       return { ok: false, status: 403, reason: `Origin 无法解析（${origin}）` }
+    }
+    // **带 userinfo 的 Origin 一律拒**（2026-12-02 对抗审查）：`https://evil.com@a.demo.corp` 的 `URL.host` 是
+    // `a.demo.corp`，只比 host 会把它当同源。浏览器不会发这种形态，但「严格等于」不该依赖「攻击者守规矩」。
+    if (parsed.username !== '' || parsed.password !== '') {
+      return { ok: false, status: 403, reason: `Origin 带 userinfo（${origin}）——不是合法来源` }
     }
     /**
      * **对外模式（§8）**：Origin 必须严格等于声明的那个源，**不给 loopback 例外**——

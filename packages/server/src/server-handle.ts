@@ -30,7 +30,7 @@ import { resolveMaxBodyBytes, type RouteTable } from './routes.ts'
 import { DEFAULT_STATIC_AUTH, matchStaticMount, type StaticMount } from './static.ts'
 import { runAsHost } from '@daluo/core'
 
-import { evaluateTrust, type PublicTrustPolicy } from './trust.ts'
+import { evaluateTrust, trustedApiOriginOf, type PublicTrustPolicy } from './trust.ts'
 
 /** API 面缺省放行的请求头（`spec/web-transport-api-plane.md`；浏览器在预检里声明了就回显声明的那些）。 */
 const API面缺省请求头 = 'authorization, content-type, last-event-id'
@@ -118,7 +118,9 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
      * ①预检免认证回 204；②界面面专属路由（`plane: 'ui'`）403；③**只认 Bearer**（cookie 一律当没认出来）；
      * ④每个响应加 CORS 头（`回`）。`undefined` = 不是 API 面，这四条一条都不触发，行为与改动前逐字相同。
      */
-    let 请求源: string | undefined
+    // CORS 的判定**提前到围栏之前**（2026-12-02 对抗审查）：围栏失败时那个 403 也要带上头，
+    // 否则受信源在浏览器里只看到「网络错误」。它只决定「响应能不能被这个源读到」，不参与放行。
+    let 请求源: string | undefined = trustedApiOriginOf(request.headers.get('origin') ?? undefined, deps.trust)
     const 回 = (res: Response): Response => (请求源 === undefined ? res : 跨源响应(res, 请求源))
     try {
       // 先查表（纯函数）：围栏要认路由上的例外声明（`fence`，目前只有存活探针那一条）。
@@ -133,8 +135,9 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
         origin: request.headers.get('origin') ?? undefined,
         secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
       }, deps.trust, 命中?.route.fence !== undefined ? { probe: true } : undefined) // 规则（只在对外模式成立）在 trust.ts
-      if (!trust.ok) return json(trust.status, { error: trust.reason })
-      if (trust.plane === 'api') 请求源 = request.headers.get('origin') ?? undefined
+      // 围栏失败也要能被受信源读到原因（2026-12-02 对抗审查）：回() 只在请求源是受信 API 面源时加头
+      if (!trust.ok) return 回(json(trust.status, { error: trust.reason }))
+      // plane===api 时 请求源 已在上面由 trustedApiOriginOf 设好（同一条精确匹配），不必再取
       // 预检：只认「受信源 + Host 合法 + 浏览器声明了 Access-Control-Request-Method」；其余 OPTIONS 照旧往下走
       if (请求源 !== undefined && method === 'OPTIONS' && request.headers.get('access-control-request-method') !== null) {
         return 预检响应(请求源, request.headers.get('access-control-request-headers'))
