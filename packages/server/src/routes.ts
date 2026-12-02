@@ -28,23 +28,26 @@ export type RouteAuth = 'public' | 'cookie' | 'bearer' | 'any'
 
 /**
  * **信任围栏的例外声明**（spec/web-transport.md §2 修订，2026-12-02 下游审查 issue #2，`postmortem/0017`）：
- * 缺省不写 = 围栏判据全过。目前只有一种——
+ * 缺省不写 = 围栏判据全过。闭集两种，都是**编排系统的探针**（对外模式下不判 Host 允许集——探活 Host 不带域）：
  *
- * - `liveness`：**存活探针**。对外模式（声明了公开源）下不判 Host 允许集——编排系统的探活 Host 不带域
+ * - `liveness`：**存活探针**（`/health`）。
+ * - `readiness`：**就绪探针**（`/ready`，`spec/web-readiness.md`，2026-12-02）。与存活同款豁免：kubelet 的 readiness probe 同样直连 Pod IP。
+ *
+ * 两者共用的规则（`liveness` 的由来，下游审查 issue #2）：
  *   （K8s kubelet 直连 Pod IP、Docker healthcheck、反代内部名），`DALUO_SERVE_TRUST_HOST_SUFFIX` 铺不到它，
  *   修前 `/health` 403、Pod 永远 NotReady；而 `auth: 'public'` 只免认证、不免围栏，存活端点成了空话。
- *   `{ok:true}` 不携带任何会话内容，围栏的威胁模型（rebinding）对它无物可失。
+ *   `/health` 的 `{ok:true}` 与 `/ready` 的低细节载荷都不携带会话内容，围栏的威胁模型（rebinding）对它们无物可失。
  *   判据二/三（Origin / `Sec-Fetch-Site`）与「缺 Host 直接拒」照旧；**本机模式不认**这条豁免
  *   （那里 Host 是 rebinding 唯一伪造不了的 header，而探活用 loopback 就够）。
  *
  * **为什么按路由声明、而不是在派发里写 `if (pathname === '/health')`**：围栏在派发之前、对所有请求无例外
  * （§2「不区分路径」），而「哪条路由是存活探针」只有路由自己知道——声明放在这里，派发只读声明。
- * 哪条路由豁免因此能被**读表数出来**（`routes.test.ts`：恰好一条），散在派发里的 if 数不出来。
+ * 哪条路由豁免因此能被**读表数出来**（`routes.test.ts`：恰好两条——存活与就绪），散在派发里的 if 数不出来。
  *
  * **只许挂在 `auth: 'public'` 的路由上**（建表时抛）：要凭证的路由豁免 Host 判据等于把闸门拆了一半——
  * 豁免是给探针的，不是给 API 面的（直连 Pod IP 的业务调用请走声明的公开主机 / 后缀）。
  */
-export type RouteFence = 'liveness'
+export type RouteFence = 'liveness' | 'readiness'
 
 /**
  * 处理器的第二个入参：**已解析好**的路径参数与 URL（处理器里不再自己 `new URL`、不再手写正则）。
@@ -94,7 +97,7 @@ export interface RouteDef {
    */
   maxBodyBytes?: number
   /**
-   * **信任围栏的例外**（见 `RouteFence`）：缺省不写 = 判据全过。`'liveness'` 只许挂在 `auth: 'public'` 上
+   * **信任围栏的例外**（见 `RouteFence`）：缺省不写 = 判据全过。`'liveness'` / `'readiness'` 只许挂在 `auth: 'public'` 上
    * （建表时抛），且只在对外模式下生效——本机形态逐字不变。
    */
   fence?: RouteFence

@@ -1,0 +1,12 @@
+# #7 就绪探针 变异记录  HEAD=feb458fb（叠未提交改动）  2026-12-02T05:53:28.960Z
+✓ M1 /ready 丢掉围栏例外（kubelet 形态又会 403）  exit=1  Tests  3 failed | 19 passed (22)  红=[AC-10,AC-5]  还原后md5一致=true
+✓ M2 sessions 检查把缺失的根建出来  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-2]  还原后md5一致=true
+✓ M3 根是个文件也算可读  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-2]  还原后md5一致=true
+✓ M4 用户配置里的提供方不算配好  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-4]  还原后md5一致=true
+✓ M5 永远 ready  exit=1  Tests  4 failed | 18 passed (22)  红=[AC-2,AC-3,AC-4,AC-5]  还原后md5一致=true
+✓ M6 路由永远 200  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-5]  还原后md5一致=true
+✓ M6b 503 从缺省码表里拿掉（HTTP 层会变 500）  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-5]  还原后md5一致=true
+✓ M7 响应带上绝对路径（高细节）  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-7]  还原后md5一致=true
+✗ M8 /health 也求值就绪（存活探针带副作用）  exit=0  Tests  22 passed (22)  红=[]  还原后md5一致=true
+✓ M9 派发层只给 liveness 转交探针豁免  exit=1  Tests  1 failed | 21 passed (22)  红=[AC-5]  还原后md5一致=true
+结论：M1–M7、M9 转红；M8 第一版没打中（变异落在仓库根、测试快照的是临时根），换打响应形状后复验红——见 readiness-mutations-m8-recheck.txt

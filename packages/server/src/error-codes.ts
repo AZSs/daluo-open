@@ -31,6 +31,7 @@ export const ERROR_CODES = [
   'unsupported-media-type', // 415
   'internal', // 500
   'not-implemented', // 501
+  'service-unavailable', // 503：实例未就绪/暂不可用（`/ready` 的依赖检查有一项不过，spec/web-readiness.md）——编排器据它摘流量，不是出错
   // ② 领域特定的显式码（比状态码更具体，写在 payload 里，**显式优先**）
   'busy', // 409：资源正被占用（会话在跑）——与"冲突"分开，因为重试语义不同
   'disabled', // 409：这个提供方/能力被关掉了，要先去打开
@@ -64,6 +65,7 @@ export const DEFAULT_ERROR_CODE: Readonly<Record<number, ErrorCode>> = {
   415: 'unsupported-media-type',
   500: 'internal',
   501: 'not-implemented',
+  503: 'service-unavailable',
 }
 
 export function isErrorCode(value: unknown): value is ErrorCode {

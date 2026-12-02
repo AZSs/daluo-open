@@ -122,6 +122,8 @@ import { TerminalRegistry } from '@daluo/terminal'
 import { terminalRoutes } from './terminal-routes.ts'
 // 模型与提供方设置页四条路由（拆分第 3 刀）：目录/切换/清单/探测只依赖配置目录，不碰载体那坨状态
 import { providerRoutes } from './provider-routes.ts'
+// 就绪探针（spec/web-readiness.md，2026-12-02）：/ready 查本地依赖、不打模型；/health 一个字不动
+import { readinessRoute } from './readiness.ts'
 // 工作区面五条路由（拆分第 4 刀）：只在「当前根 + 配置目录 + 切根动作」这条线上
 import { workspaceRoutes } from './workspace-routes.ts'
 import type { PolicyProfile } from '@daluo/core'
@@ -523,6 +525,21 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const 端点定义: RouteDef[] = [
     // 存活与登录两条（拆 `server.ts` 第 16 刀）：`/health` 与 `/auth`（只认 launch token，不认当前根）。
     ...authRoutes({ launchToken, sessionTtlMs }),
+    // 就绪探针（spec/web-readiness.md）：四项本地检查、不打模型。`userProviderConfigured` 读用户配置（异步），
+    // 配置坏了当没有——探针自己不许 500。
+    readinessRoute({
+      root: () => activeRoot,
+      configDir,
+      env: opts.env ?? process.env,
+      userProviderConfigured: async () => {
+        try {
+          const p = activeProvider(await loadUserConfig(configFilePath(configDir())))
+          return p !== undefined && typeof p.apiKey === 'string' && p.apiKey !== ''
+        } catch {
+          return false
+        }
+      },
+    }),
     // 会话生命周期一条（拆 `server.ts` 第 22 刀）：`POST /chat` —— 建 run → 装工具/技能/决策点 → 跑一轮 → 收尾。
     // 收的是那几张**跨请求共享表**的引用与一个可变量（`llmRef`）：单写者，另开一份会撞「已被外部改动」。
     ...chatRoutes({
