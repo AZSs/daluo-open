@@ -18,7 +18,7 @@ import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
 import { 技能事实Of } from '@daluo/core'
-import { 技能提示词Of, 是技能命令, 解析技能行 } from '@daluo/core/internal'
+import { 改写技能行, 解析技能行 } from '@daluo/core/internal'
 import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
@@ -148,6 +148,8 @@ export interface ChatLoopOptions {
   skillGrants?: import('@daluo/core').SkillGrants
   /** 插值执行器（policy 判 allow 才跑；缺省 = 不执行，正文原样保留）。 */
   skillExec?: import('@daluo/core').SkillCommandExecutor
+  /** 执行器判定用的会话事实（sessionId / plan 档）：开跑前由这里写入。 */
+  skillRunContext?: { sessionId?: string; mode?: 'plan' | 'normal' }
   /** 运行预算（spec/budget.md「产品入口缺省」）：缺省取 `DALUO_SESSION_MAX_TURNS`（默认 200 轮）。 */
   budget?: import('@daluo/core').RunBudget
   /** 计划模式档（spec/plan-mode.md 演进节）：缺省取 `DALUO_PLAN_MODE`（默认 auto）。 */
@@ -202,9 +204,7 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         const 解析 = 解析技能行(prompt)
         if (解析 !== undefined && opts.skills !== undefined && !commands.has(解析.name)) {
           const 技能候选 = await opts.skills.list({ cwd: opts.env?.cwd ?? process.cwd() })
-          if (是技能命令(技能候选, prompt) !== undefined) {
-            本轮提示 = 技能提示词Of(解析.name, 解析.args)
-          }
+          本轮提示 = 改写技能行(prompt, 技能候选)
         }
       }
       if (prompt.startsWith('/') && 本轮提示 === prompt) {
@@ -248,6 +248,15 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           // 技能运行时（`spec/builtin-skills.md` §3/§4 + `spec/skill-hooks.md`）：
           // 授权是 run 级（有 grants 就开跑前清空）；钩子事实按本工作区探测（只读 .git，不联网）。
           // **facts 不绑在 grants 上**：没有授权集合时，钩子仍要能拿到真实的托管方与工具事实。
+          // 执行器判定要带会话事实：sessionId（会话授权分桶）与 plan 档（plan 下 bash 拒、插值也必须拒）
+          ...(opts.skillRunContext
+            ? {
+                skillRunContext: Object.assign(opts.skillRunContext, {
+                  sessionId: opts.sessionId ?? opts.logFile,
+                  mode: planMode === 'always' ? ('plan' as const) : ('normal' as const),
+                }),
+              }
+            : {}),
           skillRuntime: {
             ...(opts.skillGrants ? { grants: (opts.skillGrants.clear(), opts.skillGrants) } : {}),
             facts: 技能事实Of(turnCwd, opts.enableSubagent ?? true),
@@ -585,6 +594,7 @@ export async function chatMain(argv: string[]): Promise<void> {
       skills: s.skills,
       skillGrants: s.skillGrants,
       skillExec: s.skillExec,
+      skillRunContext: s.skillRunContext,
       budget: s.budget, // 运行预算（spec/budget.md）：项目 .env / process.env 的 DALUO_SESSION_MAX_TURNS 已并入 env
       debug, // 调试通道（spec/b1-cli.md 演进节）：与 run 同一份语义
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
@@ -623,6 +633,16 @@ export async function chatMain(argv: string[]): Promise<void> {
             toolResultsDir: toolResultsDirOf(cwd), // 与主线同一个溢出根（红线同源）
             ...(parsedChat.flags.has('resolve-unknown') ? { resolveUnknownOutcome: true } : {}),
             ...(s.skills !== undefined ? { skills: s.skills } : {}),
+            // 子任务与主线同一个会话：技能正文可加载，授权/执行器沿用同一份（后台 fork 不等于旁路）
+            ...(s.skills === undefined
+              ? {}
+              : {
+                  skillRuntime: {
+                    grants: s.skillGrants,
+                    facts: 技能事实Of(cwd, true),
+                    exec: s.skillExec,
+                  },
+                }),
             ...(s.verifyBudget !== undefined ? { verifyBudget: s.verifyBudget } : {}),
           },
           造新文件: makeNewSessionLogFile,

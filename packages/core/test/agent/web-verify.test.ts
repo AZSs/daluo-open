@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { createPolicy } from '../../src/agent/policy.ts'
 import { createWebVerifyTool, 动作摘要, WEB_VERIFY_INSTALL_HINT } from '../../src/agent/tools/web-verify.ts'
+import { createDesktopVerifyTool } from '../../src/agent/tools/desktop-verify.ts'
 
 /**
  * `web_verify`（`spec/verify.md` AC-9）：Playwright **按需加载**。
@@ -47,5 +49,17 @@ describe('[AC-8] 参数与缺失依赖', () => {
   it('缺 url 直接报错（不起浏览器）', async () => {
     const r = await tool.run({})
     expect(r.kind).toBe('error')
+  })
+})
+
+describe('[AC-10] 低档不许静默放行', () => {
+  it('[AC-10] 两个验证工具都声明 external；read-only 档下 policy 判 ask', () => {
+    expect(createWebVerifyTool({ load: async () => undefined }).external).toBe(true)
+    expect(createDesktopVerifyTool({ load: async () => undefined }).external).toBe(true)
+    const policy = createPolicy({ cwd: '/ws', profile: 'read-only', forbiddenCommands: [] })
+    for (const toolName of ['web_verify', 'desktop_verify']) {
+      const out = policy({ toolCallId: 'c', toolName, input: {}, meta: { external: true, readOnly: false } })
+      expect(out.kind).toBe('ask')
+    }
   })
 })

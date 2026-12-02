@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 技能提示词Of, 技能命令们, 是技能命令, 解析技能行 } from '../../src/skill/slash.ts'
+import { 技能提示词Of, 技能命令们, 是技能命令, 改写技能行, 解析技能行 } from '../../src/skill/slash.ts'
 import type { SkillCandidate } from '../../src/skill/provider.ts'
 
 /**
@@ -50,5 +50,14 @@ describe('改写与匹配', () => {
     expect(是技能命令([候选('code-review')], '/code-review low')).toEqual({ name: 'code-review', args: 'low' })
     expect(是技能命令([候选('code-review')], '/model')).toBeUndefined()
     expect(是技能命令([候选('x', { 'user-invocable': 'false' })], '/x')).toBeUndefined()
+  })
+})
+
+describe('四入口共用的改写（server/chat/run/tui）', () => {
+  it('命中技能 ⇒ 提示词；未命中/普通输入 ⇒ 原样', () => {
+    const 候选s = [候选('code-review')]
+    expect(改写技能行('/code-review --fix', 候选s)).toBe('使用 code-review 技能执行这次任务。参数：--fix')
+    expect(改写技能行('/model', 候选s)).toBe('/model')
+    expect(改写技能行('帮我看看', 候选s)).toBe('帮我看看')
   })
 })
