@@ -19,6 +19,7 @@ import type { MemoryStores } from '@daluo/memory'
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import { interruptedCallsReport, userConfigDir, 自动召回开着, type CloseInterruptedTurnResult } from '@daluo/core/internal'
+import { 技能事实Of } from '@daluo/core'
 import { setupSession, createConfirmChannel, charsPerTokenOf } from '../cli-shared.ts'
 import { permissionModeOf } from '../permission-mode.ts'
 // 可读根的来源（刀71）：类型只在这里过一手，文案与结构在 `read-roots.ts`
@@ -100,6 +101,10 @@ export interface Session {
   问答?: import('@daluo/core').AskQuestion
   /** 技能注册表（spec/skill.md）。 */
   skills: import('@daluo/core').SkillRegistry
+  /** 技能授权（`spec/builtin-skills.md` §3）：与 policy 的 `rules` 取值函数同一份。 */
+  skillGrants: import('@daluo/core').SkillGrants
+  /** 插值执行器（policy 判 allow 才跑，低档不跑）。 */
+  skillExec: import('@daluo/core').SkillCommandExecutor
   /** 项目规范（`AGENTS.md`/`CLAUDE.md`）：进静态 system（spec/system-prompt.md 决策 6）。 */
   projectDocs?: import('@daluo/core/internal').ProjectDocs
   /** `DALUO_PROJECT_DOCS=off` 生效值（与根规范同开同关，透传给 runner）。 */
@@ -231,6 +236,9 @@ export async function buildSession(
       ? ''
       : (await EventLog.restore(resumeLog, { onTruncated: () => undefined })).state.title ?? '',
     cwd,
+    // 技能运行时（spec/builtin-skills.md）：授权与执行器都来自 setupSession 的同一份装配
+    skillGrants: s.skillGrants,
+    skillExec: s.skillExec,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(resolveUnknownOutcome ? { resolveUnknownOutcome: true } : {}),
@@ -261,8 +269,24 @@ export async function buildSession(
   }
 }
 
+/** TUI 的 run 需要的技能运行时（单独导出：可用最小对象单测，不必拼整个 Session）。 */
+export function 技能运行时Of(s: Pick<Session, 'skillGrants' | 'skillExec' | 'cwd'>): {
+  grants: Session['skillGrants']
+  facts: ReturnType<typeof 技能事实Of>
+  exec: Session['skillExec']
+} {
+  s.skillGrants.clear() // 授权是 run 级：开跑前清空
+  return { grants: s.skillGrants, facts: 技能事实Of(s.cwd, true), exec: s.skillExec }
+}
+
 export function runOpts(s: Session, memorySession: Session['memorySession']) {
   return {
+    /**
+     * **技能运行时**（`spec/builtin-skills.md` §3/§4）：TUI 此前漏传这一项——模型看得见技能、
+     * 也能加载正文，但 `allowed-tools` 不声明、`!`cmd`` 不执行（两处静默失效）。
+     * 与 chat/run 同语义：开跑前清空授权、按工作区探 facts、复用装配层的执行器。
+     */
+    skillRuntime: 技能运行时Of(s),
     // 会话模型/提供方（刀16 `/model`，刀53 起含提供方）：**切换时**已经把 `s.llm` 与 `s.compact` 换成新的那套
     // （`应用选择`），所以这里直接用当下这份——「哪家 + 哪个模型」只有一处真相，不在每轮再推一遍
     // （推一遍的写法会让「换了家」与「没换家」出现两条派生路径，判据也钉不住第二条）。
