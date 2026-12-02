@@ -62,6 +62,6 @@ describe('★ 接线守卫：每一处 FileSystemSkillProvider 装配都必须�
     // 装配段搬出去不等于可以没人调：`cli-shared` 必须真的把它接上（否则技能整体消失，
     // 而「一个技能都没有」看起来跟「这次任务不需要技能」一模一样）
     const cli源 = readFileSync(join(根, 'packages/cli/src/cli-shared.ts'), 'utf8')
-    expect(cli源).toMatch(/const skills = 技能注册表\(cwd, 技能根, env\)/)
+    expect(cli源).toMatch(/const skills = 技能注册表\(cwd, 技能根, env, input\.configHome\)/)
   })
 })
