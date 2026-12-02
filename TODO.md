@@ -2570,3 +2570,17 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 永远 200 / 503 缺省码拿掉 / 泄漏绝对路径 / `/health` 多字段 / 派发层只认 liveness。其中两处教训：AC-8 第一版把「装配建配置目录」错归给 `/health`
 （对照点改到装配之后）；M8 第一版变异落在仓库根没打中（换打响应形状后复验红）。
 `npm run check` 全绿：803 文件通过 / 1 skipped，9143 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。
+
+### 对外模式的部署契约（一）：公开源多值（下游 2026-12-02 清单 #4；`spec/web-transport-public-deploy.md`）
+
+**缺口**：`DALUO_SERVE_PUBLIC_ORIGIN` 是单值，N 个域名的实例要 N 份配置；Host 侧却有 `DALUO_SERVE_TRUST_HOST_SUFFIX` 能铺开一片。
+
+**落地**：`DALUO_SERVE_PUBLIC_ORIGIN` 逗号分隔多值，逐项校验（坏项点名那个值）、归一去重；`PublicTrustPolicy` 增 `origins` / `hosts`
+（第一项仍是 `origin` / `host` 主源——启动行链接与既有文案不变）；围栏对任一声明的源放行、拒绝时列出全部；Host 允许集 = 各源主机 ∪ 后缀；
+受信源里列了任一公开源 ⇒ 启动时抛；启动行声明了多个源时多一行「对外公开源（全部）：…」。手写策略（只给 `origin`/`host` 的嵌入方）照常工作。
+形状是「Origin 集合与 Host 集合各自显式声明」，没有照搬 dsh 的「Origin ≡ Host」——2026-09-20 实测过反代会改写 Host。
+
+**判据**：`packages/server/test/public-deploy.test.ts` 5 条 + `serve.test.ts` 2 条；变异 7 处全红（`.scratch/api-plane-evidence/public-deploy-mutations.txt`）：
+围栏只认主源 / Host 只认主主机 / 坏项不校验 / 受信源只跟主源比 / 不去重 / 命令层不接线 / 策略不带全集。本组判据的「先红」由变异代替
+（第一轮运行被一处笔误盖住，没留到干净的红屏）。
+`npm run check` 全绿：804 文件通过 / 1 skipped，9151 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。

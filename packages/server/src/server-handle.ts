@@ -142,7 +142,7 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
       // 界面面专属路由（`plane: 'ui'`，目前只有 `/auth`）：API 面上不提供，并把原因说清
       if (请求源 !== undefined && 命中?.route.plane === 'ui') {
         return 回(json(403, {
-          error: `API 面不提供这条路由（它属于界面面：Origin 须等于声明的公开源${deps.trust === undefined ? '' : ` ${deps.trust.origin}`}）；其余端点用 Authorization: Bearer 直接调`,
+          error: `API 面不提供这条路由（它属于界面面：Origin 须等于声明的公开源${deps.trust === undefined ? '' : ` ${(deps.trust.origins ?? [deps.trust.origin]).join('、')}`}）；其余端点用 Authorization: Bearer 直接调`,
           code: 'forbidden',
         }))
       }

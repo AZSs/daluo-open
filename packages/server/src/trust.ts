@@ -65,6 +65,13 @@ export interface PublicTrustPolicy {
    * 不给 = 没有 API 面（行为与改动前逐字相同）。
    */
   apiOrigins?: readonly string[]
+  /**
+   * **全部公开源**（`spec/web-transport-public-deploy.md`，2026-12-02）：`DALUO_SERVE_PUBLIC_ORIGIN` 逗号分隔多值，归一去重；
+   * `origin` 是其中第一个（主源）。围栏对它们一视同仁（任一命中即界面面）。手写策略可缺省——按 `[origin]` 处理。
+   */
+  origins?: readonly string[]
+  /** 各公开源的主机名（小写、去方括号）；Host 允许集 = 它们 ∪ `hostSuffix`。手写策略可缺省——按 `[host]` 处理。 */
+  hosts?: readonly string[]
 }
 
 /** 主机后缀的合法形态（`/^\.[a-z0-9.-]+$/` 太松——`..`、结尾 `.` 这类会变成"匹配一切"）。 */
@@ -86,10 +93,12 @@ export function resolvePublicTrust(input: {
   apiOrigins?: string | undefined
 }): PublicTrustPolicy | undefined {
   const rawOrigin = input.origin?.trim() ?? ''
+  // 公开源：逗号分隔多值（spec/web-transport-public-deploy.md）；空项当没写
+  const 源们 = rawOrigin.split(',').map((x) => x.trim()).filter((x) => x !== '')
   const rawSuffix = input.hostSuffix?.trim().toLowerCase() ?? ''
   // 受信源：逗号分隔、逐项归一；空项当没写（`a,,b` 与 `a,b` 等价）
   const 受信源们 = (input.apiOrigins ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
-  if (rawOrigin === '') {
+  if (源们.length === 0) {
     if (rawSuffix !== '') {
       throw new Error(
         'DALUO_SERVE_TRUST_HOST_SUFFIX 单独声明没有意义：先声明 DALUO_SERVE_PUBLIC_ORIGIN'
@@ -104,20 +113,7 @@ export function resolvePublicTrust(input: {
     }
     return undefined
   }
-  let url: URL
-  try {
-    url = new URL(rawOrigin)
-  } catch {
-    throw new Error(
-      `DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 须是源形态，如 https://daluo.app.example.com`,
-    )
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 只接受 http/https（收到 '${url.protocol}'）`)
-  }
-  if ((url.pathname !== '' && url.pathname !== '/') || url.search !== '' || url.hash !== '') {
-    throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${input.origin}' —— 只能是源，不带路径/查询/片段`)
-  }
+  const 公开源们 = 解析公开源(源们)
   let hostSuffix: string | undefined
   if (rawSuffix !== '') {
     if (!HOST_SUFFIX_RE.test(rawSuffix)) {
@@ -127,13 +123,44 @@ export function resolvePublicTrust(input: {
     }
     hostSuffix = rawSuffix
   }
-  const 公开源 = `${url.protocol}//${url.host}`
   return {
-    origin: 公开源,
-    host: bareHostname(url.hostname).toLowerCase(),
+    origin: 公开源们[0]!,
+    host: 主机名(公开源们[0]!),
     ...(hostSuffix === undefined ? {} : { hostSuffix }),
-    ...(受信源们.length === 0 ? {} : { apiOrigins: 解析受信源(受信源们, 公开源) }),
+    origins: 公开源们,
+    hosts: 公开源们.map(主机名),
+    ...(受信源们.length === 0 ? {} : { apiOrigins: 解析受信源(受信源们, 公开源们) }),
   }
+}
+
+/** 源 → 主机名（小写、去方括号）。 */
+function 主机名(源: string): string {
+  return bareHostname(new URL(源).hostname).toLowerCase()
+}
+
+/**
+ * 解析 `DALUO_SERVE_PUBLIC_ORIGIN` 的每一项（`spec/web-transport-public-deploy.md`）：归一成 `scheme//host[:port]`、去重；
+ * 非法 **fail loud 并点名那个值**（多值里混进一个坏项，报整串原文没人知道是哪一项）。
+ */
+function 解析公开源(们: readonly string[]): string[] {
+  const 出: string[] = []
+  for (const 项 of 们) {
+    let u: URL
+    try {
+      u = new URL(项)
+    } catch {
+      throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${项}' —— 须是源形态，如 https://daluo.app.example.com`)
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${项}' —— 只接受 http/https（收到 '${u.protocol}'）`)
+    }
+    if ((u.pathname !== '' && u.pathname !== '/') || u.search !== '' || u.hash !== '') {
+      throw new Error(`DALUO_SERVE_PUBLIC_ORIGIN 非法：'${项}' —— 只能是源，不带路径/查询/片段`)
+    }
+    const 源 = `${u.protocol}//${u.host}`
+    if (!出.includes(源)) 出.push(源)
+  }
+  return 出
 }
 
 /**
@@ -144,7 +171,7 @@ export function resolvePublicTrust(input: {
  * - 含 `*`：不做通配/后缀——那等于把兄弟沙箱的源一起放进来；
  * - 等于公开源本身：写了却永远不成立（界面面先判），与 `roles` + `public` 同类的配置错误。
  */
-function 解析受信源(们: readonly string[], 公开源: string): string[] {
+function 解析受信源(们: readonly string[], 公开源们: readonly string[]): string[] {
   const 出: string[] = []
   for (const 项 of 们) {
     let u: URL
@@ -160,7 +187,7 @@ function 解析受信源(们: readonly string[], 公开源: string): string[] {
       throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 非法：'${项}' —— 须是精确的源（不带路径/查询/片段、不含 *）`)
     }
     const 源 = `${u.protocol}//${u.host}`
-    if (源 === 公开源) {
+    if (公开源们.includes(源)) {
       throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 里不该列公开源本身：'${项}' —— 那是界面面（cookie 与 Bearer 都认），不是 API 面`)
     }
     if (!出.includes(源)) 出.push(源)
@@ -170,7 +197,7 @@ function 解析受信源(们: readonly string[], 公开源: string): string[] {
 
 /** 该主机名是否落在声明的允许集里（`hostSuffix` 缺省时不放行任何后缀）。 */
 export function hostInPublicAllowlist(name: string, policy: PublicTrustPolicy): boolean {
-  if (name === policy.host) return true
+  if ((policy.hosts ?? [policy.host]).includes(name)) return true
   const suffix = policy.hostSuffix
   if (suffix === undefined) return false
   return name === suffix.slice(1) || name.endsWith(suffix)
@@ -282,7 +309,7 @@ export function evaluateTrust(
       reason:
         policy === undefined
           ? `Host 不是 loopback（${host}）——拒绝外部/rebinding 访问`
-          : `Host 不在允许集（${host}）——只接受 loopback 与声明的公开主机 '${policy.host}'`
+          : `Host 不在允许集（${host}）——只接受 loopback 与声明的公开主机 '${(policy.hosts ?? [policy.host]).join("' / '")}'`
             + (policy.hostSuffix === undefined ? '' : ` / 后缀 '${policy.hostSuffix}'`),
     }
   }
@@ -317,12 +344,13 @@ export function evaluateTrust(
       const 干净 = (parsed.pathname === '' || parsed.pathname === '/') && parsed.search === '' && parsed.hash === ''
       const got = `${parsed.protocol}//${parsed.host}`
       if (!干净) {
-        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${policy.origin}）` }
+        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${(policy.origins ?? [policy.origin]).join('、')}）` }
       }
       // API 面：声明过的浏览器源 ⇒ 放行，凭据与 CORS 由派发层按这个标记处理（Host 判据在前面已经过了）
       if (policy.apiOrigins?.includes(got) === true) return { ok: true, plane: 'api' }
-      if (got !== policy.origin) {
-        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${policy.origin}）` }
+      const 公开源们 = policy.origins ?? [policy.origin]
+      if (!公开源们.includes(got)) {
+        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${公开源们.join('、')}）` }
       }
       return { ok: true }
     }

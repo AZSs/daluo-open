@@ -287,7 +287,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 
 | 变量 | 含义 | 判据作用 |
 |---|---|---|
-| `DALUO_SERVE_PUBLIC_ORIGIN` | **浏览器眼里**的源（`https://daluo.app.workbuddy.host`） | ① 对外模式的**唯一开关**；② `Origin` 头必须**严格等于**它 |
+| `DALUO_SERVE_PUBLIC_ORIGIN` | **浏览器眼里**的源（`https://daluo.app.workbuddy.host`）；**逗号分隔可写多个**（2026-12-02，`spec/web-transport-public-deploy.md`） | ① 对外模式的**唯一开关**；② `Origin` 头必须**严格等于**其中之一（第一项是主源：启动行链接与报错文案用主源） |
 | `DALUO_SERVE_TRUST_HOST_SUFFIX` | 反代转发时 `Host` 落在哪个后缀下（`.sandbox.cloudstudio.club`） | Host 允许集额外放行该后缀（**可选**：反代保留 Host 的部署不需要它） |
 | `DALUO_SERVE_TRUSTED_ORIGINS` | **受信的浏览器源**（`https://qtp.example.com`，逗号分隔的精确源；`spec/web-transport-api-plane.md`） | `Origin` 在列表里 ⇒ API 面：只认 Bearer、cookie 不算、响应带 CORS 头（**可选**：不给 = 没有 API 面） |
 
@@ -299,7 +299,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   跨源请求本来就不带 `SameSite=Strict` 的 cookie，放行它只多一个洞、不解决任何真问题。
   这条同时是对 `X-Forwarded-Proto` 的处置——**不读它**，只认自己声明的那个源；
   中间层把源改坏了就 **403（fail loud）**，而不是静默放行（「把门控当默认」那类失真的反面）。
-- **三个值一律 fail loud**（不静默回落）：源带路径/查询/片段、非 http(s)、后缀形态非法
+- **三个值一律 fail loud**（不静默回落）：源带路径/查询/片段（多值里**逐项**校验并点名那个值）、非 http(s)、后缀形态非法
   （`.example.com` 之外的一切写法）、**只声明后缀不声明源**（半个对外模式）——四种都在启动时抛。
   **第五种（2026-12-02，issue #1）**：声明了公开源却**没给 token**（见下面 token 那条）。
 - **token 改由 env 注入**（`DALUO_SERVE_TOKEN`）：§3 的「打印在本机启动行、只有本机用户看得到」
@@ -420,7 +420,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
 | # | 边界 | 证据（本仓符号） | 对下游意味着什么 |
 |---|---|---|---|
 | 3 | **不支持跨源**（2026-09-20 立对外模式时的边界）→ **同日由 API 面处理**（`spec/web-transport-api-plane.md`）：受信浏览器源（`DALUO_SERVE_TRUSTED_ORIGINS`，精确声明）只认 Bearer 直连；`cross-site` 仍拒、cookie 不跨源 | `trust.ts` 的 `evaluateTrust`（判据二/三 + `plane: 'api'`） | 同站子域的前端可以直连了；**跨注册域**的前端仍进不来（`Sec-Fetch-Site: cross-site`，用户 2026-12-02 明确保留）——那种部署走后端转发，或先回到「cross-site 是否对声明的源让路」这个决策 |
-| 4 | **公开源是单值**：`DALUO_SERVE_PUBLIC_ORIGIN` 只有一个，Origin 侧没有 Host 侧 `DALUO_SERVE_TRUST_HOST_SUFFIX` 那样的后缀/白名单 | `trust.ts` 的 `PublicTrustPolicy` / `hostInPublicAllowlist` | N 个不同域名的实例要 N 份配置 |
+| 4 | **公开源是单值**（2026-09-20 立对外模式时的边界）→ **同日改为逗号分隔多值**（`spec/web-transport-public-deploy.md`）：Origin 集合与 Host 集合各自显式声明（不照搬 dsh 的「Origin ≡ Host」——反代会改写 Host）；不做通配/后缀 | `trust.ts` 的 `PublicTrustPolicy.origins` / `hosts` | N 个域名写进同一份配置；主源仍是启动行链接的那个 |
 | 5 | **会话级并发无闸**：只限子代理并发，`POST /chat` 入口没有并发上限、没有信号量 | `packages/core/src/agent/async-agent.ts` 的 `DEFAULT_MAX_CONCURRENT_SUBAGENTS` | 多任务控制面直接打 `/chat`，要自己在宿主侧限流 |
 | 6 | **`maxDurationMs` 是回合边界判据，不是闹钟**：只在发下一轮请求之前检查，实测超限约 +14.5%，工具密集任务要留 20–30% 余量；故意不中途打断（避免改了一半的文件不一致） | `packages/core/src/agent/budget.ts`（`budgetExceeded` 的调用时机） | 按字面设成硬超时会出现「软停还没到就被外杀」 |
 | 7 | **`/health` 只表达存活**（2026-09-20 立对外模式时的边界）→ **同日补了就绪探针** `GET /ready`（`spec/web-readiness.md`）：查工作区/会话目录/配置目录/凭据四件本地事实，不打模型 | `auth-routes.ts`（`/health`）、`readiness.ts`（`/ready`） | 编排侧：liveness 打 `/health`、readiness 打 `/ready`；「模型通不通」用 `POST /provider/test`（要认证、真打一次） |

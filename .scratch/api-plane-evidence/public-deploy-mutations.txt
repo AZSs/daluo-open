@@ -1,0 +1,9 @@
+# #4 公开源多值 变异记录  HEAD=f0e2ea75（叠未提交改动）  2026-12-02T06:24:46.437Z
+✓ M1 围栏只认主源  exit=1  Tests  1 failed | 50 passed (51)  红=[AC-2]  还原后md5一致=true
+✓ M2 Host 允许集只认主主机  exit=1  Tests  2 failed | 49 passed (51)  红=[AC-2,AC-3]  还原后md5一致=true
+✓ M3 多值里的坏项不校验路径  exit=1  Tests  1 failed | 50 passed (51)  红=[AC-4]  还原后md5一致=true
+✓ M4 受信源只跟主源比  exit=1  Tests  1 failed | 50 passed (51)  红=[AC-5]  还原后md5一致=true
+✓ M5 公开源不去重  exit=1   Tests 1 failed | 5 passed (6)  红=[AC-4,]  还原后md5一致=true
+✓ M6 命令层不把全集交给启动行  exit=1  Tests  1 failed | 50 passed (51)  红=[AC-6]  还原后md5一致=true
+✓ M7 策略不带全集  exit=1  Tests  4 failed | 47 passed (51)  红=[AC-1,AC-2,AC-3,AC-4]  还原后md5一致=true
+结论：7 处变异全部转红（M5 换锚点后复验）、全部还原一致
