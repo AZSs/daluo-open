@@ -35,6 +35,7 @@
 - AC-6：假设加载 `run-skill-generator`，则正文要求产出 `SKILL.md` 与可提交的驱动脚本（`driver.mjs` 等），且完成判据含「在干净环境里启动并驱动过」。
 - AC-7：假设调用 `verify` 时把改动路径作为参数（如 `packages/web/src/a.tsx`），当加载技能，则正文追加「本改动的面」并给出 `web`；假设只给文档路径，则结论处提示 `SKIP`。
 - AC-8：假设本机没装 Playwright，当调用 `web_verify`，则返回**可行动的安装命令**而不是假装验证过；假设动作序列里有坏 `kind`/缺选择器/`fill` 缺值，则点名第几条；装了 Playwright 时驱动 url → 动作序列 → 截图并回结构化 `data`。
+- AC-9：假设调用 `desktop_verify` 却没给 `appPath`，则直接报错；没装 Playwright 则回含 `electron` 前置说明的安装提示；动作序列坏 `kind` 点名第几条；装了 Playwright + Electron 时启动窗口 → 动作 → 截图并回结构化 `data`。
 
 ## 机制
 
@@ -66,7 +67,7 @@
 - 发现根只扫**会话工作目录**的 `.daluo/skills`：改动在子目录时，项目技能要么放根上，要么由用户显式加技能根；
   正文不承诺「子目录自动发现」。
 
-### 3. 网页驱动 harness：`web_verify` 工具
+### 3. 网页与桌面驱动 harness：`web_verify` / `desktop_verify`
 
 - 形态：**原生 Playwright API，按需加载**（`import('playwright')`，装不上再试 `playwright-core`）。
 - 为什么不选 Playwright MCP：要在用户侧配 server/端口，工具名随版本变；CLI（`npx playwright`）只能
@@ -75,8 +76,14 @@
   → 落盘截图 + `data: {url,title,screenshot,consoleErrors,动作数}`。
 - **没装 Playwright 时不静默降级**：回一段安装命令（`npm i -D playwright && npx playwright install chromium`），
   与 `repo_graph` 的「始终注册、给可行动错误」同一条口径。
-- 真浏览器驱动属**冒烟**（需要装浏览器），不进 pre-commit；pre-commit 钉的是缺失依赖与参数校验。
-  冒烟判据见 `packages/core/test/agent/web-verify.smoke.test.ts`（本地页 → 点击 → 文本 → 截图 → 控制台错误）。
+- **桌面端**：`desktop_verify` 用 Playwright 的 `_electron`（同一个按需依赖）：`appPath` 指向应用 main 入口，
+  等首窗 → click/fill/wait/text → 窗口截图；`executablePath` 可显式指定 Electron（本仓 `node_modules/electron`
+  可能是占位，或用户要指定别的版本）。
+- **必须剥掉 `ELECTRON_RUN_AS_NODE`**：从 Electron 应用（如 daluo 桌面端）里起的子进程会继承它，
+  Electron 会退化成 node，Playwright 传的调试端口参数被当成未知选项——实跑踩过，报错只有一句 `bad option`。
+- 真浏览器/真 Electron 驱动属**冒烟**，不进 pre-commit；pre-commit 钉的是缺失依赖与参数校验。
+  冒烟判据：`packages/core/test/agent/web-verify.smoke.test.ts`（本地页 → 点击 → 文本 → 截图 → 控制台错误）、
+  `packages/core/test/agent/desktop-verify.smoke.test.ts`（最小 Electron 窗口 → 点击 → 文本 → 截图）。
 
 ### 4. `run-skill-generator` 内置技能（正文，默认不对模型可见）
 
