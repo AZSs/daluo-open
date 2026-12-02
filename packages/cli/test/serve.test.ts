@@ -82,7 +82,10 @@ async function 跑一轮真会话(
   })
   const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch)
   const { server, url, token } = await startServeServer({
-    llm, cwd, port: 0, host: '127.0.0.1', env: 输入.env ?? {},
+    llm, cwd, port: 0, host: '127.0.0.1',
+    // 本组测的是 DALUO_SKILL_ROOTS 的接线；内置来源默认开会给阴性对照添上 code-review，
+    // 显式关掉才复现「不给根 ⇒ 一个技能都没有」的前提。
+    env: { DALUO_BUILTIN_SKILLS: '0', ...(输入.env ?? {}) },
     ...(输入.skillRoots ? { skillRoots: 输入.skillRoots } : {}),
   })
   try {
