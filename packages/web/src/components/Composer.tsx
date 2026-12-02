@@ -1,10 +1,11 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import { slashCommands } from '../data.ts'
+import { 合并斜杠 } from '../commands.ts'
 import { 上下文档位, 解析上下文百分比 } from '../ctxUsage.ts'
 import { 追加路径 } from '../dropPaths.ts'
 import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
-import { fetchRefs, type RefCandidate } from '../sessionInput.ts'
+import { fetchRefs, fetchSkills, type RefCandidate, type SkillMenuItem } from '../sessionInput.ts'
 import { composePrompt, refLabel, type MentionRef } from '../composerMentions.ts'
 import { fetchModels, setModel as 切换模型API, type ModelsData } from '../api.ts'
 import { runShellCommand, 本机命令错误结果, type ShellResult } from '../shellApi.ts'
@@ -194,7 +195,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [value])
 
   const mentionList = menu?.kind === 'mention' ? candidates : []
-  const slashList = menu?.kind === 'slash' ? slashCommands.filter((item) => item.name.includes(menu.query)) : []
+  /**
+   * 技能命令（`GET /skills`）：与静态表合并成 `/` 菜单。静态表优先（同名以产品命令为准），
+   * 技能只补名字与一行描述——选中后插入 `/name `，服务端再统一改写成提示词。
+   */
+  const [技能命令, set技能命令] = useState<readonly SkillMenuItem[]>([])
+  useEffect(() => {
+    let alive = true
+    void fetchSkills()
+      .then((r) => { if (alive) set技能命令(r.skills) })
+      .catch(() => { /* 补全失败不影响输入；服务端改写仍然生效 */ })
+    return () => { alive = false }
+  }, [])
+  const 全部斜杠 = 合并斜杠(slashCommands, 技能命令)
+  const slashList = menu?.kind === 'slash' ? 全部斜杠.filter((item) => item.name.includes(menu.query)) : []
   const canSend = 可以发送(value, refs, 附件)
   const 失败附件 = 附件.filter((item) => item.state === 'failed')
 
