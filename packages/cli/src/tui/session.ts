@@ -105,6 +105,8 @@ export interface Session {
   skillGrants: import('@daluo/core').SkillGrants
   /** 插值执行器（policy 判 allow 才跑，低档不跑）。 */
   skillExec: import('@daluo/core').SkillCommandExecutor
+  /** 执行器判定用的会话事实（sessionId / plan 档）。 */
+  skillRunContext: { sessionId?: string; mode?: 'plan' | 'normal' }
   /** 项目规范（`AGENTS.md`/`CLAUDE.md`）：进静态 system（spec/system-prompt.md 决策 6）。 */
   projectDocs?: import('@daluo/core/internal').ProjectDocs
   /** `DALUO_PROJECT_DOCS=off` 生效值（与根规范同开同关，透传给 runner）。 */
@@ -239,6 +241,7 @@ export async function buildSession(
     // 技能运行时（spec/builtin-skills.md）：授权与执行器都来自 setupSession 的同一份装配
     skillGrants: s.skillGrants,
     skillExec: s.skillExec,
+    skillRunContext: s.skillRunContext,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(resolveUnknownOutcome ? { resolveUnknownOutcome: true } : {}),
@@ -270,12 +273,15 @@ export async function buildSession(
 }
 
 /** TUI 的 run 需要的技能运行时（单独导出：可用最小对象单测，不必拼整个 Session）。 */
-export function 技能运行时Of(s: Pick<Session, 'skillGrants' | 'skillExec' | 'cwd'>): {
+export function 技能运行时Of(s: Pick<Session, 'skillGrants' | 'skillExec' | 'skillRunContext' | 'sessionId' | 'planMode' | 'cwd'>): {
   grants: Session['skillGrants']
   facts: ReturnType<typeof 技能事实Of>
   exec: Session['skillExec']
 } {
   s.skillGrants.clear() // 授权是 run 级：开跑前清空
+  // 执行器判定要带会话事实（否则会话授权恒为空、plan 档被当 normal）
+  s.skillRunContext.sessionId = s.sessionId
+  s.skillRunContext.mode = s.planMode === 'always' ? 'plan' : 'normal'
   return { grants: s.skillGrants, facts: 技能事实Of(s.cwd, true), exec: s.skillExec }
 }
 

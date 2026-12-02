@@ -108,6 +108,11 @@ export function createWebVerifyTool(opts: WebVerifyToolOptions = {}): Tool {
   return {
     name: WEB_VERIFY,
     readOnly: false, // 会起浏览器、可能改变被测页面状态（点击/填表）
+    // **必须声明 external**：两者都会启动本机进程/读任意 file:// 并写截图。不声明的话 policy 走到末尾
+    // 「非路径工具放行」——read-only/workspace 档会不经确认就放行任意 executablePath/args。
+    external: true,
+    // `cwd` 进 schema 并在 dispatch 里注入执行基点（否则永远落到服务进程 cwd，服务端场景会截错目录）
+    cwdScoped: true,
     description:
       '用 Playwright 驱动一次网页并留证据：打开 url → 按顺序 click/fill/wait/text → 截图 → 收集控制台错误。'
       + 'Playwright 按需加载：没装会返回安装命令，不会假装验证过。验证网页改动时优先用它。',

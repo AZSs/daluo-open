@@ -68,7 +68,8 @@ import {
   type UserImage,
   是无通道拒绝,
 } from '@daluo/core/internal'
-import { 建技能命令执行器, 技能提示词Of, 是技能命令, 解析技能行, 自动召回开着 } from '@daluo/core/internal'
+import { dispatchPreExecute } from '@daluo/core/internal'
+import { 建技能命令执行器, 改写技能行, 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
 import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
@@ -356,12 +357,18 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * `s-${ts}`，而 policy 读的是日志 id，两边不是同一个值，结果就是「加载了不生效 + 旧规则不回收」。
            */
           let 日志会话id: string | undefined
+          /** 日志里的 plan 档（执行器判定用；读不出来按 normal 处理，但档位另按 fail-closed 处理）。 */
+          let 日志plan模式 = false
+          /** 日志读不出来 ⇒ 档位 fail-closed 到 read-only（此时绝不能按 danger-full 执行插值）。 */
+          let 日志读取失败 = false
           try {
             const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
             deps.effectiveProfile.set(恢复.state.profile)
             日志会话id = 恢复.state.sessionId
+            日志plan模式 = 恢复.state.planMode === true
             会话标签 = labelsOf(恢复.snapshot())
           } catch {
+            日志读取失败 = true
             deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
           const { tools, memory, probe } = await deps.buildTools()
@@ -499,10 +506,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // `prompt` 在协议里可选（纯工具续跑可以不带）：空串原样交回，runner 自己跳过 message/user
             const 原文 = chat.prompt ?? ''
             if (!原文.startsWith('/') || runSkills === undefined) return 原文
-            const 解析 = 解析技能行(原文)
-            if (解析 === undefined) return 原文
             const 候选 = await runSkills.list({ cwd: deps.root() })
-            return 是技能命令(候选, 原文) === undefined ? 原文 : 技能提示词Of(解析.name, 解析.args)
+            return 改写技能行(原文, 候选)
           })()
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
@@ -540,14 +545,18 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                     // 插值执行器复用**装配层那一份 policy**（`plugins.policy`），只跑 allow + 全权档。
                     const exec = 建技能命令执行器({
                       cwd: deps.root(),
-                      profile: deps.currentProfile,
-                      decide: (command: string) => {
-                        const 判 = plugins.policy({
+                      // 读日志失败时**不许**按全局缺省档执行插值（fail-closed 到只读）
+                      profile: () => (日志读取失败 ? 'read-only' : deps.currentProfile()),
+                      decide: async (command: string) => {
+                        // 走完整 pre-execute 链（插件 deny / external hooks / policy），并带上会话与 plan 事实
+                        const 判 = await dispatchPreExecute(plugins.ctx, {
                           toolCallId: 'skill-interp',
                           toolName: 'bash',
                           input: { command },
                           meta: { shell: true, readOnly: false },
                           工作目录: deps.root(),
+                          ...(日志会话id === undefined ? {} : { sessionId: 日志会话id }),
+                          mode: 日志plan模式 ? 'plan' : 'normal',
                         })
                         return 判.kind === 'allow' ? { kind: 'allow' } : { kind: 判.kind === 'deny' ? 'deny' : 'ask' }
                       },
