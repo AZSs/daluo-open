@@ -2584,3 +2584,17 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 围栏只认主源 / Host 只认主主机 / 坏项不校验 / 受信源只跟主源比 / 不去重 / 命令层不接线 / 策略不带全集。本组判据的「先红」由变异代替
 （第一轮运行被一处笔误盖住，没留到干净的红屏）。
 `npm run check` 全绿：804 文件通过 / 1 skipped，9151 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。
+
+### 对外模式的部署契约（二）：运行中禁止切根（下游 2026-12-02 清单 #9；`spec/web-transport-public-deploy.md` 二）
+
+**缺口**：活动根是进程级的（`server.ts` 的 `activeRoot` 是装配闭包里的 `let`），一次 `POST /workspace` 全进程换根；工具装配按根缓存、
+在跑的那一轮不会被打断 ⇒ 同一会话前后半段跨两个根。「宿主保证永不调」只是约定，约束不了任何拿到 Bearer 的调用方。
+
+**落地**：`workspace-routes.ts` 增纯函数 `切根许可` 与两条切根 handler（`POST /workspace`、`POST /workspace/select`）**最前面**的门——
+对外模式默认 403（`forbidden`，文案说明根是进程级的与开闸方法），拒绝时不读 body、不登记、不写设置；`DALUO_SERVE_ALLOW_WORKSPACE_SWITCH=1`
+显式开闸（只认 `1` / `0` / 空，其它值装配即抛）；本机 / 桌面形态照常可切；只禁切不禁看。按会话的根（请求级 `cwd`）是另一个立项。
+
+**判据**（先红后绿）：`packages/server/test/workspace-switch.test.ts` 5 条（含「设置文件与注册表一个字节不动」的字节快照对照）；
+变异 7 处全红（`.scratch/api-plane-evidence/workspace-switch-mutations.txt`）：门形同虚设 / 开闸旋钮不认 / 本机也拒 / 非法值不抛 /
+select 那条没门 / 门挪到登记之后 / `0` 被当成开闸。
+`npm run check` 全绿：805 文件通过 / 1 skipped，9156 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。

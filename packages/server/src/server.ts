@@ -125,7 +125,7 @@ import { providerRoutes } from './provider-routes.ts'
 // 就绪探针（spec/web-readiness.md，2026-12-02）：/ready 查本地依赖、不打模型；/health 一个字不动
 import { readinessRoute } from './readiness.ts'
 // 工作区面五条路由（拆分第 4 刀）：只在「当前根 + 配置目录 + 切根动作」这条线上
-import { workspaceRoutes } from './workspace-routes.ts'
+import { 切根许可, workspaceRoutes } from './workspace-routes.ts'
 import type { PolicyProfile } from '@daluo/core'
 import type { AskQuestion } from '@daluo/core/internal'
 import { HEARTBEAT_FRAME, HEARTBEAT_MS, RESET_FRAME, followSession, resolveSessionFile } from './events.ts'
@@ -611,6 +611,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       root: () => activeRoot,
       configDir,
       switchRoot,
+      // 运行中切根的许可（spec/web-transport-public-deploy.md 二）：对外模式默认拒；门在两条切根 handler 的最前面
+      switchAllowed: () => 切根许可(opts.env ?? process.env, opts.trust),
       ensureRegistered: (r) => ensureActiveRootRegistered(r, configDir()),
       runningCount: () => runs.list({ status: 'running' }).length,
       pendingAsks: () => channels.size,

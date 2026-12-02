@@ -51,6 +51,7 @@ import { fileErrorStatus } from './files.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { listChildDirs, pickerRoots, projectNameOf, realpathOrUndefined, resolvePickableDir, switchableRoots } from './project.ts'
 import type { RouteDef } from './routes.ts'
+import type { PublicTrustPolicy } from './trust.ts'
 
 export interface WorkspaceRoutesDeps {
   /** 当前根（载体里的 `let`，切根会变 ⇒ 只收 getter）。 */
@@ -59,12 +60,51 @@ export interface WorkspaceRoutesDeps {
   readonly configDir: () => string
   /** 切根：关掉旧根的外部资源后重建（载体持有）。 */
   readonly switchRoot: (target: string) => Promise<void>
+  /**
+   * **运行中切根的许可**（`spec/web-transport-public-deploy.md` 二，见 `切根许可`）：对外模式默认拒。
+   * 门在两条切根 handler 的**最前面**——登记 / 写设置都在它之后，拒绝时一个字节不动。
+   */
+  readonly switchAllowed: () => { ok: true } | { ok: false; reason: string }
   /** 把活动根补进登记表（幂等；不登记就「切走之后再也回不去」）。 */
   readonly ensureRegistered: (root: string) => Promise<void>
   /** 在跑的任务数（`RunRegistry` 口径）——切根会拆掉它正在用的外部资源。 */
   readonly runningCount: () => number
   /** 挂起的询问数——它比注册表**更晚**置位，所以两样都要看（只认它就有"刚 /chat 就切项目"的窗口）。 */
   readonly pendingAsks: () => number
+}
+
+/**
+ * **运行中切根的许可**（`spec/web-transport-public-deploy.md` 二，2026-12-02，下游审查清单 #9）：
+ * 对外模式（声明了公开源）默认**拒**——活动根是进程级的（`server.ts` 的 `activeRoot` 是装配闭包里的 `let`），
+ * 一次切根全进程换根，别的会话的后续轮次就换到新根；下游按「一任务一进程」接入，约定只能约束「自己别调」，
+ * 约束不了任何拿到 Bearer 的调用方。显式开闸：`DALUO_SERVE_ALLOW_WORKSPACE_SWITCH=1`。
+ * 本机 / 桌面形态里切根是正常功能（用户在界面里选项目），照常允许。
+ *
+ * 旋钮只认 `1` / `0` / 空，其它值 **装配即抛**（与其它旋钮同规矩：写错了不该因为「当前用不上」被吞掉）。纯函数，判据直接喂输入。
+ */
+export function 切根许可(
+  配置env: Record<string, string | undefined>,
+  trust: PublicTrustPolicy | undefined,
+): { ok: true } | { ok: false; reason: string } {
+  const raw = 配置env.DALUO_SERVE_ALLOW_WORKSPACE_SWITCH
+  const value = raw?.trim() ?? ''
+  if (value !== '' && value !== '0' && value !== '1') {
+    throw new Error(`DALUO_SERVE_ALLOW_WORKSPACE_SWITCH 非法：'${raw}' —— 只认 1（允许运行中切根）或 0`)
+  }
+  if (trust === undefined) return { ok: true }
+  if (value === '1') return { ok: true }
+  return {
+    ok: false,
+    reason:
+      '对外模式下不提供运行中切换工作区：活动根是进程级的，一次切换会让本进程里其它会话的后续轮次换到新根'
+      + '（一个任务一个进程）。确实需要切换请设 DALUO_SERVE_ALLOW_WORKSPACE_SWITCH=1',
+  }
+}
+
+/** 门（两条切根 handler 共用）：拒在登记 / 写设置**之前**，拒绝时不留半截状态。 */
+function 切根门(deps: WorkspaceRoutesDeps): Response | undefined {
+  const 许可 = deps.switchAllowed()
+  return 许可.ok ? undefined : json(403, { error: 许可.reason, code: 'forbidden' })
 }
 
 export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
@@ -151,6 +191,9 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
       run: async (request, ctx) => {
+        // 门（spec/web-transport-public-deploy.md 二）：对外模式下根是进程级的——默认拒，且在**读 body / 登记 / 写设置之前**
+        const 拒 = 切根门(deps)
+        if (拒 !== undefined) return 拒
         const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
@@ -213,6 +256,9 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
       run: async (request, ctx) => {
+        // 门（同上）：按 id 切根也在「id 存不存在」之前拒——拒绝时不泄漏任何状态
+        const 拒 = 切根门(deps)
+        if (拒 !== undefined) return 拒
         const raw = await request.text()
         let body: unknown
         try {
