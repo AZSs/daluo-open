@@ -23,7 +23,16 @@ export function 发现们Of(data: unknown): readonly 发现项[] | undefined {
   for (const f of findings) {
     if (typeof f !== 'object' || f === null) return undefined
     const 项 = f as Record<string, unknown>
-    if (typeof 项.severity !== 'string' || typeof 项.file !== 'string' || typeof 项.title !== 'string') return undefined
+    // 收窄到工具的四档：形状对但档位是未知词（`blocker`）说明这份 data 不是本工具的 ⇒ 回落文本，
+    // 否则卡头会算出「最高 low」这种与事实不符的结论。
+    if (
+      typeof 项.severity !== 'string' ||
+      !(严重度s as readonly string[]).includes(项.severity) ||
+      typeof 项.file !== 'string' ||
+      typeof 项.title !== 'string'
+    ) {
+      return undefined
+    }
     出.push({
       severity: 项.severity,
       file: 项.file,

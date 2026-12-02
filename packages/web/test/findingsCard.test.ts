@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { FindingsCard, 卡片头Of, 发现们Of, 位置Of } from '../src/components/FindingsCard.tsx'
+import { 工具行 } from '../src/components/Thread.tsx'
 
 /**
  * [AC-10] 评审发现卡片（`spec/code-review.md` §3）。
@@ -40,5 +41,23 @@ describe('[AC-10] 发现卡片', () => {
     expect(卡片头Of([{ severity: 'low', file: 'a', title: 'a' }, { severity: 'critical', file: 'b', title: 'b' }])).toBe(
       '2 条发现 · 最高 critical',
     )
+  })
+})
+
+describe('[AC-10] 校验失败要看得见（卡片回落纯文本）', () => {
+  it('★ 没有 data 的错误结果：工具行展开后显示错误原文，而不是静默什么都不画', () => {
+    const html = renderToStaticMarkup(
+      createElement(工具行, {
+        call: {
+          toolCallId: 'c1',
+          toolName: 'report_findings',
+          input: { findings: [] },
+          output: 'report_findings: findings 为空——没有发现就不要调用',
+          state: 'error',
+        },
+        在跑: false,
+      }),
+    )
+    expect(html).toContain('findings 为空')
   })
 })

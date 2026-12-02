@@ -11,17 +11,17 @@
 1. **结构化输出**：发现必须是 `{severity,file,line,title,detail}` 的数组，能被呈现层消费，而不是让模型自由发挥；
 2. **三端呈现**：CLI/TUI 与 Web 各有一套「工具结果长什么样」，发现要**逐条带文件:行号与严重度**，
    而不是一大坨文本；
-3. **参数化**：`--fix`（改完再报）、`--comment`（发回 PR/MR）、力度档（`low|medium|high|max`）
+3. **参数化**：`--fix`（先报告再改）、`--comment`（发回 PR/MR）、力度档（`low|medium|high|max`）
    与托管方（`gh`/`glab`）决定正文段落——这些由 `spec/skill-hooks.md` 的钩子拼。
 
 ## 用户故事
 
 - 作为**提交前自查的人**，我要**评审结论按严重度逐条列出、每条带文件与行号**，以便**不用在散文里找「哪一行有问题」**。
-- 作为**在 CI 里跑评审的人**，我要**`--comment` 能把结论发回 PR/MR、`--fix` 能改完再报**，以便**评审结果落在合并流程里，而不是只在终端里出现一次**。
+- 作为**在 CI 里跑评审的人**，我要**`--comment` 能把结论发回 PR/MR、`--fix` 能先报告再改**，以便**评审结果落在合并流程里，而不是只在终端里出现一次**。
 - 作为**在桌面端看结果的人**，我要**发现以卡片呈现、能按严重度扫一眼**，以便**快速判断这次改动能不能合**。
 
 **独立测试**：`packages/core/test/agent/report-findings.test.ts`（工具与校验）、
-`packages/core/test/skill/code-review-skill.test.ts`（正文与钩子）、`packages/web/test/findingsCard.test.tsx`
+`packages/core/test/skill/code-review-skill.test.ts`（正文与钩子）、`packages/web/test/findingsCard.test.ts`
 （卡片渲染）、`packages/cli/test/tui-findings.test.ts`（TUI 呈现）。
 
 ## 验收场景
@@ -31,10 +31,10 @@
 - AC-3：假设某条发现缺 `file` 或 `title`，当调用工具，则整批被拒并点名缺的是哪一条的哪个字段。
 - AC-4：假设传入空的 `findings` 数组，当调用工具，则被拒并提示「没有发现就不要调用」。
 - AC-5：假设内置技能表已装载，当列出技能，则包含 `code-review`（来源 `bundled`），且正文含「只报能指明输入/状态/时序的问题」这条判据。
-- AC-6：假设调用内置 `code-review` 时给了 `--fix`，当加载技能，则正文出现「改完再报告」段落；假设没给 `--fix`，则该段落不出现。
+- AC-6：假设调用内置 `code-review` 时给了 `--fix`，当加载技能，则正文出现「先报告、再应用修复」段落；假设没给 `--fix`，则该段落不出现。
 - AC-7：假设托管方是 GitLab，当加载技能，则发回评审的段落用 `glab`；假设是 GitHub 用 `gh`；假设是 `unknown`，则段落要求先确认平台、不瞎猜。
 - AC-8：假设力度档写成 `ultra`，当加载技能，则正文最前出现点名告警并列出合法档位。
-- AC-9：假设一轮评审的 `report_findings` 结果进入 TUI，当渲染该工具行，则每条形如 `[severity] 文件:行号 — 标题`，展开后可见 `detail`。
+- AC-9：假设一轮评审的 `report_findings` 结果进入 TUI，当渲染该工具行，则正文每条形如 `[severity] 文件:行号 — 标题`，展开后可见 `detail`（TUI 画的就是工具结果文本，不另解析 `data`）。
 - AC-10：假设同一结果进入 Web，当渲染消息，则出现发现卡片，每条带严重度徽标与 `文件:行号`。
 
 ## 机制
@@ -58,10 +58,11 @@
 
 ### 3. 三端呈现
 
-- **CLI/TUI**：工具结果按 `data.findings` 渲染成 `[severity] file:line — title` 行；`detail` 在展开视图里。
-  没有 `data` 时逐字回落到 `output`（不丢信息）。
-- **Web**：`Thread` 对 `report_findings` 的工具结果渲染发现卡片（严重度徽标 + `文件:行号` + 标题），
-  折叠时只显示条数与最高严重度——与 TUI 同一份 `data`。
+- **CLI/TUI**：工具**已经**把结果格式化成 `[severity] file:line — title` 行（`detail` 缩进跟随），
+  TUI 的工具卡原样画这段文本并按既有规则折叠/展开——壳不解析 `data`，也不重排。
+- **Web**：`Thread` 对 `report_findings` 的工具结果渲染发现卡片（严重度徽标 + `文件:行号` + 标题，
+  卡头显示条数与最高严重度，默认展开）；卡片只在 `data.findings` 形状合法时出现，否则**回落纯文本**——
+  校验失败的错误原文也必须可见（否则等于静默失败）。
 - 两端都**不解析 `output` 文本**：`data` 缺失即回落纯文本，而不是用正则从散文里抠文件行号。
 
 ## 边界情况

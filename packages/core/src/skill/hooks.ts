@@ -88,7 +88,12 @@ export function 替换参数占位(content: string, rawArgs: string): string {
   if (!content.includes('ARGUMENTS')) return content
   // `${ARGUMENTS}` 拆开拼：结构门把单/双引号字符串里的 `${` 当「常量没插值」的静默 bug，而这里要的就是字面量。
   const 花括号占位 = '$' + '{ARGUMENTS}'
-  const 换 = (行: string): string => 行.split('$ARGUMENTS').join(rawArgs).split(花括号占位).join(rawArgs)
+  /**
+   * 替换用**净化后**的参数：换行会在正文里造出**新的**行首 `` !`cmd` ``，反引号能改写行内代码——
+   * 两者都会让一次「读技能」变成执行用户可控的命令。参数仍以原文交给钩子，这里只管写进正文的那份。
+   */
+  const 安全 = rawArgs.replace(/[\r\n]+/g, ' ').replace(/`/g, "'")
+  const 换 = (行: string): string => 行.split('$ARGUMENTS').join(安全).split(花括号占位).join(安全)
   /**
    * **逐行替换，跳过插值命令行**（行首 `` !`…` ``）：参数串是用户输入，把它拼进要执行的命令里
    * 等于「读一次技能」顺带执行一段用户可控的 shell。命令想用参数就让模型显式调 bash 工具——
@@ -140,6 +145,12 @@ export function 解析codeReview参数(rawArgs: string): CodeReviewArgs {
       badEffort = 档
       continue
     }
+    // **裸写**的档位（文档语法 `code-review ultra`）：纯字母且是第一段 ⇒ 当档位尝试，认不出就告警。
+    // 不能一律当目标串——那会让 `ultra` 静默变成「目标」，AC-8 的自然写法形同虚设。
+    if (/^[A-Za-z]+$/.test(词) && 目标.length === 0 && badEffort === undefined) {
+      badEffort = 词
+      continue
+    }
     目标.push(词)
   }
   return {
@@ -168,9 +179,17 @@ function 发出段落(facts: SkillFacts): string {
       '**没有发现时不要发评论**。',
     ].join('\n')
   }
+  if (facts.repoHost === 'none') {
+    return [
+      '## 发回评审（--comment）',
+      '**没有读到仓库远程信息**（可能不在 git 仓库里，或远端未配置）。',
+      '先问用户这次评审的目标平台与 PR/MR 号，再决定用 `gh` 还是 `glab`；**不要默认任何一个**。',
+      '**没有发现时不要发评论**。',
+    ].join('\n')
+  }
   return [
     '## 发回评审（--comment）',
-    '**托管方无法从本地判断**（不是 github.com，也不是能识别的 GitLab）。',
+    '**托管方无法从本地判断**（主机不是 github.com，也不是能识别的 GitLab）。',
     '先问用户这是 GitHub、GitLab 还是自建实例，再决定用 `gh` 还是 `glab`；**不要默认任何一个**。',
     '**没有发现时不要发评论**。',
   ].join('\n')
