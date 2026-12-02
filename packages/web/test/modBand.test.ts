@@ -21,7 +21,7 @@ describe('mod 树渲染', () => {
     )
     expect(html).toContain('甲')
     expect(html).toContain('乙')
-    expect(html).toContain('flex-direction:row')
+    expect(html).toContain('mod-row') // 横向布局由 CSS 类承载（样式不再内联）
   })
 
   it('★ 主题 token 映射到 CSS 变量；hex 原样用；bold 落字重', () => {
@@ -36,7 +36,7 @@ describe('mod 树渲染', () => {
     )
     expect(html).toContain('var(--cc-color-success')
     expect(html).toContain('#ff0000')
-    expect(html).toContain('font-weight:600')
+    expect(html).toContain('font-weight:650')
   })
 
   it('[AC-8] ★ Progress / Code / Link 各自画出来（与 core 的校验对齐）', () => {

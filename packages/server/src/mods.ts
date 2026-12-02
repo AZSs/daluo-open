@@ -36,8 +36,14 @@ export function createLazyModsService(
          */
         const 隔离 = env.DALUO_MODS_ISOLATE === '1'
         const manager = 隔离 ? createIsolatedModManager({ dir, workspace: workspace() }) : undefined
+        // 桌面 Dock 是窄栏：视口列数由桌面端用 DALUO_CC_COLUMNS 给（缺省仍由 manager 用 120）
+        const 列 = Number(env.DALUO_CC_COLUMNS)
+        const 行 = Number(env.DALUO_CC_ROWS)
+        const ccViewport = Number.isFinite(列) && 列 > 0
+          ? () => ({ columns: 列, ...(Number.isFinite(行) && 行 > 0 ? { rows: 行 } : {}) })
+          : undefined
         const 配置: ModsPluginConfig = manager === undefined
-          ? { dir, workspace: workspace(), watch: true }
+          ? { dir, workspace: workspace(), watch: true, ...(ccViewport === undefined ? {} : { ccViewport }) }
           : { dir, workspace: workspace(), manager }
         service = applyMods(ctx, 配置)
       }
