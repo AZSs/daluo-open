@@ -44,7 +44,7 @@
 - AC-8：假设技能正文引用 `${DALUO_SKILL_DIR}/examples/x.md`，当加载技能，则替换成该技能目录的绝对路径。
 - AC-9：假设同一份内置技能表，当分别经 CLI 的 `技能注册表` 与 server 的 `buildSkills` 装配，则两处列出的内置技能名集合完全相同。
 - AC-10：假设 `DALUO_BUILTIN_SKILLS=0`，当列出技能，则与未接入内置来源时**逐字一致**（不悄悄改变系统提示）。
-- AC-11：假设某技能可斜杠触发（未声明 `user-invocable: false`），当在 CLI/TUI 输入 `/code-review --fix`，则这一行被改写成「使用 code-review 技能…参数：--fix」并进入模型回合；假设名字与宿主命令相同（如 `/help`），则宿主命令优先、不改写。
+- AC-11：假设某技能可斜杠触发（未声明 `user-invocable: false`），当在 CLI/TUI/Web/headless/ACP 任一入口输入 `/code-review --fix`，则这一行被改写成「使用 code-review 技能…参数：--fix」并进入模型回合；假设名字与宿主命令相同（如 `/help`），则宿主命令优先、不改写。
 - AC-12：假设服务端有可斜杠技能，当 Web 打开 `/` 菜单，则列出这些技能（名字 + 一行描述），同名以产品命令为准；假设没有技能面，`GET /skills` 回空数组而不是 404。
 
 ## 机制
