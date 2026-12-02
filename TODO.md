@@ -2598,3 +2598,21 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 变异 7 处全红（`.scratch/api-plane-evidence/workspace-switch-mutations.txt`）：门形同虚设 / 开闸旋钮不认 / 本机也拒 / 非法值不抛 /
 select 那条没门 / 门挪到登记之后 / `0` 被当成开闸。
 `npm run check` 全绿：805 文件通过 / 1 skipped，9156 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。
+
+### 时长预算的可观测性（下游 2026-12-02 清单 #6；`spec/budget-duration-observability.md`）
+
+**缺口**：`maxDurationMs` 是回合边界判据不是闹钟（`spec/budget.md` 决策 8），但旋钮叫 `MAX_MINUTES`（暗示硬上限）；走 HTTP 的编排器
+连 `stopReason` / `budgetMs` 都拿不到（`/chat` 结果不带），也无从知道「已经用了八成」——按字面把外部硬超时设成等于预算，就会「软停还没到就被外杀」。
+
+**落地**（只改「看得见什么」，不改任何停止判定）：
+- 旋钮新名 `DALUO_SESSION_DURATION_BUDGET_MINUTES` / `DALUO_VERIFY_DURATION_BUDGET_MINUTES`，旧名仍有效；两者都设且不同 ⇒ fail loud 点名两个。
+- `RunOutput` 增 `elapsedMs`（实际墙钟）与 `budgetOverrunMs`（仅 `budget-time` 停止时）；CLI 结构化输出同步 `elapsed_ms` / `budget_overrun_ms`。
+- 预算守卫（`createBudgetGuardStep({ onWarning })`）在回合边界看到已用 ≥ 80%（`BUDGET_TIME_WARNING_RATIO`）时宿主回调 `onBudgetWarning` **一次**；
+  serve 流式 run 广播成 `/live` 的 `{ budget: { kind: 'warning', limitMs, elapsedMs, remainingMs, threshold } }`；`daluo run` 打一行 stderr。
+- `POST /chat` 结果带 `stopReason` / `turns` / `elapsedMs` / `budgetMs` / `budgetOverrunMs`，`/live` done 帧带 `stopReason` / `elapsedMs`（没发生的不出现）。
+
+**判据**（先红后绿）：core `budget-duration.test.ts` 6 条（解析别名 / 输出字段 / 守卫 step 预警）、server `budget-observability.test.ts` 2 条
+（真实 `/chat` 强制 `budget-turns` 停止 + `/live` 帧与接线）、CLI `budget-notice.test.ts` 2 条；变异 10 处全红
+（`.scratch/api-plane-evidence/budget-observability-mutations.txt`）：新名不生效 / 都设不同不抛 / overrun 乱写 / 没设也写 0 / 预警每次都报 /
+阈值失守 / 结果不带 stopReason / 不广播预警 / done 帧不带收尾 / CLI 不接回调。保留了一条既有行为：旧名只含空白仍 fail loud（第一版把它当成了没设）。
+`npm run check` 全绿：808 文件通过 / 1 skipped，9166 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。

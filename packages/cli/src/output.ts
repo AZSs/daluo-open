@@ -58,6 +58,10 @@ export interface ResultPayloadInput {
   contextWindow?: number
   /** 本次 run 生效的时长上限（`RunOutput.budgetMs`：没设 `maxDurationMs` 就没这个字段）。 */
   budgetMs?: number
+  /** 本次 run 的实际墙钟（`RunOutput.elapsedMs`；spec/budget-duration-observability.md）。 */
+  elapsedMs?: number
+  /** 只在 `budget-time` 停止时出现：`elapsedMs − budgetMs`（回合边界判据实际超了多少）。 */
+  budgetOverrunMs?: number
   /**
    * 收尾时**仍在跑**的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴。
    * **0 不写**（没有尾巴时这个字段没有信息量；写 0 会让宿主以为要处理一个「0 号尾巴」）。
@@ -115,6 +119,8 @@ export function buildResultPayload(input: ResultPayloadInput): ResultPayload {
     ...(input.contextTokens !== undefined ? { context_tokens: input.contextTokens } : {}),
     ...(input.contextWindow !== undefined ? { context_window: input.contextWindow } : {}),
     ...(input.budgetMs !== undefined ? { budget_ms: input.budgetMs } : {}),
+    ...(input.elapsedMs !== undefined ? { elapsed_ms: input.elapsedMs } : {}),
+    ...(input.budgetOverrunMs !== undefined ? { budget_overrun_ms: input.budgetOverrunMs } : {}),
     ...(input.backgroundTasksPending !== undefined && input.backgroundTasksPending > 0
       ? { background_tasks_pending: input.backgroundTasksPending }
       : {}),

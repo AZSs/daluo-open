@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { type SessionEvent, type UserImage } from '../session/event/schema.ts'
 import { lastAssistantText } from './reply.ts'
-import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type RunBudget } from './budget.ts'
+import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetTimeWarning, type RunBudget } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
@@ -358,6 +358,11 @@ export interface RunInput {
    * （启发式在“正文已出、仍在提取记忆”的 10–20 秒里会误报成思考中）。
    */
   onPhase?: (phase: 'post') => void
+  /**
+   * **时长预算预警**（`spec/budget-duration-observability.md`，2026-12-02）：已用时长到预算的 80%（回合边界检查、一次 run 只报一次）
+   * 时回调——serve 把它广播成 `/live` 的一帧，CLI 在 stderr 打一行。不给 = 静默（行为与改动前一致）。
+   */
+  onBudgetWarning?: (warning: BudgetTimeWarning) => void
   /** 每轮实测 usage（子运行经 `runSubagent` 接上、再由 `onAgentUsage` 带归属回传；主 run 不传）。 */
   onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /** 子执行体的 usage（带归属）；`静默` 的后台子运行不发（它不属于当前屏上的活动面板）。 */
@@ -1093,7 +1098,7 @@ export class AgentRunner {
     const actionTools = registry.list().filter((t) => !t.readOnly).map((t) => t.name)
     const scheduler = new Scheduler(
       [
-        createBudgetGuardStep(),
+        createBudgetGuardStep(input.onBudgetWarning === undefined ? {} : { onWarning: input.onBudgetWarning }),
         // 文本出口 → detect-text-loop（重复文本兜底）→ 未命中才进完成契约（completion-guard）。
         // **为何 textLoop 要接**（2026-09-14 复核，spec/scheduler.md 演进节）：原「单轮生成即停、
         // 无 ≥3 条连续文本源」的理由被 completion-guard 证伪——它缺省开启且会把文本出口回归
@@ -1340,7 +1345,7 @@ export class AgentRunner {
       logFile: input.logFile,
       sessionId,
       ...(stopReason ? { stopReason } : {}),
-      ...budgetOutputFields(budgetState), // turns / budgetMs：有预算才有口径（issue #47，不编造）
+      ...budgetOutputFields(budgetState, stopReason), // turns / budgetMs / elapsedMs / budgetOverrunMs：有预算才有口径（issue #47，不编造）
       ...(usage ? { usage } : {}),
       ...(contextTokens !== undefined ? { contextTokens } : {}),
       // 成本（刀14）：与 `budgetState.cost` 同一份，没定价就没这个字段（不编造）

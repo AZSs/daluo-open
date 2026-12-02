@@ -26,6 +26,7 @@ import { 未识别旋钮出声 } from './knob-notice.ts'
 import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } from './args.ts'
 import { 用法 } from './help-text.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
+import { 时长预警行 } from './budget-notice.ts'
 import { installStdoutGuard } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { backgroundRegistry, maybeAutoGc, 命令流, 自动召回开着 } from '@daluo/core/internal'
@@ -540,6 +541,8 @@ async function main() {
       onIgnored: (info) => console.error(`  ⚠ 会话日志含本版本不认识的事件（${info.type}，第 ${info.line} 行）——已跳过（它来自更新的版本）`),
       // 上一回合没跑完的调用（G3-16）：把它摆到用户面前，才能选重跑 / 改参数 / 忽略（此前只有模型看得见）
       onInterruptedTurn: (info) => console.error(interruptedCallsReport(info.calls)),
+      // 时长预算预警（spec/budget-duration-observability.md）：到 80% 在回合边界报一次——到点不会中途打断工具，先让人知道
+      onBudgetWarning: (warning) => console.error(时长预警行(warning)),
       enableSubagent: true,
       enableWorkflow: true, // 声明式 DAG 编排（spec/workflow.md），同 subagent 主会话开启
       // S13 断点续跑：读本会话最后一条 workflow/end，已完成 node 不重跑
@@ -587,6 +590,9 @@ async function main() {
             contextWindow: s.compact.contextWindowTokens,
             // 时长上限（issue #47）：宿主据 `duration_ms - budget_ms` 算超出量，不必猜我们设了多少
             ...(result.budgetMs !== undefined ? { budgetMs: result.budgetMs } : {}),
+            // 停止时回报事实（spec/budget-duration-observability.md）：实际墙钟与「回合边界判据超了多少」直接给出，宿主不必自己算
+            ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
+            ...(result.budgetOverrunMs !== undefined ? { budgetOverrunMs: result.budgetOverrunMs } : {}),
             // 收尾时在跑的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴
             ...(后台在跑 > 0 ? { backgroundTasksPending: 后台在跑 } : {}),
           }),

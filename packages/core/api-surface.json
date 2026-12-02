@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 467,
+  "count": 471,
   "exports": [
     {
       "name": "AgentProfile",
@@ -37,8 +37,16 @@
       "kind": "value"
     },
     {
+      "name": "BUDGET_TIME_WARNING_RATIO",
+      "kind": "value"
+    },
+    {
       "name": "BUNDLED_SKILLS",
       "kind": "value"
+    },
+    {
+      "name": "BudgetTimeWarning",
+      "kind": "type"
     },
     {
       "name": "BundledSkillProvider",
@@ -701,6 +709,10 @@
       "kind": "value"
     },
     {
+      "name": "SESSION_DURATION_BUDGET_MINUTES_ENV",
+      "kind": "value"
+    },
+    {
       "name": "SESSION_KEEP_MESSAGES_ENV",
       "kind": "value"
     },
@@ -1095,6 +1107,10 @@
     {
       "name": "UserQuestion",
       "kind": "type"
+    },
+    {
+      "name": "VERIFY_DURATION_BUDGET_MINUTES_ENV",
+      "kind": "value"
     },
     {
       "name": "VERIFY_MAX_MINUTES_ENV",

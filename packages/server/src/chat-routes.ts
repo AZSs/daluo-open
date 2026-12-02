@@ -48,6 +48,7 @@ import {
   type 遥测,
   技能事实Of,
 } from '@daluo/core'
+import type { BudgetTimeWarning } from '@daluo/core'
 import type { ModsService } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
 import {
@@ -176,6 +177,27 @@ export function 派发mod钩子(
 }
 
 /** 用户提交：`prompt.submit` 每轮一次（只观察，不改写 prompt）。 */
+/**
+ * `/live` 的**时长预算预警帧**（`spec/budget-duration-observability.md`）：`{ budget: { kind: 'warning', … } }`。
+ * 纯函数——帧的形状由判据钉住，派发只负责广播。
+ */
+export function 预算预警帧(warning: BudgetTimeWarning): { budget: { kind: 'warning'; limitMs: number; elapsedMs: number; remainingMs: number; threshold: number } } {
+  return { budget: { kind: 'warning', limitMs: warning.limitMs, elapsedMs: warning.elapsedMs, remainingMs: warning.remainingMs, threshold: warning.threshold } }
+}
+
+/** run 结束时**发生了才有**的两个事实（`/chat` 结果与 `/live` done 帧共用；没发生的字段不出现）。 */
+export interface 预算收尾事实 {
+  stopReason?: string
+  elapsedMs?: number
+}
+
+export function 预算收尾事实(result: { stopReason?: string; elapsedMs?: number }): 预算收尾事实 {
+  return {
+    ...(result.stopReason !== undefined ? { stopReason: result.stopReason } : {}),
+    ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
+  }
+}
+
 export function 派发prompt提交(mods: Pick<ModsService, '钩子'>, 文本: string, logFile: string, cwd: string, 收当前轮?: (reason: string) => void): void {
   try { mods.钩子('prompt.submit', { prompt: 文本, session: logFile, cwd }, 收当前轮 === undefined ? undefined : { 收当前轮 }) } catch { /* 观察面失败不影响 */ }
 }
@@ -202,6 +224,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         const { url, method } = ctx
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
+        let 收尾事实: 预算收尾事实 | undefined // done 帧要带 stopReason / elapsedMs（spec/budget-duration-observability.md）
         // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
         let 本run: RunHandle | undefined
         /** 本轮技能授权桶键（finally 里要按它清桶；声明在 try 外，理由同 chatLogFile）。 */
@@ -566,6 +589,15 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             onPhase: (phase) => {
               if (phase === 'post') deps.toolActivity.markPost(logFile)
             },
+            // 时长预算预警（spec/budget-duration-observability.md）：已用到预算 80% 时在回合边界报一次——
+            // 流式 run 里广播成 `/live` 的一帧，让页面 / 编排器在软停到来之前先知道。非流式没有 /live 通道，不传。
+            ...(streamed
+              ? {
+                  onBudgetWarning: (warning: BudgetTimeWarning) => {
+                    if (chatLogFile !== undefined) deps.live.broadcast(chatLogFile, 预算预警帧(warning))
+                  },
+                }
+              : {}),
             // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
             // 与 `toolResultsDir: toolResultsDirOf(deps.root())` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
             env: { cwd: deps.root() },
@@ -672,6 +704,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
               ? { autoRecall: { store: memory.projects, limit: 5, ...(memory.authorization ? { authorization: memory.authorization } : {}) }, autoExtract: autoExtractBoundary({ store: memory.projects, ...(memory.authorization ? { authorization: memory.authorization } : {}) }) }
               : {}),
           })
+          收尾事实 = 预算收尾事实(result)
           try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), true) } catch { /* 观察面失败不影响结果 */ }
           // wire 形态：logFile 字段返回**会话文件名**（basename）而非绝对路径——续跑原样传回即可，
           // 顺带让响应不再泄漏服务端目录布局（绝对路径本来也过不了上面的门）。
@@ -680,6 +713,12 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           return json(200, {
             reply: result.reply,
             logFile: basename(result.logFile),
+            // **停止时回报事实**（spec/budget-duration-observability.md）：走 HTTP 的编排器此前连 stopReason 都拿不到，
+            // 只能解析 reply 里那句「已达运行预算」。没发生的字段不出现（缺省 = 零行为变化）。
+            ...预算收尾事实(result),
+            ...(result.turns !== undefined ? { turns: result.turns } : {}),
+            ...(result.budgetMs !== undefined ? { budgetMs: result.budgetMs } : {}),
+            ...(result.budgetOverrunMs !== undefined ? { budgetOverrunMs: result.budgetOverrunMs } : {}),
             // **这一轮用的是哪一份档**（`spec/agent-profiles.md`）：同名档可能在用户级与项目级
             // 目录里都有，生效的是哪一个从请求上完全看不出来——「本机能跑、容器里是另一套装配」
             // 这类事故必须有地方说清。只回 `scope` 与档名（= 文件名），不回绝对路径（同 logFile 的理由）。
@@ -714,7 +753,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // done 帧：页面据此收掉「进行中」气泡（丢帧数如实回报——页面可提示「以最终消息为准」）
             const dropped = deps.live.dropped.get(chatLogFile) ?? 0
             deps.live.dropped.delete(chatLogFile)
-            if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}) })
+            if (streamed) deps.live.broadcast(chatLogFile, { done: true, ...(dropped > 0 ? { dropped } : {}), ...(收尾事实 ?? {}) })
           }
           /**
            * 技能授权是 run 级：收尾时**删掉本会话的桶**（不只是清规则）。不删的话长跑服务里
