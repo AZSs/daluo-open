@@ -68,7 +68,7 @@ import {
   type UserImage,
   是无通道拒绝,
 } from '@daluo/core/internal'
-import { 建技能命令执行器, 自动召回开着 } from '@daluo/core/internal'
+import { 建技能命令执行器, 技能提示词Of, 是技能命令, 解析技能行, 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
 import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
@@ -490,12 +490,26 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             派发mod钩子(deps.mods(), chatLogFile, deps.root(), undefined, 收本轮)
             派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root(), 收本轮)
           } catch { /* 观察面失败不影响这一轮 */ }
+          /**
+           * **技能斜杠行**（`spec/builtin-skills.md` §2）：Web 输入框没有技能命令表，但服务端可以把
+           * `/code-review --fix` 改写成提示词再交给 runner——前端一行不改也能用，且语义与 CLI/TUI 同一套
+           * （`skill/slash.ts` 的正则与提示词模板是唯一来源）。
+           */
+          const 本轮提示 = await (async (): Promise<string> => {
+            // `prompt` 在协议里可选（纯工具续跑可以不带）：空串原样交回，runner 自己跳过 message/user
+            const 原文 = chat.prompt ?? ''
+            if (!原文.startsWith('/') || runSkills === undefined) return 原文
+            const 解析 = 解析技能行(原文)
+            if (解析 === undefined) return 原文
+            const 候选 = await runSkills.list({ cwd: deps.root() })
+            return 是技能命令(候选, 原文) === undefined ? 原文 : 技能提示词Of(解析.name, 解析.args)
+          })()
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)
               : deps.telemetry.run({ sessionId, logFile, model: chosenModel }, () => deps.runner.run(输入))
           const result = await 跑一轮({
-            prompt: chat.prompt,
+            prompt: 本轮提示,
             // 图与那句话**同一条事件**（core 的 user images 通道，刀72 已接）：字节在磁盘，事件只记引用
             ...(用户图.length === 0 ? {} : { images: 用户图 }),
             sessionId,

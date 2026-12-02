@@ -221,7 +221,11 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   {
     spec: 'spec/verify.md',
     // 端类型判定（纯函数）+ 两个内置技能的正文与调用面。
-    测试: ['packages/core/test/skill/verify-surface.test.ts', 'packages/core/test/skill/verify-skill.test.ts'],
+    测试: [
+      'packages/core/test/skill/verify-surface.test.ts',
+      'packages/core/test/skill/verify-skill.test.ts',
+      'packages/core/test/agent/web-verify.test.ts',
+    ],
   },
   {
     spec: 'spec/code-review.md',
