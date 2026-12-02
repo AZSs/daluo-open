@@ -39,6 +39,13 @@ export interface RunOutput {
    */
   budgetMs?: number
   /**
+   * 本次 run 的**实际墙钟**（毫秒，从预算状态起点算；`spec/budget-duration-observability.md`，2026-12-02）。
+   * 有预算状态就有——编排器据此与 `budgetMs` 对照，不必自己计时。
+   */
+  elapsedMs?: number
+  /** 只在 `budget-time` 停止且设了时长预算时出现：`elapsedMs − budgetMs`（≥ 0）——回合边界判据**实际超了多少**。 */
+  budgetOverrunMs?: number
+  /**
    * run 的结束原因（缺省 = 正常结束）：**预算耗尽**（spec/budget.md）或**目标未确认完成**
    * （spec/a2-plan-goal.md A2b）。调用方可据它判断「是干完了，还是被截断了」。
    */

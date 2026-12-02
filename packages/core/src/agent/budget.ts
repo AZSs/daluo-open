@@ -112,6 +112,46 @@ export const SESSION_MAX_COST_ENV = 'DALUO_SESSION_MAX_COST'
  * 「跑多久算太久」是部署方的事（评测平台有 30 分钟墙、本机交互可能希望更松）。设了才 bind。
  */
 export const SESSION_MAX_MINUTES_ENV = 'DALUO_SESSION_MAX_MINUTES'
+/**
+ * 主会话时长预算的**新名**（`spec/budget-duration-observability.md`，2026-12-02）：说清它是「回合边界的预算」，
+ * 不是硬超时——旧名 `DALUO_SESSION_MAX_MINUTES` 暗示「到点就停」，编排器按字面把外部硬超时设成等于它，就会出现
+ * 「软停还没到就被外杀」。旧名**仍然有效**（别名），两个都设且值不同 ⇒ fail loud。
+ */
+export const SESSION_DURATION_BUDGET_MINUTES_ENV = 'DALUO_SESSION_DURATION_BUDGET_MINUTES'
+/**
+ * 预警阈值：已用时长 ≥ 预算的 80%（在回合边界检查、一次 run 只报一次）。经验值，先不开旋钮。
+ * 为什么是预警而不是闹钟：检查点与停止相同（回合边界），工具密集的一回合里它会「晚到」——与超限是同一个原因。
+ */
+export const BUDGET_TIME_WARNING_RATIO = 0.8
+
+/** 时长预警的载荷（宿主回调 `onBudgetWarning` 的入参）。 */
+export interface BudgetTimeWarning {
+  limitMs: number
+  elapsedMs: number
+  remainingMs: number
+  threshold: number
+}
+
+/**
+ * 读「新名 / 旧名」一对旋钮的分钟数：新名优先；两者都设且不同 ⇒ 抛错点名两个；非法值 ⇒ 抛错点名**实际生效的那个名**。
+ * 为什么两个都设相同不抛：别名迁移期两份配置同时存在是正常现象，值相同就没有歧义。
+ */
+function 别名分钟(env: Record<string, string | undefined>, 名: string, 旧名: string, 用途: string): number | undefined {
+  // 只有**空串**算没设（与既有两个旋钮同规矩）；只含空白是坏值——trim 后再判会把「我明明设了」变成静默的「没设」
+  const a = env[名] ?? ''
+  const b = env[旧名] ?? ''
+  if (a !== '' && b !== '' && a.trim() !== b.trim()) {
+    throw new Error(`${名} 与旧名 ${旧名} 都设了且值不同（'${a}' vs '${b}'）——只留一个`)
+  }
+  const raw = a !== '' ? a : b
+  const key = a !== '' ? 名 : 旧名
+  if (raw === '') return undefined
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`${key} 非法：'${raw}' —— 须为正整数（${用途}；${key === 旧名 ? '旧名仍有效，新名见 ' + 名 : '回合边界的时长预算，不是硬超时'}）`)
+  }
+  return n
+}
 
 /**
  * 从 env 解析产品主会话预算：缺省 `DEFAULT_SESSION_BUDGET`；三个旋钮各自覆盖
@@ -138,15 +178,10 @@ export function sessionBudgetFromEnv(env: Record<string, string | undefined>): R
     budget.maxCost = cost
   }
   // 墙钟上限（issue #46）：单位是**分钟**（与 `DALUO_VERIFY_MAX_MINUTES` 同口径），内部换 ms。
+  // 新名 `DALUO_SESSION_DURATION_BUDGET_MINUTES` 优先，旧名仍有效（spec/budget-duration-observability.md）。
   // 同样 fail loud：静默兜底会让「我明明设了 5 分钟」变成查不出的悬案。
-  const rawMinutes = env[SESSION_MAX_MINUTES_ENV]
-  if (rawMinutes !== undefined && rawMinutes !== '') {
-    const minutes = Number(rawMinutes)
-    if (!Number.isInteger(minutes) || minutes < 1) {
-      throw new Error(`${SESSION_MAX_MINUTES_ENV} 非法：'${rawMinutes}' —— 须为正整数（本次 run 的墙钟上限，单位分钟）`)
-    }
-    budget.maxDurationMs = minutes * 60_000
-  }
+  const minutes = 别名分钟(env, SESSION_DURATION_BUDGET_MINUTES_ENV, SESSION_MAX_MINUTES_ENV, '本次 run 的时长预算，单位分钟')
+  if (minutes !== undefined) budget.maxDurationMs = minutes * 60_000
   return budget
 }
 
@@ -217,8 +252,9 @@ export function describeBudgetStop(reason: BudgetStopReason, state: BudgetState)
   return `⛔ 已达运行预算（${which[reason]}上限；${parts.join(' / ')}）${已花}——本次执行被停止，未完成的部分需要另行处理（拆小任务 / 提高预算后重试）${缓存}`
 }
 
-/** 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。 */
-export function createBudgetGuardStep(): Step {
+/** 预算守门：超限 → 置 stop + 走向 end；未超/无预算 → 直通 request。已用时长到阈值则**预警一次**（宿主回调，可选）。 */
+export function createBudgetGuardStep(opts: { onWarning?: (warning: BudgetTimeWarning) => void } = {}): Step {
+  let 已预警 = false // 一次 run 一个 step 实例 ⇒ 只报一次
   return {
     id: BUDGET_GUARD_STEP_ID,
     async run(ctx: StepContext) {
@@ -228,6 +264,16 @@ export function createBudgetGuardStep(): Step {
       if (hit !== undefined) {
         state.stop = hit
         return { next: 'end', reason: hit }
+      }
+      // 预警（spec/budget-duration-observability.md）：与停止同一个检查点——在回合边界看「用了几成」，
+      // 到 80% 报一次。它不改变任何停止判定，只是让宿主/编排器在软停到来之前先知道。
+      const limit = state.limits.maxDurationMs
+      if (!已预警 && limit !== undefined && opts.onWarning !== undefined) {
+        const elapsed = Date.now() - state.startedAt
+        if (elapsed >= limit * BUDGET_TIME_WARNING_RATIO) {
+          已预警 = true
+          opts.onWarning({ limitMs: limit, elapsedMs: elapsed, remainingMs: Math.max(0, limit - elapsed), threshold: BUDGET_TIME_WARNING_RATIO })
+        }
       }
       return { next: 'request' }
     },
@@ -249,8 +295,10 @@ export const DEFAULT_VERIFY_BUDGET: RunBudget = { maxTurns: 60, maxDurationMs: 1
 
 /** 放宽/收紧验证者轮次上限的 env 键。 */
 export const VERIFY_MAX_TURNS_ENV = 'DALUO_VERIFY_MAX_TURNS'
-/** 放宽/收紧验证者时长上限的 env 键（单位：分钟）。 */
+/** 放宽/收紧验证者时长上限的旧名（单位：分钟；仍有效）。 */
 export const VERIFY_MAX_MINUTES_ENV = 'DALUO_VERIFY_MAX_MINUTES'
+/** 放宽/收紧验证者时长预算的新名（单位：分钟；`spec/budget-duration-observability.md`）。 */
+export const VERIFY_DURATION_BUDGET_MINUTES_ENV = 'DALUO_VERIFY_DURATION_BUDGET_MINUTES'
 /** 小改动豁免阈值（行）：单文件 + 改动 ≤ N 行 + 跑过成功验证 ⇒ 不另起验证者（`0` = 关闭分级）。 */
 export const VERIFY_SMALL_EDIT_LINES_ENV = 'DALUO_VERIFY_SMALL_EDIT_LINES'
 
@@ -279,7 +327,7 @@ export function verifyBudgetFromEnv(env: Record<string, string | undefined>): Ru
     return n
   }
   const turns = positive(env[VERIFY_MAX_TURNS_ENV], VERIFY_MAX_TURNS_ENV)
-  const minutes = positive(env[VERIFY_MAX_MINUTES_ENV], VERIFY_MAX_MINUTES_ENV)
+  const minutes = 别名分钟(env, VERIFY_DURATION_BUDGET_MINUTES_ENV, VERIFY_MAX_MINUTES_ENV, '验证者的时长预算，单位分钟')
   return {
     maxTurns: turns ?? DEFAULT_VERIFY_BUDGET.maxTurns,
     maxDurationMs: minutes === undefined ? DEFAULT_VERIFY_BUDGET.maxDurationMs : minutes * 60_000,
@@ -301,7 +349,7 @@ export function describeVerifyStop(reason: string, budget: RunBudget): string {
     return `验证者未跑完：${reason}（${limit}）${tail}`
   }
   if (reason === 'budget-time') {
-    const limit = budget.maxDurationMs !== undefined ? `上限 ${Math.round(budget.maxDurationMs / 60_000)} 分钟（${VERIFY_MAX_MINUTES_ENV} 可放宽）` : '嵌入方自定义上限'
+    const limit = budget.maxDurationMs !== undefined ? `预算 ${Math.round(budget.maxDurationMs / 60_000)} 分钟（${VERIFY_DURATION_BUDGET_MINUTES_ENV} 可放宽；旧名 ${VERIFY_MAX_MINUTES_ENV} 仍有效）` : '嵌入方自定义上限'
     return `验证者未跑完：${reason}（${limit}）${tail}`
   }
   if (reason === 'budget-tokens') {
@@ -316,11 +364,24 @@ export function describeVerifyStop(reason: string, budget: RunBudget): string {
  * `RunOutput` 里「**有预算才有口径**」的那几个字段（不编造：无预算 ⇒ 没有 `turns`；没设时长 ⇒
  * 没有 `budgetMs`，不写 0）。
  *
- * 为什么抽成函数：`runner.ts` 顶在源码预算 ceiling 上（`check:budget` 只降不升），而这三行原本是
+ * **停止时回报事实**（`spec/budget-duration-observability.md`，2026-12-02）：`elapsedMs` 是本次 run 的实际墙钟
+ * （从预算状态起点算），有预算状态就有；`budgetOverrunMs` 只在 `budget-time` 停止且设了时长预算时出现
+ * （= `elapsedMs − budgetMs`）——编排器拿它就能看到「回合边界判据实际超了多少」，不必自己猜。
+ *
+ * 为什么抽成函数：`runner.ts` 顶在源码预算 ceiling 上（`check:budget` 只降不升），而这几行原本是
  * 返回对象里最长的一段「同口径」拼装——集中到这里既省行数，也让「哪些字段是预算产物」一眼可查。
  */
-export function budgetOutputFields(state: BudgetState | undefined): { turns?: number; budgetMs?: number } {
+export function budgetOutputFields(
+  state: BudgetState | undefined,
+  stopReason?: string,
+): { turns?: number; budgetMs?: number; elapsedMs?: number; budgetOverrunMs?: number } {
   if (state === undefined) return {}
   const ms = state.limits.maxDurationMs
-  return { turns: state.turns, ...(ms === undefined ? {} : { budgetMs: ms }) }
+  const elapsedMs = Math.max(0, Date.now() - state.startedAt)
+  return {
+    turns: state.turns,
+    elapsedMs,
+    ...(ms === undefined ? {} : { budgetMs: ms }),
+    ...(ms !== undefined && stopReason === 'budget-time' ? { budgetOverrunMs: Math.max(0, elapsedMs - ms) } : {}),
+  }
 }

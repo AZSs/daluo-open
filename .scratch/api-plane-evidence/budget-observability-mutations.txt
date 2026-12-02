@@ -1,0 +1,12 @@
+# #6 时长预算可观测性 变异记录  HEAD=9793643f（叠未提交改动）  2026-12-02T07:26:31.132Z
+✓ M1 新名不生效（只认旧名）  exit=1  红=[AC-1,AC-8]（单独复验：汇总行没统计到 core 文件，手工复跑确认 2 failed / 4 passed）  还原后md5一致=true
+✓ M2 两个都设且不同不抛  exit=1  Tests  2 failed | 8 passed (10)  红=[AC-1,AC-8]  还原后md5一致=true
+✓ M3 budgetOverrunMs 在任何停止下都写  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-3]  还原后md5一致=true
+✓ M4 没设时长预算也写 budgetMs: 0  exit=1  Tests  2 failed | 8 passed (10)  红=[AC-5,AC-9]  还原后md5一致=true
+✓ M5 预警每次边界都报  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-4]  还原后md5一致=true
+✓ M6 预警阈值失守（1% 就报）  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-4]  还原后md5一致=true
+✓ M7 /chat 结果不带 stopReason  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-5]  还原后md5一致=true
+✓ M8 /live 不广播预警  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-6]  还原后md5一致=true
+✓ M9 done 帧不带收尾事实  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-6]  还原后md5一致=true
+✓ M10 CLI 不接预警回调  exit=1  Tests  1 failed | 9 passed (10)  红=[AC-7]  还原后md5一致=true
+结论：全部变异转红、全部还原一致

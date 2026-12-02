@@ -220,3 +220,15 @@ mock LLM 永远回同一个 tool_call（同工具同参数）+ 只有 1 个非�
 > 正文见 `budget-history.md` 的「回合边界」小节。一句话：`maxDurationMs` 的检查点在发请求之前，
 > 已开跑的工具不会被打断 ⇒ 实际停止**必然晚于上限**（实测 +14.5%，那段时间在跑两条长 bash）。
 > 语义是决策 8 写死的：外部硬超时**必须**留 20–30% 余量，等值设置等于 SIGKILL、白修 #46。
+
+## 演进：时长预算的**可观测性**——名字说清「预算」、停止回报耗时与超限、快到时预警（2026-12-02，下游审查清单 #6）
+
+决策 8 说的「回合边界判据、不是闹钟」一直是对的，错的是它**对外部编排者的暗示**：旋钮叫 `DALUO_SESSION_MAX_MINUTES`（像是硬上限），
+走 HTTP 的编排器连 `stopReason` 与 `budgetMs` 都拿不到，也无从知道「已经用了八成」。本节只改「看得见什么」，不改任何停止判定：
+
+- 旋钮新名 `DALUO_SESSION_DURATION_BUDGET_MINUTES` / `DALUO_VERIFY_DURATION_BUDGET_MINUTES`（旧名仍有效；两者都设且不同 ⇒ fail loud）。
+- `RunOutput` 增 `elapsedMs`（实际墙钟）与 `budgetOverrunMs`（仅 `budget-time` 停止时，= `elapsedMs − budgetMs`）。
+- 预算守卫在回合边界看到已用 ≥ 80% 时宿主回调 `onBudgetWarning` **一次**；serve 广播成 `/live` 的一帧，CLI 打一行 stderr。
+- `POST /chat` 结果与 `/live` done 帧带 `stopReason` / `elapsedMs`（没发生的字段不出现）。
+
+设计、验收场景与判据见 `spec/budget-duration-observability.md`。
