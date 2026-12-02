@@ -219,6 +219,11 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     ],
   },
   {
+    spec: 'spec/skill-hooks.md',
+    // 判据集中在「参数分支 / 平台事实 / 来源隔离 / 占位替换」四处；一个文件足够，绑多文件反而稀释引用。
+    测试: ['packages/core/test/skill/skill-hooks.test.ts'],
+  },
+  {
     spec: 'spec/builtin-skills.md',
     // 本 spec 自己那五处判据（来源、调用面、授权、插值、端云一致），每处绑自己的测试文件——
     // 绑成一个大文件会让「某个 AC 没有任何断言」也能被兄弟用例的引用蒙过去。

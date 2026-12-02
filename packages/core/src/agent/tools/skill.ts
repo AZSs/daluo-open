@@ -15,6 +15,7 @@ import type { Tool } from '../tool.ts'
 import type { SkillRegistry } from '../../skill/registry.ts'
 import { 模型可见的 } from '../../skill/invocation-flags.ts'
 import { 插值命令, 替换技能变量 } from '../../skill/interpolate.ts'
+import { DEFAULT_SKILL_FACTS, 应用技能钩子, 替换参数占位 } from '../../skill/hooks.ts'
 import type { SkillRuntime } from '../../skill/runtime.ts'
 import { skillDeclarationsOf } from '../../skill/provider.ts'
 import type { SkillCandidate } from '../../skill/provider.ts'
@@ -167,6 +168,7 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
       type: 'object',
       properties: {
         name: { type: 'string', description: '技能名（须是列出的可用技能之一）' },
+        args: { type: 'string', description: '技能参数（原样传给技能；正文里的 $ARGUMENTS 会被替换成它）' },
       },
       required: ['name'],
     },
@@ -238,8 +240,21 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
        * **正文替换**（§4）：先换 `${DALUO_SKILL_DIR}`，再执行独立成行的 `` !`cmd` ``。
        * 没有注入执行器时插值原样保留（core 不自己 spawn，理由见 `skill/interpolate.ts` 头注）。
        */
-      const 正文 = await 插值命令(替换技能变量(def.content, def.resourceBase), opts.runtime?.exec)
-      return { kind: 'success', output: `[技能：${def.name}${别名}]\n${dirNote}${约束}${钩子}\n${正文}` }
+      const rawArgs = typeof input.args === 'string' ? input.args.trim() : ''
+      let 正文 = await 插值命令(替换技能变量(def.content, def.resourceBase), opts.runtime?.exec)
+      正文 = 替换参数占位(正文, rawArgs)
+      /**
+       * **代码钩子**（`spec/skill-hooks.md`）：**只对内置来源**生效——第三方技能正文可能来自任意仓库，
+       * 让它挂可执行代码等于「克隆一个仓库 = 允许它执行代码」。
+       */
+      let 告警段 = ''
+      if (def.source === 'bundled') {
+        const 钩子结果 = 应用技能钩子(def.name, { rawArgs, facts: opts.runtime?.facts ?? DEFAULT_SKILL_FACTS })
+        if (钩子结果.failure !== undefined) 告警段 = `[钩子失败：${钩子结果.failure}]\n`
+        else if (钩子结果.warning !== undefined) 告警段 = `${钩子结果.warning}\n`
+        if (钩子结果.sections !== '') 正文 = `${正文}\n\n${钩子结果.sections}`
+      }
+      return { kind: 'success', output: `${告警段}[技能：${def.name}${别名}]\n${dirNote}${约束}${钩子}\n${正文}` }
     },
   }
 }

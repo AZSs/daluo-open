@@ -7,10 +7,13 @@
  * - `exec`：正文插值的命令执行器。必须是与 `bash` 工具**同一套审批/沙箱**的那条路径——
  *   core 不提供直连 `child_process` 的默认实现（那等于给 SKILL.md 作者一条免检执行通道）。
  */
+import type { SkillFacts } from './hooks.ts'
 import type { SkillCommandExecutor } from './interpolate.ts'
 import type { SkillGrants } from './grant.ts'
 
 export interface SkillRuntime {
   readonly grants?: SkillGrants
   readonly exec?: SkillCommandExecutor
+  /** 钩子可见的运行时事实（`spec/skill-hooks.md`）；缺省按「不确定」处理。 */
+  readonly facts?: SkillFacts
 }
