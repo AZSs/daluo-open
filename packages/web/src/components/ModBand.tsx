@@ -142,12 +142,12 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
     }
     const style: CSSProperties = {
       ...(tree.color === undefined ? {} : { color: 颜色[tree.color] ?? tree.color }),
-      ...(tree.bold === true ? { fontWeight: 600 } : {}),
+      ...(tree.bold === true ? { fontWeight: 650 } : {}),
       ...(tree.dimColor === true ? { opacity: 0.65 } : {}),
       whiteSpace: 'pre-wrap',
     }
     return (
-      <span key={key} style={style}>
+      <span key={key} className={tree.bold === true ? 'mod-text mod-text-bold' : 'mod-text'} style={style}>
         {tree.text}
       </span>
     )
@@ -167,7 +167,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
   }
   if (tree.type === 'Code') {
     return (
-      <div key={key} style={{ fontSize: 12 }}>
+      <div key={key} className="mod-code" style={{ fontSize: 12 }}>
         {tree.path === undefined ? null : <div style={{ opacity: 0.6, marginBottom: 2, whiteSpace: 'pre-wrap' }}>{tree.path}</div>}
         <pre
           style={{
@@ -207,7 +207,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
   if (tree.type === 'Raster') {
     const 行s: string[] = []
     for (let r = 0; r < tree.rows; r += 1) 行s.push(tree.cells.slice(r * tree.columns, (r + 1) * tree.columns))
-    return <pre key={key} style={{ margin: 0, fontSize: 10, lineHeight: 1.05, overflowX: 'auto' }}>{行s.join('\n')}</pre>
+    return <pre key={key} className="mod-raster" style={{ margin: 0, lineHeight: 1.1 }}>{行s.join('\n')}</pre>
   }
   if (tree.type === 'Markdown') {
     // 一期纯文本（不解析 HTML/Markdown 语法）：先保证「不注入」，渲染格式下一刀
@@ -224,6 +224,7 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
       <button
         key={key}
         type="button"
+        className={`mod-btn${tree.variant === 'primary' ? ' mod-btn-primary' : ''}`}
         onClick={() => onEvent?.('press', tree.key)}
         style={{
           padding: '2px 10px',
@@ -247,15 +248,9 @@ export function 渲染mod树(tree: ModTreeNode, key?: string, onEvent?: ModEvent
     )
   }
   if (tree.type === 'Box') {
-    const style: CSSProperties = {
-      display: 'flex',
-      flexDirection: tree.flexDirection === 'row' ? 'row' : 'column',
-      gap: 4,
-      alignItems: 'baseline',
-      flexWrap: 'wrap',
-    }
+    const 行方向 = tree.flexDirection === 'row'
     return (
-      <div key={key} style={style}>
+      <div key={key} className={行方向 ? 'mod-box mod-row' : 'mod-box mod-col'}>
         {tree.children.map((child, i) => 渲染mod树(child, `${key ?? 'n'}-${String(i)}`, onEvent))}
       </div>
     )
@@ -366,10 +361,12 @@ export function ModPaneView({
   const panes = frame?.panes ?? []
   if (panes.length === 0) return null
   return (
-    <div className="mod-panes" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, maxHeight: '60vh', overflowY: 'auto' }}>
+    <div className="mod-panes">
       {panes.map((pane) => (
-        <div key={pane.id} style={{ fontSize: 12, border: '1px solid var(--cc-border, #e4e7ec)', borderRadius: 6, padding: 8 }}>
-          {渲染mod树(pane.tree, pane.id, (kind, key, value) => onEvent?.(pane.id, kind, key, value))}
+        <div key={pane.id} className="mod-pane-card">
+          <div className="mod-tree">
+            {渲染mod树(pane.tree, pane.id, (kind, key, value) => onEvent?.(pane.id, kind, key, value))}
+          </div>
         </div>
       ))}
     </div>

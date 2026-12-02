@@ -47,6 +47,9 @@ protocol.registerSchemesAsPrivileged([
 const 冒烟 = process.argv.includes('--desktop-smoke')
 // 隔离宿主：构建产物与 main.cjs 同级（CJS 里 import.meta.url 为空，必须显式注入）
 process.env.DALUO_MODS_HOST = join(__dirname, 'mods-host.mjs')
+// 桌面 Dock 的 mod 面板是窄栏：按栏宽给 CC 视口，别用 120 列把内容硬塞（否则长行被截断/地图挤爆）
+process.env.DALUO_CC_COLUMNS = process.env.DALUO_CC_COLUMNS ?? '44'
+process.env.DALUO_CC_ROWS = process.env.DALUO_CC_ROWS ?? '34'
 const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
 const 冒烟cc = process.argv.includes('--desktop-smoke-cc')
 

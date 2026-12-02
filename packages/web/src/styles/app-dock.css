@@ -421,3 +421,68 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   color: var(--accent); font-size: 11.5px; cursor: pointer;
 }
 .env-card-act:hover { text-decoration: underline; }
+
+/* ── mod 树（Dock 右侧面板）────────────────────────────────────────────
+   官方面板是终端树：Box/Text/Button/Raster 直接映射过来时零样式会像调试输出。
+   这里给卡片、字号、间距与控件统一皮肤（不改树语义）。 */
+.mod-panes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.mod-pane-card {
+  border: 1px solid var(--cc-border, #e4e7ec);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--cc-bg-elevated, #fff);
+}
+.mod-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--cc-text, #1f2328);
+  overflow-wrap: anywhere;
+}
+.mod-box { display: flex; }
+.mod-col { flex-direction: column; gap: 8px; align-items: stretch; }
+.mod-row { flex-direction: row; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.mod-text { min-width: 0; }
+.mod-text-bold { font-weight: 650; font-size: 13.5px; letter-spacing: .01em; }
+.mod-tree .mod-code pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--cc-bg-hover, #f5f6f7);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.mod-raster {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  background: var(--cc-bg-hover, #f5f6f7);
+  border-radius: 8px;
+  padding: 8px;
+  overflow-x: auto;
+}
+.mod-btn {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border, #d0d5dd);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.mod-btn:hover { background: var(--cc-bg-hover, #f5f6f7); }
+.mod-btn-primary {
+  background: var(--cc-action-primary, #4f7cff);
+  border-color: transparent;
+  color: #fff;
+}
+.mod-btn-primary:hover { filter: brightness(1.05); }
