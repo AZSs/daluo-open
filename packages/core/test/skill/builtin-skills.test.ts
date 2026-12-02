@@ -113,13 +113,14 @@ describe('调用面开关（AC-3）', () => {
 })
 
 describe('声明解析与开关取值', () => {
-  it('缺省：模型可见', () => {
-    expect(skillInvocationFlagsOf(undefined)).toEqual({ modelVisible: true })
+  it('缺省：模型可见 + 可斜杠', () => {
+    expect(skillInvocationFlagsOf(undefined)).toEqual({ modelVisible: true, userInvocable: true })
   })
 
   it('坏值回落缺省（声明面按「坏形状当没写」）', () => {
     expect(skillInvocationFlagsOf({ 'disable-model-invocation': 'maybe' })).toEqual({
       modelVisible: true,
+      userInvocable: true,
     })
   })
 
