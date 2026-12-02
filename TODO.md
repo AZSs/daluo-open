@@ -40,6 +40,7 @@
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
+| `K-02` | 内置技能来源与技能声明面（`spec/builtin-skills.md`） | P1 | 中 | ✅ 2026-12-02（`BundledSkillProvider` 随包正文、注册在最后；`disable-model-invocation`；`allowed-tools` → `PermissionRule` 注入 policy（CLI 会话级 / server 按 `log.state.sessionId` 分桶）；`!`cmd`` 与 `${DALUO_SKILL_DIR}` 文本层；AC-1..10 全绿，两轮 Claude Code 对抗审查修掉 2 P0（桶键错位、桶无回收）+ 结构门误报） |
 | `W-01` | `rewind` 的 checkpoint 语义对照 | P2 | 中 | ✅ 2026-11-26（结论：**不用改**，已补实测判据） |
 | `D-01` | spec 模板：用户故事 + 编号验收场景（可机检） | P2 | 小 | ✅ 2026-11-26 |
 | `D-02` | spec 验收场景改成 **GWT（假设/当/则）** + 模板补「独立测试/边界情况/非目标」 | P1 | 中 | ✅ 2026-11-27（闸加第 4 条判据；**一次性改完 11 份 spec 的 75 条 AC**；红证 EXIT=1 并点名行号） |

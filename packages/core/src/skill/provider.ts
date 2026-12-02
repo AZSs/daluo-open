@@ -99,6 +99,8 @@ export interface SkillDeclarations {
   disallowedTools: readonly string[]
   /** 声明要挂的 hook（本版只解析与告知，不执行）。 */
   hooks: readonly string[]
+  /** 声明「加载后放行」的工具（`allowed-tools`，`spec/builtin-skills.md` §3：追加授权，不是限制）。 */
+  allowedTools: readonly string[]
 }
 
 /** 从 frontmatter 里读声明面（纯函数；未知/坏形状一律当空，不抛）。 */
@@ -120,6 +122,7 @@ export function skillDeclarationsOf(metadata: SkillMetadata | undefined, name: s
     aliases: 列表(['aliases', 'alias']).filter((a) => a !== name.trim()),
     disallowedTools: 列表(['disallowed-tools', 'disallowed_tools', 'disallowedTools']),
     hooks: 列表(['hooks', 'hook']),
+    allowedTools: 列表(['allowed-tools', 'allowed_tools', 'allowedTools']),
   }
 }
 

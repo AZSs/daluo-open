@@ -50,9 +50,7 @@
 - AC-6：假设隔离子进程里执行提示词命令 / 设 toast，则 `prompt请求s` 与 toast 详情镜像到父进程（保留 seq/剩余 TTL），
   `取走prompt请求(seq)` 回传子进程后两侧都清空。
 
-- AC-7：假设 server（桌面端）设 `DALUO_MODS_ISOLATE=1`，当 `createLazyModsService` 首次访问并执行命令，
-  则 manager 是常驻子进程（有 pid）、`就绪` 后加载/命令/钩子镜像可见、dispose 后子进程退出；
-  不设开关 = 进程内（无 pid，行为逐字不变）。
+- AC-7：假设 server（桌面端）设 `DALUO_MODS_ISOLATE=1`，当 `createLazyModsService` 首次访问并执行命令，则 manager 是常驻子进程（有 pid）、`就绪` 后加载/命令/钩子镜像可见、dispose 后子进程退出；不设开关 = 进程内（无 pid）。
 
 - AC-8：假设 readline `chat` 设 `DALUO_MODS_ISOLATE=1`，当启动，则使用隔离子进程（等 `就绪` 后再派发 session.start /
   打印状态行、退出时关闭子进程）；不设 = 进程内（行为不变）。
