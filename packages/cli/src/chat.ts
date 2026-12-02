@@ -17,6 +17,7 @@ import {
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 import type { Tool } from '@daluo/core'
+import { 技能事实Of } from '@daluo/core'
 import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
@@ -229,7 +230,16 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
           ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
           // 技能运行时（spec/builtin-skills.md）：授权是 run 级，开跑前清空（理由同 run.ts）
-          ...(opts.skillGrants ? { skillRuntime: (() => { opts.skillGrants!.clear(); return { grants: opts.skillGrants! } })() } : {}),
+          // 技能运行时（`spec/builtin-skills.md` §3/§4 + `spec/skill-hooks.md`）：
+          // 授权是 run 级（开跑前清空）；钩子事实按本工作区探测（只读 .git，不联网）。
+          ...(opts.skillGrants
+            ? {
+                skillRuntime: (() => {
+                  opts.skillGrants!.clear()
+                  return { grants: opts.skillGrants!, facts: 技能事实Of(process.cwd(), true) }
+                })(),
+              }
+            : {}),
           logFile: opts.logFile,
           llm: opts.llm,
           decision: opts.decision,

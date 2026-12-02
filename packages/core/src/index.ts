@@ -229,6 +229,10 @@ export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider
 export { SkillRegistry } from './skill/registry.ts'
 export { SkillGrants, 会话技能授权, 解析允许工具 } from './skill/grant.ts'
 export type { SkillRuntime } from './skill/runtime.ts'
+export { 仓库托管方Of, 技能事实Of, 托管方OfURL, 远端URLOf } from './skill/repo-host.ts'
+export type { RepoHost } from './skill/repo-host.ts'
+export { BUILTIN_SKILL_HOOKS, DEFAULT_SKILL_FACTS, 应用技能钩子, 替换参数占位 } from './skill/hooks.ts'
+export type { BuiltinSkillHook, SkillFacts, SkillHookContext, SkillHookOutcome, SkillHookResult } from './skill/hooks.ts'
 export type { SkillCommandExecutor, SkillCommandResult } from './skill/interpolate.ts'
 
 // ── 会话检索与派生索引 ──

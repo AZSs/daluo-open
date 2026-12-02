@@ -46,6 +46,7 @@ import {
   type RunHandle,
   type Tool,
   type 遥测,
+  技能事实Of,
 } from '@daluo/core'
 import type { ModsService } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
@@ -519,7 +520,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                     本轮授权会话 = 日志会话id ?? sessionId
                     const grants = deps.skillGrants.for(本轮授权会话)
                     grants.clear()
-                    return { grants }
+                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面
+                    return { grants, facts: 技能事实Of(deps.root(), true) }
                   })(),
                 }),
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），

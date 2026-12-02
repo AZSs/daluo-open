@@ -11,7 +11,7 @@
 import { existsSync } from 'node:fs'
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
-import { AgentRunner } from '@daluo/core'
+import { AgentRunner, 技能事实Of } from '@daluo/core'
 import type { SessionEvent } from '@daluo/core'
 // 事件行的编码器（`stream-json`）：`serializeEvent` 就是会话日志落盘那一个 ⇒ 流与日志逐字相同。
 // 走 `internal` 而不是策展面：它不是 SDK 契约（与 `errors.ts` 引 `@daluo/core/internal` 同例）。
@@ -489,7 +489,10 @@ async function main() {
       skills: s.skills, // 技能注册表（spec/skill.md）
       // 技能运行时（spec/builtin-skills.md）：`allowed-tools` 的授权是 **run 级**——开跑前清空，
       // 上一次 run 里加载的技能不会给这一次留下放行规则。
-      skillRuntime: (() => { s.skillGrants.clear(); return { grants: s.skillGrants } })(),
+      skillRuntime: (() => {
+        s.skillGrants.clear()
+        return { grants: s.skillGrants, facts: 技能事实Of(process.cwd(), true) }
+      })(),
       budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200，DALUO_SESSION_MAX_TURNS 可覆盖
       ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）
       verifyBudget: s.verifyBudget,
