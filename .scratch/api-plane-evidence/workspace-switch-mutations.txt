@@ -1,0 +1,9 @@
+# #9 禁切根 变异记录  HEAD=d2ac79f0（叠未提交改动）  2026-12-02T06:59:22.895Z
+✓ M1 对外模式也不拒（门形同虚设）  exit=1  Tests  2 failed | 3 passed (5)  红=[AC-11,AC-7]  还原后md5一致=true
+✓ M2 开闸旋钮不认（设了 1 也拒）  exit=1  Tests  2 failed | 3 passed (5)  红=[AC-11,AC-8]  还原后md5一致=true
+✓ M3 本机模式也拒  exit=1  Tests  2 failed | 3 passed (5)  红=[AC-11,AC-9]  还原后md5一致=true
+✓ M4 非法值不抛  exit=1  Tests  1 failed | 4 passed (5)  红=[AC-11]  还原后md5一致=true
+✓ M5 select 那条 handler 没有门  exit=1  Tests  1 failed | 4 passed (5)  红=[AC-7]  还原后md5一致=true
+✓ M6 门挪到登记之后（拒绝时留下半截状态）  exit=1  Tests  1 failed | 4 passed (5)  红=[AC-7]  还原后md5一致=true
+✓ M7 `0` 被当成开闸  exit=1  Tests  1 failed | 4 passed (5)  红=[AC-11]  还原后md5一致=true
+结论：全部变异转红、全部还原一致
