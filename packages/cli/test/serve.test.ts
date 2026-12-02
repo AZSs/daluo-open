@@ -924,3 +924,27 @@ describe('收尾兜底的接线', () => {
     expect(src.slice(调用, 调用 + 400), '退出走 process.exit').toContain('process.exit(code)')
   })
 })
+
+/**
+ * **对外模式的部署契约（一）**（`spec/web-transport-public-deploy.md`，2026-12-02，下游审查清单 #4）的命令层：启动行列全。
+ * 围栏与解析那一半在 `packages/server/test/public-deploy.test.ts`。
+ */
+describe('对外模式的部署契约（一）的命令层', () => {
+  it('[AC-6] ★ 启动行：多个公开源多一行列全（链接仍用主源）；只声明一个时与改动前逐字相同', () => {
+    const A = 'https://a.example.com'
+    const B = 'https://b.example.com'
+    const 多 = serveStartupLines({ url: A, token: 'TOK', external: true, publicOrigins: [A, B] })
+    expect(多[0]).toBe(`daluo web 已启动：${A}`)
+    expect(多).toContain(`对外公开源（全部）：${A}、${B}（启动行链接用主源）`)
+    expect(多[1], '不动前面几行的位置').toContain(`${A}/auth?token=TOK`)
+    expect(serveStartupLines({ url: A, token: 'TOK', external: true }).some((l) => l.includes('对外公开源'))).toBe(false)
+    expect(serveStartupLines({ url: A, token: 'TOK', external: true, publicOrigins: [A] }).some((l) => l.includes('对外公开源'))).toBe(false)
+    // 本机形态没有公开源，传了也不刷
+    expect(serveStartupLines({ url: 'http://127.0.0.1:3000', token: 'TOK', localOpen: true, publicOrigins: [A, B] }).some((l) => l.includes('对外公开源'))).toBe(false)
+  })
+
+  it('[AC-6] ★ 接线（源码级）：runServeCommand 把全部公开源交给 serveStartupLines（纯函数会印、命令不传 = 假绿）', async () => {
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/serveStartupLines\(\{[\s\S]*?publicOrigins: trust\.origins/)
+  })
+})

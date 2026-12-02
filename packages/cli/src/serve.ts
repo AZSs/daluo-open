@@ -126,6 +126,8 @@ export function serveStartupLines(info: {
   workspace?: { root: string; source: WorkspaceRootSource }
   /** 受信的浏览器源（`trust.apiOrigins`，`spec/web-transport-api-plane.md`）：对外模式下打一行 API 面说明。 */
   apiOrigins?: readonly string[]
+  /** 全部公开源（`trust.origins`，`spec/web-transport-public-deploy.md`）：声明了多个时多一行列全。 */
+  publicOrigins?: readonly string[]
 }): string[] {
   const 命令名 = info.命令名 ?? 'web'
   const lines: string[] = []
@@ -146,6 +148,10 @@ export function serveStartupLines(info: {
         ? '（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）'
         : '（只监听本机 loopback；launch token 仅本进程有效，重启即换）',
     )
+  }
+  // 多个公开源（spec/web-transport-public-deploy.md）：启动行不许说谎——操作员要知道这个进程以哪几个域名对外
+  if (info.external === true && info.publicOrigins !== undefined && info.publicOrigins.length > 1) {
+    lines.push(`对外公开源（全部）：${info.publicOrigins.join('、')}（启动行链接用主源）`)
   }
   // API 面（spec/web-transport-api-plane.md）：只有对外模式才有；本机形态没有公开源，传了受信源也不刷这一行
   if (info.external === true && info.apiOrigins !== undefined && info.apiOrigins.length > 0) {
@@ -482,6 +488,8 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     命令名,
     external: trust !== undefined,
     localOpen,
+    // 多个公开源（spec/web-transport-public-deploy.md）：列全
+    ...(trust !== undefined && trust.origins !== undefined && trust.origins.length > 1 ? { publicOrigins: trust.origins } : {}),
     // API 面（受信浏览器源，只认 Bearer）：启动行不许说谎——声明了什么就印什么
     ...(trust?.apiOrigins !== undefined && trust.apiOrigins.length > 0 ? { apiOrigins: trust.apiOrigins } : {}),
     // **工作根及其来源**（2026-12-02 下游审查 issue #8，`postmortem/0017`）：不传 `--cwd` 时根可能是

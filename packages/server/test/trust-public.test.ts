@@ -58,11 +58,14 @@ describe('resolvePublicTrust：声明的公开源（对外模式的唯一开关�
   })
 
   it('声明的源 → { origin, host }（host 不带端口；origin 带有效端口）', () => {
-    expect(policy).toEqual({ origin: PUBLIC_ORIGIN, host: 'daluo-web.app.example-host.net', hostSuffix: HOST_SUFFIX })
+    expect(policy).toMatchObject({ origin: PUBLIC_ORIGIN, host: 'daluo-web.app.example-host.net', hostSuffix: HOST_SUFFIX })
+    // 全集（spec/web-transport-public-deploy.md）：单值时就是它自己
+    expect(policy.origins).toEqual([PUBLIC_ORIGIN])
+    expect(policy.hosts).toEqual(['daluo-web.app.example-host.net'])
     // 带端口时 origin 必须**包含端口**——浏览器发的 Origin 带端口，少一段就是永不放行的哑闸
-    expect(resolvePublicTrust({ origin: 'http://127.0.0.1:8080' })).toEqual({ origin: 'http://127.0.0.1:8080', host: '127.0.0.1' })
+    expect(resolvePublicTrust({ origin: 'http://127.0.0.1:8080' })).toMatchObject({ origin: 'http://127.0.0.1:8080', host: '127.0.0.1' })
     // 大小写/尾斜杠归一（配置写 `HTTPS://X.example.com/` 与写小写等价）
-    expect(resolvePublicTrust({ origin: 'HTTPS://X.example.com/' })).toEqual({ origin: 'https://x.example.com', host: 'x.example.com' })
+    expect(resolvePublicTrust({ origin: 'HTTPS://X.example.com/' })).toMatchObject({ origin: 'https://x.example.com', host: 'x.example.com' })
     // 不声明后缀时**不放行任何后缀**（缺省最紧，不是"随便什么域名都行"）
     expect(hostInPublicAllowlist('anything.example-host.net', resolvePublicTrust({ origin: PUBLIC_ORIGIN })!)).toBe(false)
   })

@@ -31,6 +31,7 @@ import { join, relative } from 'node:path'
  */
 export const 必需场景的spec: readonly { spec: string; 测试: readonly string[] }[] = [
   { spec: 'spec/web-readiness.md', 测试: ['packages/server/test/readiness.test.ts'] },
+  { spec: 'spec/web-transport-public-deploy.md', 测试: ['packages/server/test/public-deploy.test.ts', 'packages/cli/test/serve.test.ts'] },
   {
     spec: 'spec/web-transport-api-plane.md',
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],
