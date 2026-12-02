@@ -123,12 +123,12 @@ describe('声明解析与开关取值', () => {
     })
   })
 
-  it('DALUO_BUILTIN_SKILLS 关闭口径；表里还没有正文时不假装有', () => {
+  it('DALUO_BUILTIN_SKILLS 关闭口径；内置表含 code-review（默认来源）', () => {
     // 关掉开关时装配方不会注册 provider，于是列表与未接入内置来源时逐字一致（装配侧判据在 cli/server 测试）。
     expect(内置技能开着({ DALUO_BUILTIN_SKILLS: '0' })).toBe(false)
     expect(内置技能开着({ DALUO_BUILTIN_SKILLS: 'off' })).toBe(false)
     expect(内置技能开着({})).toBe(true)
-    expect(BUNDLED_SKILLS).toEqual([]) // 本轮表里还没有正文，不假装有
+    expect(BUNDLED_SKILLS.map((s) => s.name)).toContain('code-review')
   })
 
   it('DALUO_BUILTIN_SKILLS 坏值 fail loud（不退化成「当没设」）', () => {

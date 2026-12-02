@@ -40,11 +40,7 @@ export type BuiltinSkillHook = (ctx: SkillHookContext) => SkillHookResult
  * 信任边界会被一行赋值绕过）。测试需要注入时用 `withSkillHook` 临时替换并恢复。
  */
 const 钩子表: Record<string, BuiltinSkillHook> = {}
-/**
- * 对外的**只读快照**：第三方 import 不了、也改不了生产钩子表（冻结的是副本，不是内部那个表）。
- * 内部执行走 `应用技能钩子`（读实时的 `钩子表`），测试注入走 `installSkillHookForTest`。
- */
-export const BUILTIN_SKILL_HOOKS: Readonly<Record<string, BuiltinSkillHook>> = Object.freeze({ ...钩子表 })
+
 
 /** 测试/宿主注入钩子的唯一入口（生产代码不应调用）。 */
 export function installSkillHookForTest(name: string, hook: BuiltinSkillHook | undefined): () => void {
@@ -103,3 +99,116 @@ export function 替换参数占位(content: string, rawArgs: string): string {
     .map((行) => (/^\s*!`/.test(行) ? 行 : 换(行)))
     .join('\n')
 }
+
+
+/** `code-review` 的参数（`spec/code-review.md` §2）。 */
+export interface CodeReviewArgs {
+  readonly fix: boolean
+  readonly comment: boolean
+  readonly effort: 'low' | 'medium' | 'high' | 'max'
+  /** 认不出的力度档（原文）；有它时钩子必须点名告警。 */
+  readonly badEffort?: string
+  /** 目标（PR 号 / 分支 / 路径）。 */
+  readonly target?: string
+}
+
+const 力度档s = ['low', 'medium', 'high', 'max'] as const
+
+/** 解析 `code-review` 的参数串：`[low|medium|high|max] [--fix] [--comment] [target]`。 */
+export function 解析codeReview参数(rawArgs: string): CodeReviewArgs {
+  let effort: CodeReviewArgs['effort'] = 'medium'
+  let badEffort: string | undefined
+  let fix = false
+  let comment = false
+  const 目标: string[] = []
+  for (const 词 of rawArgs.split(/\s+/).filter((x) => x !== '')) {
+    if (词 === '--fix') {
+      fix = true
+      continue
+    }
+    if (词 === '--comment') {
+      comment = true
+      continue
+    }
+    const 等号 = /^--effort=(.+)$/.exec(词)
+    const 档 = 等号?.[1] ?? 词
+    if ((力度档s as readonly string[]).includes(档)) {
+      effort = 档 as CodeReviewArgs['effort']
+      continue
+    }
+    if (等号 !== null) {
+      badEffort = 档
+      continue
+    }
+    目标.push(词)
+  }
+  return {
+    fix,
+    comment,
+    effort,
+    ...(badEffort === undefined ? {} : { badEffort }),
+    ...(目标.length === 0 ? {} : { target: 目标.join(' ') }),
+  }
+}
+
+function 发出段落(facts: SkillFacts): string {
+  if (facts.repoHost === 'github') {
+    return [
+      '## 发回 PR（--comment）',
+      '用 `gh pr comment <PR 号> --body-file -`（正文从 stdin 传，避免长文本被 shell 转义）把发现发出去；',
+      'PR 号取目标参数；没有目标就用 `gh pr view --json number -q .number` 取当前分支的 PR。',
+      '**没有发现时不要发评论**——空的评审评论是噪音。',
+    ].join('\n')
+  }
+  if (facts.repoHost === 'gitlab') {
+    return [
+      '## 发回 MR（--comment）',
+      '用 `glab mr note <MR 号> -m "<正文>"`（或 `glab api projects/:id/merge_requests/:iid/notes`）把发现发出去；',
+      'MR 号取目标参数。',
+      '**没有发现时不要发评论**。',
+    ].join('\n')
+  }
+  return [
+    '## 发回评审（--comment）',
+    '**托管方无法从本地判断**（不是 github.com，也不是能识别的 GitLab）。',
+    '先问用户这是 GitHub、GitLab 还是自建实例，再决定用 `gh` 还是 `glab`；**不要默认任何一个**。',
+    '**没有发现时不要发评论**。',
+  ].join('\n')
+}
+
+/** 内置 `code-review` 的钩子：参数段落 + 平台段落。 */
+export const codeReviewHook: BuiltinSkillHook = ({ rawArgs, facts }) => {
+  const 参数 = 解析codeReview参数(rawArgs)
+  const 段s: string[] = [
+    '## 本次参数',
+    `- 力度档：**${参数.effort}**（low/medium 只报高置信；high 全角度；max 含低置信候选）`,
+    `- --fix：${参数.fix ? '开（先报告，再把发现改掉，改完重跑受影响验证）' : '关（只报告）'}`,
+    `- --comment：${参数.comment ? '开（发回 PR/MR）' : '关'}`,
+    ...(参数.target === undefined ? [] : [`- 目标：${参数.target}`]),
+  ]
+  if (参数.fix) {
+    段s.push(
+      '',
+      '## 应用修复（--fix）',
+      '先按上面的流程**报告**，再逐条修复；每条改完说明改了什么、为什么。',
+      '修完重跑受影响的验证（测试/类型检查/构建），并在结论里给出跑过的命令与结果。',
+      '修不动的（需要产品决策、或改动超出本次范围）**保留在报告里并说明原因**，不要假装修了。',
+    )
+  }
+  if (参数.comment) 段s.push('', 发出段落(facts))
+  return {
+    sections: 段s.join('\n'),
+    ...(参数.badEffort === undefined
+      ? {}
+      : { warning: `Ignoring unrecognized effort "${参数.badEffort}"; valid: ${力度档s.join(', ')}.` }),
+  }
+}
+
+// 内置技能与它的钩子一起注册（`spec/code-review.md`）。
+钩子表['code-review'] = codeReviewHook
+
+/**
+ * 对外的**只读快照**：第三方 import 不了、也改不了生产钩子表（冻结的是副本，不是内部那个表）。
+ * 内部执行走 `应用技能钩子`（读实时的 `钩子表`），测试注入走 `installSkillHookForTest`。
+ */
+export const BUILTIN_SKILL_HOOKS: Readonly<Record<string, BuiltinSkillHook>> = Object.freeze({ ...钩子表 })

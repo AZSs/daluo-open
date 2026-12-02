@@ -31,12 +31,72 @@ export interface BundledSkillProviderOptions {
 }
 
 /**
- * 产品自带的技能表。
+ * 产品自带的技能表（`spec/code-review.md`）。
  *
- * 现在是**空表**：内置 `code-review` 的正文与它的钩子一起落（见任务 `code-review`），
- * 这里不先塞一份占位正文——那会让「内置了什么」在测试里变成假绿。
+ * `code-review` 的正文是**判据的载体**：Phase 0-4 的流程、十个角度、候选门槛（必须能说出
+ * 「哪个输入/状态/时序」会错）、严重度定义。参数相关的段落（力度档说明、`--fix`、`--comment`）
+ * 不写死在这里，由 `skill/hooks.ts` 按本次参数与托管方拼——否则一份正文要写四种组合。
  */
-export const BUNDLED_SKILLS: readonly BundledSkillSource[] = []
+export const BUNDLED_SKILLS: readonly BundledSkillSource[] = [
+  {
+    name: 'code-review',
+    skillMd: `---
+name: code-review
+description: 评审当前改动，只报能指明「哪个输入/状态/时序」才会错的缺陷；结论用 report_findings 结构化提交。支持力度档 low|medium|high|max 与 --fix / --comment。
+---
+
+# Code Review
+
+评审本分支（或工作区）的改动。目标不是「看起来没问题」，是找出**能指明触发条件**的缺陷。
+
+## Phase 0 — 取 diff
+
+先确认范围，再读内容。diff 是事实，提交信息与你的猜测都是主张：
+
+- 未提交：\`git diff HEAD\`
+- 分支：\`git diff origin/HEAD...HEAD\`（没有 upstream 就用默认分支名 \`...HEAD\`）
+- 看 \`git status\` 与 \`git diff --name-only\` 先掌握面，再逐文件读 hunk
+- 改动落在某个函数里：连**未改动的行**一起读——新 bug 常常是「改了 A，B 的前提被破坏」
+
+## Phase 1 — 找候选（按力度开角度）
+
+- **A 逐行扫 diff**：每个 hunk 问「哪个输入/状态/时序/平台会让这行错」
+- **B 被删行为**：删掉的守卫/校验/错误处理，新的代码里在哪重新建立？
+- **C 调用方契约**：改了签名/返回形状，所有调用方跟上了吗
+- **D 边界**：空数组、零、空串、Unicode、路径分隔符
+- **E 并发与时序**：await 缺失、共享可变状态、事件顺序假设
+- **F 错误路径**：catch 吞错、失败当成功、重试无限
+- **G 资源**：句柄/定时器/监听器有没有对应释放
+- **H 安全**：路径穿越、注入、凭据进日志
+- **I 性能**：循环里的 IO、O(n²)、每次重建
+- **J 复用与简化**：重复实现、可删的死代码（**低优先级**，不单独报）
+
+**候选门槛**：必须能说出「哪个输入 / 状态 / 时序 / 平台」会让它错。说不出就不是候选。
+
+## Phase 2 — 反驳
+
+每条候选回到代码里找反证：有守卫吗？有测试覆盖吗？调用方保证了吗？反驳不掉的才留。
+
+## Phase 3 — 定严重度
+
+- **critical**：数据丢失、安全漏洞、不可恢复的状态破坏
+- **high**：明确的错误路径，真实输入/操作会触发
+- **medium**：触发条件苛刻，或影响有限
+- **low**：可读性/一致性——**默认不报**，除非高置信且能给出具体改法
+
+## Phase 4 — 提交
+
+用 \`report_findings\` 提交，不要只在回复里写散文：
+
+- 每条带 \`file\`；能定位到行就给 \`line\`
+- \`title\` 一句话说清结论，\`detail\` 写**触发条件 + 影响**
+- 没有发现就直说「没发现问题」，**不要凑数**
+- 不报纯风格问题；不报测试文件里的测试本身（测的是测试，不是产品）
+
+参数：\$ARGUMENTS
+`,
+  },
+]
 
 /**
  * `DALUO_BUILTIN_SKILLS` 的取值口径：不设 / `1`/`true`/`on`/`yes` = 开；`0`/`false`/`off`/`no` = 关；

@@ -49,7 +49,9 @@ function 装配At(
 }
 
 function 装配(configHome: string, env: Record<string, string | undefined>, extra: Record<string, unknown> = {}) {
-  return 装配At(configHome, configHome, env, extra)
+  // 该组用例测的是**插件来源**的开关语义；内置来源默认开会改变「无 skillRoots ⇒ undefined」的前提，
+  // 所以这里显式关掉内置（关掉之后与接入前逐字一致）。
+  return 装配At(configHome, configHome, { DALUO_BUILTIN_SKILLS: '0', ...env }, extra)
 }
 
 async function 写普通技能(root: string, 名: string, 来源: string): Promise<void> {
@@ -86,7 +88,7 @@ describe('插件包内 skills：server 装配（AC-22）', () => {
     const 配置家 = await 临时目录()
     await 写插件技能(技能家, 'p', 'from-config-dir')
     await 写插件技能(配置家, 'p', 'from-opts-config-home')
-    const bridge = 装配At(技能家, 技能家, { DALUO_PLUGIN_SKILLS: '1' }, { configHome: 配置家 })
+    const bridge = 装配At(技能家, 技能家, { DALUO_PLUGIN_SKILLS: '1', DALUO_BUILTIN_SKILLS: '0' }, { configHome: 配置家 })
     const list = await bridge.buildSkills()!.list({ cwd: 技能家 })
     expect(list.map((c) => c.name)).toEqual(['from-config-dir'])
   })
