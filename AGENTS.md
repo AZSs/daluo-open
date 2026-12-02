@@ -32,3 +32,11 @@
 - **If a subagent is needed, use `general`, not `explore`** (`explore` does not support MCP and cannot call codemap tools).
 
 <!-- codemap:end -->
+
+## 代码组织（拆文件）
+
+- **按职责拆，不按行数拆。** 拆文件的唯一理由是职责边界（单一职责 / 变更方向 / 复用边界），行数超标只是「该看一眼」的信号，不是「该动手」的指令。
+- **先诊断行数去哪了**：是重复（→ 消重）、是巨型 switch/if（→ 表驱动/策略/多态）、是上帝类（→ 拆文件）、还是纯数据/纯声明/测试（→ 别碰）。前两种靠重构，第三种才拆文件。
+- **反例（别为拆而拆）**：长但内聚的领域服务（如 `team/src/service.ts`）、纯编排层（如 `desktop/src/main.ts`）、纯声明（如 `core/src/session/event/schema.ts`）、集成测试，都不该硬拆。
+- 体积上限由 `spec/source-budget.md` 的棘轮管（红线 2000），它**报超线≠该拆**；职责不清才该拆，哪怕只有 200 行。
+- 完整判据与正反例见 `CLAUDE.md` 的「代码组织」一节。
