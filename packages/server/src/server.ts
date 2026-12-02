@@ -85,6 +85,7 @@ import { repoRoutes } from './repo-routes.ts'
 import { externalRoutes } from './external-routes.ts'
 import { commandRoutes } from './command-routes.ts'
 import { authRoutes } from './auth-routes.ts'
+import { skillRoutes } from './skill-routes.ts'
 import { turnRoutes } from './turn-routes.ts'
 import { inputRoutes } from './input-routes.ts'
 import { chatRoutes } from './chat-routes.ts'
@@ -494,6 +495,8 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const 端点定义: RouteDef[] = [
     // 存活与登录两条（拆 `server.ts` 第 16 刀）：`/health` 与 `/auth`（只认 launch token，不认当前根）。
     ...authRoutes({ launchToken, sessionTtlMs }),
+    // 技能清单（`spec/builtin-skills.md` §2）：Web `/` 菜单的补全来源，只回可斜杠触发的名字与描述
+    ...skillRoutes({ buildSkills, root: () => activeRoot }),
     // 会话生命周期一条（拆 `server.ts` 第 22 刀）：`POST /chat` —— 建 run → 装工具/技能/决策点 → 跑一轮 → 收尾。
     // 收的是那几张**跨请求共享表**的引用与一个可变量（`llmRef`）：单写者，另开一份会撞「已被外部改动」。
     ...chatRoutes({
