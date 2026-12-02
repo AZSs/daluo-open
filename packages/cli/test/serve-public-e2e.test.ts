@@ -65,6 +65,27 @@ describe('daluo web 对外模式（真进程）', () => {
   )
 
   /**
+   * 跨源 API 面（`spec/web-transport-api-plane.md`）的启动校验：只声明受信源 = 半个对外模式，与「只声明后缀」同类。
+   */
+  it(
+    '[AC-8] ★ 只声明 DALUO_SERVE_TRUSTED_ORIGINS、不声明公开源 ⇒ 起不来：非零退出、stderr 点名该旋钮与 DALUO_SERVE_PUBLIC_ORIGIN',
+    async () => {
+      const { cwd, env } = await scene()
+      const r = spawnSync(process.execPath, [CLI, 'web', '--cwd', cwd], {
+        cwd,
+        env: { ...env, DALUO_SERVE_TRUSTED_ORIGINS: 'https://qtp.example.com', DALUO_SERVE_HOST: '127.0.0.1', DALUO_PORT: '0' },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      expect(r.status, `stdout=${r.stdout}\nstderr=${r.stderr}`).not.toBe(0)
+      expect(r.stderr).toMatch(/DALUO_SERVE_TRUSTED_ORIGINS/)
+      expect(r.stderr).toMatch(/DALUO_SERVE_PUBLIC_ORIGIN/)
+      expect(r.stdout).not.toContain('已启动')
+    },
+    30_000,
+  )
+
+  /**
    * 工作根及其来源进启动行（issue #8 的真进程那一半）：句柄报得再准，启动行不打，容器 stdout 里还是没有。
    */
   it(

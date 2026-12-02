@@ -42,6 +42,9 @@ matchPath('/records/:id/categories/:cid', '/records/42/categories/7') → { id: 
 - **优先级在表内定死**（不是登记顺序）：**参数段少的优先 → 段数多的优先 → 方法精确优先于 `ANY`**。
   这条是注册表最容易错的地方：`/records/new` **不能**被 `/records/:id` 抢走。
 - **路由级 auth**（R6）：`public | cookie | bearer | any` 四档声明在每条路由上，闸门从"全局"落到"按路由"。
+- **路由级的两条传输层声明**（定义在 `RouteDef` 上，与四档并列）：`fence`（围栏例外，目前只有 `/health` 的 `'liveness'`，
+  见 `spec/web-transport.md` §2）与 `plane`（只在界面面可达，目前只有 `/auth` 的 `'ui'`，见 `spec/web-transport-api-plane.md`）。
+  两者都是「只读声明」——派发层不写路径 if，哪条路由例外能读表数出来。
   默认实现仍用基座既有的本机 launch token（cookie 与 Bearer 两枚都认它），产品侧接自己的 verifier 是后续片。
 
 ## 破坏性变更（逐条）

@@ -52,12 +52,19 @@ export function isLoopbackHostname(host: string): boolean {
  *   是应用根本不可用。
  */
 export interface PublicTrustPolicy {
-  /** 声明的公开源（`scheme//host[:port]`，无尾斜杠）——带 Origin 的请求必须**严格等于**它。 */
+  /** 声明的公开源（`scheme//host[:port]`，无尾斜杠）——带 Origin 的请求必须**严格等于**它（界面面）。 */
   origin: string
   /** 公开源的主机名（小写、去方括号）。 */
   host: string
   /** 可选：反代转发时 Host 的允许后缀（以 `.` 开头），用于「Host 被改写成平台内部名」的部署。 */
   hostSuffix?: string
+  /**
+   * 可选：**受信的浏览器源**（API 面，`spec/web-transport-api-plane.md`，2026-12-02）——逗号分隔的**精确源**，
+   * 归一成 `scheme//host[:port]`。`Origin` 在这里 ⇒ 放行且只认 Bearer（派发层执行）、响应带 CORS 头。
+   * 不做后缀/通配：沙箱们全在同一个后缀下，允许后缀等于允许「A 沙箱页面打 B 沙箱」。
+   * 不给 = 没有 API 面（行为与改动前逐字相同）。
+   */
+  apiOrigins?: readonly string[]
 }
 
 /** 主机后缀的合法形态（`/^\.[a-z0-9.-]+$/` 太松——`..`、结尾 `.` 这类会变成"匹配一切"）。 */
@@ -75,14 +82,24 @@ const HOST_SUFFIX_RE = /^\.[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a
 export function resolvePublicTrust(input: {
   origin?: string | undefined
   hostSuffix?: string | undefined
+  /** `DALUO_SERVE_TRUSTED_ORIGINS` 原文（逗号分隔；`spec/web-transport-api-plane.md`）。 */
+  apiOrigins?: string | undefined
 }): PublicTrustPolicy | undefined {
   const rawOrigin = input.origin?.trim() ?? ''
   const rawSuffix = input.hostSuffix?.trim().toLowerCase() ?? ''
+  // 受信源：逗号分隔、逐项归一；空项当没写（`a,,b` 与 `a,b` 等价）
+  const 受信源们 = (input.apiOrigins ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
   if (rawOrigin === '') {
     if (rawSuffix !== '') {
       throw new Error(
         'DALUO_SERVE_TRUST_HOST_SUFFIX 单独声明没有意义：先声明 DALUO_SERVE_PUBLIC_ORIGIN'
         + '（对外模式的开关，spec/web-transport.md §8）',
+      )
+    }
+    if (受信源们.length > 0) {
+      throw new Error(
+        'DALUO_SERVE_TRUSTED_ORIGINS 单独声明没有意义：先声明 DALUO_SERVE_PUBLIC_ORIGIN'
+        + '（对外模式的开关——没有公开源就没有 API 面，spec/web-transport-api-plane.md）',
       )
     }
     return undefined
@@ -110,11 +127,45 @@ export function resolvePublicTrust(input: {
     }
     hostSuffix = rawSuffix
   }
+  const 公开源 = `${url.protocol}//${url.host}`
   return {
-    origin: `${url.protocol}//${url.host}`,
+    origin: 公开源,
     host: bareHostname(url.hostname).toLowerCase(),
     ...(hostSuffix === undefined ? {} : { hostSuffix }),
+    ...(受信源们.length === 0 ? {} : { apiOrigins: 解析受信源(受信源们, 公开源) }),
   }
+}
+
+/**
+ * 解析 `DALUO_SERVE_TRUSTED_ORIGINS` 的每一项（`spec/web-transport-api-plane.md`）：**精确源**，归一成
+ * `scheme//host[:port]`，去重。非法一律 **fail loud 并点名那个值**——闸错一半等于没有闸：
+ * - 解析不了 / 非 http(s)：浏览器不会拿它当源；
+ * - 带路径/查询/片段：不是「源」，拿来比 `Origin` 必然全拒（哑闸）；
+ * - 含 `*`：不做通配/后缀——那等于把兄弟沙箱的源一起放进来；
+ * - 等于公开源本身：写了却永远不成立（界面面先判），与 `roles` + `public` 同类的配置错误。
+ */
+function 解析受信源(们: readonly string[], 公开源: string): string[] {
+  const 出: string[] = []
+  for (const 项 of 们) {
+    let u: URL
+    try {
+      u = new URL(项)
+    } catch {
+      throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 非法：'${项}' —— 须是精确的源，如 https://qtp.example.com`)
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 非法：'${项}' —— 只接受 http/https（收到 '${u.protocol}'）`)
+    }
+    if ((u.pathname !== '' && u.pathname !== '/') || u.search !== '' || u.hash !== '' || u.hostname.includes('*')) {
+      throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 非法：'${项}' —— 须是精确的源（不带路径/查询/片段、不含 *）`)
+    }
+    const 源 = `${u.protocol}//${u.host}`
+    if (源 === 公开源) {
+      throw new Error(`DALUO_SERVE_TRUSTED_ORIGINS 里不该列公开源本身：'${项}' —— 那是界面面（cookie 与 Bearer 都认），不是 API 面`)
+    }
+    if (!出.includes(源)) 出.push(源)
+  }
+  return 出
 }
 
 /** 该主机名是否落在声明的允许集里（`hostSuffix` 缺省时不放行任何后缀）。 */
@@ -147,7 +198,12 @@ export function resolveServeHost(raw: string | undefined, policy?: PublicTrustPo
   return value
 }
 
-export type TrustVerdict = { ok: true } | { ok: false; status: 403; reason: string }
+/**
+ * 围栏判定的结果。`plane: 'api'` = 这条请求来自**受信的浏览器源**（`policy.apiOrigins`，
+ * `spec/web-transport-api-plane.md`）：派发层据此切凭据（只认 Bearer）并加 CORS 头。
+ * 没带 `plane` 的放行 = 原有的界面面 / 同源 / 服务间请求。
+ */
+export type TrustVerdict = { ok: true; plane?: 'api' } | { ok: false; status: 403; reason: string }
 
 export interface TrustInput {
   /** 请求的 Host header（HTTP/1.1 必带）。 */
@@ -247,13 +303,24 @@ export function evaluateTrust(
      *
      * 这条同时是对 `X-Forwarded-Proto` 的处置：**不读它**，只认自己声明的那个源。
      * 中间层把源改坏了就 403（fail loud）——「静默放行」才是这里唯一不能接受的结果。
+     *
+     * **唯一的例外是 API 面**（`spec/web-transport-api-plane.md`，2026-12-02）：`Origin` 在 `policy.apiOrigins`
+     * 里的请求放行并标记 `plane: 'api'`。它不破坏上面那条不变量——**环境凭据不跨源**：同站子域之间
+     * `SameSite=Strict` 的 cookie 其实会跟着发（这句原注释没料到的拓扑），所以派发层在 API 面上
+     * **只认 Bearer、cookie 一律不算**；放行的是「声明过的调用方 + 它自己的凭据」，不是 cookie。
+     * `Sec-Fetch-Site: cross-site` 在这之前已经拒了（用户 2026-12-02 明确保留）：受信源必须与公开源同站。
      */
     if (policy !== undefined) {
       // 「严格等于」要连**不成路径**一起判：`https://h/evil` 的 `URL.host` 也是 `h`，
       // 只比 host 会把它当同源。浏览器不会这么发，但判据不该依赖「攻击者守规矩」。
       const 干净 = (parsed.pathname === '' || parsed.pathname === '/') && parsed.search === '' && parsed.hash === ''
       const got = `${parsed.protocol}//${parsed.host}`
-      if (!干净 || got !== policy.origin) {
+      if (!干净) {
+        return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${policy.origin}）` }
+      }
+      // API 面：声明过的浏览器源 ⇒ 放行，凭据与 CORS 由派发层按这个标记处理（Host 判据在前面已经过了）
+      if (policy.apiOrigins?.includes(got) === true) return { ok: true, plane: 'api' }
+      if (got !== policy.origin) {
         return { ok: false, status: 403, reason: `Origin（${origin}）不是声明的公开源（${policy.origin}）` }
       }
       return { ok: true }

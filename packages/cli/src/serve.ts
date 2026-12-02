@@ -124,6 +124,8 @@ export function serveStartupLines(info: {
   命令名?: 'web' | 'serve'
   /** 当前工作区根及它的来源（`server.workspaceRoot()` / `server.workspaceRootSource()`）。 */
   workspace?: { root: string; source: WorkspaceRootSource }
+  /** 受信的浏览器源（`trust.apiOrigins`，`spec/web-transport-api-plane.md`）：对外模式下打一行 API 面说明。 */
+  apiOrigins?: readonly string[]
 }): string[] {
   const 命令名 = info.命令名 ?? 'web'
   const lines: string[] = []
@@ -144,6 +146,10 @@ export function serveStartupLines(info: {
         ? '（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）'
         : '（只监听本机 loopback；launch token 仅本进程有效，重启即换）',
     )
+  }
+  // API 面（spec/web-transport-api-plane.md）：只有对外模式才有；本机形态没有公开源，传了受信源也不刷这一行
+  if (info.external === true && info.apiOrigins !== undefined && info.apiOrigins.length > 0) {
+    lines.push(`跨源 API 面（只认 Bearer、不认 cookie）：${info.apiOrigins.join('、')}`)
   }
   if (info.workspace !== undefined) {
     lines.push(`工作区根：${info.workspace.root}（${工作根来源说明[info.workspace.source]}）`)
@@ -443,6 +449,8 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const trust = resolvePublicTrust({
     origin: merged.DALUO_SERVE_PUBLIC_ORIGIN,
     hostSuffix: merged.DALUO_SERVE_TRUST_HOST_SUFFIX,
+    // 受信的浏览器源（API 面，spec/web-transport-api-plane.md）：与另两个旋钮同一条取值链、同一处 fail loud
+    apiOrigins: merged.DALUO_SERVE_TRUSTED_ORIGINS,
   })
   const host = resolveServeHost(merged.DALUO_SERVE_HOST, trust)
   // token 与公开源是**一对**：声明了对外模式就必须同时给 token（否则启动时抛，见 `resolveServeToken`）
@@ -474,6 +482,8 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     命令名,
     external: trust !== undefined,
     localOpen,
+    // API 面（受信浏览器源，只认 Bearer）：启动行不许说谎——声明了什么就印什么
+    ...(trust?.apiOrigins !== undefined && trust.apiOrigins.length > 0 ? { apiOrigins: trust.apiOrigins } : {}),
     // **工作根及其来源**（2026-12-02 下游审查 issue #8，`postmortem/0017`）：不传 `--cwd` 时根可能是
     // 「设置里上次的项目」而不是进程 cwd——此前没有任何一行输出说明这点，容器里配置目录一持久化，
     // 重启后整个会话目录就跟着漂。句柄报什么就印什么，不在这里另算一份（两份必然漂）。

@@ -43,6 +43,9 @@ export function authRoutes(deps: AuthRoutesDeps): RouteDef[] {
       method: 'ANY',
       path: '/auth',
       auth: 'public', // 换 cookie 的入口本身当然要免认证
+      // 只在界面面（`spec/web-transport-api-plane.md`）：API 面不认 cookie，也就没有 cookie 可换；
+      // 受信浏览器源用 `Authorization: Bearer` 即可，派发层对 API 面上的这条路由回 403 并说明原因。
+      plane: 'ui',
       run: async (request, ctx) => {
         const { url, method } = ctx
         let token: unknown

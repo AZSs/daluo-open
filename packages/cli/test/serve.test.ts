@@ -333,6 +333,32 @@ describe('对外模式缺 token 的接线', () => {
   })
 })
 
+/**
+ * **跨源 API 面**（`spec/web-transport-api-plane.md`，2026-12-02）的命令层：旋钮解析与启动行。
+ * 服务端那一半（围栏 / 只认 Bearer / CORS / 预检）在 `packages/server/test/api-plane.test.ts`。
+ */
+describe('跨源 API 面的命令层', () => {
+  it('[AC-8] ★ 接线（源码级）：runServeCommand 把 DALUO_SERVE_TRUSTED_ORIGINS 交给 resolvePublicTrust（少了这一跳，env 写了也静默无效）', async () => {
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/resolvePublicTrust\(\{[\s\S]{0,200}?apiOrigins: merged\.DALUO_SERVE_TRUSTED_ORIGINS,?[\s\S]{0,40}?\}\)/)
+  })
+
+  it('[AC-12] ★ 启动行多一行「跨源 API 面（只认 Bearer、不认 cookie）」并列出全部受信源；没声明就不多这一行', () => {
+    const 基 = { url: 'https://qtp-sandbox-1.demo.corp', token: 'TOK', external: true } as const
+    const 有 = serveStartupLines({ ...基, apiOrigins: ['https://qtp.demo.corp', 'https://admin.demo.corp'] })
+    expect(有.at(-1)).toBe('跨源 API 面（只认 Bearer、不认 cookie）：https://qtp.demo.corp、https://admin.demo.corp')
+    expect(有[1], '不动前面几行的位置').toContain('/auth?token=TOK')
+    expect(serveStartupLines(基).some((l) => l.includes('跨源 API 面'))).toBe(false)
+    // 本机免 token 形态没有 API 面（没有公开源就没有 API 面）——传了也不该刷出来
+    expect(serveStartupLines({ url: 'http://127.0.0.1:3000', token: 'TOK', localOpen: true, apiOrigins: ['https://x.example.com'] }).some((l) => l.includes('跨源 API 面'))).toBe(false)
+  })
+
+  it('[AC-12] ★ 接线（源码级）：runServeCommand 把策略里的受信源交给 serveStartupLines（纯函数会印、命令不传，容器 stdout 里还是没有那一行）', async () => {
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/serveStartupLines\(\{[\s\S]*?apiOrigins: trust\.apiOrigins/)
+  })
+})
+
 describe('stopServeServer：优雅关闭', () => {
   it('★ SSE 长连接还开着时 stop 也要能返回（只调 close 会永远等那条连接——第一次 Ctrl+C 进程挂住）', async () => {
     const cwd = await tempDir()
