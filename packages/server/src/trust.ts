@@ -158,6 +158,23 @@ export interface TrustInput {
   secFetchSite?: string | undefined
 }
 
+/**
+ * 围栏的**例外声明**（只有一种，且只在对外模式下成立；2026-12-02 下游审查 issue #2，`postmortem/0017`）。
+ * 由派发层按路由上的 `fence: 'liveness'` 转交——规则本身写在这里（围栏判据的单一来源），不在派发里散一份。
+ */
+export interface TrustOptions {
+  /**
+   * 这条请求是**存活探针**（编排系统的 kubelet / healthcheck 打 `/health`）：**对外模式下**豁免判据一
+   * （Host 允许集）——探活的 Host 不带域（K8s 直连 Pod IP、Docker healthcheck、反代内部名），
+   * `hostSuffix` 铺不到它；而 `{ok:true}` 不携带任何会话内容，围栏的威胁模型（rebinding）对它无物可失。
+   *
+   * 三条边界：①判据二/三（Origin / `Sec-Fetch-Site`）与「缺 Host 直接拒」照旧；②**本机模式不认**这条豁免
+   * （`policy` 为空时它不起作用——那里 Host 是 rebinding 唯一伪造不了的 header，而探活用 loopback 就够）；
+   * ③豁免的是「Host 判据」，不是「只放行某类 IP」——业务面一条不让（见 `trust-public.test.ts`）。
+   */
+  liveness?: boolean
+}
+
 /** 去掉 IPv6 的方括号（`[::1]` → `::1`；其它原样）。 */
 function bareHostname(hostname: string): string {
   return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
@@ -185,14 +202,23 @@ function hostPort(value: string): { name: string; port: string | undefined } {
  *    **Host 是 rebinding 唯一伪造不了的 header**。
  * 2. **带 Origin 则必须与 Host 同源**（主机名 + 端口都比）——拦「跨站页面拿着 cookie 发请求」。
  * 3. **`Sec-Fetch-Site: cross-site` 直接拒**——浏览器会主动声明，有它就用它。
+ *
+ * 唯一的例外是**存活探针**（`options.liveness`，路由上声明 `fence: 'liveness'`）：对外模式下判据一
+ * 对它让路——探活的 Host 不带域，而 `{ok:true}` 无物可失；本机模式与判据二/三、缺 Host 一条不让（见 `TrustOptions`）。
  */
-export function evaluateTrust(input: TrustInput, policy?: PublicTrustPolicy | undefined): TrustVerdict {
+export function evaluateTrust(
+  input: TrustInput,
+  policy?: PublicTrustPolicy | undefined,
+  options?: TrustOptions | undefined,
+): TrustVerdict {
   const host = input.host?.trim() ?? ''
   if (host === '') return { ok: false, status: 403, reason: '缺少 Host header' }
   // 判据一：Host 必须在**允许集**里。缺省允许集只有 loopback；对外模式（§8）额外放行
   // 声明的公开主机、以及声明的反代主机后缀——判据形状没变（仍是白名单），只是集合多了显式声明项。
   const 是公开主机 = policy !== undefined && hostInPublicAllowlist(hostPort(host).name, policy)
-  if (!isLoopbackHostname(host) && !是公开主机) {
+  // 存活探针豁免：**只在对外模式下成立**。本机模式下这条判据是 rebinding 的唯一防线，没有任何豁免。
+  const 存活探针豁免 = options?.liveness === true && policy !== undefined
+  if (!isLoopbackHostname(host) && !是公开主机 && !存活探针豁免) {
     return {
       ok: false,
       status: 403,

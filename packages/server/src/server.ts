@@ -251,9 +251,32 @@ export interface DaluoFetchHandle {
    * 它走的是**同一张路由表**（`endpointRoutes.match`）——不复制匹配逻辑，就不会有第二条匹配规则。
    */
   maxBodyBytesFor(method: string, pathname: string): number
+  /**
+   * **当前工作区根**——与全部路由读的是同一个值（`POST /workspace` 切换后跟着变）。
+   * 为什么暴露：启动行要如实报「根是什么、从哪来」（`workspaceRootSource`）。容器里配置目录一旦持久化/共享，
+   * 重启后根会跟着漂到设置里上次那个工作区，而此前没有任何输出说明这一点
+   * （2026-12-02 下游审查 issue #8，`postmortem/0017-repro-issue8-10-before.txt`：cwd 在 A、agent 跑在 B、零行日志）。
+   */
+  workspaceRoot(): string
+  /** 这个根是**从哪来的**（显式 cwd / 设置里上次的项目 / 进程 cwd / 运行中切换）——「静默继承」必须报得出来。 */
+  workspaceRootSource(): WorkspaceRootSource
   /** 释放长连接资源（LSP/MCP/派生索引）——与 server.close 同源，可单独调。 */
   close(): Promise<void>
 }
+
+/**
+ * 工作根的来源（`handle.workspaceRootSource()`；启动行据此说明「根是从哪来的」，spec/settings.md 决策 3 修订）。
+ * 四种各是一档，`settings` 与 `process` 的区别正是下游踩到的那个坑：「启动就继承」与「回落到进程 cwd」。
+ */
+export type WorkspaceRootSource =
+  /** 装配方显式给了 `cwd`（CLI 的 `--cwd`）——显式优先这一档。 */
+  | 'cwd'
+  /** 没给 cwd、用户级设置里记着上次的工作区且目录还在——**静默继承就是这一档**。 */
+  | 'settings'
+  /** 都没有（没记过 / 目录已不在）：回落 `process.cwd()`。 */
+  | 'process'
+  /** 本次进程里经 `POST /workspace` 切过。 */
+  | 'switched'
 
 /**
  * 附件收件箱（spec/attachments.md 决策 1/2）：`<工作区>/.daluo/uploads`。
@@ -372,6 +395,11 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       return undefined // 设置坏了就当没记过（起点值不值得让服务起不来）
     }
   })()
+  /**
+   * **根的来源**（issue #8）：三档取值链本身是对的（spec/settings.md 决策 3 修订——用户在界面里选了项目、
+   * 重启还给他是惊喜不是惊吓），缺的是「落在哪一档」没有任何输出。这里如实记下，经句柄交给启动行。
+   */
+  let 根来源: WorkspaceRootSource = opts.cwd !== undefined ? 'cwd' : 记住的工作区 !== undefined ? 'settings' : 'process'
   let activeRoot = opts.cwd ?? 记住的工作区 ?? process.cwd()
   const runner = new AgentRunner()
   /**
@@ -466,6 +494,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   async function switchRoot(next: string): Promise<void> {
     if (next === activeRoot) return
     activeRoot = next
+    根来源 = 'switched' // 「这次进程里换过」要与「启动就继承」区分得开（issue #8）
     await 工具.invalidate()
   }
 
@@ -543,7 +572,12 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     ...providerRoutes({
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
       configDir,
-      projectRoot: () => opts.cwd ?? process.cwd(),
+      // **项目根 = 当前活动根**，与其余全部路由同一个来源（2026-12-02 下游审查 issue #10，`postmortem/0017`）。
+      // 此前是 `opts.cwd ?? process.cwd()`——跳过了「设置里上次的项目」那一档：不传 cwd 而设置里记着项目时，
+      // 会话/文件/git 全在记着的那个根，唯独设置页认为项目根是进程 cwd（`projectDotenv` 报 false，
+      // 而跑着的那份正读着 `.env`）。同一个旋钮两个入口两套待遇——与 planMode / sessionCompactBudget /
+      // skillRoots 是同一个形状。
+      projectRoot: () => activeRoot,
       // 页面「env 覆盖了哪些键」要与跑着的那一份同源（serve 下凭证在 `.env` 里）
       env: opts.env ?? process.env,
       // getter：`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照
@@ -661,6 +695,9 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     get mods() { return modsOf() },
     // R4：适配器在**读 body 之前**问上限（body 是在派发/匹配之前读进来的）
     maxBodyBytesFor,
+    // 根与它的来源（issue #8）：全部路由读的同一个 activeRoot + 它落在取值链的哪一档
+    workspaceRoot: () => activeRoot,
+    workspaceRootSource: () => 根来源,
     close: async () => {
       // **先给在跑的会话补终止记录**（`D-24` 选 A：只标终止）——放在资源释放之前：
       // 后面的 `工具.close()` 即使失败，终止事实也已经落地；本函数逐条 try/catch，绝不阻塞关闭。
@@ -707,7 +744,16 @@ export function compactForModelResolver(
   return (model) => compactBudgetForModel(provider, model, compact, env)
 }
 
-export function createDaluoServer(opts: DaluoServerOptions): Server & { launchToken: string; hostOwner: string; routes: readonly RouteDef[]; runs: RunRegistry; dispose: () => Promise<void> } {
+export function createDaluoServer(opts: DaluoServerOptions): Server & {
+  launchToken: string
+  hostOwner: string
+  routes: readonly RouteDef[]
+  runs: RunRegistry
+  /** 当前工作区根及其来源（与 `DaluoFetchHandle` 同一份；CLI 的启动行从这里读）。 */
+  workspaceRoot: () => string
+  workspaceRootSource: () => WorkspaceRootSource
+  dispose: () => Promise<void>
+} {
   const handle = createDaluoFetch(opts)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
@@ -764,6 +810,8 @@ export function createDaluoServer(opts: DaluoServerOptions): Server & { launchTo
     hostOwner: handle.hostOwner,
     routes: handle.routes,
     runs: handle.runs,
+    workspaceRoot: handle.workspaceRoot,
+    workspaceRootSource: handle.workspaceRootSource,
     // 显式收口入口：`close` 事件里的 `handle.close()` 是 fire-and-forget（浏览器端关闭路径不该等），
     // 而**程序化关闭**（CLI 的 SIGINT、测试、宿主）需要 `await` 到资源真收完。
     dispose: handle.close,

@@ -1,0 +1,18 @@
+# 0017 修前复现 · issue #2：存活探针被信任围栏挡（对外模式）
+# HEAD=7a545d3f  2026-12-02T10:41:41+0800
+# 环境：DALUO_SERVE_PUBLIC_ORIGIN=https://daluo.example.com DALUO_SERVE_TOKEN=<40 字符> DALUO_SERVE_HOST=127.0.0.1
+# 探活形态 = K8s kubelet 直连 Pod IP：Host 头是 <podIP>:<port>，不带域（DALUO_SERVE_TRUST_HOST_SUFFIX 铺不到）
+
+## 进程 stdout（启动行，逐字）
+daluo web 已启动：https://daluo.example.com
+在浏览器打开（一次即可，之后用 cookie）：https://daluo.example.com/auth?token=kkkk…（40 个 k 的占位值）
+（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）
+## 进程 stderr
+
+## kubelet 形态   GET /health   Host: 10.244.0.7:54865              → 403   ← 编排系统的探活
+## 对照           GET /health   Host: 127.0.0.1:54865        → 200
+## 对照           GET /health   Host: daluo.example.com     → 200
+## 直连 Pod IP    GET /auth     Host: 10.244.0.7:54865（POST 正确 token）→ 403
+## 直连 Pod IP    GET /sessions Host: 10.244.0.7:54865（正确 Bearer）  → 403
+## 对照           GET /sessions Host: 127.0.0.1:54865（同 Bearer）→ 200
+## 403 正文：{"error":"Host 不在允许集（10.244.0.7:54865）——只接受 loopback 与声明的公开主机 'daluo.example.com'","code":"forbidden"}

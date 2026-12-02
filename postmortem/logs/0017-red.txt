@@ -1,0 +1,193 @@
+# 0017 判据先行（修前）· 完整输出 103064 字节，这里只留结果行、断言行与汇总行（vitest 打的源码上下文与堆栈已裁掉）
+# 命令：npx vitest run <七个文件>   HEAD=7a545d3f（修复前的源码）+ 新判据   2026-12-02 10:47 +08:00
+ ❯ packages/server/test/trust.test.ts (21 tests | 1 failed) 10ms
+   ✓ resolveServeHost：只允许 loopback，其它 fail loud > 缺省与空串 → 127.0.0.1 1ms
+   ✓ resolveServeHost：只允许 loopback，其它 fail loud > 三家 loopback 表示都接受（并归一化） 0ms
+   ✓ resolveServeHost：只允许 loopback，其它 fail loud > ★ 非法值 fail loud（不静默回落——回落会让「我明明填了 0.0.0.0」变成查不出的悬案） 1ms
+   ✓ resolveServeHost：只允许 loopback，其它 fail loud > ★ 对外模式（拿到了声明策略）才放行非 loopback；loopback 仍归一化（spec/web-transport.md §8） 0ms
+   ✓ isLoopbackHostname > loopback 主机名（可带端口、可带方括号 IPv6） 0ms
+   ✓ isLoopbackHostname > ★ 其它一律不是（含前缀混淆） 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > 本机同源请求放行（无 Origin / 无 Fetch-Metadata 也算） 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > ★ 同源是**严格**的：主机名/scheme/端口任一不同即拒（2026-09-15 独立自审证伪过旧实现） 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > ★ 缺 Host → 拒 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > ★ 非 loopback Host → 拒（rebinding / 外部访问） 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > ★ 跨站 Origin → 拒（同主机不同端口也算跨源） 0ms
+   ✓ evaluateTrust：每个请求都过的围栏 > ★ Sec-Fetch-Site: cross-site → 拒（浏览器主动声明跨站） 0ms
+   × evaluateTrust：存活探针豁免（options.liveness，只在对外模式成立） > ★ 对外模式 + liveness：Host 不在允许集也放行（kubelet 形态） 5ms
+     → expected { ok: false, status: 403, …(1) } to deeply equal { ok: true }
+   ✓ evaluateTrust：存活探针豁免（options.liveness，只在对外模式成立） > ★ 只豁免判据一：缺 Host / cross-site / 非公开源 Origin 照样拒 0ms
+   ✓ evaluateTrust：存活探针豁免（options.liveness，只在对外模式成立） > ★ 本机模式不认这条豁免（没有策略时 Host 判据一条不让） 0ms
+   ✓ 会话 cookie：签名、过期、篡改 > 往返：签出来的 cookie 能验过 0ms
+   ✓ 会话 cookie：签名、过期、篡改 > ★ 过期即失效 0ms
+   ✓ 会话 cookie：签名、过期、篡改 > ★ 篡改（改 sid / 改 exp / 改签名）都失败 0ms
+   ✓ 会话 cookie：签名、过期、篡改 > ★ 换 secret（另一个进程的 launch token）验不过 0ms
+   ✓ 会话 cookie：签名、过期、篡改 > ★ 畸形输入不抛异常（长度不同、段数不对、空值）——只返回 false 0ms
+   ✓ parseCookies > 多 cookie、带空白、值里有 = 都能解析 0ms
+ ❯ packages/server/test/routes.test.ts (12 tests | 2 failed) 30ms
+   ✓ matchPath：路径模式解析 > ★ 字面段 + `:param` 段；多个参数各自捕获 1ms
+   ✓ matchPath：路径模式解析 > ★ 不匹配的形状一律回 null（不"近似匹配"） 0ms
+   ✓ matchPath：路径模式解析 > ★ `pathSegments`：忽略首尾斜杠，`/` 是空数组 0ms
+   ✓ createRouteTable：优先级与方法语义 > ★ **静态段优先于参数段**（注册表最容易出的错：`/records/new` 被 `/records/:id` 抢走） 0ms
+   ✓ createRouteTable：优先级与方法语义 > ★ 段数多的优先（同参数个数时）——`/a/:x/c` 比 `/a/:x` 更具体 0ms
+   ✓ createRouteTable：优先级与方法语义 > ★ 方法：精确匹配；`ANY` 兜底**排在精确之后**；没有 `ANY` 时不匹配别的动作者 0ms
+   ✓ createRouteTable：优先级与方法语义 > ★ 空表 / 不认识的路径 ⇒ null（派发侧据此回 404，而不是"近似命中"） 0ms
+   ✓ createRouteTable：优先级与方法语义 > ★ `list()` 回的是**排序后**的表（诊断/自审要看真实匹配顺序） 0ms
+   ✓ 端点表接线（迁移进度闸） > ★ 免认证两条（`/health`、`/auth`）在表里**只有一条路**，且声明为 `public` 1ms
+   × 端点表接线（迁移进度闸） > ★ `public` 档**恰好两条**：多一条就是多一条免认证端点（上面只证了那两条是 public，不证「没有第三条」） 18ms
+     → `fence` 只有存活探针一条: expected [] to deeply equal [ 'GET /health' ]
+   × 端点表接线（迁移进度闸） > ★ `fence: 'liveness'` 只许声明在 `public` 路由上——要凭证的路由豁免 Host 判据等于把闸门拆一半（建表时抛） 3ms
+     → cookie + fence: expected [Function] to throw an error
+   ✓ 端点表接线（迁移进度闸） > ★ 迁移**收口**：`server.ts` 里顶层派发分支归零、内建路由条数与实测值对上 4ms
+ ❯ packages/server/test/workspace-root-source.test.ts (4 tests | 4 failed) 37ms
+   × 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 显式 cwd → 'cwd'（设置里记着别的也不认：显式优先这一档不变） 21ms
+     → handle.workspaceRoot is not a function
+   × 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 没给 cwd、设置里记着且目录还在 → 'settings'（静默继承就是这一档，必须报得出来） 4ms
+     → handle.workspaceRoot is not a function
+   × 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 设置里记的目录已不在 / 没记过 → 'process'（根 = process.cwd()；existsSync 兜底这一档照旧） 3ms
+     → handle.workspaceRoot is not a function
+   × 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ POST /workspace 切根后 → 'switched'，workspaceRoot() 跟着变（与全部路由读的是同一个值） 8ms
+     → server.workspaceRootSource is not a function
+ ❯ packages/server/test/trust-public.test.ts (18 tests | 2 failed) 95ms
+   ✓ resolvePublicTrust：声明的公开源（对外模式的唯一开关） > 未声明 origin → undefined（本机模式，行为与今天逐字相同） 1ms
+   ✓ resolvePublicTrust：声明的公开源（对外模式的唯一开关） > 声明的源 → { origin, host }（host 不带端口；origin 带有效端口） 1ms
+   ✓ resolvePublicTrust：声明的公开源（对外模式的唯一开关） > ★ 非法公开源 fail loud（解析不了 / 非 http(s) / 带路径·查询·片段） 1ms
+   ✓ resolvePublicTrust：声明的公开源（对外模式的唯一开关） > ★ 只声明后缀不声明源 → fail loud（半个对外模式，谁也不认识该信谁） 0ms
+   ✓ resolvePublicTrust：声明的公开源（对外模式的唯一开关） > ★ 后缀形态要合法（`..`、结尾 `.`、不带点一律拒——松着收会让"匹配一切"悄悄成立） 1ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 声明的公开主机 → 放行（这就是"能对外"的正样本） 15ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 反代不保留 Host 时：声明后缀下的主机也放行（真实部署形态，否则每个请求都 403） 3ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 本机回环仍在允许集里（操作员从容器内 curl /health 用得着） 2ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 不在允许集的 Host 一律拒（有策略 ≠ 全放行；相近域名也不行）——靶子是 `/auth`，不是豁免 Host 判据的 `/health` 3ms
+   × 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 存活探针豁免 Host 允许集：kubelet 直连 Pod IP / Docker healthcheck / 反代内部名的探活都 200 {ok:true} 7ms
+     → GET /health Host=10.244.0.7:3000: expected 403 to be 200 // Object.is equality
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 豁免只给 `/health`：同一个 Host 打 `/auth`、带正确 Bearer 打 `/sessions` 仍 403（业务面一条不让） 3ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 反向对照：**不传策略**（本机模式）时同一条 `/health` 对 Pod IP 形态的 Host 仍 403（本机形态逐字不变） 3ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 缺 Host 仍拒（这条判据没被对外模式换掉） 2ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ Origin 必须严格等于声明的公开源（不给 loopback 例外，也不接受别的源） 2ms
+   ✓ 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ Sec-Fetch-Site: cross-site 在对外模式下照样拒 1ms
+   ✓ 对外模式的围栏（真实 HTTP 入口）：真起服务也认这套策略 > ★ 真 HTTP：Origin = 声明的公开源 → 403 消失、可正常换 cookie 与调用；别的源仍 403 33ms
+   ✓ 对外模式的围栏（真实 HTTP 入口）：真起服务也认这套策略 > ★ 反向：**不传策略**时同一个公开源照样 403（本机模式的判据一条没变） 11ms
+   × 对外模式的围栏（真实 HTTP 入口）：真起服务也认这套策略 > ★ 真 HTTP · kubelet 形态：`Host: <podIP>:<port>` 的 GET /health → `HTTP/1.1 200`；同一条打 /auth → 403 5ms
+     → expected 'HTTP/1.1 403 Forbidden' to be 'HTTP/1.1 200 OK' // Object.is equality
+ ❯ packages/server/test/provider-models.test.ts (10 tests | 1 failed) 243ms
+   ✓ 模型清单：读得回、密钥只写不读 > ★ `models` 与 `enabled` 全量回给页面（密钥之外没有秘密——界面要就地编辑它们） 55ms
+   ✓ 模型清单：读得回、密钥只写不读 > ★ 写入：整表替换（增删改排序开关都是同一次 POST）；没给 `models` 就不动它 73ms
+   ✓ 提供方开关：关掉的不许被设为当前，当前那条不许被关 > ★ activate 一条已关闭的 ⇒ 409（开关要真挡住，否则只是装饰） 46ms
+   ✓ 提供方开关：关掉的不许被设为当前，当前那条不许被关 > ★ 关掉**当前那条** ⇒ 409（不然「当前是谁」就没有诚实的答案了） 20ms
+   ✓ 每模型窗口真的驱动压缩（本片最承重的一条） > ★ 同一提供方下两个模型声明不同窗口 ⇒ /models 回各自那条（含 declared 清单） 16ms
+   ✓ 每模型窗口真的驱动压缩（本片最承重的一条） > ★ `compactBudgetForModel`：按会话当前模型取窗口（真输入跑纯函数） 1ms
+   ✓ 每模型窗口真的驱动压缩（本片最承重的一条） > ★ 接线：run 装配处用**它**算预算（不是装配时那份常量） 1ms
+   ✓ 每模型窗口真的驱动压缩（本片最承重的一条） > ★ envOverride 报的是宿主那份 env（serve 下凭证来自 .env，页面不许说「无覆盖」） 6ms
+   ✓ 每模型窗口真的驱动压缩（本片最承重的一条） > ★ 落盘：模型级与提供方级各存各的（互不覆盖） 16ms
+   × 每模型窗口真的驱动压缩（本片最承重的一条） > ★ `projectDotenv` 与其余路由同源：看的是**当前活动根**（设置里记的工作区），不是 process.cwd() 9ms
+     → provider 页报的必须与跑着的那一份同源: expected false to be true // Object.is equality
+ ❯ packages/cli/test/serve.test.ts (40 tests | 5 failed) 1269ms
+   ✓ parseServePort > 缺省 3000；DALUO_PORT 覆盖；位置参数优先 1ms
+   ✓ parseServePort > ★ `PORT` 是云平台约定（spec/web-transport.md §8）：没人声明时兜底，但不盖过 DALUO_PORT 1ms
+   ✓ parseServePort > ★ 非法端口 fail loud（不静默回落——回落会让「我明明填了 8080」变成查不出的悬案） 1ms
+   ✓ resolveServeToken > 未声明/空串 → undefined（＝本机形态：token 在进程内随机生成，行为逐字不变） 0ms
+   ✓ resolveServeToken > 够长就用它本身（前后空白剥掉） 0ms
+   ✓ resolveServeToken > ★ 过短 fail loud（31 个字符也不行——差一个字符不该被容忍） 0ms
+   × resolveServeToken > ★ 对外模式（已声明公开源）未设 token ⇒ fail loud（缺省那枚随机 token 只有本机终端看得到：起得来、没人进得去） 5ms
+     → raw=undefined: expected [Function] to throw an error
+   ✓ serveStartupLines > 第一行给 URL、第二行给可直接粘浏览器的 GET /auth 链接（token 只在进程内） 0ms
+   ✓ serveStartupLines > ★ 本机免 token 模式：只给可直接打开的 URL，不再打印 /auth 一次性链接（spec §3 修订） 0ms
+   ✓ serveStartupLines > ★ 对外模式不再说「只监听本机 loopback」——**启动行不许说谎**（那是操作员唯一的依据） 0ms
+   × serveStartupLines > ★ 多一行「工作区根」并点名来源（继承自设置那一档要把「不是进程 cwd」说出来） 3ms
+     → expected '直接在浏览器打开：http://127.0.0.1:3000（本机 loo…' to be '工作区根：/w（--cwd 显式指定）' // Object.is equality
+   ✓ startServeServer：真起服务 + 授权往返 > ★ 启动行里的 token 就是真能换 cookie 的那个（浏览器 GET /auth 路径） 41ms
+   ✓ startServeServer：真起服务 + 授权往返 > ★ 错 token 的启动链接 → 401 且**不种 cookie**（不能靠错的链接拿到授权） 6ms
+   ✓ startServeServer：本机免 token（2026-11-03 用户口径） > ★ 不开 token 也进得去：不带任何 cookie 直接 GET /sessions = 200（此前是 401） 41ms
+   ✓ startServeServer 对外模式接线 > ★ 固定 token + 公开源策略：公开源 Origin 放行、别的源 403、token 就是服务认的那一个 8ms
+   × 工作根来源：句柄 → 启动行 > ★ startServeServer 起的服务如实报根与来源（显式 cwd ⇒ 'cwd'） 2ms
+     → server.workspaceRoot is not a function
+   × 工作根来源：句柄 → 启动行 > ★ 接线（源码级）：runServeCommand 把句柄报的根与来源交给 serveStartupLines 1ms
+     → expected '/**\n * `daluo web`（旧名 `daluo serve`）…' to match /serveStartupLines\(\{[\s\S]*?workspac…/
+   × 对外模式缺 token 的接线 > ★ 接线（源码级）：runServeCommand 把 trust 交给 resolveServeToken 0ms
+     → expected '/**\n * `daluo web`（旧名 `daluo serve`）…' to match /resolveServeToken\(merged\.DALUO_SERV…/
+   ✓ stopServeServer：优雅关闭 > ★ SSE 长连接还开着时 stop 也要能返回（只调 close 会永远等那条连接——第一次 Ctrl+C 进程挂住） 11ms
+   ✓ stopServeServer：装配级资源收口 > ★ dispose 被 await（fire-and-forget 会让 SIGINT 先于插件子进程的 SIGTERM） 21ms
+   ✓ serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底） > ★ 声明窗口 → 预算随窗口缩放；未声明 → 保守兜底 128k 2ms
+   ✓ serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底） > ★ 阈值那两笔（P1-29）也走 serve 入口：小窗口能靠调小它们救回来 0ms
+   ✓ serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底） > ★ serve 入口也认 DALUO_SESSION_LLM_SUMMARY（返回类型与真返回一致，不留「读不到」的字段） 0ms
+   ✓ serveCompactBudget：客户声明的上下文窗口接线（spec/compaction.md「窗口改由客户声明」——serve 入口不得直用 128k 兜底） > ★ DALUO_SESSION_KEEP_MESSAGES 覆盖保留条数（与 run/chat/mcp 同一条 env 约定） 0ms
+   ✓ DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）  391ms
+   ✓ DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ 非法值 fail loud（静默兜底会让「我明明设了 off」变成查不出的悬案） 1ms
+   ✓ DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照） 133ms
+   ✓ DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ env → 传参那两跳都在（装配点走共享选项 + 字段行为判，不许同文件别处背书） 1ms
+   ✓ 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_MCP_SERVERS 从 opts.env 生效 ⇒ 请求体工具面出现 mcp__demo__echo（阳性 + 阴性对照） 134ms
+   ✓ 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_AUTO_RECALL 坏值经 opts.env 也 fail loud（chat-routes 那一跳；静默失效会毁掉对照组） 21ms
+   ✓ 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ 整个 server 包的配置面 env 只许从 opts.env 来（第五处就是这么漏的：扫面只覆盖了两个文件） 4ms
+   ✓ ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手） 81ms
+   ✓ ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > ★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮） 122ms
+   ✓ ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线） 127ms
+   ✓ serve 启动时收一次孤儿（issue #64） > ★ 伪造「父进程已死」的账本：serve 启动后该条目被清，活着的不动 107ms
+   ✓ 启动行的自称（web 主名 / serve 旧名） > ★ 敲 web ⇒ 说 web；敲 serve ⇒ 说 serve；不传 ⇒ 缺省 web 0ms
+   ✓ 收尾兜底（serve SIGTERM 后不退） > ★ 没有剩余句柄 ⇒ **什么都不做**（自然退出，不发表、不挂定时器） 0ms
+   ✓ 收尾兜底（serve SIGTERM 后不退） > ★ 有剩余句柄 ⇒ 点名种类与条数 + 挂 unref 定时器；到点才真退 0ms
+   ✓ 收尾兜底（serve SIGTERM 后不退） > ★ 真实现在无剩余句柄时不会误报（缺省参数走 process.getActiveResourcesInfo 的类型是字符串数组） 0ms
+   ✓ 收尾兜底的接线 > ★ `runServeCommand` 在 stopServeServer 之后真的调了它，且喂的是真实句柄表 0ms
+ ❯ packages/cli/test/serve-public-e2e.test.ts (3 tests | 3 failed) 60219ms
+   × daluo web 对外模式（真进程） > ★ 未设 DALUO_SERVE_TOKEN ⇒ 起不来：非零退出、stderr 点名 DALUO_SERVE_TOKEN 与 DALUO_SERVE_PUBLIC_ORIGIN、不打印「已启动」 20030ms
+     → stdout=daluo web 已启动：https://daluo.example.com
+   × daluo web 对外模式（真进程） > ★ 对照：给了够长的 token ⇒ 起得来，启动行多一行「工作区根：…（--cwd 显式指定）」；SIGTERM 后干净退出 20099ms
+     → stderr=: expected 'daluo web 已启动：https://daluo.example.c…' to contain '工作区根：/private/var/folders/t5/8wf84qq1…'
+   × daluo web 对外模式（真进程） > ★ 不传 --cwd 而设置里记着别的工作区 ⇒ 根落在记着的那个，启动行**说出来**（下游探针踩的就是这个：cwd 在 A、agent 跑在 B、零行日志） 20088ms
+     → stderr=: expected 'daluo web 已启动：http://127.0.0.1:56173\…' to contain '工作区根：/private/var/folders/t5/8wf84qq1…'
+⎯⎯⎯⎯⎯⎯ Failed Tests 18 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  packages/cli/test/serve-public-e2e.test.ts > daluo web 对外模式（真进程） > ★ 未设 DALUO_SERVE_TOKEN ⇒ 起不来：非零退出、stderr 点名 DALUO_SERVE_TOKEN 与 DALUO_SERVE_PUBLIC_ORIGIN、不打印「已启动」
+AssertionError: stdout=daluo web 已启动：https://daluo.example.com
+ ❯ packages/cli/test/serve-public-e2e.test.ts:58:70
+ FAIL  packages/cli/test/serve-public-e2e.test.ts > daluo web 对外模式（真进程） > ★ 对照：给了够长的 token ⇒ 起得来，启动行多一行「工作区根：…（--cwd 显式指定）」；SIGTERM 后干净退出
+AssertionError: stderr=: expected 'daluo web 已启动：https://daluo.example.c…' to contain '工作区根：/private/var/folders/t5/8wf84qq1…'
+ ❯ packages/cli/test/serve-public-e2e.test.ts:80:36
+ FAIL  packages/cli/test/serve-public-e2e.test.ts > daluo web 对外模式（真进程） > ★ 不传 --cwd 而设置里记着别的工作区 ⇒ 根落在记着的那个，启动行**说出来**（下游探针踩的就是这个：cwd 在 A、agent 跑在 B、零行日志）
+AssertionError: stderr=: expected 'daluo web 已启动：http://127.0.0.1:56173\…' to contain '工作区根：/private/var/folders/t5/8wf84qq1…'
+ ❯ packages/cli/test/serve-public-e2e.test.ts:99:36
+ FAIL  packages/cli/test/serve.test.ts > resolveServeToken > ★ 对外模式（已声明公开源）未设 token ⇒ fail loud（缺省那枚随机 token 只有本机终端看得到：起得来、没人进得去）
+AssertionError: raw=undefined: expected [Function] to throw an error
+ ❯ packages/cli/test/serve.test.ts:164:78
+ FAIL  packages/cli/test/serve.test.ts > serveStartupLines > ★ 多一行「工作区根」并点名来源（继承自设置那一档要把「不是进程 cwd」说出来）
+AssertionError: expected '直接在浏览器打开：http://127.0.0.1:3000（本机 loo…' to be '工作区根：/w（--cwd 显式指定）' // Object.is equality
+ ❯ packages/cli/test/serve.test.ts:201:90
+ FAIL  packages/cli/test/serve.test.ts > 工作根来源：句柄 → 启动行 > ★ startServeServer 起的服务如实报根与来源（显式 cwd ⇒ 'cwd'）
+TypeError: server.workspaceRoot is not a function
+ ❯ packages/cli/test/serve.test.ts:312:21
+ FAIL  packages/cli/test/serve.test.ts > 工作根来源：句柄 → 启动行 > ★ 接线（源码级）：runServeCommand 把句柄报的根与来源交给 serveStartupLines
+AssertionError: expected '/**\n * `daluo web`（旧名 `daluo serve`）…' to match /serveStartupLines\(\{[\s\S]*?workspac…/
+ ❯ packages/cli/test/serve.test.ts:321:17
+ FAIL  packages/cli/test/serve.test.ts > 对外模式缺 token 的接线 > ★ 接线（源码级）：runServeCommand 把 trust 交给 resolveServeToken
+AssertionError: expected '/**\n * `daluo web`（旧名 `daluo serve`）…' to match /resolveServeToken\(merged\.DALUO_SERV…/
+ ❯ packages/cli/test/serve.test.ts:332:17
+ FAIL  packages/server/test/provider-models.test.ts > 每模型窗口真的驱动压缩（本片最承重的一条） > ★ `projectDotenv` 与其余路由同源：看的是**当前活动根**（设置里记的工作区），不是 process.cwd()
+AssertionError: provider 页报的必须与跑着的那一份同源: expected false to be true // Object.is equality
+ ❯ packages/server/test/provider-models.test.ts:381:5
+ FAIL  packages/server/test/routes.test.ts > 端点表接线（迁移进度闸） > ★ `public` 档**恰好两条**：多一条就是多一条免认证端点（上面只证了那两条是 public，不证「没有第三条」）
+AssertionError: `fence` 只有存活探针一条: expected [] to deeply equal [ 'GET /health' ]
+ ❯ packages/server/test/routes.test.ts:161:74
+ FAIL  packages/server/test/routes.test.ts > 端点表接线（迁移进度闸） > ★ `fence: 'liveness'` 只许声明在 `public` 路由上——要凭证的路由豁免 Host 判据等于把闸门拆一半（建表时抛）
+AssertionError: cookie + fence: expected [Function] to throw an error
+ ❯ packages/server/test/routes.test.ts:172:92
+ FAIL  packages/server/test/trust-public.test.ts > 对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀 > ★ 存活探针豁免 Host 允许集：kubelet 直连 Pod IP / Docker healthcheck / 反代内部名的探活都 200 {ok:true}
+AssertionError: GET /health Host=10.244.0.7:3000: expected 403 to be 200 // Object.is equality
+ ❯ packages/server/test/trust-public.test.ts:156:54
+ FAIL  packages/server/test/trust-public.test.ts > 对外模式的围栏（真实 HTTP 入口）：真起服务也认这套策略 > ★ 真 HTTP · kubelet 形态：`Host: <podIP>:<port>` 的 GET /health → `HTTP/1.1 200`；同一条打 /auth → 403
+AssertionError: expected 'HTTP/1.1 403 Forbidden' to be 'HTTP/1.1 200 OK' // Object.is equality
+ ❯ packages/server/test/trust-public.test.ts:269:39
+ FAIL  packages/server/test/trust.test.ts > evaluateTrust：存活探针豁免（options.liveness，只在对外模式成立） > ★ 对外模式 + liveness：Host 不在允许集也放行（kubelet 形态）
+AssertionError: expected { ok: false, status: 403, …(1) } to deeply equal { ok: true }
+ ❯ packages/server/test/trust.test.ts:140:60
+ FAIL  packages/server/test/workspace-root-source.test.ts > 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 显式 cwd → 'cwd'（设置里记着别的也不认：显式优先这一档不变）
+TypeError: handle.workspaceRoot is not a function
+ ❯ packages/server/test/workspace-root-source.test.ts:70:21
+ FAIL  packages/server/test/workspace-root-source.test.ts > 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 没给 cwd、设置里记着且目录还在 → 'settings'（静默继承就是这一档，必须报得出来）
+TypeError: handle.workspaceRoot is not a function
+ ❯ packages/server/test/workspace-root-source.test.ts:83:21
+ FAIL  packages/server/test/workspace-root-source.test.ts > 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ 设置里记的目录已不在 / 没记过 → 'process'（根 = process.cwd()；existsSync 兜底这一档照旧）
+TypeError: handle.workspaceRoot is not a function
+ ❯ packages/server/test/workspace-root-source.test.ts:95:23
+ FAIL  packages/server/test/workspace-root-source.test.ts > 工作根的来源（句柄 workspaceRoot / workspaceRootSource） > ★ POST /workspace 切根后 → 'switched'，workspaceRoot() 跟着变（与全部路由读的是同一个值）
+TypeError: server.workspaceRootSource is not a function
+ ❯ packages/server/test/workspace-root-source.test.ts:114:21
+ Test Files  7 failed (7)
+      Tests  18 failed | 90 passed (108)
+   Duration  60.67s (transform 1.47s, setup 199ms, collect 10.24s, tests 61.90s, environment 1ms, prepare 372ms)

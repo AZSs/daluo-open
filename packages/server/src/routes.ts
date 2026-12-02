@@ -27,6 +27,26 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'ANY'
 export type RouteAuth = 'public' | 'cookie' | 'bearer' | 'any'
 
 /**
+ * **信任围栏的例外声明**（spec/web-transport.md §2 修订，2026-12-02 下游审查 issue #2，`postmortem/0017`）：
+ * 缺省不写 = 围栏判据全过。目前只有一种——
+ *
+ * - `liveness`：**存活探针**。对外模式（声明了公开源）下不判 Host 允许集——编排系统的探活 Host 不带域
+ *   （K8s kubelet 直连 Pod IP、Docker healthcheck、反代内部名），`DALUO_SERVE_TRUST_HOST_SUFFIX` 铺不到它，
+ *   修前 `/health` 403、Pod 永远 NotReady；而 `auth: 'public'` 只免认证、不免围栏，存活端点成了空话。
+ *   `{ok:true}` 不携带任何会话内容，围栏的威胁模型（rebinding）对它无物可失。
+ *   判据二/三（Origin / `Sec-Fetch-Site`）与「缺 Host 直接拒」照旧；**本机模式不认**这条豁免
+ *   （那里 Host 是 rebinding 唯一伪造不了的 header，而探活用 loopback 就够）。
+ *
+ * **为什么按路由声明、而不是在派发里写 `if (pathname === '/health')`**：围栏在派发之前、对所有请求无例外
+ * （§2「不区分路径」），而「哪条路由是存活探针」只有路由自己知道——声明放在这里，派发只读声明。
+ * 哪条路由豁免因此能被**读表数出来**（`routes.test.ts`：恰好一条），散在派发里的 if 数不出来。
+ *
+ * **只许挂在 `auth: 'public'` 的路由上**（建表时抛）：要凭证的路由豁免 Host 判据等于把闸门拆了一半——
+ * 豁免是给探针的，不是给 API 面的（直连 Pod IP 的业务调用请走声明的公开主机 / 后缀）。
+ */
+export type RouteFence = 'liveness'
+
+/**
  * 处理器的第二个入参：**已解析好**的路径参数与 URL（处理器里不再自己 `new URL`、不再手写正则）。
  * 另收 `request` 与 `method`——后者只为兼容既有处理器体里按方法分流的子判断
  * （`/auth` 那种一个路径两种方法的端点）。
@@ -73,6 +93,11 @@ export interface RouteDef {
    * 而不是把整个部署的口子撑大。写了不是**正整数**⇒ **建表时抛**（fail loud）。
    */
   maxBodyBytes?: number
+  /**
+   * **信任围栏的例外**（见 `RouteFence`）：缺省不写 = 判据全过。`'liveness'` 只许挂在 `auth: 'public'` 上
+   * （建表时抛），且只在对外模式下生效——本机形态逐字不变。
+   */
+  fence?: RouteFence
   /** 端点体。返回值直接作为响应——**基座不包装响应体**（响应信封是产品层的事，R3）。 */
   run: (request: Request, ctx: RouteCtx) => Promise<Response> | Response
 }
@@ -173,6 +198,13 @@ export function createRouteTable(defs: readonly RouteDef[]): RouteTable {
     }
     // R4：上限也在这里校验（同一个 fail-loud 位置）——建表期就炸，别等第一个请求
     if (d.maxBodyBytes !== undefined) assertMaxBodyBytes(d.maxBodyBytes, `路由 ${d.method} ${d.path}`)
+    // 围栏例外只给免认证路由（`RouteFence`）：要凭证的路由豁免 Host 判据 = 闸门拆一半，同样是装配期就该炸的配置错误
+    if (d.fence !== undefined && d.auth !== 'public') {
+      throw new Error(
+        `路由配置错误：${d.method} ${d.path} 声明了 fence: '${d.fence}' 却不是 auth: 'public'`
+        + '——要凭证的路由豁免 Host 判据等于把闸门拆一半（围栏例外只给存活探针）',
+      )
+    }
   }
   const 序 = [...defs].sort((x, y) => {
     const [px, lx, ax] = rank(x)

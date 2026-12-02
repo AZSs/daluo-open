@@ -42,7 +42,24 @@
 | `Sec-Fetch-Site: cross-site` 直接拒 | 浏览器会主动声明跨站来源；有它就用它 |
 | 缺 `Host` 直接拒 | HTTP/1.1 必带 Host（Node 自己会 400）；但 **HTTP/1.0 允许不带**——旧适配器把它补成 `127.0.0.1`，使这条判据在真实路径**不可达**（自审实测：无 Host 的 `/health` 得到 200）。现在适配器**不补**，缺 Host 落到这里 → 403。载体约定：调用方必须给出 authority（HTTP 适配器传 Host header；自定义载体自行决定） |
 
-**不做**的事：不解析 User-Agent、不做 CSP、不区分路径——围栏只回答「这个请求是不是来自本机同源页面」。
+**唯一的例外：存活探针在对外模式下不判 Host（2026-12-02，下游审查 issue #2，`postmortem/0017`）**。
+围栏在派发之前、对所有请求无例外，而编排系统的探活 Host **不带域**——K8s kubelet 直连 Pod IP
+（`Host: <podIP>:<port>`）、Docker healthcheck、反代内部名；`DALUO_SERVE_TRUST_HOST_SUFFIX` 铺不到 Pod IP
+⇒ `/health` 403、Pod 永远 NotReady。`auth: 'public'` 只免认证、不免围栏，存活端点成了空话。
+修法是**按路由声明**而不是在派发里写 if：`RouteDef.fence: 'liveness'`（`routes.ts`，目前只有 `/health` 一条，
+且**只许挂在 `auth: 'public'` 上**——建表时抛），派发先查表（纯函数，只读声明、不提前返回）再把声明转交给
+`evaluateTrust(input, policy, { liveness: true })`。规则本身在 `trust.ts`（围栏判据的单一来源），三条边界：
+
+- **只在对外模式成立**（`policy` 非空）。本机模式下 Host 是 rebinding 唯一伪造不了的 header，没有任何豁免——
+  **本机形态逐字不变**（本机形态的 Docker healthcheck 用容器内 loopback 探即可）。
+- **只豁免判据一**。缺 Host 直接拒、判据二（Origin）、判据三（`Sec-Fetch-Site`）照旧。
+- **豁免的是「Host 判据」，不是 API 面**：同一个 Host 打 `/auth`、带正确 Bearer 打 `/sessions` 仍 403。
+  直连 Pod IP 的业务调用请走声明的公开主机 / 后缀（K8s：Service DNS 名 + `DALUO_SERVE_TRUST_HOST_SUFFIX`）。
+- 代价如实记：能连到端口的人可以借 `/health` 得知「这里有 daluo」。`{ok:true}` 不携带会话内容；对外模式下端口
+  本就对网络开放，存活与否本就能从「连接是否被接受」推断——不构成新的暴露面。
+
+**不做**的事：不解析 User-Agent、不做 CSP——围栏只回答「这个请求是不是来自本机同源页面」。路径只在
+**路由自己声明的例外**上有意义（上面那一条），围栏本身仍不认路径。
 
 ### 3. launch token → 签名 Cookie（`HttpOnly; SameSite=Strict; Path=/`）
 
@@ -53,7 +70,9 @@
 - 签名 = `HMAC-SHA256(launchToken, `${sid}.${exp}`)`；**过期即失效**（TTL 缺省 12h，`opts.sessionTtlMs` 可调）。
 - 之后**所有端点**（含将来的 SSE）都要求有效 Cookie；`/auth` 与 `/health` 除外（`/` 是**带 cookie 才可见**的落地页——`/auth` 的 302 落点，如实写明「这一版是 API 载体、前端在里程碑 3」）：
   - `/auth` 是拿 cookie 的唯一入口，当然不能要求 cookie；
-  - `/health` 只是 `{ok:true}`（存活探针，供 bin/外部探活）。**它仍过围栏**——不泄漏任何会话内容。
+  - `/health` 只是 `{ok:true}`（存活探针，供 bin/外部探活）。**它照旧过围栏**（缺 Host / Origin /
+    `Sec-Fetch-Site` 三条一条不少），只在**对外模式**下不判 Host 允许集——§2 的唯一例外（2026-12-02）。
+    不泄漏任何会话内容；它只表达**存活**、不表达**就绪**（见 §8「对外形态的已知边界」）。
 - **故意不加 `Secure`**：loopback 是 HTTP，加了浏览器不会回送（dsh `client/connection/src/browser-auth.ts:121` 同做法）。
 - **请求体上限 1 MiB，按字节计**（`Buffer.byteLength`，不是 JS 字符数——40 万汉字只有 40 万字符却约 1.2MB），
   超限**立刻**回 **413**（不等 body drain 完；也不像旧实现那样 `req.destroy()` 掐连接——那让客户端只看到连接被拆）。
@@ -71,9 +90,14 @@ URL，`/` 与全部端点不再要求先换 cookie。实现：`startServeServer(
 ### 4. 载体 seam（`createDaluoFetch`）
 
 ```
-createDaluoFetch(opts) → { fetch(request: Request): Promise<Response>; launchToken: string }
+createDaluoFetch(opts) → { fetch(request: Request): Promise<Response>; launchToken: string }   // 节选；全量字段以 `DaluoFetchHandle` 为准
 createDaluoServer(opts) → node:http Server   // 只是上面的适配器：IncomingMessage → Request → fetch → 写回
 ```
+
+- **句柄还报「工作根是什么、从哪来」**（2026-12-02，下游审查 issue #8，`postmortem/0017`）：`workspaceRoot()`
+  与全部路由读的是同一个 `activeRoot`（`POST /workspace` 切换后跟着变）；`workspaceRootSource()` 是
+  `'cwd' | 'settings' | 'process' | 'switched'` 四档之一（取值链见 `spec/settings.md` 决策 3 修订）。
+  CLI 把它打进启动行；嵌入方（桌面壳）自己决定怎么报——句柄只负责如实说，不替宿主刷屏。
 
 - 所有路由（health / auth / chat / sessions，将来的 events）写在 seam 之上，**不认识 node:http**。
 - 为什么：桌面端换载体（`dsh-app://` / 帧管道）时复用全部上层——dsh 桌面端就是「换载体、复用同一份
@@ -268,9 +292,27 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   中间层把源改坏了就 **403（fail loud）**，而不是静默放行（「把门控当默认」那类失真的反面）。
 - **三个值一律 fail loud**（不静默回落）：源带路径/查询/片段、非 http(s)、后缀形态非法
   （`.example.com` 之外的一切写法）、**只声明后缀不声明源**（半个对外模式）——四种都在启动时抛。
+  **第五种（2026-12-02，issue #1）**：声明了公开源却**没给 token**（见下面 token 那条）。
 - **token 改由 env 注入**（`DALUO_SERVE_TOKEN`）：§3 的「打印在本机启动行、只有本机用户看得到」
   在云端**不成立**（没有那个终端）。设了就必须够长（**≥ 32 字符**，否则 fail loud）——
   它是唯一的口令，弱口令等于没有闸。
+  **不设也 fail loud**（2026-12-02，下游审查 issue #1，`postmortem/0017-repro-issue1-before.txt`）：
+  此前只防住了「过短」，没防住「压根没设」——服务改用进程内随机生成的那枚，而它只打印在本机启动行。
+  表现是容器正常启动、`/health` 200、业务调用一律 401，可用凭据只存在于 stdout 一行（重启即换），
+  启动行还自称「token 来自 DALUO_SERVE_TOKEN」。现在 `resolveServeToken(raw, trust)` 在 trust 非空而
+  token 为空时抛，与 `resolveServeHost` 的「非 loopback 必须先声明公开源」同级——**两个旋钮是一对，
+  半套声明在启动时抛**。校验留在命令层（`runServeCommand`），seam 不拦：嵌入方起了对外模式的服务却自己从
+  句柄取 `launchToken` 再按产品方式交给用户，是正当用法。
+- **存活探针豁免 Host 允许集**（2026-12-02，issue #2）：见 §2 的唯一例外——kubelet 直连 Pod IP 的 `Host`
+  不带域，后缀白名单铺不到；`{ok:true}` 无物可失。只豁免判据一、只在对外模式成立、只给 `/health` 一条路由。
+- **启动行多一行「工作区根：<路径>（<来源>）」**（2026-12-02，issue #8，`postmortem/0017-repro-issue8-10-before.txt`）：
+  不传 `--cwd` 时根可能是「设置里上次的项目」而不是进程 cwd（`spec/settings.md` 决策 3 修订），此前**没有任何输出
+  说明这点**——容器里配置目录一持久化/共享，重启后会话目录、`.daluo/sessions`、技能根、只读白名单全跟着漂
+  （下游探针实测：cwd 传的是 `/tmp/…/ws`，agent 实际跑在另一个项目里，启动行零字提及）。现在句柄如实报
+  `workspaceRoot()` / `workspaceRootSource()`，`runServeCommand` 把它印在启动行末尾（**启动行不许说谎**）。
+  **不做 fail loud**：静默继承是本机桌面/网页的既有功能（用户在界面里选了项目、重启还给他是惊喜不是惊吓），
+  要钉死就传 `--cwd`。同一次审查还抓到 provider 设置页的项目根走的是另一条链（`opts.cwd ?? process.cwd()`，
+  跳过「记住的工作区」，issue #10）——已与其余全部路由统一到 `activeRoot`，同一个旋钮不许两个入口两套待遇。
 - **`PORT` 是云平台约定**：`parseServePort` 的取值链变成
   `位置参数 > DALUO_PORT > PORT > 3000`（此前只认 `DALUO_PORT`；不认 `PORT` 就在只注入 `PORT`
   的平台上起不来）。
@@ -361,6 +403,19 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   分发物是 bundle 后的 `.js`，不依赖原生 TS 执行，故可用；但**这条依赖"产物不碰 22.14+ 的新 API"**，
   不是一条被闸门钉住的保证。
 
+**对外形态的已知边界**（2026-12-02 下游审查 #3–#7、#9，`postmortem/0017`）。这几条**不是 bug**，是「单操作员、
+同源、单进程」这个形态的墙——如实记在这里，免得下一个人把它当悬案从零查起。**没有修**：每一条都要先在本节
+立决策（改判据形状 / 加端点 / 改根的维度），不属于「补一个 fail loud」那一类。
+
+| # | 边界 | 证据（本仓符号） | 对下游意味着什么 |
+|---|---|---|---|
+| 3 | **不支持跨源**：`Sec-Fetch-Site: cross-site` 直接 403；公开模式下 `Origin` 必须严格等于 `policy.origin`，不给 loopback 例外 | `trust.ts` 的 `evaluateTrust`（判据二/三） | 浏览器从 A 域打开、请求 B 域的 daluo，cookie / Bearer 都进不来（前端脚本发起的跨源请求会带 `Sec-Fetch-Site: cross-site`）。对外形态假设**同源部署**；要跨源得自己在前面放同源反代 |
+| 4 | **公开源是单值**：`DALUO_SERVE_PUBLIC_ORIGIN` 只有一个，Origin 侧没有 Host 侧 `DALUO_SERVE_TRUST_HOST_SUFFIX` 那样的后缀/白名单 | `trust.ts` 的 `PublicTrustPolicy` / `hostInPublicAllowlist` | N 个不同域名的实例要 N 份配置 |
+| 5 | **会话级并发无闸**：只限子代理并发，`POST /chat` 入口没有并发上限、没有信号量 | `packages/core/src/agent/async-agent.ts` 的 `DEFAULT_MAX_CONCURRENT_SUBAGENTS` | 多任务控制面直接打 `/chat`，要自己在宿主侧限流 |
+| 6 | **`maxDurationMs` 是回合边界判据，不是闹钟**：只在发下一轮请求之前检查，实测超限约 +14.5%，工具密集任务要留 20–30% 余量；故意不中途打断（避免改了一半的文件不一致） | `packages/core/src/agent/budget.ts`（`budgetExceeded` 的调用时机） | 按字面设成硬超时会出现「软停还没到就被外杀」 |
+| 7 | **`/health` 只表达存活，不表达就绪**：恒返 `{ok:true}`，不探 LLM 连通、不看技能装配、不试跑 | `auth-routes.ts`（`/health` 那条） | 编排侧判「能不能干活」没有对应端点 |
+| 9 | **活动根是进程级的**：`POST /workspace` 一次全进程换根，没有 per-session 维度；在跑的那一轮是长事务、不会被打断 | `server.ts` 的 `switchRoot`（`activeRoot` 是装配闭包里的 `let`） | 一个进程里同时跑 A、B 两个工单，任一方切工作区后，另一方的后续轮次就换到新根（白名单/检索索引/结构图按新根重建），同一会话前后半段跨了两个根。要么一任务一进程，要么宿主保证永不调 `POST /workspace` |
+
 ## Testing Decisions
 
 - **分页**（`packages/server/test/page.test.ts`，真 http + 真 cookie，spec §6）：大会话两条翻页链
@@ -372,7 +427,7 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   cookie 签名-验签往返 + 篡改/过期/换 token 三条**必须失败**；常量时间比较（长度不同也返回 false 而非抛）。
 - **集成**（`packages/server/test/server.test.ts`，真 http ephemeral 端口）：
   未带 cookie → 401；`/auth` 错 token → 401、对 token → Set-Cookie 且随后可调 `/chat`；
-  伪造 Host / 跨站 Origin → 403；`/health` 无 cookie 可达但伪造 Host 仍 403；
+  伪造 Host / 跨站 Origin → 403；`/health` 无 cookie 可达但伪造 Host 仍 403（**本机模式**；对外模式的豁免见下面 2026-12-02 那条）；
   **原有 6 用例改为走真实授权流程**（不引入「测试关掉认证」的后门开关）。
 - **seam 单测**：直接 `createDaluoFetch(...).fetch(new Request(...))` 跑 health/404/围栏，不经 node:http。
 - **变异记录**（规则必红，含退出码）：分别去掉 Host 校验 / cookie 验签 / 适配器的字节口径等 → 对应用例转红
@@ -435,6 +490,22 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   （最长一个心跳 15s）——客户端（浏览器 `EventSource` / `fetch`）在那之前连 200 都看不到，`onopen` 白等 15 秒。
   这是**产品级延迟**，不只是测试慢：订阅一个空会话的页面会「像卡住了」。
   修完后 `server.test.ts` 18.6s → 2.7s（那 15s 就是等 head）。
+- **对外形态审查修复**（2026-12-02，`postmortem/0017`；判据七处，先红后绿）：
+  `trust.test.ts`（`liveness` 豁免的三条边界：只在对外模式 / 只豁免判据一 / 本机模式不认）；
+  `routes.test.ts`（`fence` **恰好一条**且只许挂在 `public` 上——多一条就是多一条「任意 Host 可达」）；
+  `trust-public.test.ts`（kubelet 形态的 seam 探针 + **裸 socket 真 HTTP**（`Host: <podIP>:<port>` ⇒
+  `HTTP/1.1 200`）、同 Host 打 `/auth` / `/sessions` 仍 403、本机模式不变；围栏的阴性样本从此打 `/auth`，
+  不再拿豁免了 Host 判据的 `/health` 当靶子）；`provider-models.test.ts`（`projectDotenv` 与活动根同源，
+  两个方向都钉）；`workspace-root-source.test.ts`（四种来源各一条）；`serve.test.ts`（缺 token fail loud、
+  启动行「工作区根」、两处源码级接线）；`serve-public-e2e.test.ts`（**真起进程**：缺 token 起不来且 stderr
+  点名两个旋钮、给了 token 起得来、不传 `--cwd` 时启动行说出根落在记着的那个工作区）。
+  **先红后绿**：修前 18 红 / 90 绿（`postmortem/logs/0017-red.txt`），修后 108 绿（`0017-green.txt`）。
+  **变异记录 9 处全红**（`0017-mutations.txt`，各 `exit=1`；还原后 md5 一致、`exit=0`）：去掉「只在对外模式
+  成立」/ 派发不转交豁免 / 去掉建表校验 / 命令层不把 trust 交给 `resolveServeToken` / 项目根改回
+  `process.cwd()` / 豁免扩到所有路由 / 启动行不接工作根 / 切根不记 `switched` / 来源一律报 `process`。
+  **一次空红的教训**：建表校验那条第一轮的「红」不算数——测试辅助函数会重摆字段、把 `fence` 丢掉，根本没走到
+  校验（`expect(...).toThrow` 对一个没抛的函数当然红，但红的原因是「字段没送到」）；是变异 M3 抓出来之后
+  才改成直接构造 `RouteDef`。「先红后绿」里的红必须是**因为缺了那行实现**而红。
 
 ## Out of Scope
 

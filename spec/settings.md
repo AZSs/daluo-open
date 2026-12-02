@@ -188,6 +188,15 @@ dsh 的设置是一棵树（General / Models / Plugins / Agent presets / Skin Ce
 判据：①没给显式目录 + 设置里有（目录在）→ 用它；②给了显式目录 → 它赢；
 ③设置里的目录已不存在 → 回落 `process.cwd()`。三条各一条断言（隔离 HOME，见同日的教训）。
 
+**配套补一条（2026-12-02，下游审查 issue #8，`postmortem/0017`）：落在哪一档要打进启动行。**
+三档本身是对的，缺的是「这次落在哪一档」没有任何输出——容器里配置目录一持久化/共享，重启后根跟着漂到
+上次那个工作区，而启动行一个字不提（下游探针：cwd 在 A、agent 跑在 B、零行日志）。现在句柄如实报
+`workspaceRootSource()`（`'cwd' | 'settings' | 'process' | 'switched'`），`daluo web` 的启动行末尾多一行
+「工作区根：<路径>（<来源>）」，继承自设置那一档明说「不是进程 cwd——要钉死请传 --cwd」。
+**不升级成 fail loud**：静默继承就是本决策要的功能（界面里选了项目、重启还给他）。
+同一次审查还抓到另一个消费者自己写了一条两档的链（provider 设置页的项目根，issue #10），已统一到同一个活动根。
+判据：`packages/server/test/workspace-root-source.test.ts`（四种来源）+ `packages/cli/test/serve-public-e2e.test.ts`（真进程）。
+
 ## 决策 6：**菜单式切换** + 侧栏**按工作区分组**（2026-09-16）
 
 原状：选项目只有「浏览目录」一条路（每次换项目都要翻目录树），侧栏只有当前一个工作区的扁平列表

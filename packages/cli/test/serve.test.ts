@@ -129,22 +129,42 @@ describe('parseServePort', () => {
  */
 describe('resolveServeToken', () => {
   const 够长 = 'k'.repeat(MIN_SERVE_TOKEN_LENGTH)
+  const 对外 = resolvePublicTrust({ origin: 'https://daluo.example.com' })!
 
   it('未声明/空串 → undefined（＝本机形态：token 在进程内随机生成，行为逐字不变）', () => {
     expect(resolveServeToken(undefined)).toBeUndefined()
     expect(resolveServeToken('')).toBeUndefined()
     expect(resolveServeToken('   ')).toBeUndefined()
+    // 本机形态下带了 loopback host 也一样免 token（`localOpen` 那条判据靠的正是这个 undefined）
+    expect(resolveServeToken(undefined, undefined)).toBeUndefined()
   })
 
   it('够长就用它本身（前后空白剥掉）', () => {
     expect(resolveServeToken(够长)).toBe(够长)
     expect(resolveServeToken(`  ${够长}  `)).toBe(够长)
+    // 对外模式下够长的 token 照用：下一条拒的是「没设」，不是「设了对外模式」
+    expect(resolveServeToken(够长, 对外)).toBe(够长)
   })
 
   it('★ 过短 fail loud（31 个字符也不行——差一个字符不该被容忍）', () => {
     for (const bad of ['daluo', '123456', 'k'.repeat(MIN_SERVE_TOKEN_LENGTH - 1)]) {
       expect(() => resolveServeToken(bad), bad).toThrow(/DALUO_SERVE_TOKEN/)
     }
+  })
+
+  /**
+   * **对外模式缺 token ⇒ fail loud**（2026-12-02 下游审查 issue #1，`postmortem/0017-repro-issue1-before.txt`）：
+   * 修前只防住了弱口令，没防住「压根没设」——声明了公开源、没给 token，服务改用进程内随机生成的那枚，
+   * 而它只打印在本机启动行：云端没有那个终端。表现是容器正常启动、`/health` 200、业务调用一律 401，
+   * 可用凭据只存在于 stdout 一行（重启即换）；启动行还自称「token 来自 DALUO_SERVE_TOKEN」。
+   * 与 `resolveServeHost` 那条「非 loopback 必须先声明公开源」同级：半套声明在启动时抛，不留悬案。
+   */
+  it('★ 对外模式（已声明公开源）未设 token ⇒ fail loud（缺省那枚随机 token 只有本机终端看得到：起得来、没人进得去）', () => {
+    for (const raw of [undefined, '', '   ']) {
+      expect(() => resolveServeToken(raw, 对外), `raw=${JSON.stringify(raw)}`).toThrow(/DALUO_SERVE_TOKEN/)
+    }
+    // 报错要点名是哪条声明触发的（操作员要知道这两个旋钮是一对）
+    expect(() => resolveServeToken(undefined, 对外)).toThrow(/DALUO_SERVE_PUBLIC_ORIGIN/)
   })
 })
 
@@ -169,6 +189,25 @@ describe('serveStartupLines', () => {
     expect(lines[1]).toContain('https://daluo-abc.example.com/auth?token=TOK')
     expect(lines.join('\n')).not.toContain('只监听本机')
     expect(lines.join('\n')).toContain('DALUO_SERVE_TOKEN')
+  })
+
+  /**
+   * **工作根及其来源进启动行**（2026-12-02 下游审查 issue #8，`postmortem/0017`）：起点的三档取值链
+   * （`--cwd` > 设置里上次的项目 > 进程 cwd）本身是对的，缺的是落在哪一档没有任何输出——容器里配置目录
+   * 一旦持久化/共享，重启后根跟着漂到上次那个工作区，而启动行一个字不提。启动行是操作员唯一能照着查的依据。
+   */
+  it('★ 多一行「工作区根」并点名来源（继承自设置那一档要把「不是进程 cwd」说出来）', () => {
+    const 基 = { url: 'http://127.0.0.1:3000', token: 'TOK', localOpen: true } as const
+    expect(serveStartupLines({ ...基, workspace: { root: '/w', source: 'cwd' } }).at(-1)).toBe('工作区根：/w（--cwd 显式指定）')
+    expect(serveStartupLines({ ...基, workspace: { root: '/w', source: 'settings' } }).at(-1))
+      .toBe('工作区根：/w（来自设置里上次打开的项目，不是进程 cwd——要钉死请传 --cwd）')
+    expect(serveStartupLines({ ...基, workspace: { root: '/w', source: 'process' } }).at(-1)).toBe('工作区根：/w（进程 cwd）')
+    // 对外模式也加（容器里这一行最要紧），且不动前面几行的位置
+    const 对外的 = serveStartupLines({ url: 'https://daluo-abc.example.com', token: 'TOK', external: true, workspace: { root: '/w', source: 'process' } })
+    expect(对外的[1]).toContain('/auth?token=TOK')
+    expect(对外的.at(-1)).toBe('工作区根：/w（进程 cwd）')
+    // 不传 workspace ⇒ 不多这一行（嵌入方/桌面宿主自己决定怎么报，不替它们刷屏）
+    expect(serveStartupLines(基).some((l) => l.includes('工作区根'))).toBe(false)
   })
 })
 
@@ -257,6 +296,40 @@ describe('startServeServer 对外模式接线', () => {
     } finally {
       await stopServeServer(server)
     }
+  })
+})
+
+/**
+ * **工作根来源：句柄 → 启动行**（issue #8 的 CLI 那一半；服务端那一半在
+ * `packages/server/test/workspace-root-source.test.ts`）。本仓对「库里有没有」与「产品走不走」分开钉
+ * （见 `entry-wiring.test.ts`）：句柄报得再准，`runServeCommand` 不把它交给启动行，容器 stdout 里还是没有那一行。
+ */
+describe('工作根来源：句柄 → 启动行', () => {
+  it('★ startServeServer 起的服务如实报根与来源（显式 cwd ⇒ \'cwd\'）', async () => {
+    const cwd = await tempDir()
+    const { server } = await startServeServer({ llm: mockLlm(), cwd, port: 0, host: '127.0.0.1' })
+    try {
+      expect(server.workspaceRoot()).toBe(cwd)
+      expect(server.workspaceRootSource()).toBe('cwd')
+    } finally {
+      await stopServeServer(server)
+    }
+  })
+
+  it('★ 接线（源码级）：runServeCommand 把句柄报的根与来源交给 serveStartupLines', async () => {
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/serveStartupLines\(\{[\s\S]*?workspace: \{ root: server\.workspaceRoot\(\), source: server\.workspaceRootSource\(\) \}/)
+  })
+})
+
+/**
+ * **对外模式缺 token 的接线**（issue #1）：`resolveServeToken` 抛得再对，`runServeCommand` 不把 `trust`
+ * 交给它，命令照样静默回落到随机 token。真起进程那一层的行为在 `serve-public-e2e.test.ts`。
+ */
+describe('对外模式缺 token 的接线', () => {
+  it('★ 接线（源码级）：runServeCommand 把 trust 交给 resolveServeToken', async () => {
+    const src = await readFile(new URL('../src/serve.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/resolveServeToken\(merged\.DALUO_SERVE_TOKEN, trust\)/)
   })
 })
 

@@ -155,8 +155,24 @@ describe('端点表接线（迁移进度闸）', () => {
     try {
       const public数 = routes.filter((r) => r.auth === 'public').length
       expect(public数, '`public` = 免认证：冒出第三条就是一条裸奔端点，少一条则免认证面缩了').toBe(2)
+      // **围栏例外恰好一条**（2026-12-02 下游审查 issue #2，`postmortem/0017`）：`fence: 'liveness'` =
+      // 对外模式下不判 Host 允许集。多一条就是多一条「任意 Host 可达」的端点，少一条则 kubelet 探活又 403。
+      const 豁免 = routes.filter((r) => r.fence !== undefined)
+      expect(豁免.map((r) => `${r.method} ${r.path}`), '`fence` 只有存活探针一条').toEqual(['GET /health'])
+      expect(豁免.every((r) => r.auth === 'public'), '豁免只许挂在免认证路由上').toBe(true)
     } finally {
       await close()
+    }
+  })
+
+  it('★ `fence: \'liveness\'` 只许声明在 `public` 路由上——要凭证的路由豁免 Host 判据等于把闸门拆一半（建表时抛）', () => {
+    // 合法形态（存活探针）不抛
+    expect(() => createRouteTable(defs({ auth: 'public', fence: 'liveness' }))).not.toThrow()
+    // `defs()` 会重摆字段（只认 method/path/auth/run），`fence` 得直接构造才到得了建表那一步
+    const 带 = (auth: RouteDef['auth']): RouteDef => ({ method: 'GET', path: '/x', auth, fence: 'liveness', run: () => new Response('ok') })
+    expect(() => createRouteTable([带('public')])).not.toThrow()
+    for (const auth of ['cookie', 'bearer', 'any'] as const) {
+      expect(() => createRouteTable([带(auth)]), `${auth} + fence`).toThrow(/fence/)
     }
   })
 

@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -88,10 +88,12 @@ describe('resolvePublicTrust：声明的公开源（对外模式的唯一开关�
 })
 
 describe('对外模式的围栏（seam 入口）：允许集 = loopback + 公开主机 + 声明后缀', () => {
-  const seam = async (cwd: string): Promise<(host: string, origin?: string) => Promise<Response>> => {
+  // 第三个参数是路径（缺省 `/health`）：**围栏的阴性样本要打在 `/auth` 上**——`/health` 声明了
+  // `fence: 'liveness'`，对外模式下不判 Host（见本节末尾两条）；拿它当靶子会把豁免误判成「全放行」。
+  const seam = async (cwd: string): Promise<(host: string, origin?: string, path?: string) => Promise<Response>> => {
     const handle = createDaluoFetch({ llm: mockLlm(), cwd, trust: policy })
-    return (host: string, origin?: string): Promise<Response> =>
-      handle.fetch(new Request(`http://${host}/health`, { headers: { host, ...(origin ? { origin } : {}) } }))
+    return (host: string, origin?: string, path = '/health'): Promise<Response> =>
+      handle.fetch(new Request(`http://${host}${path}`, { headers: { host, ...(origin ? { origin } : {}) } }))
   }
 
   it('★ 声明的公开主机 → 放行（这就是"能对外"的正样本）', async () => {
@@ -119,7 +121,7 @@ describe('对外模式的围栏（seam 入口）：允许集 = loopback + 公开
     expect((await s('localhost:3000')).status).toBe(200)
   })
 
-  it('★ 不在允许集的 Host 一律拒（有策略 ≠ 全放行；相近域名也不行）', async () => {
+  it('★ 不在允许集的 Host 一律拒（有策略 ≠ 全放行；相近域名也不行）——靶子是 `/auth`，不是豁免 Host 判据的 `/health`', async () => {
     const s = await seam(await tempDir())
     for (const host of [
       'evil.com',                        // 完全无关
@@ -130,8 +132,46 @@ describe('对外模式的围栏（seam 入口）：允许集 = loopback + 公开
       '0.0.0.0:3000',                    // 绑定地址不是"被访问的名字"
       '192.168.1.5:3000',
     ]) {
-      expect((await s(host)).status, host).toBe(403)
+      expect((await s(host, undefined, '/auth')).status, `${host} → /auth`).toBe(403)
     }
+  })
+
+  /**
+   * **存活探针豁免 Host 允许集**（2026-12-02 下游审查 issue #2，`postmortem/0017-repro-issue2-before.txt`）：
+   * 编排系统的探活 Host 不带域——K8s kubelet 直连 Pod IP（`Host: <podIP>:<port>`）、Docker healthcheck、
+   * 反代内部名；后缀白名单铺不到它 ⇒ 修前 `/health` 403、Pod 永远 NotReady。`{ok:true}` 不携带会话内容，
+   * 围栏的威胁模型（rebinding）对它无物可失 ⇒ 对外模式下**只有这一条路由**不判 Host。
+   */
+  it('★ 存活探针豁免 Host 允许集：kubelet 直连 Pod IP / Docker healthcheck / 反代内部名的探活都 200 {ok:true}', async () => {
+    const s = await seam(await tempDir())
+    for (const host of [
+      '10.244.0.7:3000',                               // K8s：kubelet 直连 Pod IP
+      '192.168.1.5:3000',                              // Docker / 内网 IP
+      '0.0.0.0:3000',                                  // 绑定地址形态
+      'daluo.default.svc.cluster.local:3000',          // Service 名（不声明后缀时也不在允许集）
+      `3000-abc${HOST_SUFFIX}`,                        // 反代内部端点名
+      'evil.com',                                      // 豁免的是「Host 判据」，不是「只放行某类 IP」
+    ]) {
+      const res = await s(host)
+      expect(res.status, `GET /health Host=${host}`).toBe(200)
+      expect(await res.json()).toEqual({ ok: true })
+    }
+  })
+
+  it('★ 豁免只给 `/health`：同一个 Host 打 `/auth`、带正确 Bearer 打 `/sessions` 仍 403（业务面一条不让）', async () => {
+    const token = 't'.repeat(40)
+    const handle = createDaluoFetch({ llm: mockLlm(), cwd: await tempDir(), trust: policy, launchToken: token })
+    const pod = '10.244.0.7:3000'
+    expect((await handle.fetch(new Request('http://x/auth', { headers: { host: pod } }))).status, 'POST/GET /auth 直连 Pod IP').toBe(403)
+    expect((await handle.fetch(new Request('http://x/sessions', { headers: { host: pod, authorization: `Bearer ${token}` } }))).status).toBe(403)
+    // 对照：换成声明的公开主机，同一个 Bearer 就进得去（证明上面的 403 是围栏给的，不是凭证不对）
+    expect((await handle.fetch(new Request(`http://${policy.host}/sessions`, { headers: { host: policy.host, authorization: `Bearer ${token}` } }))).status).toBe(200)
+  })
+
+  it('★ 反向对照：**不传策略**（本机模式）时同一条 `/health` 对 Pod IP 形态的 Host 仍 403（本机形态逐字不变）', async () => {
+    const handle = createDaluoFetch({ llm: mockLlm(), cwd: await tempDir() })
+    expect((await handle.fetch(new Request('http://x/health', { headers: { host: '10.244.0.7:3000' } }))).status).toBe(403)
+    expect((await handle.fetch(new Request('http://127.0.0.1:3000/health', { headers: { host: '127.0.0.1:3000' } }))).status).toBe(200)
   })
 
   it('★ 缺 Host 仍拒（这条判据没被对外模式换掉）', async () => {
@@ -199,6 +239,38 @@ describe('对外模式的围栏（真实 HTTP 入口）：真起服务也认这�
     try {
       expect((await fetch(`${base}/sessions`, { headers: { origin: PUBLIC_ORIGIN } })).status).toBe(403)
       expect((await fetch(`${base}/health`, { headers: { origin: PUBLIC_ORIGIN } })).status).toBe(403)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+
+  /**
+   * **kubelet 形态走真 HTTP**（`postmortem/0017-repro-issue2-before.txt` 的对照用例）：
+   * undici 的 `fetch` 不让改 `Host`，所以「伪造 Host」只能打 seam；而 kubelet 发的就是一条普通的
+   * `GET /health HTTP/1.1` + `Host: <podIP>:<port>`——用裸 socket 原样发一遍，才是编排器真正会看到的状态行。
+   */
+  it('★ 真 HTTP · kubelet 形态：`Host: <podIP>:<port>` 的 GET /health → `HTTP/1.1 200`；同一条打 /auth → 403', async () => {
+    const cwd = await tempDir()
+    const server = createDaluoServer({ llm: mockLlm(), cwd, trust: policy })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const port = (server.address() as AddressInfo).port
+    const raw = (requestLine: string): Promise<string> => new Promise((resolve, reject) => {
+      const socket = connect(port, '127.0.0.1', () => {
+        socket.write(`${requestLine}\r\nHost: 10.244.0.7:${port}\r\nConnection: close\r\n\r\n`)
+      })
+      let out = ''
+      socket.on('data', (d: Buffer) => { out += d.toString('utf8') })
+      socket.on('end', () => resolve(out))
+      socket.on('error', reject)
+    })
+    try {
+      const health = await raw('GET /health HTTP/1.1')
+      expect(health.split('\r\n')[0]).toBe('HTTP/1.1 200 OK')
+      // 响应可能是分块编码（正文前后带块长），只断言正文里带着它
+      expect(health).toContain('{"ok":true}')
+      const auth = await raw('GET /auth HTTP/1.1')
+      expect(auth.split('\r\n')[0]).toBe('HTTP/1.1 403 Forbidden')
     } finally {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))

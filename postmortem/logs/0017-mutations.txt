@@ -1,0 +1,11 @@
+# 0017 变异记录  工作树基于 7a545d3f（修复未提交时跑）  2026-12-02T10:52+08:00
+✓ M1 去掉「只在对外模式成立」  exit=1  Tests  2 failed | 37 passed (39)  还原后md5一致=true
+✓ M2 派发不转交豁免  exit=1  Tests  2 failed | 16 passed (18)  还原后md5一致=true
+✓ M3 去掉建表校验（fence 只许 public）  exit=1  Tests  1 failed | 11 passed (12)  还原后md5一致=true
+✓ M4 命令层不把 trust 交给 resolveServeToken  exit=1  Tests  2 failed | 41 passed (43)  还原后md5一致=true
+✓ M5 项目根改回 opts.cwd ?? process.cwd()  exit=1  Tests  1 failed | 9 passed (10)  还原后md5一致=true
+✓ M6 豁免扩到所有路由  exit=1  Tests  3 failed | 15 passed (18)  还原后md5一致=true
+✓ M7 启动行不接工作根  exit=1  Tests  3 failed | 40 passed (43)  还原后md5一致=true
+✓ M8 切根不记 switched  exit=1  Tests  1 failed | 3 passed (4)  还原后md5一致=true
+✓ M9 来源一律报 process  exit=1  Tests  3 failed | 1 passed (4)  还原后md5一致=true
+结论：9 处变异全部转红、全部还原一致
