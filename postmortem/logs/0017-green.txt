@@ -1,0 +1,311 @@
+
+ RUN  v3.2.7 /Users/zhangzhi/Documents/myproject/daluo
+
+ ✓ packages/cli/test/serve-public-e2e.test.ts (3 tests) 1996ms
+   ✓ daluo web 对外模式（真进程） > ★ 未设 DALUO_SERVE_TOKEN ⇒ 起不来：非零退出、stderr 点名 DALUO_SERVE_TOKEN 与 DALUO_SERVE_PUBLIC_ORIGIN、不打印「已启动」  820ms
+   ✓ daluo web 对外模式（真进程） > ★ 对照：给了够长的 token ⇒ 起得来，启动行多一行「工作区根：…（--cwd 显式指定）」；SIGTERM 后干净退出  561ms
+   ✓ daluo web 对外模式（真进程） > ★ 不传 --cwd 而设置里记着别的工作区 ⇒ 根落在记着的那个，启动行**说出来**（下游探针踩的就是这个：cwd 在 A、agent 跑在 B、零行日志）  614ms
+ ✓ packages/server/test/trust.test.ts (21 tests) 12ms
+ ✓ packages/server/test/routes.test.ts (12 tests) 22ms
+ ✓ packages/server/test/workspace-root-source.test.ts (4 tests) 89ms
+ ✓ packages/server/test/trust-public.test.ts (18 tests) 97ms
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：6 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > startServeServer：本机免 token（2026-11-03 用户口径） > ★ 不开 token 也进得去：不带任何 cookie 直接 GET /sessions = 200（此前是 401）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+ ✓ packages/server/test/provider-models.test.ts (10 tests) 254ms
+stdout | packages/cli/test/serve.test.ts > DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > DALUO_SKILL_ROOTS 接线：serve 的技能根要真的到模型面前（R15） > ★ 传了根 ⇒ 请求体里出现 skill 工具；不传 ⇒ 没有（阳性 + 阴性对照）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_MCP_SERVERS 从 opts.env 生效 ⇒ 请求体工具面出现 mcp__demo__echo（阳性 + 阴性对照）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_MCP_SERVERS 从 opts.env 生效 ⇒ 请求体工具面出现 mcp__demo__echo（阳性 + 阴性对照）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stdout | packages/cli/test/serve.test.ts > 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_MCP_SERVERS 从 opts.env 生效 ⇒ 请求体工具面出现 mcp__demo__echo（阳性 + 阴性对照）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stdout | packages/cli/test/serve.test.ts > 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_AUTO_RECALL 坏值经 opts.env 也 fail loud（chat-routes 那一跳；静默失效会毁掉对照组）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > 配置面 env 走宿主那份：serve 交的 merged 要真的到读点 > ★ DALUO_AUTO_RECALL 坏值经 opts.env 也 fail loud（chat-routes 那一跳；静默失效会毁掉对照组）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > DALUO_SESSION_MAX_TURNS=1 ⇒ 只请求 1 次（此前 env 被忽略，会跑到 mock 自己收手）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > ★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > ★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > ★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > ★ 阴性对照：不设旋钮 ⇒ 缺省 200 轮够不着，跑满 mock 的 3 轮 + 收手那一次（证明上一行读的是旋钮）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）
+[info]: [ 'event-dispatch is ready' ]
+[info]: [
+  '[ws]',
+  'receive events or callbacks through persistent connection only available in self-build & Feishu app, Configured in:\n' +
+    '        Developer Console(开发者后台)\n' +
+    '          ->\n' +
+    '        Events and Callbacks(事件与回调)\n' +
+    '          ->\n' +
+    '        Mode of event/callback subscription(订阅方式)\n' +
+    '          ->\n' +
+    '        Receive events/callbacks through persistent connection(使用 长连接 接收事件/回调)'
+]
+
+插件：plugin-ui 已装载
+插件：plugin-tools 已装载
+插件：plugin-page 已装载
+插件：feishu-channel 已装载
+插件：popo-channel 已装载
+插件：policy 已装载
+插件：doom-loop 已装载
+插件：guardian 已装载
+插件：8 已装载 / 0 未就绪
+stderr | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）
+mods 热重载不可用（按不监听继续）：ENOENT: no such file or directory, watch '/Users/zhangzhi/.config/daluo/plugins'
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > ★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner 手里（issue #46） > 墙钟旋钮同样到达（`DALUO_SESSION_MAX_MINUTES` 设了就不该被当成未识别/未接线）
+[info]: [ '[ws]', 'ws client ready' ]
+
+stdout | packages/cli/test/serve.test.ts > serve 启动时收一次孤儿（issue #64） > ★ 伪造「父进程已死」的账本：serve 启动后该条目被清，活着的不动
+[info]: [ '[ws]', 'ws client ready' ]
+
+ ✓ packages/cli/test/serve.test.ts (40 tests) 1372ms
+   ✓ DALUO_PLAN_MODE 接线：真跑一轮，日志里必须有 plan/mode{active:true} > ★ always ⇒ 会话日志落 plan/mode 活跃；不设 ⇒ 不落（缺省 auto 不动既有行为）  411ms
+
+ Test Files  7 passed (7)
+      Tests  108 passed (108)
+   Start at  10:51:37
+   Duration  4.27s (transform 1.77s, setup 194ms, collect 12.96s, tests 3.84s, environment 1ms, prepare 375ms)
+

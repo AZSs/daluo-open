@@ -1,0 +1,16 @@
+# 0017 修前复现 · issue #8（工作根静默继承设置里上次的项目、无一行日志）+ issue #10（provider 页项目根不同源）
+# HEAD=7a545d3f  2026-12-02T10:41:42+0800
+# 本机模式（未设 token/公开源 ⇒ 免 token）；shell cwd=/tmp/daluo-0017-DYDu1u/shellcwd；**未传 --cwd**
+# 用户级 settings.json 记了上次的项目：workspace.activeRoot=/tmp/daluo-0017-DYDu1u/remembered（只有那里有 .env）
+
+## 进程 stdout（启动行，逐字）——有没有任何一行说明工作根是什么、从哪来？
+daluo web 已启动：http://127.0.0.1:54882
+直接在浏览器打开：http://127.0.0.1:54882（本机 loopback，免 token；设 DALUO_SERVE_TOKEN 可开启 token 校验）
+## 进程 stderr
+## grep -i -E '工作区|workspace|root|cwd' stdout ⇒ 0 行
+
+## GET /workspace ⇒ 服务实际在用的工作根
+{"root":"/tmp/daluo-0017-DYDu1u/remembered","name":"remembered","roots":["/Users/zhangzhi"],"lastActive":"/tmp/daluo-0017-DYDu1u/remembered","registered":false}
+## GET /provider（只取 projectDotenv）⇒ provider 设置页认为的项目根是 process.cwd()（那里没有 .env）
+{"projectDotenv":false}
+## 事实核对：/tmp/daluo-0017-DYDu1u/remembered/.env 存在？ 是；/tmp/daluo-0017-DYDu1u/shellcwd/.env 存在？ 否

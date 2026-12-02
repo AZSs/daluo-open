@@ -20,6 +20,7 @@ import {
   type DaluoServerOptions,
   type PublicTrustPolicy,
   type Verified,
+  type WorkspaceRootSource,
 } from '@daluo/server'
 import { 收孤儿 } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
@@ -42,14 +43,30 @@ export const DEFAULT_SERVE_PORT = 3000
 export const MIN_SERVE_TOKEN_LENGTH = 32
 
 /**
- * 解析对外模式的固定 token：未声明 → `undefined`（缺省＝进程内随机生成，本机形态逐字不变）。
+ * 解析对外模式的固定 token（`policy` = 对外模式的声明，没给 = 本机）。
  *
- * 为什么需要它：§3 的 token 通道是「打印在本机启动行、只有本机用户看得到」——
- * 云端**没有那个终端**，默认那枚 token 谁也拿不到（服务起得来、但没人进得去）。
+ * - **本机形态逐字不变**：未声明 → `undefined`（缺省＝进程内随机生成，启动行给本机用户看）。
+ * - **对外模式下未声明 ⇒ fail loud**（2026-12-02 下游审查 issue #1，`postmortem/0017-repro-issue1-before.txt`）：
+ *   此前只防住了「过短」，没防住「压根没设」——服务改用进程内随机生成的那枚，而它只打印在本机启动行：
+ *   云端**没有那个终端**（服务起得来、但没人进得去：`/health` 200、业务调用一律 401，可用凭据只在 stdout
+ *   一行、重启即换，启动行还自称「token 来自 DALUO_SERVE_TOKEN」）。与 `resolveServeHost(raw, trust)` 那条
+ *   「非 loopback 必须先声明公开源」同级：**两个旋钮是一对，半套声明在启动时抛**，不留悬案。
+ *
+ * 校验留在命令层（`runServeCommand`）、不进 seam：嵌入方起了对外模式的服务却不给 `launchToken`
+ * 是正当用法（它自己从句柄的 `server.launchToken` 取，再按产品的方式交给用户，见 `StartServeInput.launchToken`）。
  */
-export function resolveServeToken(raw: string | undefined): string | undefined {
+export function resolveServeToken(raw: string | undefined, policy?: PublicTrustPolicy | undefined): string | undefined {
   const value = raw?.trim() ?? ''
-  if (value === '') return undefined
+  if (value === '') {
+    if (policy !== undefined) {
+      throw new Error(
+        'DALUO_SERVE_TOKEN 未声明：已声明 DALUO_SERVE_PUBLIC_ORIGIN（对外模式）就必须同时给 DALUO_SERVE_TOKEN'
+        + `（≥ ${MIN_SERVE_TOKEN_LENGTH} 字符）——缺省那枚 token 是进程内随机的、只打印在本机启动行，云端没有那个终端`
+        + '（服务起得来、但没人进得去；spec/web-transport.md §8）',
+      )
+    }
+    return undefined
+  }
   if (value.length < MIN_SERVE_TOKEN_LENGTH) {
     throw new Error(
       `DALUO_SERVE_TOKEN 过短：${value.length} < ${MIN_SERVE_TOKEN_LENGTH} —— 它是唯一的凭据，`
@@ -78,11 +95,25 @@ export function parseServePort(input: { argPort?: string | undefined; env: Recor
 }
 
 /**
+ * 「工作区根」那一行的来源说明（issue #8）。**启动行不许说谎**：继承自设置那一档要把「不是进程 cwd」说出来
+ * ——容器里配置目录一旦持久化/共享，根会跟着漂到上次那个工作区，操作员只有这一行可对照。
+ */
+const 工作根来源说明: Record<WorkspaceRootSource, string> = {
+  cwd: '--cwd 显式指定',
+  settings: '来自设置里上次打开的项目，不是进程 cwd——要钉死请传 --cwd',
+  process: '进程 cwd',
+  switched: '本次运行中经 /workspace 切换',
+}
+
+/**
  * 启动行：**唯一**把 launch token 交给用户的地方（它只在本进程内有效、不落盘）。
  * 第二行是可直接粘进浏览器的一次性链接（GET /auth?token=… 会种 cookie 并跳回首页）。
  *
  * `external: true`（spec/web-transport.md §8）时换掉最后一行：本机那句「只监听 loopback」
  * 在对外模式下是假的——**启动行不许说谎**（它是操作员唯一能照着做的依据）。
+ *
+ * `workspace`（issue #8，2026-12-02）：给了就**末尾多一行**「工作区根：<路径>（<来源>）」。放末尾、不动前面
+ * 几行的位置；不给就不多这一行（嵌入方 / 桌面宿主自己决定怎么报，不替它们刷屏）。
  */
 export function serveStartupLines(info: {
   url: string
@@ -91,25 +122,32 @@ export function serveStartupLines(info: {
   localOpen?: boolean
   /** 用户敲的命令名（`web` / `serve`）：启动行要跟着它，别敲 web 却自称 serve。 */
   命令名?: 'web' | 'serve'
+  /** 当前工作区根及它的来源（`server.workspaceRoot()` / `server.workspaceRootSource()`）。 */
+  workspace?: { root: string; source: WorkspaceRootSource }
 }): string[] {
   const 命令名 = info.命令名 ?? 'web'
+  const lines: string[] = []
   if (info.localOpen === true) {
     // 本机免 token（2026-11-03 用户口径）：loopback + 未声明 DALUO_SERVE_TOKEN = 直接打开就能用，
     // 不再让本机用户先复制一枚一次性链接。想在本机也上闸就设 DALUO_SERVE_TOKEN（回到 token 流程）。
-    return [
+    lines.push(
       `daluo ${命令名} 已启动：${info.url}`,
       `直接在浏览器打开：${info.url}（本机 loopback，免 token；设 DALUO_SERVE_TOKEN 可开启 token 校验）`,
-    ]
+    )
+  } else {
+    lines.push(
+      `daluo ${命令名} 已启动：${info.url}`,
+      `在浏览器打开（一次即可，之后用 cookie）：${info.url}/auth?token=${info.token}`,
+    )
+    lines.push(
+      info.external === true
+        ? '（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）'
+        : '（只监听本机 loopback；launch token 仅本进程有效，重启即换）',
+    )
   }
-  const lines = [
-    `daluo ${命令名} 已启动：${info.url}`,
-    `在浏览器打开（一次即可，之后用 cookie）：${info.url}/auth?token=${info.token}`,
-  ]
-  lines.push(
-    info.external === true
-      ? '（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）'
-      : '（只监听本机 loopback；launch token 仅本进程有效，重启即换）',
-  )
+  if (info.workspace !== undefined) {
+    lines.push(`工作区根：${info.workspace.root}（${工作根来源说明[info.workspace.source]}）`)
+  }
   return lines
 }
 
@@ -267,7 +305,7 @@ export async function resolveServeRuntime(input: {
 /** 起服务（测试直接用它注入 mock llm，不碰凭据链）。 */
 export async function startServeServer(
   input: StartServeInput,
-): Promise<{ server: Server & { launchToken: string }; url: string; token: string }> {
+): Promise<{ server: ReturnType<typeof createDaluoServer>; url: string; token: string }> {
   /**
    * **serve 也收一次孤儿**（issue #64）：长驻入口此前从不调收尸 ⇒ 共享的子进程账本只积不清，
    * 重启后若只起 serve（不起 CLI）旧孤儿永远没人收。与 CLI 的「下次启动先收尸」是同一个动作、
@@ -407,7 +445,8 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
     hostSuffix: merged.DALUO_SERVE_TRUST_HOST_SUFFIX,
   })
   const host = resolveServeHost(merged.DALUO_SERVE_HOST, trust)
-  const launchToken = resolveServeToken(merged.DALUO_SERVE_TOKEN)
+  // token 与公开源是**一对**：声明了对外模式就必须同时给 token（否则启动时抛，见 `resolveServeToken`）
+  const launchToken = resolveServeToken(merged.DALUO_SERVE_TOKEN, trust)
   // 本机免 token：只绑 loopback、没声明对外公开源、也没设 token ⇒ 直接打开就能用（2026-11-03 用户口径）。
   // 设了 DALUO_SERVE_TOKEN 仍回到 token 流程（想在本机也上闸的人有开关）。
   const localOpen = trust === undefined && launchToken === undefined
@@ -429,7 +468,17 @@ export async function runServeCommand(input: ServeCommandInput): Promise<void> {
   const { server, url, token } = started
   // 对外模式下**显示公开源**：打印 `http://0.0.0.0:PORT` 对操作员没有任何用（他打不开那个地址），
   // 而启动行是他唯一能照着做的事（第二行那个链接就是入口）。
-  for (const line of serveStartupLines({ url: trust?.origin ?? url, token, 命令名, external: trust !== undefined, localOpen })) {
+  for (const line of serveStartupLines({
+    url: trust?.origin ?? url,
+    token,
+    命令名,
+    external: trust !== undefined,
+    localOpen,
+    // **工作根及其来源**（2026-12-02 下游审查 issue #8，`postmortem/0017`）：不传 `--cwd` 时根可能是
+    // 「设置里上次的项目」而不是进程 cwd——此前没有任何一行输出说明这点，容器里配置目录一持久化，
+    // 重启后整个会话目录就跟着漂。句柄报什么就印什么，不在这里另算一份（两份必然漂）。
+    workspace: { root: server.workspaceRoot(), source: server.workspaceRootSource() },
+  })) {
     console.log(line)
   }
 

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -338,5 +339,48 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     } finally {
       await h.close()
     }
+  })
+
+  /**
+   * **取值链分叉**（2026-12-02 下游审查 issue #10，`postmortem/0017-repro-issue8-10-before.txt`）：
+   * provider 路由的 `projectRoot` 曾是 `opts.cwd ?? process.cwd()`——跳过了「记住的工作区」那一档，
+   * 而其余全部路由走 `activeRoot`。不传 cwd、设置里记着项目时，会话/文件/git 全在记着的那个根，
+   * 唯独设置页认为项目根是进程 cwd：页面说「没有 .env」，而跑着的那份正读着它。
+   * 同一个旋钮两个入口两套待遇——与 planMode / sessionCompactBudget / skillRoots 是同一个形状。
+   */
+  it('★ `projectDotenv` 与其余路由同源：看的是**当前活动根**（设置里记的工作区），不是 process.cwd()', async () => {
+    const dir = await tempDir()
+    const cfg = join(dir, 'cfg')
+    await mkdir(cfg, { recursive: true })
+    const 同源 = async (记着的: string): Promise<void> => {
+      await writeFile(join(cfg, 'settings.json'), JSON.stringify({ values: { 'workspace.activeRoot': 记着的 } }))
+      const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, (async () => new Response(
+        JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as unknown as typeof fetch)
+      const server = createDaluoServer({ llm, guardian: false, configHome: cfg }) // **不传 cwd** ⇒ 走「记住的工作区」
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+      const headers = { authorization: `Bearer ${server.launchToken}` }
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      try {
+        const 根 = ((await (await fetch(`${base}/workspace`, { headers })).json()) as { root: string }).root
+        const 页 = (await (await fetch(`${base}/provider`, { headers })).json()) as { projectDotenv: boolean }
+        expect(根, '服务实际在用的根 = 设置里记的那个').toBe(记着的)
+        expect(页.projectDotenv, 'provider 页报的必须与跑着的那一份同源').toBe(existsSync(join(根, '.env')))
+      } finally {
+        server.closeAllConnections()
+        await new Promise<void>((r) => server.close(() => r()))
+      }
+    }
+    // 两个方向都钉（哪一台机器上至少有一个方向能区分修前修后）：记着的根**有** .env ⇒ true
+    // （修前看 process.cwd()：仓根没有 .env ⇒ 报 false）；记着的根**没有** .env ⇒ false
+    // （修前在「仓根恰好有本地 .env」的机器上会误报 true）。
+    const 有 = join(dir, 'has-dotenv')
+    await mkdir(有, { recursive: true })
+    await writeFile(join(有, '.env'), 'DALUO_LLM_MODEL=from-remembered-dotenv\n')
+    await 同源(有)
+    const 没有 = join(dir, 'no-dotenv')
+    await mkdir(没有, { recursive: true })
+    await 同源(没有)
   })
 })

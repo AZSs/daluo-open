@@ -2,7 +2,11 @@
  * HTTP 装配（拆 `server.ts` 第 21 刀）：**信任围栏 → 授权 → 路由表 → 静态挂载 → 404**。
  *
  * 这段顺序是**判据钉过的语义**，不是随手排的（`server.test.ts`「未授权优先于 404（不泄漏有哪些路径）」）：
- * - 关一：`evaluateTrust` 每个请求都过（spec/web-transport.md §2），缺 Host 直接拒；
+ * - 关一：`evaluateTrust` 每个请求都过（spec/web-transport.md §2），缺 Host 直接拒。**唯一的例外**是路由上
+ *   声明了 `fence: 'liveness'` 的存活探针（`/health`）：对外模式下不判 Host 允许集（2026-12-02 下游审查
+ *   issue #2，`postmortem/0017`——kubelet 直连 Pod IP 的探活 Host 不带域，修前 403、Pod 永远 NotReady）。
+ *   为此**先查表再过围栏**：查表是纯函数、无副作用，只读声明，不因查表结果提前返回任何东西 ⇒ 关二的顺序不变；
+ *   表里没有的路径拿不到任何豁免（与改动前逐字一致）。
  * - 关二：**授权先于「这个路径存不存在」**——先查表再验授权的话，未带凭证的探测者拿到的
  *   401/404 之差就暴露了「哪些路径存在」。所以：①命中且 `public` ⇒ 直接跑；②其余（含**表里没有的路径**）
  *   先验凭证，不过就 401；③验过了再看表：命中就跑、没命中才 404；
@@ -71,6 +75,9 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
     const url = new URL(request.url)
     const method = request.method
     try {
+      // 先查表（纯函数）：围栏要认路由上的例外声明（`fence`，目前只有存活探针那一条）。
+      // **只是读声明**——不因查表结果在这里提前返回任何东西，下面关二「授权先于 404」的顺序不变。
+      const 命中 = deps.routes.match(method, url.pathname)
       // 关一：信任围栏（每个请求都过；spec/web-transport.md §2）
       const trust = evaluateTrust({
         // 只用 header，**不从 URL 兜底**（2026-09-15 独立自审证伪的旧实现：兜底会把「缺 Host」
@@ -79,7 +86,7 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
         host: request.headers.get('host') ?? undefined,
         origin: request.headers.get('origin') ?? undefined,
         secFetchSite: request.headers.get('sec-fetch-site') ?? undefined,
-      }, deps.trust)
+      }, deps.trust, 命中?.route.fence === 'liveness' ? { liveness: true } : undefined) // 规则（只在对外模式成立）在 trust.ts
       if (!trust.ok) return json(trust.status, { error: trust.reason })
 
       /**
@@ -104,7 +111,6 @@ export function createFetchHandler(deps: FetchHandlerDeps): FetchHandler {
        * 挂在 `/` 的产品 SPA 会把 `/sessions` 全吃掉，页面正常而 API 全 404，是最难查的一类故障），
        * 且**凭证仍先于"路径存不存在"**（未授权探测者拿不到 200/401 之差去枚举文件是否存在）。
        */
-      const 命中 = deps.routes.match(method, url.pathname)
       // 静态只认 GET/HEAD：其余方法对静态路径就是"没有这条路"（与表同口径——不造 405）
       const 静态 =
         命中 === null && (method === 'GET' || method === 'HEAD') ? matchStaticMount(deps.staticMounts, url.pathname) : undefined

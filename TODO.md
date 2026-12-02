@@ -2517,4 +2517,4 @@ readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既
 `packages/server/test/workspace-root-source.test.ts`（新）、`packages/cli/test/serve.test.ts`、
 `packages/cli/test/serve-public-e2e.test.ts`（新，真起进程）。
 `npm run check` 全绿：**789 文件通过 / 1 skipped，9031 passed / 7 skipped**，typecheck 0 错误（2026-12-02；数字取自在 `7a545d3f`
-叠加本改动的那次实测——同日另一笔提交 `e3921008` 在其之后落地，本提交自身经 pre-commit 全量检查放行）。
+叠加本改动的那次实测——同日另一笔提交 `e3921008` 在其之后落地，实现提交经 pre-commit 全量检查放行）。本条目先行入库：另一会话按路径提交 `18f6de36` 时带走了当时暂存的 `TODO.md`，实现与判据在紧随其后的提交里。

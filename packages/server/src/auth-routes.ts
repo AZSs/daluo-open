@@ -7,6 +7,12 @@
  *
  * **一条纪律**：`/auth` 的 cookie **故意不加 `Secure`**——loopback 是 HTTP，加了浏览器不会回送
  * （`spec/web-transport.md` §3）。这条在搬出前就写着，别在"安全加固"里顺手加回去。
+ *
+ * **两条对围栏的待遇不同**（2026-12-02 下游审查 issue #2，`postmortem/0017`）：`/health` 声明
+ * `fence: 'liveness'`——对外模式下不判 Host 允许集（编排系统的探活 Host 不带域：K8s kubelet 直连
+ * Pod IP、Docker healthcheck、反代内部名；修前 403、Pod 永远 NotReady）。`/auth` **不豁免**：换 cookie
+ * 是给能走到公开主机的调用方用的，直连 Pod IP 的程序调用请走 Bearer + 声明的公开主机/后缀——
+ * 豁免是给探针的，不是给 API 面的。本机模式下两条都照旧过完整围栏。
  */
 import { randomBytes } from 'node:crypto'
 
@@ -27,7 +33,9 @@ export function authRoutes(deps: AuthRoutesDeps): RouteDef[] {
     {
       method: 'GET',
       path: '/health',
-      auth: 'public', // 存活探针：免认证，但仍过信任围栏（围栏在派发之前）
+      auth: 'public', // 存活探针：免认证
+      // 围栏例外（对外模式不判 Host 允许集；判据二/三、缺 Host、本机模式都照旧）——见文件头与 `RouteFence`
+      fence: 'liveness',
       run: () => json(200, { ok: true }),
     },
     {

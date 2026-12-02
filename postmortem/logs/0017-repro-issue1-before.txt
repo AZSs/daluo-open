@@ -1,0 +1,21 @@
+# 0017 修前复现 · issue #1：对外模式（已声明 DALUO_SERVE_PUBLIC_ORIGIN）未设 DALUO_SERVE_TOKEN
+# HEAD=7a545d3f  2026-12-02T10:41:41+0800
+# 环境：DALUO_SERVE_PUBLIC_ORIGIN=https://daluo.example.com DALUO_SERVE_HOST=127.0.0.1；**未设** DALUO_SERVE_TOKEN
+# 命令：daluo web 54852 --trust
+
+## 进程 stdout（启动行，逐字）
+daluo web 已启动：https://daluo.example.com
+在浏览器打开（一次即可，之后用 cookie）：https://daluo.example.com/auth?token=a483f02c…（64 位 hex，已打码）
+（对外模式：围栏只认声明的公开源；token 来自 DALUO_SERVE_TOKEN）
+## 进程 stderr
+
+## GET /health            → 200
+## GET /sessions（无凭证）→ 401
+## 进程退出码：0（起得来）
+
+## 同一份配置再起一次（端口 54853）：启动行里的 token 换了 —— 它不是操作员声明的，是进程内随机的
+第一次：token=a483f02c…（64 位 hex，已打码）
+第二次：token=3d99de6a…（64 位 hex，已打码）
+=> 两次不同（重启即换；可用凭据只存在于 stdout 这一行）
+## 启动行自称「token 来自 DALUO_SERVE_TOKEN」而环境里根本没有它 ⇒ 启动行说谎
+exit=0
