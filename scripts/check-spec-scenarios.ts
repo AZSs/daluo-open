@@ -228,7 +228,12 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   {
     spec: 'spec/verify.md',
     // 端类型判定（纯函数）+ 两个内置技能的正文与调用面。
-    测试: ['packages/core/test/skill/verify-surface.test.ts', 'packages/core/test/skill/verify-skill.test.ts'],
+    测试: [
+      'packages/core/test/skill/verify-surface.test.ts',
+      'packages/core/test/skill/verify-skill.test.ts',
+      'packages/core/test/agent/web-verify.test.ts',
+      'packages/core/test/agent/desktop-verify.test.ts',
+    ],
   },
   {
     spec: 'spec/code-review.md',
@@ -255,6 +260,13 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/skill/builtin-skills.test.ts',
       'packages/core/test/skill/skill-allowed-tools.test.ts',
       'packages/core/test/skill/skill-interpolation.test.ts',
+      'packages/core/test/skill/skill-slash.test.ts',
+      'packages/cli/test/skill-slash.test.ts',
+      'packages/cli/test/tui-skill-slash.test.ts',
+      'packages/server/test/skill-routes.test.ts',
+      'packages/server/test/chat-skill-slash.test.ts',
+      'packages/cli/test/acp-skill-slash.test.ts',
+      'packages/web/test/slashMenuMerge.test.ts',
       'packages/cli/test/builtin-skills.test.ts',
       'packages/server/test/builtin-skills.test.ts',
     ],

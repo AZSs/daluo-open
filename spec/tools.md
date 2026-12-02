@@ -131,6 +131,8 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 | `session_read` | true | 按 seq 读回会话原始事件（原文回查） |
 | `git_commit` | false | 会话归属收窄的唯一 git 写动作（无 push） |
 | `repo_graph` | true | 代码结构图查询（只读派生索引） |
+| `desktop_verify` | false | Playwright `_electron` 驱动桌面应用并截图（按需加载；见 `spec/verify.md` §3） |
+| `web_verify` | false | Playwright 驱动网页并截图（按需加载；没装给安装命令，见 `spec/verify.md` §3） |
 | `report_findings` | true | 提交结构化评审发现（`data.findings`；整批校验、空数组拒绝，见 `spec/code-review.md`） |
 | `worktree` | false | 工作树 list/add/remove（`P2` 编排类；不切换 cwd） |
 | `notify` | true | 桌面通知（`P2` 编排类；无通道时报错不假装成功） |

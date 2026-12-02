@@ -22,9 +22,11 @@ import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 
+import { 改写技能行 } from '@daluo/core/internal'
 import { BASH, makeNewSessionLogFile, resolvePermissionAnswer, toolResultsDirOf, type PermissionAnswer, type PermissionOption, type PermissionRequest, type UserImage } from '@daluo/core/internal'
 
 import { setupSession } from './cli-shared.ts'
+import { 技能事实Of } from '@daluo/core'
 
 /** 本版声明的 ACP 协议版本（ACP `protocolVersion`）。 */
 export const ACP_PROTOCOL_VERSION = 1
@@ -41,6 +43,12 @@ export interface AcpServerDeps {
   readonly llm: LlmClient
   readonly decision: Context
   readonly tools: readonly Tool[]
+  /** 技能面（`spec/builtin-skills.md`）：没给 = 本入口没有技能（与改动前一致）。 */
+  readonly skills?: import('@daluo/core').SkillRegistry
+  /** 技能运行时（授权/插值执行器/钩子事实）。 */
+  readonly skillRuntime?: import('@daluo/core').SkillRuntime
+  /** 每次 prompt 前写入会话事实（sessionId / plan 档），执行器判定用。 */
+  readonly skillRunContext?: { sessionId?: string; mode?: 'plan' | 'normal' }
 }
 
 interface 会话状态 {
@@ -218,8 +226,18 @@ export class AcpServer {
           sessionId: 会话.sessionId,
           新工具调用id: () => `acp-call-${String(Date.now())}`,
         })
+        // 技能斜杠（`spec/builtin-skills.md` §2）：编辑器里发的 `/code-review --fix` 与其余入口同语义
+        let 本轮提示 = prompt
+        if (本轮提示.startsWith('/') && this.deps.skills !== undefined) {
+          const 候选 = await this.deps.skills.list({ cwd: this.deps.cwd })
+          本轮提示 = 改写技能行(本轮提示, 候选)
+        }
+        if (this.deps.skillRunContext !== undefined) {
+          this.deps.skillRunContext.sessionId = 会话.sessionId
+          this.deps.skillRunContext.mode = 'normal'
+        }
         const result = await new AgentRunner().run({
-          prompt,
+          prompt: 本轮提示,
           ...(images.length === 0 ? {} : { images: [...images] }),
           askPermission: 权限.askPermission,
           askUser: 权限.askUser,
@@ -239,6 +257,8 @@ export class AcpServer {
             })
           },
           budget: sessionBudgetFromEnv(this.deps.env),
+          ...(this.deps.skills === undefined ? {} : { skills: this.deps.skills }),
+          ...(this.deps.skillRuntime === undefined ? {} : { skillRuntime: this.deps.skillRuntime }),
           planMode: 'auto',
           enableSubagent: true,
           enableWorkflow: true,
@@ -306,6 +326,14 @@ export async function runAcpCommand(input: { cwd: string; env: Record<string, st
     llm: setup.llm,
     decision: setup.decision,
     tools: setup.tools,
+    // 技能面与运行时（`spec/builtin-skills.md`）：ACP 与 CLI 共用同一份会话装配
+    skills: setup.skills,
+    skillRuntime: {
+      grants: setup.skillGrants,
+      facts: 技能事实Of(input.cwd, true),
+      exec: setup.skillExec,
+    },
+    skillRunContext: setup.skillRunContext,
     write: (line) => { process.stdout.write(`${line}\n`) },
     note: (line) => { process.stderr.write(`${line}\n`) },
   })

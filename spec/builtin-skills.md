@@ -44,6 +44,8 @@
 - AC-8：假设技能正文引用 `${DALUO_SKILL_DIR}/examples/x.md`，当加载技能，则替换成该技能目录的绝对路径。
 - AC-9：假设同一份内置技能表，当分别经 CLI 的 `技能注册表` 与 server 的 `buildSkills` 装配，则两处列出的内置技能名集合完全相同。
 - AC-10：假设 `DALUO_BUILTIN_SKILLS=0`，当列出技能，则与未接入内置来源时**逐字一致**（不悄悄改变系统提示）。
+- AC-11：假设某技能可斜杠触发（未声明 `user-invocable: false`），当在 CLI/TUI/Web/headless/ACP 任一入口输入 `/code-review --fix`，则这一行被改写成「使用 code-review 技能…参数：--fix」并进入模型回合；假设名字与宿主命令相同（如 `/help`），则宿主命令优先、不改写。
+- AC-12：假设服务端有可斜杠技能，当 Web 打开 `/` 菜单，则列出这些技能（名字 + 一行描述），同名以产品命令为准；假设没有技能面，`GET /skills` 回空数组而不是 404。
 
 ## 机制
 
@@ -70,6 +72,7 @@
 | frontmatter | 缺省 | 效果 |
 |---|---|---|
 | `disable-model-invocation` | `false` | 为 `true` 时**不进模型侧清单**，显式按名调用仍可加载 |
+| `user-invocable` | `true` | 为 `false` 时**不进斜杠命令表**（消费者：`skill/slash.ts` 的 `技能命令们`）；模型侧不受影响 |
 
 该字段进 `SkillCandidate.metadata`（声明面已存在，不新增字段类型）；由 listing 的消费者各自过滤——
 注册表本身不做取舍，避免把「谁能调」的知识分散进 provider。
@@ -87,23 +90,25 @@
 ### 4. 正文插值 `` !`cmd` ``
 
 - 只处理**行首**（允许前导空白）的 `` !`…` ``，且**不在**围栏代码块内——文档示例不执行。
-- 执行走 bash 工具的同一套判定（审批 / 沙箱 / 危险模式）；**被拒**时保留字面并注记 `[未执行：…]`。
+- 执行走**同一条 pre-execute 判定链**（`dispatchPreExecute`：用户插件 → external hooks → policy），
+  且只在 `danger-full` 档执行（低档没有沙箱通道，直接拒绝）；**被拒**时保留字面并注记 `[未执行：…]`。
+  **边界**：Guardian 与 doom-loop 挂在 `tools/execute`，本路径不经过——补偿是「低档一律不跑」。
 - 单条超时与输出上限是导出常量（本文不复述数值，以代码为准）；超限截断并标注。
 - 失败不吞：退出码非 0 / 超时都给 `[命令失败：…]`，让模型看到「这条没跑成」而不是读到空串。
 - 替换发生在**加载**时（`skill` 工具返回正文之前），listing 阶段不执行任何命令。
 
 ## 落地状态（2026-12-02，与实现同步）
 
-- **已接**：内置来源（AC-1/2）、调用面开关（AC-3）、CLI 与 server 授权链（AC-4/5；server 用
-  `会话技能授权` 按 `exec.sessionId` 分桶，policy 是装配级缓存也不会串会话）、插值的文本层（AC-6/7）、
-  `${DALUO_SKILL_DIR}`（AC-8）、CLI/server 装配一致（AC-9）、开关关闭（AC-10）。
-- **未接**：
-  - **插值执行器**：core 只做文本层，CLI/server 都还没注入 `exec` ⇒ 产品行为是「独立成行的 `!`cmd`` 原样保留」。
-    接入时必须走「policy 判 allow 才真跑，ask/deny 只注记不执行」，不得直连 `child_process`。
+- **已接**：内置来源（AC-1/2）、调用面开关与斜杠映射（AC-3/11）、CLI 与 server 授权链（AC-4/5）、
+  插值文本层与**CLI 执行器**（AC-6/7：`建技能命令执行器` 只在 policy 判 allow 且全权档时 `sh -lc`，
+  结构化返回 `{code,stdout,stderr}`；ask/deny 只注记「未授权」）、`${DALUO_SKILL_DIR}`（AC-8）、
+  CLI/server 装配一致（AC-9）、开关关闭（AC-10）。
+- **已接（执行器）**：CLI 与 server 的每 run 都注入 `建技能命令执行器`（server 复用 `DecisionAssembly.policy`，
+  与插件链同一份判据）；ask/deny 与低档只注记「未执行」。
+- **未接**：无（CLI/TUI/Web/headless 四个入口的斜杠语义都已接；Web 菜单补全已由 `GET /skills` + 前端合并完成）。
 - **已知风险（按 CC 原义接受）**：`allowed-tools` 对**任何来源**的技能都生效，包括项目里第三方写进
-  `.claude/skills` 的 SKILL.md。也就是说「克隆一个仓库 = 它的技能可以在你批准前扩大自己的放行面」。
-  这不是本仓引入的：CC 的语义就是「加载即追加授权」。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
-  想连这条也不接受的话，得给技能加来源信任门（未做，也不在本 spec）。
+  `.claude/skills` 的 SKILL.md。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
+  要连这条也不接受，得给技能加来源信任门（未做，也不在本 spec）。
 
 ## 边界情况
 

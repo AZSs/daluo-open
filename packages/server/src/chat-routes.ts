@@ -69,7 +69,8 @@ import {
   type UserImage,
   是无通道拒绝,
 } from '@daluo/core/internal'
-import { 自动召回开着 } from '@daluo/core/internal'
+import { dispatchPreExecute } from '@daluo/core/internal'
+import { 建技能命令执行器, 改写技能行, 自动召回开着 } from '@daluo/core/internal'
 import { autoExtractBoundary, type MemoryStores } from '@daluo/memory'
 import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
@@ -117,6 +118,8 @@ export interface ChatRoutesDeps {
   readonly llm: () => LlmClient
   /** 会话内权限档（按这个请求的日志 fold 出来，设置面板也读它）。 */
   readonly effectiveProfile: { set(value: PolicyProfile | undefined): void }
+  /** 当前生效档（`effectiveProfile ?? 启动档`）：技能插值执行器只在全权档执行。 */
+  readonly currentProfile: () => PolicyProfile
   /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
   readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
   /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
@@ -377,12 +380,18 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * `s-${ts}`，而 policy 读的是日志 id，两边不是同一个值，结果就是「加载了不生效 + 旧规则不回收」。
            */
           let 日志会话id: string | undefined
+          /** 日志里的 plan 档（执行器判定用；读不出来按 normal 处理，但档位另按 fail-closed 处理）。 */
+          let 日志plan模式 = false
+          /** 日志读不出来 ⇒ 档位 fail-closed 到 read-only（此时绝不能按 danger-full 执行插值）。 */
+          let 日志读取失败 = false
           try {
             const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
             deps.effectiveProfile.set(恢复.state.profile)
             日志会话id = 恢复.state.sessionId
+            日志plan模式 = 恢复.state.planMode === true
             会话标签 = labelsOf(恢复.snapshot())
           } catch {
+            日志读取失败 = true
             deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
           const { tools, memory, probe } = await deps.buildTools()
@@ -511,12 +520,24 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             派发mod钩子(deps.mods(), chatLogFile, deps.root(), undefined, 收本轮)
             派发prompt提交(deps.mods(), chat.prompt, chatLogFile, deps.root(), 收本轮)
           } catch { /* 观察面失败不影响这一轮 */ }
+          /**
+           * **技能斜杠行**（`spec/builtin-skills.md` §2）：Web 输入框没有技能命令表，但服务端可以把
+           * `/code-review --fix` 改写成提示词再交给 runner——前端一行不改也能用，且语义与 CLI/TUI 同一套
+           * （`skill/slash.ts` 的正则与提示词模板是唯一来源）。
+           */
+          const 本轮提示 = await (async (): Promise<string> => {
+            // `prompt` 在协议里可选（纯工具续跑可以不带）：空串原样交回，runner 自己跳过 message/user
+            const 原文 = chat.prompt ?? ''
+            if (!原文.startsWith('/') || runSkills === undefined) return 原文
+            const 候选 = await runSkills.list({ cwd: deps.root() })
+            return 改写技能行(原文, 候选)
+          })()
           const 跑一轮 = (输入: Parameters<AgentRunner['run']>[0]): Promise<Awaited<ReturnType<AgentRunner['run']>>> =>
             deps.telemetry === null
               ? deps.runner.run(输入)
               : deps.telemetry.run({ sessionId, logFile, model: chosenModel }, () => deps.runner.run(输入))
           const result = await 跑一轮({
-            prompt: chat.prompt,
+            prompt: 本轮提示,
             // 图与那句话**同一条事件**（core 的 user images 通道，刀72 已接）：字节在磁盘，事件只记引用
             ...(用户图.length === 0 ? {} : { images: 用户图 }),
             sessionId,
@@ -543,8 +564,27 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
                     本轮授权会话 = 日志会话id ?? sessionId
                     const grants = deps.skillGrants.for(本轮授权会话)
                     grants.clear()
-                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面
-                    return { grants, facts: 技能事实Of(deps.root(), true) }
+                    // 钩子事实：只读 .git 探托管方（不联网）；服务端注册了子代理工具面。
+                    // 插值执行器复用**装配层那一份 policy**（`plugins.policy`），只跑 allow + 全权档。
+                    const exec = 建技能命令执行器({
+                      cwd: deps.root(),
+                      // 读日志失败时**不许**按全局缺省档执行插值（fail-closed 到只读）
+                      profile: () => (日志读取失败 ? 'read-only' : deps.currentProfile()),
+                      decide: async (command: string) => {
+                        // 走完整 pre-execute 链（插件 deny / external hooks / policy），并带上会话与 plan 事实
+                        const 判 = await dispatchPreExecute(plugins.ctx, {
+                          toolCallId: 'skill-interp',
+                          toolName: 'bash',
+                          input: { command },
+                          meta: { shell: true, readOnly: false },
+                          工作目录: deps.root(),
+                          ...(日志会话id === undefined ? {} : { sessionId: 日志会话id }),
+                          mode: 日志plan模式 ? 'plan' : 'normal',
+                        })
+                        return 判.kind === 'allow' ? { kind: 'allow' } : { kind: 判.kind === 'deny' ? 'deny' : 'ask' }
+                      },
+                    })
+                    return { grants, facts: 技能事实Of(deps.root(), true), exec }
                   })(),
                 }),
             // 档的技能白名单（`spec/agent-profiles.md`）：上面已用 `narrowSkills` 校验过（写错 ⇒ 400），
