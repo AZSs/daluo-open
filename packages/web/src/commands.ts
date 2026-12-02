@@ -32,3 +32,26 @@ export function 移动下标(index: number, delta: number, length: number): numb
   if (length <= 0) return 0
   return ((index + delta) % length + length) % length
 }
+
+/** `/` 菜单的一行（静态产品命令与技能命令同形）。 */
+export interface 斜杠项 {
+  readonly name: string
+  readonly desc: string
+  readonly scope: string
+}
+
+/**
+ * 合并 `/` 菜单（`spec/builtin-skills.md` §2）：静态产品命令优先，技能补位。
+ *
+ * 同名以产品命令为准——`/model` 不能被一个叫 model 的技能顶掉（服务端改写也是同一优先级）。
+ */
+export function 合并斜杠(
+  静态: readonly { readonly name: string; readonly desc: string; readonly scope: string }[],
+  技能: readonly { readonly name: string; readonly description: string }[],
+): readonly 斜杠项[] {
+  const 已有 = new Set(静态.map((c) => c.name))
+  return [
+    ...静态,
+    ...技能.filter((s) => !已有.has(s.name)).map((s) => ({ name: s.name, desc: s.description, scope: '技能' })),
+  ]
+}
