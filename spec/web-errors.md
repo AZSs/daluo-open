@@ -58,7 +58,7 @@ export function withErrorCode(status: number, body: unknown): unknown  // 给 4x
 
 | 来源 | 码 |
 |---|---|
-| 状态码推出的通用码（同时也是 `DEFAULT_ERROR_CODE` 的值域） | `bad-request`(400) `unauthorized`(401) `forbidden`(403) `not-found`(404) `method-not-allowed`(405) `conflict`(409) `payload-too-large`(413) `unsupported-media-type`(415) `internal`(500) `not-implemented`(501) `service-unavailable`(503，2026-12-02 随就绪探针 `/ready` 新增：未就绪不是出错，编排器据它摘流量) |
+| 状态码推出的通用码（同时也是 `DEFAULT_ERROR_CODE` 的值域） | `bad-request`(400) `unauthorized`(401) `forbidden`(403) `not-found`(404) `method-not-allowed`(405) `conflict`(409) `payload-too-large`(413) `unsupported-media-type`(415) `internal`(500) `not-implemented`(501) `too-many-requests`(429，2026-12-02 随会话级并发闸新增：等 `Retry-After` 再来) `service-unavailable`(503，2026-12-02 随就绪探针 `/ready` 新增：未就绪不是出错，编排器据它摘流量) |
 | 领域特定的显式码（比状态码更具体，写在 payload 里） | `busy` `disabled` `unsupported` `unknown-command` `unknown-app` `outside-workspace` `not-directory` `not-regular-file` `not-text` `no-screen` `launch-failed` `corrupt-session` `unsupported-format` |
 
 > 后三个（`not-directory` / `not-regular-file` / `not-text`）是**补进去的**：它们由 `files.ts` 的

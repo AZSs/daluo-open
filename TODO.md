@@ -2620,3 +2620,28 @@ select 那条没门 / 门挪到登记之后 / `0` 被当成开闸。
 （`.scratch/api-plane-evidence/budget-observability-mutations.txt`）：新名不生效 / 都设不同不抛 / overrun 乱写 / 没设也写 0 / 预警每次都报 /
 阈值失守 / 结果不带 stopReason / 不广播预警 / done 帧不带收尾 / CLI 不接回调。保留了一条既有行为：旧名只含空白仍 fail loud（第一版把它当成了没设）。
 `npm run check` 全绿：808 文件通过 / 1 skipped，9166 passed / 7 skipped，typecheck 0 错误（2026-12-02，`DALUO_TEST_MAX_WORKERS=2`）。
+
+### 会话级并发闸（下游 2026-12-02 清单 #5；`spec/web-concurrency.md`）
+
+**缺口**：`DEFAULT_MAX_CONCURRENT_SUBAGENTS` 只限**子代理**，writer 锁只限**同一个会话文件**，切根的 409 只拒绝切根——
+一个进程能同时跑多少条 `/chat`，取决于客户端发多快。每条 run 都占 LLM 连接、写 JSONL、可能起 MCP/LSP 子进程；
+一次打进来几十条，内存、子进程、provider 速率一起炸，没有任何一处提前说不。
+
+**设计**（spec 先行，已登记场景闸）：
+- 闸在 `POST /chat` 入口，按**进程内活跃 run 数**（`runs.list({status:'running'})`，不另建计数器——两处计数必然漂）。
+- 新旋钮 `DALUO_SERVE_MAX_CONCURRENT_RUNS`（`0` = 不限）：**本机缺省不限**（行为逐字不变）、**对外模式缺省 4**；
+  显式设了两边都按它；非法值装配期 fail loud。
+- 满了**快速失败**：429 + `code: too-many-requests` + `Retry-After` + `retryAfterSeconds`，并在文案里指向 `/queue`（插话的正路）。
+  不做有界等待队列（等待会把 SSE 与请求超时搅在一起；编排器对 429 的处理是现成的）。
+- 可观测：`GET /runs` 加 `limit: { maxConcurrent, active }`。
+- 闸在**读 body 之前**判：被拒的请求不建会话、不写日志、不占 run 记录。
+
+**如实记的边界**：这是**准入配额**不是严格信号量（`active` 是检查那一刻的读数，同一瞬间并发的请求可能都通过）；
+writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会话并发不是被锁在入口拦住的。
+
+**顺手修的既有缺陷**：同会话并发请求此前得到 **500 `internal`**（`jsonl.ts` 抛裸 `Error`「日志已被外部改动」，
+`error-classify` 认不出）⇒ 新增具名 `LogExternallyModifiedError` 并映射 409 `busy`。
+
+**判据**：`packages/server/test/concurrency-gate.test.ts` 11 条（真起服务 + 真并发请求：上限 1/2/0、对外缺省 4、本机不限、
+被拒不留痕、槽位释放、`/runs` limit、坏值装配期抛、同会话满载 429）；变异 5 处全红
+（`.scratch/api-plane-evidence/concurrency-mutations.txt`）。`npm run check` 全绿：**821 文件通过 / 1 skipped，9220 passed / 7 skipped**（2026-12-02）。

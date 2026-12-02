@@ -109,6 +109,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_SERVE_PUBLIC_ORIGIN', 用途: '对外声明的 origin（反代场景）', 缺省: '按请求推', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_SERVE_TOKEN', 用途: '服务启动令牌（Bearer / 首登）', 缺省: '随机生成', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_SERVE_TRUST_HOST_SUFFIX', 用途: '信任哪些 Host 后缀（跨主机访问）', 缺省: '空', 落点: 'spec/b3-server.md' },
+  { 名: 'DALUO_SERVE_MAX_CONCURRENT_RUNS', 用途: '一个进程能同时跑几条 `POST /chat`（0 = 不限）；满了回 429 + Retry-After。本机缺省不限，对外模式缺省 4', 缺省: '本机 0（不限）/ 对外 4', 落点: 'spec/web-concurrency.md' },
   { 名: 'DALUO_SERVE_ALLOW_WORKSPACE_SWITCH', 用途: '对外模式下是否允许运行中切换工作区（`POST /workspace`、`/workspace/select`）；写 1 开。活动根是进程级的，默认拒', 缺省: '关（不设 = 对外模式下切根 403）', 落点: 'spec/web-transport-public-deploy.md' },
   { 名: 'DALUO_SERVE_TRUSTED_ORIGINS', 用途: '对外模式下允许跨源直连 API 的浏览器源（逗号分隔的精确源；只认 Bearer、不认 cookie）', 缺省: '空（没有 API 面）', 落点: 'spec/web-transport-api-plane.md' },
   { 名: 'DALUO_SESSION_COMPACT_BUFFER_TOKENS', 用途: '压缩触发点离窗口边留多少 token 余量（阈值 = 窗口 − 输出预留 − 本值）', 缺省: '13000（下限 0；小窗口模型调小它才不会阈值恒为 0）', 落点: 'spec/compaction.md' },

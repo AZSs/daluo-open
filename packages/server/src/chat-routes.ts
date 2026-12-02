@@ -76,6 +76,7 @@ import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
 import { resolveSessionFile } from './events.ts'
 import { FileApiError, fileErrorStatus } from './files.ts'
+import { concurrencyVerdict } from './concurrency.ts'
 import { json } from './http-primitives.ts'
 import type { LiveHub } from './live-hub.ts'
 import { REFERENCE_PROMPT } from './refs.ts'
@@ -97,6 +98,8 @@ export interface ChatRoutesDeps {
   >
   readonly runner: AgentRunner
   readonly runs: RunRegistry
+  /** 并发闸上限（`0` = 不限；`spec/web-concurrency.md`）。装配期由 `parseMaxConcurrentRuns` 解析。 */
+  readonly maxConcurrentRuns: number
   /** **运行中的活日志**（按会话文件）：通道与队列必须写进**这条**实例（单写者）。 */
   readonly runningLogs: Map<string, EventLog>
   /**
@@ -235,6 +238,23 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         let 本轮授权会话: string | undefined
         // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
         // 不再"每请求建一份、finally 收一份"——收了会把插件与服务一起收掉。
+        /**
+         * **并发闸**（`spec/web-concurrency.md`，2026-12-02）：在**读 body 之前**判——被拒的请求不建会话、
+         * 不写日志、不占 run 记录。上限来自 `DALUO_SERVE_MAX_CONCURRENT_RUNS`（本机缺省不限、对外缺省 4）；
+         * 满了快速失败 429 + `Retry-After`（不做等待队列：编排器对 429 的处理是现成的，浏览器侧走 `/queue` 插话）。
+         */
+        {
+          const 活跃 = deps.runs.list({ status: 'running' }).length
+          const 判 = concurrencyVerdict(deps.maxConcurrentRuns, 活跃)
+          if (!判.ok) {
+            return json(429, {
+              error: `并发上限 ${deps.maxConcurrentRuns} 已满（在跑 ${活跃} 条）——${判.retryAfterSeconds} 秒后重试`
+                + '（要插话请用 /queue，它给正在跑的那一轮送输入）',
+              code: 'too-many-requests',
+              retryAfterSeconds: 判.retryAfterSeconds,
+            }, { 'retry-after': String(判.retryAfterSeconds) })
+          }
+        }
         try {
           const raw = await request.text()
           // **按字节**（`raw.length` 是字符数：40 万汉字只有 40 万字符却约 1.2MB——二次自审实测

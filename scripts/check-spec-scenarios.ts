@@ -33,6 +33,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
   { spec: 'spec/budget-duration-observability.md', 测试: ['packages/core/test/budget-duration.test.ts', 'packages/core/test/budget-run-scope.test.ts', 'packages/server/test/budget-observability.test.ts', 'packages/cli/test/budget-notice.test.ts'] },
   { spec: 'spec/web-readiness.md', 测试: ['packages/server/test/readiness.test.ts'] },
   { spec: 'spec/web-transport-public-deploy.md', 测试: ['packages/server/test/public-deploy.test.ts', 'packages/cli/test/serve.test.ts', 'packages/server/test/workspace-switch.test.ts'] },
+  { spec: 'spec/web-concurrency.md', 测试: ['packages/server/test/concurrency-gate.test.ts'] },
   {
     spec: 'spec/web-transport-api-plane.md',
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],
