@@ -67,6 +67,14 @@ export const 默认关闭的面: readonly OptIn记载[] = [
     触发条件: '确实需要无头跑插件工作流、且截图/产物验收通过之后',
   },
   {
+    面: 'DALUO_PLUGIN_SKILLS',
+    开了才有什么: '插件包内 `skills/**/SKILL.md` 被发现并注册进 daluo 的 SkillRegistry（来源=插件包）',
+    消费方: '装了带 skills 的 CC/Wave 插件的会话（CLI run/chat/tui 与 server）',
+    证据: '只有测试证据',
+    落点: 'spec/mods-cc.md',
+    触发条件: '首个生产部署里真开过插件 skills 之后（本机已用真实 procode-client-agent 做过真机会话验收，见 spec/mods-cc.md）',
+  },
+  {
     面: 'DALUO_MODS_ISOLATE',
     开了才有什么: 'mods 执行搬到常驻子进程（桌面/server 的隔离宿主）',
     消费方: '桌面端/server 的 mods 面（createLazyModsService）',

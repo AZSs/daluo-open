@@ -637,7 +637,7 @@ export async function setupSession(input: {
   const goalMode = goalModeFromEnv(env)
   const ts = Date.now()
   // 技能注册表（spec/skill.md §5）：装配整块在 `skill-assembly.ts`（先者胜的根顺序 + `DALUO_SKILL_USER` 门）。
-  const skills = 技能注册表(cwd, 技能根, env)
+  const skills = 技能注册表(cwd, 技能根, env, input.configHome)
   // 定价表（spec/pricing.md，G7-31）：成本预算要用它。坏配置 ⇒ 出声 + 不带——随后 runner 若发现
   // 「设了 maxCost 却没有可用定价」会明确报错（那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
   let pricing: PricingTable | undefined

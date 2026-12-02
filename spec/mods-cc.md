@@ -7,6 +7,7 @@
 
 - 作为**已经写了 Claude Code mod** 的插件作者，我要**不重写业务逻辑**就能在大罗里跑起来，以便**命令守卫、提示改写、输入框上方的 band** 照常工作。
 - 作为**大罗维护者**，我要**只服务能诚实服务的契约面**，缺的当面报错并留差异清单，以便**不把兼容层做成静默降级**。
+- 作为**装了带 skills 的 CC/Wave 插件**的用户，我要**插件里的 `skills/` 被大罗发现并注册**，以便模型能按技能正文调用插件自带脚本，而不是让我手工把技能复制到项目目录。
 
 ## 原则：吸收，不复刻
 
@@ -43,6 +44,123 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - marketplace/`claude plugin install`：不做；插件按目录接入。
 - `$.process`/`$.http`/`$.env`/`$.tool`/`$.noun`：不开放（与威胁模型一致），报错点名。
 
+## 插件包内 skills（2026-12-02）
+
+> 状态：**本轮只做 skills**。`agents/`、插件自带 MCP 声明不在本轮；依赖它们的 skill 要明说缺口，不假装成功。
+
+### 来源与形状
+
+- 插件包：`<configHome>/plugins/<pkg>/`。**skills 发现面**的 manifest 候选按优先序：
+  `.claude-plugin/plugin.json`（CC）→ `.wave-plugin/plugin.json`（Wave）→ `plugin.json`（大罗最小形状）。
+  没有 manifest 的目录不算插件包，即使它有 `skills/`。
+- **Wave manifest 只用于 skills 发现**：`读插件包` 的缺省候选仍是 CC/大罗两种，mods loader 不会因为本轮
+  把 Wave-only 包当成可执行 mods 包（否则它的 `hooks.json modules` / classic shell hooks 会进默认开的执行面）。
+  要让 Wave 的 commands/hooks 也进执行面，是另一刀，不在本轮。
+- 技能：`<pkg>/skills/<name>/SKILL.md`，`skills/` 下可递归（深度 ≤ 8）。单一形态，不认扁平 `skills/x.md`；
+  `skills/SKILL.md`（没有独立技能目录）跳过并点名。
+- 解析复用 `parseSkillMd`：`name` / `description` 缺失或 frontmatter 坏时回退（目录名 / 正文首行 / 技能名）；
+  空正文且无 frontmatter 的文件跳过并点名。
+- 候选的 `source = plugin:<manifest.name>`；listing 里渲染成 `〔来源：plugin:<包名>〕`（模型可见），
+  `resourceBase` = **技能目录**的绝对路径。
+
+### 开关与优先级
+
+| 项 | 口径 |
+|---|---|
+| 开关 | `DALUO_PLUGIN_SKILLS`：不设 / `0` / `false` / `off` / `no` = **关（默认）**；`1` / `true` / `on` / `yes` = 开；其它值 **fail loud** |
+| 关闭 | 不注册 provider、不读插件目录；技能列表与改动前**逐字一致**（不悄悄改系统提示） |
+| CLI | `run` / `chat` / `tui` 共用 `技能注册表`：先注册 `FileSystemSkillProvider`，开关开时**再**注册 `PluginSkillProvider` |
+| server | `buildSkills`：开关坏值**任何分支都 fail loud**；显式 `skills` 整条接管（不追加）；否则 `skillRoots` 非空时建 FS provider；开关开时**即使没有 skillRoots** 也建注册表并只加插件 provider。插件根用 `deps.configDir()`（与 settings/mods/凭证同一目录） |
+| 优先级 | 现有 FS 根（项目/用户/`.claude`）**先**，插件包**后**；注册顺序即 first-wins。项目里的同名技能不会被插件静默覆盖 |
+| 包间/包内同名 | 包间按 **manifest.name**、包内按 **SKILL.md 相对路径**的**码点序** first-wins（不用 localeCompare，避免跨机 ICU 漂）；被忽略项逐条 warn，**点名胜出者与输家（含路径）** |
+
+### 路径变量与脚本
+
+- 正文、description 里的 `${CLAUDE_PLUGIN_ROOT}` 与 `${WAVE_PLUGIN_ROOT}` 在**加载/列出时**替换为插件包根的
+  `realpath` 绝对路径（只认这两个变量，不做任意模板展开）。
+- 技能里的脚本按展开后的绝对路径可执行；**加载阶段绝不执行脚本**（不 `import`、不 `spawn`、不 `eval` 正文）。
+- `resourceBase` 仍是技能目录；插件根只用于变量展开。
+- **可读根边界（如实记）**：插件技能目录不在默认 `readOnlyRoots`/`skillRoots` 里；模型按正文用 `bash` 执行
+  绝对路径脚本可行（逃逸门只看程序与 `cd`），但用 `read_file` 直接读插件内模板可能走跨根 ask。
+  这是与用户级技能同款的既有边界，不在本轮改策略。
+
+### 安全与限额
+
+- 插件根、`SKILL.md` 都按 `realpath` 校验必须在包内；**越界软链**（文件或目录）跳过并点名。
+  目录软链一律不跟随（避免环与逃逸）；`SKILL.md` 是软链时只有真实目标在包内才收。
+- 单文件 ≤ `PLUGIN_SKILL_MAX_BYTES`（262144 字节，stat 与读后各校验一次防 TOCTOU）；
+  单次发现最多 `PLUGIN_SKILL_MAX_SKILLS`（200）条技能、最多遍历 `PLUGIN_SKILL_MAX_DIRS`（300）个目录
+  （与技能数分开记账，防「十万个空目录」的无界 IO）。
+- 超限/读不了/空文件/越界都**点名到插件包与相对路径**，其余技能照常列出。
+- `complete:false` 只表示**发现面不完整**（目录/manifest 读不了）；单个坏文件只点名，不把「列表其实完整」
+  说成「可能不全」。
+- 开关关闭或插件未安装时不产生任何扫描 IO；坏包不拖垮同目录其它包。
+
+### 生命周期
+
+- `PluginSkillProvider.list()` **每次重新扫盘**（不跨调用缓存候选）；注册表在每次 run 装配技能面时重新 `list()`。
+- 插件删除/技能文件删除后，下一次 `list()` 不再出现；先 `list()` 再删文件时 `get()` 返回 `undefined`（不悬空）。
+- 插件 manager 的热重载不直接通知技能 provider；技能面在**下一次 run** 生效（如实记，不做跨子系统推送）。
+
+### 与 CC/Wave 的差异
+
+| 面 | Claude Code 插件 | Wave 插件 | 大罗（本轮） |
+|---|---|---|---|
+| manifest | `.claude-plugin/plugin.json` | `.wave-plugin/plugin.json` | skills 面三种都认；**mods 面仍只认 CC/大罗**（不扩大执行面） |
+| 技能发现 | `skills/*/SKILL.md` | 同形 | `skills/**/SKILL.md`（递归，深度 ≤ 8） |
+| 生效方式 | 装插件即进技能面 | 同 | **默认关**，显式 `DALUO_PLUGIN_SKILLS` 开；避免装插件悄悄改系统提示 |
+| 根路径变量 | `${CLAUDE_PLUGIN_ROOT}` | `${WAVE_PLUGIN_ROOT}` | 两个都展开到包根 |
+| 脚本 | 技能可引用并执行 | 同 | 可执行；加载期只替换路径、不执行 |
+| agents / MCP | 插件可带 agents、MCP 声明 | 同 | **本轮未接**；不做正文依赖检测，验收时依赖它们的 skill 显式报缺口 |
+| 隔离 | 进程内/宿主信任层级 | 宿主信任层级 | 走 daluo 自己的 `SkillRegistry`，**不进 mods 沙箱** |
+
+### 兼容矩阵（2026-12-02）
+
+| 面 | 状态 | 说明 |
+|---|---|---|
+| **skills** | **已支持（需显式开关）** | 插件包 `skills/**/SKILL.md` 进 daluo `SkillRegistry`；默认关，`DALUO_PLUGIN_SKILLS=1` 开；CC/Wave manifest 都认 |
+| **commands** | **已支持** | `commands/*.md` 进命令面（AC-35）；`$ARGUMENTS` / `$1..$9` 展开后经 `$.prompt.fill+submit` 交付 |
+| **hooks** | **已支持** | `hooks.json modules`（AC-4）与 classic shell hooks（AC-14）都已接；未服务事件加载时告警 |
+| **agents** | **未支持（本轮）** | 插件包 `agents/` 未注册；依赖 agents 的 skill 必须显式报缺口，不假装成功 |
+| **MCP** | **需改造** | 插件自带 MCP 声明未读；daluo 的 MCP 仍走 `DALUO_MCP_SERVERS` / 装配面，插件包声明要另做一层映射 |
+
+## 真机证据：插件包内 skills（2026-12-02）
+
+对象：`github.com/netease-lcap/procode-client-agent` 的 Wave 插件包（仓库 `plugin/` 子目录：
+`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/manage-client.cjs`）。
+
+**可复现命令**（临时 XDG，不碰用户配置；凭证只复制、不回显）：
+
+```bash
+ROOT=/tmp/daluo-plugin-skill-accept
+mkdir -p "$ROOT/xdg/daluo/plugins" "$ROOT/app"
+cp "${XDG_CONFIG_HOME:-$HOME/.config}/daluo/config.json" "$ROOT/xdg/daluo/config.json"
+git clone --depth 1 https://github.com/netease-lcap/procode-client-agent.git /tmp/procode-client-agent
+cp -R /tmp/procode-client-agent/plugin "$ROOT/xdg/daluo/plugins/procode-client-agent"
+
+cd "$ROOT/app"
+XDG_CONFIG_HOME="$ROOT/xdg" DALUO_PLUGIN_SKILLS=1 DALUO_SKILL_USER=0 \
+  DALUO_MEMORY=0 DALUO_AUTO_RECALL=0 DALUO_SESSION_MAX_TURNS=8 \
+  node <repo>/packages/cli/dist/run.js run \
+  "请先调用 skill 工具加载 procode-client 技能，然后严格按技能正文只执行 status 查询，--workdir 用当前工作目录。不要启动流水线、不要安装任何包、不要调用 start。把 status 返回的 JSON 原样告诉我。" \
+  --permission-mode bypassPermissions --output-format stream-json
+```
+
+**回执**（`/tmp/daluo-plugin-skill-accept/session.ndjson`，模型 deepseek-flash）：
+
+- `context/injected` 的 `[context:skill]` 列出 `- procode-client〔来源：plugin:procode-client-agent〕: …`（来源在 listing 里可见）。
+- 工具调用只有两条：`skill({"name":"procode-client"})` → `bash` 执行
+  `node ".../plugins/procode-client-agent/scripts/manage-client.cjs" status --workdir ".../app"`。
+- skill 加载结果里 `${WAVE_PLUGIN_ROOT}` 已展开成真实包根（无未解析 token）。
+- status 回执 `{"connected":false,"workdir":"/private/tmp/daluo-plugin-skill-accept/app"}`；
+  **没有 start、没有安装包、没有启动流水线**。
+- 证据文件：`.scratch/plugin-skills-evidence/procode-status.receipt.json`（过滤回执）、
+  `procode-status.session.ndjson`（18 行完整会话）、`procode-status.receipt.png`（回执渲染图；
+  本会话无屏幕录制权限，**不是截屏**，已在图内标注）。
+
+**官方 code-modernization（无 skills）零变化**：同一份 `SkillRegistry` 在开关关/开下列技能，
+`off=[] / on=[] / identical=true`（`code-modernization-zero-change.json`）。
+
 ## 验收场景
 
 - AC-1：假设加载 token-weather 的发布模块原样（只注入 `usage`），则派发 `session.start`/`turn.complete` 后请求 `ui.render AbovePrompt` 返回含 `Clear` 与 `20% of context` 的 band 树；`props.hasSurvey` 时 `next` 让位返回 undefined。
@@ -64,6 +182,14 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 - AC-17：假设命令 md frontmatter 声明 `arguments: system`，则正文 `$system` 展开为第 1 个参数、`$ARGUMENTS` 仍为整段；未声明时 `$system` 原样保留。
 - AC-18：假设 CC mod 用 `$.fs.read(<cwd>/file)` 的绝对路径，则工作区内路径折成相对后照常读（区外仍拒绝）；官方 Pane 因此能读到 `analysis/`。
 - AC-19：假设 CC 的 `Raster.cells` 是 `columns*rows` 个 u32 三元组的 base64，则解码成纯文本码点矩阵（非该形状原样保留），面板不再显示 base64。
+- AC-20：假设临时 `<configHome>/plugins` 下有 CC（`.claude-plugin/plugin.json`）与 Wave（`.wave-plugin/plugin.json`）两个包，包内分别是 `skills/x/SKILL.md` 与 `skills/a/b/SKILL.md`，当开关开启并 `list()`，则两条技能都被列出、`source` 分别是 `plugin:<包名>`、`resourceBase` 指向技能目录、listing 里出现 `〔来源：plugin:<包名>〕`；frontmatter 缺 `name`/`description` 时回退到目录名/正文首行；没有 manifest 的目录即使有 `skills/` 也不扫；**mods loader 仍不把 Wave-only 包当插件包**（`读插件包` 缺省候选不变）。
+- AC-21：假设两个插件包含同名技能、且项目根有同名技能，当开关开启并 `list()`，则项目技能按 first-wins 胜出（warn **点名胜出者 `project`**），两个插件之间按 **manifest.name** 码点序 first-wins（目录名不参与）、包内按 **SKILL.md 相对路径**码点序 first-wins，并点名胜出者与输家（含路径）；没有静默覆盖。
+- AC-22：假设 `DALUO_PLUGIN_SKILLS` 未设/`0`/`off`，当装配技能注册表，则不注册插件 provider、技能列表与改动前逐字一致；设 `1`/`on` 时插件技能出现；设 `abc` 时装配期抛错（不把坏值当关）。
+- AC-23：假设技能正文与 description 含 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}`，当列出/加载，则两者都替换成插件包 `realpath`；`resourceBase` 仍是技能目录；脚本路径存在但加载阶段没有执行脚本（无副作用文件）。
+- AC-24：假设 `SKILL.md` 是越界软链、manifest 是越界软链、文件超过 262144 字节、单次发现超过 200 条技能、目录数超过 300、或递归超过 8 层，当 `list()`，则越界/超限项被跳过并**点名插件包与相对路径**，其余技能照常列出；包内软链目标在包内时可读（目录软链不跟随）。
+- AC-25：假设先 `list()` 到一个插件技能，随后删除技能文件/整个插件，当再次 `list()`，则该技能不再出现；对上一次候选调 `get()` 返回 `undefined`（不悬空）；重新放回后下一次 `list()` 又出现。
+- AC-26：假设临时 XDG 安装**与 procode-client-agent 同形状**的 Wave 插件（`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/manage-client.cjs`），当用 CLI 同款装配建立技能注册表并调用 `skill` 工具的加载路径，则 listing 含 `procode-client`、正文里的 `${WAVE_PLUGIN_ROOT}` 展开为真实插件根；执行该脚本的 `status --workdir <临时目录>` 得到 `connected:false`，且**不启动流水线、不打印连接文件/凭证**。真实插件的同款验收回执见「真机证据」。
+- AC-27：假设开关开启但官方 `code-modernization` 插件没有 `skills/`，当列出技能，则结果与开关关闭时**完全一致**（官方插件不会因为开关而多/少任何技能）；插件包只有 `hooks/commands/mods` 时零变化。
 
 ## 真机翻新实战（2026-12-02）
 

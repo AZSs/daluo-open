@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 441,
+  "count": 450,
   "exports": [
     {
       "name": "AgentProfile",
@@ -461,6 +461,30 @@
       "kind": "value"
     },
     {
+      "name": "PLUGIN_ROOT_TOKENS",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_SKILLS_ENV",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_SKILL_MAX_BYTES",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_SKILL_MAX_DEPTH",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_SKILL_MAX_DIRS",
+      "kind": "value"
+    },
+    {
+      "name": "PLUGIN_SKILL_MAX_SKILLS",
+      "kind": "value"
+    },
+    {
       "name": "PLUGIN_TOOLS_SERVICE",
       "kind": "value"
     },
@@ -503,6 +527,14 @@
     {
       "name": "PluginLoadError",
       "kind": "both"
+    },
+    {
+      "name": "PluginSkillProvider",
+      "kind": "both"
+    },
+    {
+      "name": "PluginSkillProviderOptions",
+      "kind": "type"
     },
     {
       "name": "PluginToolError",
@@ -1691,6 +1723,10 @@
     {
       "name": "提醒表",
       "kind": "type"
+    },
+    {
+      "name": "插件技能开着",
+      "kind": "value"
     },
     {
       "name": "用户级档目录开着",

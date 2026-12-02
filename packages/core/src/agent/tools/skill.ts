@@ -53,7 +53,10 @@ export function renderSkillListing(candidates: readonly SkillCandidate[]): strin
      * 模型根本不知道别名存在——那 `aliases` 就成了只给配置层看的死能力。
      */
     const 别名 = skillDeclarationsOf(s.metadata, s.name).aliases
-    return `- ${s.name}${别名.length > 0 ? `（别名：${别名.join('、')}）` : ''}: ${d}`
+    // 插件来源要可发现：同名技能在多插件/项目技能之间谁生效，listing 里得看得出来源。
+    // 只标 `plugin:`，项目/用户技能保持逐字不变（不拿所有技能去付这段 token）。
+    const 来源 = s.source.startsWith('plugin:') ? `〔来源：${s.source}〕` : ''
+    return `- ${s.name}${来源}${别名.length > 0 ? `（别名：${别名.join('、')}）` : ''}: ${d}`
   })
   const 全部 = (): string => `${头}\n${行.join('\n')}`
   const 截到 = (取: number): string =>

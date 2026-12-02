@@ -9,22 +9,38 @@
  * **排在默认根之前**；`DALUO_SKILL_USER=0` 把两个**用户级**默认根整块摘掉（本项目独占）。
  * 将来加 MCP / 打包来源只需 `registerProvider`，工具与 runner 都不必改。
  */
-import { FileSystemSkillProvider, SkillRegistry, 技能用户级根开着, type SkillRoot } from '@daluo/core'
+import { join } from 'node:path'
+
+import { FileSystemSkillProvider, PluginSkillProvider, SkillRegistry, 技能用户级根开着, 插件技能开着, type SkillRoot } from '@daluo/core'
+
+import { userConfigDir } from './user-config.ts'
 
 export function 技能注册表(
   cwd: string,
   extraRoots: readonly SkillRoot[],
   env: Record<string, string | undefined>,
+  /** 用户配置目录（测试/宿主注入；缺省按 XDG 规则从同一个 env 推）。 */
+  configHome?: string,
 ): SkillRegistry {
   const 注册表 = new SkillRegistry()
   注册表.registerProvider(
     new FileSystemSkillProvider({
       cwd,
+      // 只在调用方**显式注入**时覆盖：缺省仍走 provider 自己的 XDG 规则（与改动前逐字一致）。
+      ...(configHome !== undefined ? { configHome } : {}),
       ...(extraRoots.length > 0 ? { extraRoots } : {}),
       // 两个用户级根可整块摘掉：`DALUO_SKILL_ROOTS` 只**加**根、挡不住 `~/.claude/skills`，
       // 「本项目独占」需要一个能**减**的口子（判定在 core 的 `skill/roots-knob.ts`）。
       includeUserRoots: 技能用户级根开着(env),
     }),
   )
+  /**
+   * **插件包内 skills**（`spec/mods-cc.md`）：默认关；开了才注册。
+   * 排在 FS provider **之后**——项目/用户技能同名时先者胜，插件不静默覆盖。
+   */
+  if (插件技能开着(env)) {
+    const 配置根 = configHome ?? userConfigDir(env)
+    注册表.registerProvider(new PluginSkillProvider({ pluginsDir: join(配置根, 'plugins') }))
+  }
   return 注册表
 }

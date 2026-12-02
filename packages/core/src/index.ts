@@ -217,8 +217,10 @@ export { TokenEstimator } from './session/token-estimator.ts'
 // ── 技能 ──
 // 技能供给方是插件形态（自带 provider 注册进 registry）。
 export { FileSystemSkillProvider, parseSkillMd, skillRootsFromEnv, SKILL_ROOTS_ENV } from './skill/fs-provider.ts'
+export { PluginSkillProvider, PLUGIN_ROOT_TOKENS, PLUGIN_SKILLS_ENV, PLUGIN_SKILL_MAX_BYTES, PLUGIN_SKILL_MAX_DEPTH, PLUGIN_SKILL_MAX_DIRS, PLUGIN_SKILL_MAX_SKILLS, 插件技能开着 } from './skill/plugin-provider.ts'
 export { 技能用户级根开着, 技能用户级根旋钮 } from './skill/roots-knob.ts'
 export type { FileSystemSkillProviderOptions, SkillRoot } from './skill/fs-provider.ts'
+export type { PluginSkillProviderOptions } from './skill/plugin-provider.ts'
 export type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProvider, SkillProviderObservation, SkillSource } from './skill/provider.ts'
 export { SkillRegistry } from './skill/registry.ts'
 

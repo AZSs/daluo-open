@@ -74,8 +74,10 @@ export class SkillRegistry {
           this.warn(`skill "${c.name}" 的 provider 字段 "${c.provider}" 与来源 "${provider.name}" 不符，已跳过`)
           continue
         }
-        if (merged.has(c.name)) {
-          this.warn(`skill "${c.name}" from ${c.source} 被忽略：同名技能已由更高优先级来源提供`)
+        const 已有 = merged.get(c.name)
+        if (已有 !== undefined) {
+          // 点名**胜出者**：只说「更高优先级」等于让人猜是项目技能还是另一个 provider
+          this.warn(`skill "${c.name}" from ${c.source} 被忽略：同名技能已由 ${已有.source} 提供`)
           continue
         }
         merged.set(c.name, c)

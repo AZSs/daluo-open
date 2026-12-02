@@ -16,12 +16,15 @@
  *    插件启停只弃决策点那份（工具装配不随插件变）。
  */
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   assembleDecisionContext,
   assembleTools,
   EventLog,
   FileSystemSkillProvider,
   loadSettingsSync,
+  PluginSkillProvider,
+  插件技能开着,
   外部Hook配置,
   SETTING_PLUGINS_DISABLED,
   SkillRegistry,
@@ -341,21 +344,34 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
     console.warn('[daluo] skills 与 skillRoots 同时给了：用 skills（整条接管优先于加根）')
   }
   const buildSkills = (): SkillRegistry | undefined => {
+    // 开关坏值在任何分支都 fail loud（哪怕调用方用 `skills` 整条接管，也不许静默吞掉配置错误）
+    const 插件技能 = 插件技能开着(配置env)
     if (deps.opts.skills !== undefined) return deps.opts.skills
-    if ((deps.opts.skillRoots?.length ?? 0) === 0) return undefined
+    /**
+     * **插件包内 skills**（`spec/mods-cc.md`）：默认关；开了以后**即使没有 skillRoots** 也要建注册表
+     *（否则 HTTP 会话永远拿不到插件技能）。关闭时先前的 `undefined` 口径逐字不变。
+     */
+    const 根数 = deps.opts.skillRoots?.length ?? 0
+    if (根数 === 0 && !插件技能) return undefined
     const 注册表 = new SkillRegistry()
     // 每 run 新建：根要跟着**当前工作区**走（见 /chat 那处的注释）。configHome 注入进 provider，
     // 否则测试会去扫**用户真实**的 `<home>/.config/daluo/skills`（同 configDir 那条先例）。
-    注册表.registerProvider(
-      new FileSystemSkillProvider({
-        cwd: deps.root(),
-        ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
-        extraRoots: deps.opts.skillRoots,
-        // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`skillRoots` 只**加**根，挡不住家目录。
-        // 读 `配置env` 而不是 `process.env`——托管平台的 `.env` 是唯一能声明的落点（同上一条纪律）。
-        includeUserRoots: 技能用户级根开着(配置env),
-      }),
-    )
+    if (根数 > 0) {
+      注册表.registerProvider(
+        new FileSystemSkillProvider({
+          cwd: deps.root(),
+          ...(deps.opts.configHome !== undefined ? { configHome: deps.opts.configHome } : {}),
+          extraRoots: deps.opts.skillRoots,
+          // 用户级那两个根可整块摘掉（`DALUO_SKILL_USER=0`）：`skillRoots` 只**加**根，挡不住家目录。
+          // 读 `配置env` 而不是 `process.env`——托管平台的 `.env` 是唯一能声明的落点（同上一条纪律）。
+          includeUserRoots: 技能用户级根开着(配置env),
+        }),
+      )
+    }
+    if (插件技能) {
+      // 与 settings / mods / 凭证用**同一个** configDir（不要拿配置 env 重算一次 XDG）
+      注册表.registerProvider(new PluginSkillProvider({ pluginsDir: join(deps.configDir(), 'plugins') }))
+    }
     return 注册表
   }
 

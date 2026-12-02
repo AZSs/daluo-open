@@ -2423,3 +2423,38 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 已知边界：`next` 链改写、fs 写权限档；命令/交互/钩子里注册 `$.clock` 会明确报错（宿主只在加载期排表）；
 桌面 `GET /mods` 已带 `commands`、`kind=command` 也可调，但 web 还没有命令列表/执行入口（发现面只在 TUI）；`$.prompt.*` 请求只有「有输入框的 surface」会消费（桌面需会话视图挂载 ModBand），无消费端时请求留在 store。
 readline `chat` 入口没有 mod 面；`.ui.open` 请求目前每帧重放（既有缺陷：桌面会被反复抢焦点，不在本刀范围）。
+
+### 插件包内 skills（CC/Wave 吸收，2026-12-02）
+
+**缺口**：mods loader 只扫 manifest / `hooks.json` / `commands/`，**不扫插件包里的 `skills/`**；daluo 的技能只从项目/用户
+技能根加载。例：`procode-client-agent`（Wave：`.wave-plugin/plugin.json` + `skills/procode-client/SKILL.md` + `scripts/`）
+装进 mods 是 0 个，依赖技能的能力不可用。
+
+**落地**：
+- `packages/core/src/skill/plugin-provider.ts` 的 `PluginSkillProvider`：扫 `<configHome>/plugins/<pkg>/skills/**/SKILL.md`，
+  复用 `parseSkillMd`（frontmatter 缺失/坏回退目录名/正文首行）；`source = plugin:<包名>`；`resourceBase` = 技能目录。
+- manifest 候选拆成两张表：mods 执行面仍只认 CC/大罗（`PLUGIN_MANIFEST_PATHS`）；skills 发现面额外认 Wave
+  （`SKILL_PLUGIN_MANIFEST_PATHS`）。**Wave-only 包不会因此进 mods 执行面**（独立自审 P0 回归，AC-20 钉住）。
+  没有 manifest 的目录不扫。
+- 开关 `DALUO_PLUGIN_SKILLS`（默认关；1/on 开，坏值 fail loud）。CLI `skill-assembly` 与 server `buildSkills`
+  在 FS provider **之后**注册（项目/用户同名技能先者胜）；关闭时零 IO、技能列表与改动前逐字一致。
+- 正文/description 的 `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 展开到插件包 realpath；加载期不执行脚本。
+- listing 里插件来源渲染 `〔来源：plugin:<包名>〕`（模型可见）；项目/用户技能逐字不变。
+- 同名顺序：包间按 manifest.name、包内按 SKILL.md 相对路径的**码点序** first-wins；warn 点名胜出者与输家路径。
+- 安全：包根/manifest/SKILL.md realpath 校验、越界软链跳过并点名、目录软链不跟、单文件 ≤262144 字节、
+  单次 ≤200 条技能、≤300 个目录、深度 ≤8；`complete:false` 只表示发现面不完整；每次 `list()` 重新扫盘，
+  删除后旧候选 `get()` 返回 undefined（不悬空）。
+
+**判据**：`packages/core/test/skill-plugin.test.ts` **14 条**（AC-20..25/27）、`packages/cli/test/plugin-skills.test.ts`
+**4 条**（AC-22/26）、`packages/server/test/skill-plugin.test.ts` **6 条**（AC-22）；`npm run typecheck` 0 错误；
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**787 文件通过 / 1 skipped，9010 passed / 7 skipped**（2026-12-02）。
+
+**真机验收**：临时 XDG 装真实 Wave 插件 `procode-client-agent`，`DALUO_PLUGIN_SKILLS=1` 起真实 daluo 会话
+（deepseek-flash），listing 显示 `procode-client〔来源：plugin:procode-client-agent〕`；模型先 `skill(procode-client)`、
+再按展开后的 `${WAVE_PLUGIN_ROOT}` 执行 `status`：回执 `{"connected":false,"workdir":"…/app"}`；
+无 start、无安装、无流水线。官方 `code-modernization`（无 skills）开关前后技能列表 `identical:true`（空）。
+证据：`.scratch/plugin-skills-evidence/`（receipt.json / session.ndjson / receipt.png / registry-dump.json；
+截图受系统屏幕录制权限限制，PNG 是回执渲染图并已标注）。
+
+**边界**：本轮只做 skills；插件 `agents/` 与插件自带 MCP 声明**未接**，依赖它们的 skill 要明说缺口。
+插件 manager 热重载不向技能 provider 推送，技能面在**下一次 run**生效。

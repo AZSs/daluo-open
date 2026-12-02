@@ -1,8 +1,9 @@
 /**
  * **插件包发现/manifest 解析**（`spec/mods.md` 决策 5‴）。
  *
- * 插件是安装/分发单位；mod 是包内能力。首版认两种 manifest：
+ * 插件是安装/分发单位；mod 是包内能力。manifest 按优先序认三种：
  * - `.claude-plugin/plugin.json`（Claude Code 形状，优先）
+ * - `.wave-plugin/plugin.json`（Wave 形状；与 CC 同形，只是目录名不同）
  * - `plugin.json`（大罗最小形状）
  *
  * 声明面：`mods`（相对路径数组）与 `hooks/hooks.json` 的 `modules`（CC 形状）。
@@ -10,6 +11,25 @@
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+/**
+ * **mods 执行面**的 manifest 候选（按优先序）：CC 形状与大罗最小形状。
+ *
+ * **Wave manifest 故意不在这里**：`读插件包` 同时是 mods loader 的入口，而 mods 会执行
+ * `hooks.json modules` / classic shell hooks。让 Wave 包仅仅因为「本轮要读它的 skills」就变成
+ * 可执行 mods 包，等于给一条默认开、不可关的代码执行路径——本轮只做 skills，不扩这个面。
+ */
+export const PLUGIN_MANIFEST_PATHS = ['.claude-plugin/plugin.json', 'plugin.json'] as const
+
+/**
+ * **skills 发现面**的 manifest 候选：在 mods 两种之外再认 Wave 形状。
+ * 只给 `PluginSkillProvider` 用；mods loader 仍走 `PLUGIN_MANIFEST_PATHS`。
+ */
+export const SKILL_PLUGIN_MANIFEST_PATHS = [
+  '.claude-plugin/plugin.json',
+  '.wave-plugin/plugin.json',
+  'plugin.json',
+] as const
 
 export interface PluginPackage {
   /** 包名（manifest.name；也用作 mod id 前缀）。 */
@@ -63,11 +83,22 @@ function 在包内(dir: string, rel: string): string | undefined {
   return abs
 }
 
-/** 读一个插件包目录；不是包（没有 manifest）返回 undefined。 */
-export function 读插件包(dir: string): PluginPackage | undefined {
-  const 候选 = [join(dir, '.claude-plugin', 'plugin.json'), join(dir, 'plugin.json')]
+/**
+ * 读一个插件包目录；不是包（没有 manifest）返回 undefined。
+ *
+ * `manifestPaths` 缺省是 **mods 执行面**的候选；skills 发现面显式传
+ * `SKILL_PLUGIN_MANIFEST_PATHS`（多认 Wave）。两件事不能共用一张表——那会把
+ * 「读技能」悄悄升级成「执行 hooks」。
+ */
+export function 读插件包(
+  dir: string,
+  opts: { manifestPaths?: readonly string[] } = {},
+): PluginPackage | undefined {
+  const 候选 = (opts.manifestPaths ?? PLUGIN_MANIFEST_PATHS).map((p) => join(dir, p))
   const manifestPath = 候选.find((p) => existsSync(p))
   if (manifestPath === undefined) return undefined
+  // manifest 也可能是软链：词法在包内不代表真实路径在包内（与 mod/commands 同一道门）
+  if (在包内(dir, relative(dir, manifestPath)) === undefined) throw new Error('manifest 越界（软链指向包外）')
   let raw: unknown
   try {
     raw = JSON.parse(readFileSync(manifestPath, 'utf8'))
@@ -77,6 +108,11 @@ export function 读插件包(dir: string): PluginPackage | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('manifest 必须是对象')
   const m = raw as Record<string, unknown>
   if (typeof m.name !== 'string' || m.name.trim() === '') throw new Error('manifest 缺 name')
+  // name 会进 source / 诊断行：控制字符（含换行）会把一条日志伪造成多条；超长只配当噪音
+  const 包名 = m.name.trim()
+  if (包名.length > 128 || /[\u0000-\u001f\u007f]/.test(包名)) {
+    throw new Error('manifest name 非法（含控制字符或超过 128 字符）')
+  }
   const warnings: string[] = []
   const mods: string[] = []
   const community: string[] = []
@@ -144,7 +180,7 @@ export function 读插件包(dir: string): PluginPackage | undefined {
     }
   } catch { /* 只登记；读不了就空 */ }
   return {
-    name: m.name,
+    name: 包名,
     ...(typeof m.version === 'string' ? { version: m.version } : {}),
     dir,
     mods,
