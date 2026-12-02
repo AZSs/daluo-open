@@ -228,6 +228,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         let chatLogFile: string | undefined // finally 里要按它删通道（声明在 try 外）
         let streamed = false // finally 里要按它决定发不发 done 帧（同 chatLogFile：声明在 try 外）
         let 收尾事实: 预算收尾事实 | undefined // done 帧要带 stopReason / elapsedMs（spec/budget-duration-observability.md）
+        const 本轮起点 = Date.now() // 异常路径也要能报耗时（对抗审查：catch 里此前只有 {done:true}）
         // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
         let 本run: RunHandle | undefined
         /** 本轮技能授权桶键（finally 里要按它清桶；声明在 try 外，理由同 chatLogFile）。 */
@@ -631,13 +632,11 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             },
             // 时长预算预警（spec/budget-duration-observability.md）：已用到预算 80% 时在回合边界报一次——
             // 流式 run 里广播成 `/live` 的一帧，让页面 / 编排器在软停到来之前先知道。非流式没有 /live 通道，不传。
-            ...(streamed
-              ? {
-                  onBudgetWarning: (warning: BudgetTimeWarning) => {
-                    if (chatLogFile !== undefined) deps.live.broadcast(chatLogFile, 预算预警帧(warning))
-                  },
-                }
-              : {}),
+            // 非流式也接（2026-12-02 对抗审查）：`/live` 是按**会话**订阅的，与这次请求是否流式无关——
+            // 页面订阅着这个 session 就能收到预警帧。此前只在流式时传，等于让非流式调用方静默丢失。
+            onBudgetWarning: (warning: BudgetTimeWarning) => {
+              if (chatLogFile !== undefined) deps.live.broadcast(chatLogFile, 预算预警帧(warning))
+            },
             // 工作区 cwd：动态上下文块 + **文件变更前自动打点**（spec/workspace-rewind.md）——
             // 与 `toolResultsDir: toolResultsDirOf(deps.root())` 同一份根（此前这里不传 ⇒ 网页侧静默不打点）。
             env: { cwd: deps.root() },
@@ -770,6 +769,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(无通道拒绝数 > 0 ? { deniedWithoutChannel: 无通道拒绝数 } : {}),
           })
         } catch (error) {
+          // 异常路径也要给 done 帧事实（2026-12-02 对抗审查）：否则页面收到 `{done:true}` 却不知道跑了多久
+          收尾事实 ??= { elapsedMs: Math.max(0, Date.now() - 本轮起点) }
           if (chatLogFile !== undefined) { try { 派发turn完成(deps.mods(), chatLogFile, deps.root(), false) } catch { /* 同上 */ } }
           // R10：失败的收尾。**被取消的那条不算 failed**——abort 会让在飞的 fetch 抛错，
           // 若这里一律标 failed，那个 run 的终止原因就永远显示"出错"（`finish` 幂等，finally 里

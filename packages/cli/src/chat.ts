@@ -16,6 +16,7 @@ import {
 // 引擎边界段（@daluo/memory，第 5 刀）：自动记忆提取的「怎么做」注入。
 import { autoExtractBoundary } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
+import { 时长预警行 } from './budget-notice.ts'
 import type { Tool } from '@daluo/core'
 import { 技能事实Of } from '@daluo/core'
 import { 改写技能行, 解析技能行 } from '@daluo/core/internal'
@@ -279,6 +280,9 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
           signal, // 主会话可中断（G1）
           // 工具进度（G2）：非流式下也把工具执行外发（流式时 delta 已实时打印，工具行仍要显示）
           onToolCall: (e) => write(`  ⚙ ${e.toolName}${e.summary ? ` ${e.summary}` : ''}\n`),
+          // 时长预算预警（spec/budget-duration-observability.md）：与 `daluo run` 同一条出口，
+          // 否则同一个 env 在 run 有提示、在 chat 静默（同一旋钮两入口两套待遇）
+          onBudgetWarning: (warning) => write(`  ${时长预警行(warning)}\n`),
           onToolResult: (e) => { if (!e.ok) write(`  ⚠ ${e.toolName} 失败\n`) },
           // 调试通道（G8-09）：复用同一份事件流，只出模型 / 计数 / 指纹（不出正文），走 stderr。
           ...(opts.debug ? { onEvent: (e: SessionEvent) => {

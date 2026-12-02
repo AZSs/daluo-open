@@ -22,8 +22,10 @@
 2. **停止时回报事实**（`RunOutput`）：`elapsedMs`（实际墙钟，有预算状态就有）、`budgetOverrunMs`
    （只在 `budget-time` 停止且设了时长预算时出现，= `elapsedMs − budgetMs`）。`budgetMs`、`stopReason` 保持原语义。
 3. **阈值预警**：预算守卫在回合边界检查时，若已用 ≥ 80%（`BUDGET_TIME_WARNING_RATIO`）且未超限，宿主回调
-   `onBudgetWarning` **恰好触发一次**，带 `limitMs / elapsedMs / remainingMs / threshold`。serve 把它广播成 `/live` 的一帧
-   `{ budget: { kind: 'warning', … } }`；CLI 在 stderr 打一行。不设时长预算 ⇒ 永不触发。
+   `onBudgetWarning` 带 `limitMs / elapsedMs / remainingMs / threshold`。serve 把它广播成 `/live` 的一帧
+   `{ budget: { kind: 'warning', … } }`；三个 CLI 入口（`run` / `chat` / TUI 两种模式）都接。不设时长预算 ⇒ 永不触发。
+   **去重分两层**：守卫内一层（一个预算周期一次）、`runner.run` 一层（整次 run 一次）——queued 会让 `runInner` 递归、
+   每个回合新建守卫，只靠内层会在一次 run 里报多次（2026-12-02 对抗审查实测 2 次）。
 4. **HTTP 面**：`POST /chat`（非流式）的结果带 `stopReason?` / `turns?` / `elapsedMs?` / `budgetMs?` / `budgetOverrunMs?`
    （没发生的字段不出现）；`/live` 的 done 帧带 `stopReason?` / `elapsedMs?`。
 5. **行为不变**：不打断正在跑的工具、检查点不变、`budget-time` 的判定不变——本片只改「看得见什么」。
@@ -46,11 +48,18 @@
 - AC-7：假设 `daluo run` 的 run 触发了时长预警，当宿主是 CLI，则 stderr 打一行提示，含已用 / 上限 / 剩余与「到点在回合边界停、不中途打断」。
 - AC-8：假设设了 `DALUO_VERIFY_DURATION_BUDGET_MINUTES`，当解析验证者预算，则与旧名 `DALUO_VERIFY_MAX_MINUTES` 同效；当两者都设且值不同，则抛错并点名两个旋钮。
 - AC-9：假设没有设任何时长预算，当 run 结束，则输出里没有 `budgetMs` / `budgetOverrunMs`（不写 0），`elapsedMs` 仍给出。
+- AC-10：假设一次 run 里有 queued 续跑（两个回合各花一段墙钟），当 run 结束，则 `runElapsedMs` 是**整段**墙钟且显著大于最后一段的 `elapsedMs`（差值约等于前面回合的耗时）。
+- AC-11：假设第一回合结束时预算已耗尽（`maxTurns` / `maxDurationMs` 任一命中）且队列里还有待发项，当 run 结束，则**不再开启新回合**（只发一次请求）、`stopReason` 如实为命中的那个预算原因、`reply` 说明为什么没继续；对照：预算充足时同样队列会续跑。
+- AC-12：假设一次 run 跨 queued 两个回合、两个回合都在回合边界越过 80% 阈值，当 run 结束，则 `onBudgetWarning` 在**整次 run 里只触发一次**（每个预算周期各自一次的去重不够）。
 
 ## 边界情况
 
 - **预警的精度与停止相同**：都发生在回合边界——工具密集的一回合里预警会「晚到」，与停止超限是同一个原因，不另造定时器。
-- **一次 run 只预警一次**：重复提醒没有信息量；要更细的进度看 `/live` 的工具事件。
+- **一次 run 只预警一次**（跨 queued 回合也是）：重复提醒没有信息量；要更细的进度看 `/live` 的工具事件。
+- **`elapsedMs` 是「最后一段」、`runElapsedMs` 才是整段**：queued 续跑时每段各有一份预算状态，`elapsedMs − budgetMs`
+  只在同一段内成立；编排器算外部硬超时余量要看 `runElapsedMs`。
+- **预算耗尽后不再开新回合**：queued 各计预算是既有语义（`spec/input-queue.md`），但「已经因为预算停了还接着跑一段」
+  会让调用方看到「成功」，所以续跑前主动求值一次预算（不看 `state.stop`——无工具的单轮回复不经过守卫）。
 - **`elapsedMs` 从预算状态起点算**：即本次 run 的起点，不含会话日志恢复的时间。
 
 ## 非目标（明确排除）

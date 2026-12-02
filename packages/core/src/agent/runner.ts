@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { type SessionEvent, type UserImage } from '../session/event/schema.ts'
 import { lastAssistantText } from './reply.ts'
-import { BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetTimeWarning, type RunBudget } from './budget.ts'
+import { budgetExceeded, BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetTimeWarning, type RunBudget , type BudgetStopReason } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
 import { REPEAT_GUARD_STEP_ID, createRepeatGuardStep } from '../session/scheduler/steps/repeat-guard.ts'
@@ -363,6 +363,12 @@ export interface RunInput {
    * 时回调——serve 把它广播成 `/live` 的一帧，CLI 在 stderr 打一行。不给 = 静默（行为与改动前一致）。
    */
   onBudgetWarning?: (warning: BudgetTimeWarning) => void
+  /**
+   * **内部**：整次 `run()` 的预警去重（queued 输入会递归 `runInner`，每个回合新建守卫 ⇒ 只在本函数内去重会报多次）。
+   * 由 `run()` 注入、递归时随 `...input` 共享同一对象；外部不要传。
+   * @internal
+   */
+  __budgetWarningOnce?: { warned: boolean }
   /** 每轮实测 usage（子运行经 `runSubagent` 接上、再由 `onAgentUsage` 带归属回传；主 run 不传）。 */
   onUsage?: (u: { promptTokens: number; completionTokens: number; cachedTokens?: number }) => void
   /** 子执行体的 usage（带归属）；`静默` 的后台子运行不发（它不属于当前屏上的活动面板）。 */
@@ -588,8 +594,12 @@ export class AgentRunner {
    */
   async run(input: RunInput): Promise<RunOutput> {
     const release = claimWriterLockOrThrow(input.logFile)
+    // **整段墙钟**（2026-12-02 对抗审查）：queued 输入会让 runInner 递归、每个回合各建一份预算状态，
+    // 于是 RunOutput.elapsedMs 只是「最后一段」。编排器要算外部硬超时余量，需要的是整段——在这里量。
+    const 起点 = Date.now()
     try {
-      return await this.runInner(input)
+      const out = await this.runInner({ ...input, __budgetWarningOnce: { warned: false } })
+      return { ...out, runElapsedMs: Math.max(0, Date.now() - 起点) }
     } finally {
       release()
     }
@@ -1098,7 +1108,16 @@ export class AgentRunner {
     const actionTools = registry.list().filter((t) => !t.readOnly).map((t) => t.name)
     const scheduler = new Scheduler(
       [
-        createBudgetGuardStep(input.onBudgetWarning === undefined ? {} : { onWarning: input.onBudgetWarning }),
+        createBudgetGuardStep(input.onBudgetWarning === undefined
+          ? {}
+          : {
+              // 整次 run 只报一次（跨 queued 回合）：共享标志由 run() 注入、递归时随 ...input 传下来
+              onWarning: (warning) => {
+                if (input.__budgetWarningOnce?.warned === true) return
+                if (input.__budgetWarningOnce !== undefined) input.__budgetWarningOnce.warned = true
+                input.onBudgetWarning?.(warning)
+              },
+            }),
         // 文本出口 → detect-text-loop（重复文本兜底）→ 未命中才进完成契约（completion-guard）。
         // **为何 textLoop 要接**（2026-09-14 复核，spec/scheduler.md 演进节）：原「单轮生成即停、
         // 无 ≥3 条连续文本源」的理由被 completion-guard 证伪——它缺省开启且会把文本出口回归
@@ -1326,14 +1345,28 @@ export class AgentRunner {
     // （repeat tracker 与完成契约的窗口都是 per-run），而一条 queued 输入正是用户介入。
     // 由此每回合各自计预算：等价于用户把那几句话逐条敲进来（spec 里如实写明这个语义）。
     let queueNote = ''
+    /** 因为「预算已耗尽」而拒绝续跑时记下原因——它要如实出现在 `stopReason` 里（否则调用方看到的是「成功」）。 */
+    let 拒续停: BudgetStopReason | undefined
     if (input.consumeQueue !== false) {
       const queuedTurns = input.queuedTurns ?? 0
       const next = nextPendingInput(log, 'queued')
       if (next !== undefined && queuedTurns < MAX_QUEUED_TURNS_PER_RUN) {
-        return await this.runInner({ ...input, prompt: next.content, promptInboxId: next.id, queuedTurns: queuedTurns + 1 })
+        // **预算已耗尽就不再开新回合**（2026-12-02 对抗审查）：queued 各计预算是既有语义（注释上文），
+        // 但「已经因为预算停了还接着跑一段」会让调用方看到「成功」，而实际超预算多跑了。
+        // 这里只拒「续跑」，不改变停止判定本身。
+        // 注意：**不能只看 `budgetState.stop`**——无工具的单轮回复在结束时根本不经过预算守卫（它只在
+        // 「发下一轮请求之前」跑），stop 还没被置位。所以这里主动求值一次（纯函数，不改变任何状态）。
+        const 已耗尽 = budgetState === undefined ? undefined : (budgetState.stop ?? budgetExceeded(budgetState))
+        if (已耗尽 !== undefined) {
+          拒续停 = 已耗尽
+          queueNote = `（输入队列还有待发项，但本次 run 的预算已耗尽（${已耗尽}）：不再开启新回合——提高预算后再次运行可继续）`
+        } else {
+          return await this.runInner({ ...input, prompt: next.content, promptInboxId: next.id, queuedTurns: queuedTurns + 1 })
+        }
       }
-      if (next !== undefined) {
-        // 撞上限：队列里还有货，且**如实说明为什么没继续**（不静默丢下待发项）
+      if (next !== undefined && 拒续停 === undefined) {
+        // 撞上限：队列里还有货，且**如实说明为什么没继续**（不静默丢下待发项）。
+        // 预算是另一个原因，上面已经写过一句——这里不许覆盖它。
         const pending = log.state.inbox.pending.filter((item) => item.placement === 'queued').length
         queueNote = `（输入队列还有 ${pending} 条未消费：单次 run 的 queued 回合上限 ${MAX_QUEUED_TURNS_PER_RUN} 已到；再次运行或 --resume 会继续）`
       }
@@ -1344,7 +1377,7 @@ export class AgentRunner {
       reply: queueNote ? `${body}${body ? '\n\n' : ''}${queueNote}` : body,
       logFile: input.logFile,
       sessionId,
-      ...(stopReason ? { stopReason } : {}),
+      ...(stopReason ?? 拒续停 ? { stopReason: stopReason ?? 拒续停 } : {}),
       ...budgetOutputFields(budgetState, stopReason), // turns / budgetMs / elapsedMs / budgetOverrunMs：有预算才有口径（issue #47，不编造）
       ...(usage ? { usage } : {}),
       ...(contextTokens !== undefined ? { contextTokens } : {}),

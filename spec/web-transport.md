@@ -46,7 +46,7 @@
 围栏在派发之前、对所有请求无例外，而编排系统的探活 Host **不带域**——K8s kubelet 直连 Pod IP
 （`Host: <podIP>:<port>`）、Docker healthcheck、反代内部名；`DALUO_SERVE_TRUST_HOST_SUFFIX` 铺不到 Pod IP
 ⇒ `/health` 403、Pod 永远 NotReady。`auth: 'public'` 只免认证、不免围栏，存活端点成了空话。
-修法是**按路由声明**而不是在派发里写 if：`RouteDef.fence: 'liveness'`（`routes.ts`，目前只有 `/health` 一条，
+修法是**按路由声明**而不是在派发里写 if：`RouteDef.fence: 'liveness' | 'readiness'`（`routes.ts`，目前 `/health` 与 `/ready` 两条，
 且**只许挂在 `auth: 'public'` 上**——建表时抛），派发先查表（纯函数，只读声明、不提前返回）再把声明转交给
 `evaluateTrust(input, policy, { probe: true })`（同日就绪探针 `/ready` 复用这一个豁免，`fence: 'readiness'`，`spec/web-readiness.md`）。规则本身在 `trust.ts`（围栏判据的单一来源），三条边界：
 
@@ -413,9 +413,9 @@ Origin 比 `http:` + 端口 80）⇒ **所有请求 403**。两处都不是「�
   不是一条被闸门钉住的保证。
 
 **对外形态的已知边界**（2026-12-02 下游审查 #3–#7、#9，`postmortem/0017`）。这几条**不是 bug**，是「单操作员、
-同源、单进程」这个形态的墙——如实记在这里，免得下一个人把它当悬案从零查起。**没有修**：每一条都要先在本节
+同源、单进程」这个形态的墙——如实记在这里，免得下一个人把它当悬案从零查起。**除下表逐行标注「同日已处理」的以外没有修**：每一条都要先在本节
 立决策（改判据形状 / 加端点 / 改根的维度），不属于「补一个 fail loud」那一类。
-同日补充：第 3 行已由 API 面处理（立了决策、改了判据形状，见 `spec/web-transport-api-plane.md`）；其余五条仍未修。
+同日补充：第 3 行已由 API 面处理、第 4 行已改为多值、第 7 行已补 `/ready`、第 9 行已加禁切根闸（各自立了决策）；**第 5、6 行仍未修**（`/chat` 无并发闸、`maxDurationMs` 的命名已改但仍是回合边界判据）。
 
 | # | 边界 | 证据（本仓符号） | 对下游意味着什么 |
 |---|---|---|---|

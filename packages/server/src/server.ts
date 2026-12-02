@@ -51,6 +51,7 @@ import {
   SkillRegistry,
   type RunHandle,
   type SkillRoot,
+  sessionBudgetFromEnv, verifyBudgetFromEnv
 } from '@daluo/core'
 // 内部实现面（诊断探针/守卫）——不是 SDK 契约（spec/sdk-surface.md）
 import { daluoDirOf } from '@daluo/core'
@@ -435,6 +436,16 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     } catch {
       return undefined
     }
+  }
+  /**
+   * **装配期 fail loud**（`spec/budget-duration-observability.md`、`spec/web-transport-public-deploy.md` AC-11）：
+   * 这些旋钮写错了不该等到第一次 `/chat`（成 500）或第一次切根（成 500）才暴露。纯校验，返回值不缓存。
+   */
+  {
+    const 配置env = opts.env ?? process.env
+    sessionBudgetFromEnv(配置env)
+    verifyBudgetFromEnv(配置env)
+    切根许可(配置env, opts.trust)
   }
   const compact = opts.compact ?? { ...SESSION_COMPACT_BUDGET } // 共享常量（spec/compaction.md 演进节）
   const launchToken = opts.launchToken ?? newLaunchToken()

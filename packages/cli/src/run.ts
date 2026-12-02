@@ -607,6 +607,8 @@ async function main() {
             // 停止时回报事实（spec/budget-duration-observability.md）：实际墙钟与「回合边界判据超了多少」直接给出，宿主不必自己算
             ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
             ...(result.budgetOverrunMs !== undefined ? { budgetOverrunMs: result.budgetOverrunMs } : {}),
+            // 整段墙钟（含 queued 回合）：`durationMs` 是这次进程调用的、`elapsedMs` 只是最后一个预算周期
+            ...(result.runElapsedMs !== undefined ? { runElapsedMs: result.runElapsedMs } : {}),
             // 收尾时在跑的后台任务数（issue #48）：宿主据此知道这次停止有没有留下尾巴
             ...(后台在跑 > 0 ? { backgroundTasksPending: 后台在跑 } : {}),
           }),

@@ -78,6 +78,10 @@ describe('时长预算可观测性的 HTTP 面（spec/budget-duration-observabil
     const src = await (await import('node:fs/promises')).readFile(new URL('../src/chat-routes.ts', import.meta.url), 'utf8')
     expect(src).toMatch(/onBudgetWarning: \(warning: BudgetTimeWarning\) => \{[\s\S]{0,160}deps\.live\.broadcast\(chatLogFile, 预算预警帧\(warning\)\)/)
     expect(src).toMatch(/收尾事实 = 预算收尾事实\(result\)/)
+    // 非流式也接预警（2026-12-02 对抗审查：/live 按会话订阅，与请求是否流式无关）
+    expect(src, 'onBudgetWarning 不许再被 `streamed ? … : {}` 包住').not.toMatch(/streamed\s*\?\s*\{\s*onBudgetWarning/)
+    // 异常路径也要填收尾事实（否则页面收到 {done:true} 不知道跑了多久）
+    expect(src).toMatch(/收尾事实 \?\?= \{ elapsedMs: Math\.max\(0, Date\.now\(\) - 本轮起点\) \}/)
     expect(src).toMatch(/\{ done: true, \.\.\.\(dropped > 0 \? \{ dropped \} : \{\}\), \.\.\.\(收尾事实 \?\? \{\}\) \}/)
   })
 })
