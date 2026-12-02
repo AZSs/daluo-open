@@ -367,6 +367,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     已忽略: menuDismissedFor === 输入原文,
     文件: fileIdx?.files ?? null,
     忙: busy,
+    技能: props.技能命令,
   })
   const menuCur = Math.max(0, Math.min(menuIdx, items.length - 1))
   const menuOpen = items.length > 0
@@ -661,7 +662,7 @@ function TuiApp(props: TuiAppProps): ReturnType<typeof h> {
     historyRef.current.push(text) // 入历史（刀5）：排队的那条也**在这一刻**才入，见 `queue.ts` 头注
     let cmd = parseCommand(text)
     // **技能斜杠命令**（`spec/builtin-skills.md` §2）：改写成提示词进模型；宿主命令同名时宿主优先。
-    const 技能提示 = 技能斜杠改写(text, props.技能名们 ?? [])
+    const 技能提示 = 技能斜杠改写(text, (props.技能命令 ?? []).map((c) => c.name))
     if (技能提示 !== undefined) {
       text = 技能提示
       cmd = null
