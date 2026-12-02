@@ -76,6 +76,7 @@
 - **没装 Playwright 时不静默降级**：回一段安装命令（`npm i -D playwright && npx playwright install chromium`），
   与 `repo_graph` 的「始终注册、给可行动错误」同一条口径。
 - 真浏览器驱动属**冒烟**（需要装浏览器），不进 pre-commit；pre-commit 钉的是缺失依赖与参数校验。
+  冒烟判据见 `packages/core/test/agent/web-verify.smoke.test.ts`（本地页 → 点击 → 文本 → 截图 → 控制台错误）。
 
 ### 4. `run-skill-generator` 内置技能（正文，默认不对模型可见）
 

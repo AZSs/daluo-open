@@ -14,7 +14,7 @@
  * 不靠解析散文字。路径缺省落 `.daluo/verify/`。
  */
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type { Tool } from '../tool.ts'
 import { WEB_VERIFY } from './names.ts'
@@ -160,9 +160,9 @@ export function createWebVerifyTool(): Tool {
           }
         }
         const title = await page.title()
-        await mkdir(join(cwd, '.daluo', 'verify'), { recursive: true }).catch(() => undefined)
-        const 绝对 = join(cwd, 截图)
-        await mkdir(join(绝对, '..'), { recursive: true }).catch(() => undefined)
+        // 相对路径按 `cwd` 落盘，绝对路径原样用（`join` 会把 `/a` 拼成 `cwd/a`，那是错的）
+        const 绝对 = isAbsolute(截图) ? 截图 : join(cwd, 截图)
+        await mkdir(dirname(绝对), { recursive: true }).catch(() => undefined)
         await page.screenshot({ path: 绝对, fullPage: true })
         const data: WebVerifyResultData = { url, title, screenshot: 截图, consoleErrors, 动作数: 动作.length }
         return {
