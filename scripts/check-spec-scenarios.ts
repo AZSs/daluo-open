@@ -229,6 +229,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/core/test/skill/verify-surface.test.ts',
       'packages/core/test/skill/verify-skill.test.ts',
       'packages/core/test/agent/web-verify.test.ts',
+      'packages/core/test/agent/desktop-verify.test.ts',
     ],
   },
   {

@@ -25,6 +25,8 @@ export const VERIFY_WORK = 'verify_work'
 export const REPORT_FINDINGS = 'report_findings'
 /** 按需 Playwright 的网页驱动（`spec/verify.md` §3）：驱动一次改动并留截图证据。 */
 export const WEB_VERIFY = 'web_verify'
+/** Playwright `_electron` 的桌面驱动（`spec/verify.md` §3）：驱动桌面应用并截图。 */
+export const DESKTOP_VERIFY = 'desktop_verify'
 export const DECLARE_UNVERIFIABLE = 'declare_unverifiable'
 export const TODO_WRITE = 'todo_write'
 export const ASK_USER_QUESTION = 'ask_user_question'
