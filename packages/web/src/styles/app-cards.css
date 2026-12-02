@@ -477,3 +477,18 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .commit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 7px; }
 .commit-done { font-size: 12px; color: var(--text-2); }
 .commit-done code { font-family: var(--mono); color: var(--text); }
+
+/* 评审发现卡片（spec/code-review.md §3）：严重度高→低用同一色阶，卡片本体与终端块区分 */
+.findings-card { margin: 6px 0 10px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.fc-head { padding: 8px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.fc-list { margin: 0; padding: 6px 0; list-style: none; }
+.fc-item { padding: 6px 12px; display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; }
+.fc-item + .fc-item { border-top: 1px dashed var(--border); }
+.fc-sev { font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.fc-sev-critical { color: var(--red); }
+.fc-sev-high { color: var(--amber); }
+.fc-sev-medium { color: var(--text-2); }
+.fc-sev-low { color: var(--text-3); }
+.fc-loc { border: 0; background: transparent; padding: 0; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
+.fc-title { font-size: 13px; }
+.fc-detail { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }

@@ -455,7 +455,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     singleActiveChannel: () => (channels.size === 1 ? [...channels.values()][0] : undefined),
     mods: modsServiceOf,
   })
-  const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, serveStatic } = 工具
+  const { buildTools, modelFor, modelCatalog, decisionFor, pageAssembly, buildSkills, skillGrants, serveStatic } = 工具
 
   /**
    * 切换活动工作区根（spec/settings.md 决策 3）：**作废并关闭缓存的工具装配**——
@@ -541,6 +541,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       effectiveProfile: { set: (value) => { effectiveProfile = value } },
       buildTools,
       buildSkills,
+      skillGrants,
       decisionFor,
       modelFor,
       activeProviderCfg,

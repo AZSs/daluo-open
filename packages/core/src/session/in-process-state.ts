@@ -39,6 +39,13 @@ export interface InProcessStateEntry {
  */
 export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
   {
+    file: 'packages/core/src/skill/hooks.ts',
+    symbol: '钩子表',
+    kind: 'seam',
+    why: '内置技能的代码钩子表（`spec/skill-hooks.md`）：随包发布的**静态配置**，不是会话真相；'
+      + '测试会临时注册/删除条目以钉住参数分支与来源隔离，进程死即灭、无需冷恢复。',
+  },
+  {
     file: 'packages/core/src/agent/file-gate.ts',
     symbol: '会话文件态表',
     kind: 'registry',

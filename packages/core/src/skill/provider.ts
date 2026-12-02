@@ -31,6 +31,13 @@ export interface SkillCandidate {
    * （`spec/skills-portability.md` 的自律：不做没有读者的解析分支）。
    */
   metadata?: SkillMetadata
+  /**
+   * **注册表盖章**：只有注册表认得的内置 provider（`BundledSkillProvider` 实例）产出的候选才带它。
+   *
+   * 为什么不用 `source === 'bundled'` 当信任边界：`source` 是 provider **自报**的字符串，任何 provider
+   * 都能返回它。代码钩子是可执行面，判定必须基于「谁产出的」，而不是「它说它是什么」。
+   */
+  trustedBundled?: true
 }
 
 /** frontmatter 原样（标量 / 列表）。**在通用契约层定义**，`fs-provider` 与 `registry` 都从这里取—— */
@@ -99,6 +106,8 @@ export interface SkillDeclarations {
   disallowedTools: readonly string[]
   /** 声明要挂的 hook（本版只解析与告知，不执行）。 */
   hooks: readonly string[]
+  /** 声明「加载后放行」的工具（`allowed-tools`，`spec/builtin-skills.md` §3：追加授权，不是限制）。 */
+  allowedTools: readonly string[]
 }
 
 /** 从 frontmatter 里读声明面（纯函数；未知/坏形状一律当空，不抛）。 */
@@ -120,6 +129,7 @@ export function skillDeclarationsOf(metadata: SkillMetadata | undefined, name: s
     aliases: 列表(['aliases', 'alias']).filter((a) => a !== name.trim()),
     disallowedTools: 列表(['disallowed-tools', 'disallowed_tools', 'disallowedTools']),
     hooks: 列表(['hooks', 'hook']),
+    allowedTools: 列表(['allowed-tools', 'allowed_tools', 'allowedTools']),
   }
 }
 

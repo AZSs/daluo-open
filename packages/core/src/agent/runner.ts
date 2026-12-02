@@ -394,6 +394,11 @@ export interface RunInput {
    * **过滤**——三个出口（listing / 工具 description / 加载面）都从过滤后的这一份派生。
    */
   skillAllowlist?: readonly string[]
+  /**
+   * **本次 run 的技能运行时**（`spec/builtin-skills.md` §3/§4）：`allowed-tools` 的授权集合与
+   * 插值执行器。缺省 = 不声明规则、正文不插值（逐字同接入前）。宿主负责 run 结束时 `grants.clear()`。
+   */
+  skillRuntime?: import('../skill/runtime.ts').SkillRuntime
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 的 LLM 调用 abort。 */
   signal?: AbortSignal
   /**
@@ -1000,7 +1005,7 @@ export class AgentRunner {
     }
     // skill 工具（spec/skill.md）：发现 + 档白名单（`skillAllowlist`）+ 造工具都在 `装配技能面`——
     // listing / description / 加载面同源于过滤后的那一份（只收 listing 是假绿）。
-    const 技能面 = await 装配技能面(input.skills, input.env?.cwd ?? process.cwd(), input.skillAllowlist)
+    const 技能面 = await 装配技能面(input.skills, input.env?.cwd ?? process.cwd(), input.skillAllowlist, input.skillRuntime)
     if (技能面.tool !== undefined) registry.register(技能面.tool)
     // **异步任务的唯一查询入口**（spec/tool-registry.md「归一查询」，2026-09-13）：归一掉
     // 原先的 task_output / subagent_query / member_result 三个查询工具。按**可用来源**装配

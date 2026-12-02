@@ -21,6 +21,8 @@ export const RECALL = 'recall'
 export const FORGET = 'forget'
 export const LSP = 'lsp'
 export const VERIFY_WORK = 'verify_work'
+/** 结构化评审发现（`spec/code-review.md`）：给渲染层的 `data.findings`，不靠散文。 */
+export const REPORT_FINDINGS = 'report_findings'
 export const DECLARE_UNVERIFIABLE = 'declare_unverifiable'
 export const TODO_WRITE = 'todo_write'
 export const ASK_USER_QUESTION = 'ask_user_question'
