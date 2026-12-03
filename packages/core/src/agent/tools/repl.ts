@@ -16,6 +16,7 @@
 import vm from 'node:vm'
 
 import type { Tool } from '../tool.ts'
+import { resolveToolName } from '../tool-aliases.ts'
 import { LSP, READ_FILE, REPL, GREP, GLOB } from './names.ts'
 
 /** 第一版能被脚本调用的工具（**显式名单**：不按 `readOnly === true` 取——那会带进 open_file/notify/monitor）。 */
@@ -142,6 +143,11 @@ export async function runReplScript(input: {
       if (typeof prop !== 'string') return undefined
       const 命中 = target[prop]
       if (命中 !== undefined) return 命中
+      // 名字归一（`T-05`）：脚本里可能写 `tools.Read(...)`/`tools.read_file(...)`（别的 harness 的写法），
+      // 归一到本轮允许集里的规范名；仍认不出就走下面那条可读错误。
+      const 规范 = resolveToolName(prop, 允许)
+      const 归一 = 规范 === undefined ? undefined : target[规范]
+      if (归一 !== undefined) return 归一
       return async (): Promise<unknown> => {
         throw new Error(
           `repl: 工具 ${prop} 不在本轮可用集合（只读名单：${允许.join(' / ')}）——`

@@ -115,6 +115,39 @@ describe('createSubagentTool（依赖注入单元）', () => {
 
     expect(received[0]?.tools?.map((t) => t.name)).toEqual(['read'])
   })
+
+  it('名字归一（T-05）：模型写 Read 也能命中 read', async () => {
+    const received: { tools?: readonly Tool[] }[] = []
+    const tool = createSubagentTool({
+      annotate: async () => {},
+      subagentTools: [readFileTool],
+      runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl', sessionId: 'x' } },
+    })
+    await tool.run({ task: 'x', tools: ['Read'] })
+    expect(received[0]?.tools?.map((t) => t.name)).toEqual(['read'])
+  })
+
+  it('★ 显式名单全认不出 ⇒ 零工具，**不许回退成全部**（最小权限）', async () => {
+    const received: { tools?: readonly Tool[] }[] = []
+    const tool = createSubagentTool({
+      annotate: async () => {},
+      subagentTools: [readFileTool],
+      runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl', sessionId: 'x' } },
+    })
+    await tool.run({ task: 'x', tools: ['ghost_only'] })
+    expect(received[0]?.tools?.map((t) => t.name)).toEqual([])
+  })
+
+  it('显式空名单 ⇒ 零工具（与「没给 = 全部」区分开）', async () => {
+    const received: { tools?: readonly Tool[] }[] = []
+    const tool = createSubagentTool({
+      annotate: async () => {},
+      subagentTools: [readFileTool],
+      runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl', sessionId: 'x' } },
+    })
+    await tool.run({ task: 'x', tools: [] })
+    expect(received[0]?.tools).toEqual([])
+  })
 })
 
 describe('makeAnnotator（串行 append——防并行 subagent 撞 EventLog seq）', () => {

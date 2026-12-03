@@ -752,6 +752,27 @@
       "fixed": 13,
       "verdict": "fixed",
       "evidence": "两路 claude-code 只读对抗审查（语义/兼容 + 测试/闸）+ 逐条复核（其 Bash 受限，动态结论由我实跑复现）。P0：外挂钩子 matchesTool 按裸名精确比，旧配置 write_file 的 PreToolUse 守卫改名后静默失效（hooks/external.ts:107），已两侧归一并补旧名用例；P1：agent 档 tools 写旧名会让 narrowTools 抛「装配目录里没有」、服务端每请求 400（profile.ts:158），解析期归一。P1（闸）：read/write 移出 UNAMBIGUOUS 后 4 处 new Set(['write',…]) 落在闸外，改走 names.ts 常量；tool-names 反向自检与 tools-catalog 的子串断言（read 是 read_file 的子串）改用词边界；负向数组断言补 write_file。P2 已修：auth stats / Web 汇总 / permissions 遮蔽诊断 / disallowed-tools 渲染 / subagent({tools}) 的旧名归一；session-files 补旧名用例。误报 1：lessons 的「需先 read」本就能命中「需先 read_file」（实测子串）。未修如实记：其余 git 子进程未全走 gitSpawnEnv（钩子环境潜在认错仓库，非本次引入）、multiedit 的 edits[] 未被 mutationPaths/turn-changes/compaction 识别（pre-existing）、完成门旧名归一仅构造性保证。复跑：npx vitest run packages/core/test/hooks/external-hooks.test.ts packages/core/test/agent/profile.test.ts packages/core/test/agent/session-files.test.ts"
+    },
+    {
+      "id": "T-05-r1",
+      "date": "2026-12-03",
+      "scope": [
+        "packages/core/src/agent/tool-aliases.ts",
+        "packages/core/src/agent/tool-registry.ts",
+        "packages/core/src/agent/request-step.ts",
+        "packages/core/src/agent/permission-rules.ts",
+        "packages/core/src/hooks/external.ts",
+        "packages/core/src/plugin/tools.ts",
+        "packages/core/src/agent/tools/subagent.ts",
+        "packages/core/src/agent/tools/workflow.ts",
+        "packages/core/src/agent/tools/repl.ts",
+        "packages/core/src/session/event/schema-assistant.ts"
+      ],
+      "rounds": 1,
+      "findings": 14,
+      "fixed": 12,
+      "verdict": "fixed",
+      "evidence": "两路 claude-code 只读对抗审查（安全/语义 + 测试/契约）+ 逐条复核（它们 Bash 受限，动态结论由我实跑）。P1×2 已修：①permission.rules 只做旧名映射，`deny Write`/`deny Task` 在归一后的调用上静默不命中——改成规则名与调用名双向归一（同一个工具），外挂 hook matcher 同步；②插件撞名守卫只比精确名，插件叫 `Read`/`read_file` 会精确抢走模型写的兼容拼写——mergeTools 改按等价类判。P2 已修：subagent({tools}) 全认不出回退全量（改回零）、resolveName 与 dispatch 的 list/get 口径不一致（候选逐个过 get）、REPL/workflow 未接归一、别名表自映射与 SendMessage 错配（删）、tool-registry 精确层无判据、e2e 断言用整串 toContain（改按 tool-call 块）、undo 声明与用例数不符。另把 `DALUO_TOOL_GROUPS` 与 agent 档 `tools` 也接上同一套归一。未修如实记：参数名不翻译（cc file_path vs 本仓 path，响亮失败）、MCP server 与 external-import 有意不归一。复跑：npx vitest run packages/core/test/agent/tool-registry.test.ts packages/core/test/agent/permission-rules.test.ts packages/core/test/plugin/tools.test.ts packages/core/test/hooks/external-hooks.test.ts"
     }
   ]
 }

@@ -213,6 +213,11 @@ describe('[AC-5] DALUO_TOOL_GROUPS 坏值 fail loud 并点名', () => {
     expect(config?.组们('write')).toEqual(['k'])
   })
 
+  it('别名/大小写也认（T-05）：Task 与 Write 按装配目录归一', () => {
+    expect(解析工具组(JSON.stringify({ k: ['Write'] }), ['write'])?.组们('write')).toEqual(['k'])
+    expect(解析工具组(JSON.stringify({ k: ['Task'] }), ['subagent'])?.组们('subagent')).toEqual(['k'])
+  })
+
   it('★ 启动即抛：坏配置的 run reject，工具不执行', async () => {
     process.env.DALUO_TOOL_GROUPS = '{bad'
     const x = 文器('x_tool')

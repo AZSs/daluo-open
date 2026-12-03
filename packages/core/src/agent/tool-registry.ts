@@ -66,7 +66,7 @@ export class ToolRegistry {
   }
 
   /**
-   * **把模型写的名字归一到本表里的规范名**（`T-04`）：找不到返回 `undefined`。
+   * **把模型写的名字归一到本表里的规范名**（`T-05`）：找不到返回 `undefined`。
    *
    * 顺序（每一步都先过可见性——restriction 不放行的名字不该因为「能归一」就变得可用）：
    * 1. 精确名；
@@ -78,7 +78,11 @@ export class ToolRegistry {
    * 为什么不做通用模糊匹配：编辑距离会把名字猜成另一把真实工具，静默执行错工具，比报错危险。
    */
   resolveName(raw: string): string | undefined {
-    return resolveToolName(raw, this.list().map((t) => t.name))
+    // 候选名要**逐个过一遍 `get()`**：`list()` 对「子层注册、父层 restriction 不放行」的工具会给出
+    // 可见的错觉（父层 restriction 只作用于父层自己的工具），而派发用的是 `get()`。两边必须同一口径，
+    // 否则会出现「归一到 foo、dispatch 却拒绝」。
+    const 可见 = this.list().filter((t) => this.get(t.name) !== undefined).map((t) => t.name)
+    return resolveToolName(raw, 可见)
   }
 
   /** 可见工具（本层 + 父层未遮蔽，再经本层 restriction 过滤；父层 restriction 已在 parent.list() 内应用）。 */

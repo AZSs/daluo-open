@@ -202,6 +202,12 @@ describe('narrowTools（工具白名单）', () => {
     expect(() => narrowTools(parseAgentProfile('x', 档文本('tools: [read, web_search]')), 目录))
       .toThrow(/没有的工具：web_search（可用：read）/)
   })
+
+  it('白名单里的别名/大小写按装配目录归一（T-05）', () => {
+    const 目录 = [工具('read'), 工具('subagent'), 工具('bash')]
+    expect(narrowTools(parseAgentProfile('x', 档文本('tools: [Read, Task]')), 目录).map((t) => t.name))
+      .toEqual(['read', 'subagent'])
+  })
 })
 
 describe('narrowMcpTools（MCP server 子集）', () => {

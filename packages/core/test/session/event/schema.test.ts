@@ -82,6 +82,12 @@ describe('SessionEvent.message/assistant（ContentPart）', () => {
       content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', rawToolName: 'Read', input: {} }],
     })
     expect(带.success).toBe(true)
+    // 「可省」也要显式钉住：不带这个键的老形状照样合法（不然向后兼容只是口头承诺）。
+    const 省 = SessionEvent.safeParse({
+      sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: {} }],
+    })
+    expect(省.success).toBe(true)
     const 空 = SessionEvent.safeParse({
       sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/assistant',
       content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', rawToolName: '', input: {} }],
