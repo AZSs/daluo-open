@@ -47,6 +47,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
 import { splitFrontmatter, type FrontmatterValue } from '../skill/fs-provider.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 
 /** 档文件大小上限（字节）：整份进 system 首段，无上限等于让一个文件把上下文吃满。 */
 export const MAX_AGENT_PROFILE_BYTES = 64 * 1024
@@ -262,7 +263,7 @@ export function parsePluginAgentProfile(
     source,
     scope: 'plugin',
     plugin,
-    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(warnings.length > 0 ? { warnings: warnings.map((w) => 诊断单行(w)) } : {}),
   }
 }
 

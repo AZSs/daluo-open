@@ -23,9 +23,10 @@ import { 跑mod, type ModInstance } from './sandbox.ts'
 
 export { MOD_SOURCE_EXTENSIONS }
 
+import { 诊断单行 } from './diagnostics.ts'
+
 function 单行原因(s: string, max = 300): string {
-  const t = s.replace(/\s+/g, ' ').trim()
-  return t.length > max ? `${t.slice(0, max)}…` : t
+  return 诊断单行(s, max)
 }
 
 export interface 加载结果 {
@@ -89,7 +90,8 @@ export function 加载mods(input: {
   const 坏掉: { 文件: string; 原因: string }[] = []
   /** 本轮真实产出的 id（装上 + 坏掉 + 命令面包名）：热重载的存活集只能来自它。 */
   const 本次ids: string[] = []
-  const 日志 = input.日志 ?? ((level, 文本) => { if (level !== 'log') console.warn(文本) })
+  const 原日志 = input.日志 ?? ((level: 'log' | 'warn' | 'error', 文本: string) => { if (level !== 'log') console.warn(文本) })
+  const 日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => 原日志(level, 诊断单行(文本))
   const store根 = join(input.dir, '.daluo-store')
   const 工作区 = input.workspace
   /** 写权限档（AC-41）：非法值 **fail-closed** 当只读，并出声（不静默变成可写）。 */
@@ -177,7 +179,7 @@ export function 加载mods(input: {
   const 收扫描 = (scan: ReturnType<typeof 发现插件包s>): void => {
     for (const b of scan.bad) {
       const 原因 = 单行原因(`插件包坏了：${b.reason}`)
-      坏掉.push({ 文件: basename(b.dir), 原因 })
+      坏掉.push({ 文件: 诊断单行(basename(b.dir)), 原因 })
       商店.记坏(basename(b.dir), 原因)
       日志('warn', `插件包 ${b.dir} 加载失败：${原因}`)
     }
@@ -194,7 +196,7 @@ export function 加载mods(input: {
   } catch (e) {
     // **坏 root manifest 不能拖垮子包**（对抗验收 P2）：root 记坏，子目录照常发现
     const 原因 = 单行原因(`插件包扫描失败：${e instanceof Error ? e.message : String(e)}`)
-    坏掉.push({ 文件: basename(input.dir), 原因 })
+    坏掉.push({ 文件: 诊断单行(basename(input.dir)), 原因 })
     商店.记坏(basename(input.dir), 原因)
     日志('warn', 原因)
     try { 收扫描(发现插件包s(input.dir)) } catch { /* 子包扫描自己也坏就到此为止 */ }
@@ -230,7 +232,7 @@ export function 加载mods(input: {
       编译后 = 编译mod入口(文件, pkg.dir)
     } catch (e) {
       const 原因 = 单行原因(`编译失败：${e instanceof Error ? e.message : String(e)}`)
-      坏掉.push({ 文件: id, 原因 })
+      坏掉.push({ 文件: 诊断单行(id), 原因 })
       本次ids.push(id)
       商店.记坏(id, 原因)
       日志('warn', `mod ${id} 加载失败：${原因}`)
@@ -282,7 +284,7 @@ export function 加载mods(input: {
       商店.设命令s(id, {})
       商店.设(id, undefined)
       商店.设面板(id, undefined)
-      坏掉.push({ 文件: id, 原因 })
+      坏掉.push({ 文件: 诊断单行(id), 原因 })
       本次ids.push(id)
       商店.记坏(id, 原因)
       日志('warn', `mod ${id} 加载失败：${原因}`)
@@ -509,7 +511,7 @@ export function 加载mods(input: {
       本次ids.push(id)
     })().catch((e: unknown) => {
       const 原因 = 单行原因(`CC mod 启动失败：${e instanceof Error ? e.message : String(e)}`)
-      坏掉.push({ 文件: id, 原因 })
+      坏掉.push({ 文件: 诊断单行(id), 原因 })
       本次ids.push(id)
       商店.记坏(id, 原因)
       日志('warn', `CC mod ${id} 加载失败：${原因}`)

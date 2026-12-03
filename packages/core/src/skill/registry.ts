@@ -13,6 +13,7 @@
  */
 import { BundledSkillProvider } from './bundled-provider.ts'
 import { skillDeclarationsOf, 别名表Of } from './provider.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 import type {
   SkillCandidate,
   SkillDefinition,
@@ -40,7 +41,8 @@ export class SkillRegistry {
   private readonly warn: (message: string) => void
 
   constructor(opts: { warn?: (message: string) => void } = {}) {
-    this.warn = opts.warn ?? ((m) => console.warn(m))
+    const 原 = opts.warn ?? ((m: string) => console.warn(m))
+    this.warn = (m) => 原(诊断单行(m))
   }
 
   /** 注册 provider（顺序即优先级：先注册者胜）。重名 → 抛（配置错误应响）。 */

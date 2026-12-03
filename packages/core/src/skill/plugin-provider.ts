@@ -15,6 +15,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import { SKILL_PLUGIN_MANIFEST_PATHS, 读插件包 } from '../mods/packages.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 import { parseSkillMd } from './fs-provider.ts'
 import type {
   SkillCandidate,
@@ -131,7 +132,8 @@ export class PluginSkillProvider implements SkillProvider {
 
   constructor(opts: PluginSkillProviderOptions) {
     this.pluginsDir = opts.pluginsDir
-    this.warn = opts.warn ?? ((m) => console.warn(m))
+    const 原 = opts.warn ?? ((m: string) => console.warn(m))
+    this.warn = (m) => 原(诊断单行(m))
   }
 
   async list(options: SkillLookupOptions): Promise<readonly SkillCandidate[] | SkillProviderObservation> {

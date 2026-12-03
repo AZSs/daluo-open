@@ -5,6 +5,7 @@
  * 会让别处要么重复实现、要么干脆没有（真实漂移：HTTP server 一直没有 MCP 工具）。
  */
 import type { Tool } from '../agent/tool.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 import { parseMcpServersEnv } from './env.ts'
 import type { McpEnvServer } from './env.ts'
 import { connectMcpServer } from './tools.ts'
@@ -27,6 +28,8 @@ export function mcpTrustAnnotations(
   if (raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes') return true
   throw new Error(`${MCP_TRUST_ANNOTATIONS_ENV}=${raw} 不认识：写 1/0（true/false、on/off 也认；不设 = 关）`)
 }
+
+const 警 = (m: string): void => console.warn(诊断单行(m))
 
 export interface McpAssemblyHandle {
   /** 全部成功 server 的工具（mcp__<server>__<tool>）。 */
@@ -72,19 +75,19 @@ export async function mcpAssemblyFromEnv(
   const parsed = parseMcpServersEnv(env)
   const extras = opts?.extraServers ?? []
   if (!parsed && env.DALUO_MCP_SERVERS) {
-    console.warn('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），该来源忽略')
+    警('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），该来源忽略')
   }
   if (!parsed && extras.length === 0) return undefined
   if (parsed) {
     for (const issue of parsed.issues) {
-      console.warn(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)
+      警(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)
     }
   }
   const servers: McpEnvServer[] = [...(parsed?.servers ?? [])]
   const names = new Set(servers.map((s) => s.serverName))
   for (const cfg of extras) {
     if (names.has(cfg.serverName)) {
-      console.warn(`插件 MCP server '${cfg.serverName}' 与显式 DALUO_MCP_SERVERS 同名，已忽略插件声明`)
+      警(`插件 MCP server '${cfg.serverName}' 与显式 DALUO_MCP_SERVERS 同名，已忽略插件声明`)
       continue
     }
     names.add(cfg.serverName)
@@ -103,7 +106,7 @@ export async function mcpAssemblyFromEnv(
           ),
         }
       } catch (err) {
-        console.warn(`DALUO_MCP_SERVERS server '${cfg.serverName}' 连接失败：${err instanceof Error ? err.message : String(err)}（跳过该 server）`)
+        警(`DALUO_MCP_SERVERS server '${cfg.serverName}' 连接失败：${err instanceof Error ? err.message : String(err)}（跳过该 server）`)
         return { cfg, handle: undefined }
       }
     }),

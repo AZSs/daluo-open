@@ -10,6 +10,7 @@
  */
 
 import { 加载mods, type 加载结果 } from './loader.ts'
+import { 诊断单行 } from './diagnostics.ts'
 import { createModBandStore, type ModPromptRequest } from './store.ts'
 import { spawn } from 'node:child_process'
 import { watch, type FSWatcher } from 'node:fs'
@@ -360,7 +361,7 @@ export function createModManager(input: ModManagerOptions): ModManager {
    */
   const 日志 = (level: 'log' | 'warn' | 'error', 文本: string): void => {
     try {
-      原日志(level, 文本)
+      原日志(level, 诊断单行(文本))
     } catch {
       // 诊断面坏了就静默：mod 面不该因此起不来
     }
