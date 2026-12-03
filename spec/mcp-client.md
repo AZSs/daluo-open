@@ -6,7 +6,7 @@
 
 ## Problem Statement
 
-daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部服务…）。MCP 是标准通道。v1 范围 = **stdio + streamable-http + legacy SSE**；OAuth、WS/SDK 留后续（触发场景再长）。
+daluo 内置工具集外，需要接入外部工具（编译器/lint/db/内部服务…）。MCP 是标准通道。v1 范围 = **stdio + streamable-http + legacy SSE + WebSocket**；OAuth、SDK 留后续（触发场景再长）。
 
 ## Solution
 

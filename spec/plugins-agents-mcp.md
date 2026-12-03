@@ -49,7 +49,7 @@
 - `effects` 缺省 `world`（fail-closed）；**插件来源不采信第三方自报的 `effects`**，合法值也强制 world（受限档仍 ask），非法值逐条 issue。
   连接在 MCP 装配时发生，加载期不 spawn。
 - manifest `mcpServers` 只收 **对象**；string/array/MCPB 明确报不支持（Wave 同口径）。
-- `sse`/`sse-ide` 支持（映射为 legacy HTTP+SSE，见 `spec/mcp-sse.md`）；`ws`/`sdk` 不支持：单条 issue + 跳过，不猜成 http。
+- `sse`/`sse-ide` 支持（映射为 legacy HTTP+SSE，见 `spec/mcp-sse.md`）；`ws` 支持（见 `spec/mcp-ws.md`）；`sdk` 不支持：单条 issue + 跳过，不猜成 http。
 - 单个 server 坏（缺 command/url、非法 name、连接失败）只影响该 server；插件其余组件照常。
 - 开关：`DALUO_PLUGIN_MCP` 缺省开；`0/false/off/no` 关；坏值 fail loud。关闭时不读插件 MCP 声明。
 - 显式 `DALUO_MCP_SERVERS` 与插件同名 ⇒ 显式胜出并 warn；插件同名之间先者胜并 warn。
@@ -62,7 +62,7 @@
 | agent 危险声明 | `permissionMode/hooks/mcpServers` 故意忽略 | 解析 agent 文件，插件 agent 只读 | 由 composition 决定 | 同样忽略并 warn（安全口径） |
 | MCP 来源 | `.mcp.json` + manifest；manifest 优先 | `.mcp.json` + manifest；`.mcp.json` 优先 | config-only bundle + Cordis patch | 两者都认，按 manifest 形状分流 |
 | MCP 形态 | string/array/object/MCPB | 仅 object（manifest） | Cordis patch | 仅 object；string/array/MCPB 不支持 |
-| transport | stdio/sse/http/ws/sdk | stdio/sse/http | stdio/sse/http | stdio/sse/http；ws/sdk 不支持 |
+| transport | stdio/sse/http/ws/sdk | stdio/sse/http | stdio/sse/http | stdio/sse/http/ws；sdk 不支持 |
 | 入口 | 有 plugin agent | 有 plugin agent | composition | agents 仅 server `/chat`；MCP 全入口 |
 
 ## 验收场景
@@ -72,7 +72,7 @@
 - AC-3：假设插件 agent 是越界软链/硬链、超过 64KB、或 agents 目录是软链，当加载，则跳过并点名，其它 agent 与插件不受影响；加载期不执行插件代码。
 - AC-4：假设插件根 `.mcp.json` 是包裹或扁平形态、manifest 有内联 `mcpServers`，当读取，则 stdio 的 `command/args/env/cwd` 与 http 的 `url/headers` 被映射成 `McpEnvServer`；`effects` 缺省 world。
 - AC-5：假设同一插件同时声明 `.mcp.json` 与 manifest `mcpServers` 的同名 server，则 CC manifest 包的 manifest 胜、Wave 包的 `.mcp.json` 胜、大罗根 manifest 的 manifest 胜；显式 `DALUO_MCP_SERVERS` 高于所有插件。
-- AC-6：假设 manifest `mcpServers` 是 string/array、server 用 ws/sdk、或某个 server 缺 command/url，当读取，则逐条 issue 并只跳过该 server；sse/sse-ide 正常映射；其它 server 与插件其它能力照常。
+- AC-6：假设 manifest `mcpServers` 是 string/array、server 用 sdk、或某个 server 缺 command/url，当读取，则逐条 issue 并只跳过该 server；sse/sse-ide/ws 正常映射；其它 server 与插件其它能力照常。
 - AC-7：假设 `DALUO_PLUGIN_MCP` 未设/`0`/`off`/`1`/`abc`，当装配，则分别默认开/关/关/开/装配期抛；关闭时不读插件 MCP 声明；加载期不 spawn server。
 - AC-8：假设 CLI 用 `assembleProductTools({ configHome })`、server 用 `buildTools()`，当插件声明 MCP，则工具面出现 `mcp__<server>__<tool>`；server `/chat` 的 `agentProfile` 能选中插件 agent，且 `mcp: []` 会把插件 MCP 工具一起收掉、`mcp:[插件server]` 不 400；CLI 的 `--agent` 已接（见 `spec/cli-agent.md`）。
 - AC-9：假设临时 XDG 装一个同时带插件 agent 与 stdio MCP echo 的插件，当 server `/chat` 选中该 agent、CLI 会话调用 echo，则 agent 的 scope=plugin、echo 回执来自插件 MCP；显式 env 同名 server 覆盖插件版本。CLI 的 `--agent` 已接（见 `spec/cli-agent.md`）。

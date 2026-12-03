@@ -332,7 +332,21 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
     expect(r.issues).toEqual([])
   })
 
-  it('[AC-6] ★ manifest string/array、ws/sdk、坏 server：逐条 issue，只跳过该条', async () => {
+  it('[AC-2] ★ 插件 .mcp.json 的 ws 映射为 ws；sdk 仍 issue', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写(join(包, '.mcp.json'), JSON.stringify({
+      mcpServers: {
+        w: { type: 'ws', url: 'wss://x/ws' },
+        sdk: { type: 'sdk', url: 'sdk://x' },
+      },
+    }))
+    const r = pluginMcpServers(根, { env: {} })
+    expect((r.servers[0] as any)?.transport).toBe('ws')
+    expect(r.issues.some((i) => i.reason.includes('sdk'))).toBe(true)
+  })
+
+  it('[AC-6] ★ manifest string/array、sdk、坏 server：逐条 issue，只跳过该条', async () => {
     const 根 = await 临时目录()
     const 包 = await 建包(根, 'p', 'cc', 'p', {
       mcpServers: { good: { command: 'node' }, bad: {} },
@@ -340,7 +354,7 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
     await 写(join(包, '.mcp.json'), JSON.stringify({
       mcpServers: {
         sse: { type: 'sse', url: 'https://example.com/sse' },
-        ws: { type: 'ws', url: 'wss://example.com/ws' },
+        sdk: { type: 'sdk' },
       },
     }))
     const r = pluginMcpServers(根, { env: {} })
