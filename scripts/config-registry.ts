@@ -98,6 +98,7 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_PLUGIN_LOAD_TIMEOUT_MS', 用途: '插件单条目加载超时 ms（0 = 关闭）', 缺省: '10000（上限 300000）', 落点: 'spec/plugin-system.md' },
   { 名: 'DALUO_PLUGINS', 用途: '插件路径清单', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
   { 名: 'DALUO_PLUGINS_FILE', 用途: '插件清单文件路径', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
+  { 名: 'DALUO_PLUGIN_MCP', 用途: '插件包 `.mcp.json` / manifest `mcpServers` 接进 MCP 装配（默认开；写 0 关）', 缺省: '开（不设 = 读插件 MCP；0/false/off 关）', 落点: 'spec/plugins-agents-mcp.md' },
   { 名: 'DALUO_PLUGIN_SKILLS', 用途: '把 `<configHome>/plugins/<pkg>/skills/**/SKILL.md` 注册进技能面（来源=插件包）；写 1 开', 缺省: '关（不设 = 不扫插件 skills，技能列表与改动前逐字一致）', 落点: 'spec/mods-cc.md', 默认关的子系统: true },
   { 名: 'DALUO_PORT', 用途: '`daluo serve` 监听端口', 缺省: '0（随机）', 落点: 'spec/b3-server.md' },
   { 名: 'DALUO_PROFILE', 用途: '权限档（read-only/workspace/danger-full）', 缺省: 'danger-full', 落点: 'spec/policy.md' },

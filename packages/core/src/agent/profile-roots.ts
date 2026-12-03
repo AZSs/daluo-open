@@ -15,6 +15,8 @@
  */
 import { join } from 'node:path'
 
+import { pluginAgentProfileRoots as 插件档目录s } from './plugin-agents.ts'
+
 /** 旋钮名（`scripts/config-registry.ts` 登记同一份，闸双向穷尽校验）。 */
 export const 用户级档目录旋钮 = 'DALUO_AGENT_PROFILE_USER'
 
@@ -37,7 +39,14 @@ export function 用户级档目录开着(env: Record<string, string | undefined>
  */
 export interface AgentProfileRoot {
   dir: string
-  scope: 'user' | 'project'
+  scope: 'user' | 'project' | 'plugin'
+  /** 插件来源（scope=plugin 时由 pluginAgentProfileRoots 填）。 */
+  plugin?: string
+  /**
+   * 安全文件映射（插件根用）：命名空间名 → 已校验的绝对路径。
+   * 普通 user/project 根不填，仍按 `<dir>/<name>.md` 读。
+   */
+  files?: ReadonlyMap<string, string>
 }
 
 /**
@@ -52,5 +61,9 @@ export function agentProfileRoots(
   env: Record<string, string | undefined>,
 ): AgentProfileRoot[] {
   const 项目级: AgentProfileRoot = { dir: join(projectRoot, '.daluo', 'agents'), scope: 'project' }
-  return 用户级档目录开着(env) ? [{ dir: join(configDir, 'agents'), scope: 'user' }, 项目级] : [项目级]
+  return [
+    ...(用户级档目录开着(env) ? [{ dir: join(configDir, 'agents'), scope: 'user' as const }] : []),
+    项目级,
+    ...插件档目录s(configDir),
+  ]
 }

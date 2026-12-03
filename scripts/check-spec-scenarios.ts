@@ -38,6 +38,15 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     spec: 'spec/web-transport-api-plane.md',
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],
   },
+  {
+    spec: 'spec/plugins-agents-mcp.md',
+    测试: [
+      'packages/core/test/plugin-agents-mcp.test.ts',
+      'packages/cli/test/plugin-mcp.test.ts',
+      'packages/server/test/plugin-agents-mcp.test.ts',
+      'packages/server/test/chat-agent-profile.test.ts',
+    ],
+  },
   { spec: 'spec/mods-cc.md', 测试: ['packages/core/test/mods-cc.test.ts', 'packages/core/test/mods-cc-manager.test.ts', 'packages/cli/test/tui-mods-command.test.ts', 'packages/cli/test/chat-mods-command.test.ts', 'packages/core/test/mods-command-md.test.ts', 'packages/core/test/skill-plugin.test.ts', 'packages/cli/test/plugin-skills.test.ts', 'packages/server/test/skill-plugin.test.ts'] },
   {
     spec: 'spec/mods-isolation.md',

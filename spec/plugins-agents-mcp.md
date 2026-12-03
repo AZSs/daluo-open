@@ -1,0 +1,91 @@
+# 插件包内 agents 与 MCP（声明式组件）
+
+> 状态：**本轮新增**。范围：把插件包里的 `agents/**/*.md` 接进大罗 agent 档，把 `.mcp.json` /
+> manifest `mcpServers` 接进现有 MCP 装配。**不执行插件代码**：agents 是 Markdown 数据，MCP 是
+> server 配置；加载期只读 JSON/文件，连接发生在会话装配时。
+
+## 用户故事
+
+- 作为**写 Wave/CC 插件的作者**，我要把 `agents/` 与 `.mcp.json` 随插件分发，以便安装插件的人不用手工
+  复制 agent 文件或把 MCP 配置抄进 `DALUO_MCP_SERVERS`。
+- 作为**大罗维护者**，我要插件组件与项目/用户级组件有确定的优先级与安全门，以便「装插件」不会静默顶掉
+  我写的 agent、也不会让插件里的单个坏 server 拖垮整个插件。
+
+## 来源与优先级
+
+| 面 | 来源 | 优先级 |
+|---|---|---|
+| agents | `<pkg>/agents/**/*.md`（递归，深度 ≤8，最多 200 个） | user/project 用 plain 名；插件 agent 用 `<plugin>:<path>` 命名空间，**不与前者撞名**；插件之间按 manifest.name 码点序 |
+| MCP | 插件根 `.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象） | 显式 `DALUO_MCP_SERVERS` **永远最高**；插件之间按 manifest.name 码点序；同名先者胜并点名 |
+| MCP（同一插件内） | 见下表 | 按 manifest 形状分流，**不猜** |
+
+### MCP 同名优先级（按 manifest 形状）
+
+| manifest | 同插件内同名 |
+|---|---|
+| `.claude-plugin/plugin.json`（CC） | manifest `mcpServers` > `.mcp.json`（CC 行为） |
+| `.wave-plugin/plugin.json`（Wave） | `.mcp.json` > manifest `mcpServers`（Wave A-023） |
+| 根 `plugin.json`（大罗） | manifest `mcpServers` > `.mcp.json`（与 CC 一致） |
+
+## agents：映射与安全子集
+
+- 文件命名：`<manifest.name>:<相对 agents 的路径去 .md，冒号连接>`。例：`p/review/bug.md` → `p:review:bug`；
+  扁平 `p/helper.md` → `p:helper`。这样 CC 的递归命名与 Wave 的扁平命名都覆盖。
+- 支持的 frontmatter：`description`、`model`、`tools`、`skills`、`subagents`；正文进 prompt。
+  `model: inherit` → 跟随会话（undefined）。
+- **忽略并 warn**（大罗无对应能力，或按 CC 安全口径故意不解析）：`permissionMode`、`hooks`、`mcpServers`、
+  `disallowedTools`、`color`、`background`、`memory`、`isolation`、`effort`、`maxTurns`、`mcp`、
+  `name` 以及未知键。忽略不让整个 agent 失败。
+- `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 在 prompt 中替换为插件包根 realpath。
+- 安全：包内 realpath、普通文件、≤64KB、`nlink=1`、不跟随目录软链；越界/坏文件点名跳过，不拖垮其它 agent。
+- 入口：**server `/chat` 的 `agentProfile`** 可以按命名空间名选中；CLI/run/tui 目前没有 `--agent` 入口，
+  本轮不假装 CLI 可用（另立一项）。
+
+## MCP：映射与安全
+
+- 支持 stdio：`command`、`args`、`env`、`cwd`、`timeoutMs`、`effects`；http：`url`、`headers`、
+  `timeoutMs`、`effects`（`type`/`transport` 为 `http`，或给了 `url`）。
+- `effects` 缺省 `world`（fail-closed）；连接在 MCP 装配时发生，加载期不 spawn。
+- manifest `mcpServers` 只收 **对象**；string/array/MCPB 明确报不支持（Wave 同口径）。
+- `sse`/`ws`/`sdk` transport 不支持：单条 issue + 跳过，不猜成 http。
+- 单个 server 坏（缺 command/url、非法 name、连接失败）只影响该 server；插件其余组件照常。
+- 开关：`DALUO_PLUGIN_MCP` 缺省开；`0/false/off/no` 关；坏值 fail loud。关闭时不读插件 MCP 声明。
+- 显式 `DALUO_MCP_SERVERS` 与插件同名 ⇒ 显式胜出并 warn；插件同名之间先者胜并 warn。
+
+## 明确不做（差异表）
+
+| 面 | Claude Code | Wave | DSH | 大罗本轮 |
+|---|---|---|---|---|
+| 插件 agents | `agents/**/*.md` 递归，`plugin:subdir:name` | `agents/*.md` 扁平，`plugin:name` | Cordis agent preset，非文件目录 | 递归 + 命名空间（CC 超集，覆盖 Wave 扁平） |
+| agent 危险声明 | `permissionMode/hooks/mcpServers` 故意忽略 | 解析 agent 文件，插件 agent 只读 | 由 composition 决定 | 同样忽略并 warn（安全口径） |
+| MCP 来源 | `.mcp.json` + manifest；manifest 优先 | `.mcp.json` + manifest；`.mcp.json` 优先 | config-only bundle + Cordis patch | 两者都认，按 manifest 形状分流 |
+| MCP 形态 | string/array/object/MCPB | 仅 object（manifest） | Cordis patch | 仅 object；string/array/MCPB 不支持 |
+| transport | stdio/sse/http/ws/sdk | stdio/sse/http | stdio/http | stdio/http；sse/ws/sdk 不支持 |
+| 入口 | 有 plugin agent | 有 plugin agent | composition | agents 仅 server `/chat`；MCP 全入口 |
+
+## 验收场景
+
+- AC-1：假设插件包有 `agents/helper.md` 与 `agents/review/bug.md`，frontmatter 含 `description/model/tools/skills` 及 CC 的 `color/disallowedTools`，当加载 agent 档，则名字分别为 `<pkg>:helper` / `<pkg>:review:bug`，支持的字段映射正确，忽略键进 warnings 且不让档失败。
+- AC-2：假设 user/project 各有一个 plain 名 agent，插件包也有一个同名 agent，当 `agentProfileRoots` 加载，则 plain 名仍取 user/project 的档，插件档以 `<plugin>:<name>` 命名空间并存；插件之间按 manifest.name 码点序；`listAgentProfileNames` 能看到命名空间名。
+- AC-3：假设插件 agent 是越界软链/硬链、超过 64KB、或 agents 目录是软链，当加载，则跳过并点名，其它 agent 与插件不受影响；加载期不执行插件代码。
+- AC-4：假设插件根 `.mcp.json` 是包裹或扁平形态、manifest 有内联 `mcpServers`，当读取，则 stdio 的 `command/args/env/cwd` 与 http 的 `url/headers` 被映射成 `McpEnvServer`；`effects` 缺省 world。
+- AC-5：假设同一插件同时声明 `.mcp.json` 与 manifest `mcpServers` 的同名 server，则 CC manifest 包的 manifest 胜、Wave 包的 `.mcp.json` 胜、大罗根 manifest 的 manifest 胜；显式 `DALUO_MCP_SERVERS` 高于所有插件。
+- AC-6：假设 manifest `mcpServers` 是 string/array、server 用 sse/ws/sdk、或某个 server 缺 command/url，当读取，则逐条 issue 并只跳过该 server；其它 server 与插件其它能力照常。
+- AC-7：假设 `DALUO_PLUGIN_MCP` 未设/`0`/`off`/`1`/`abc`，当装配，则分别默认开/关/关/开/装配期抛；关闭时不读插件 MCP 声明；加载期不 spawn server。
+- AC-8：假设 CLI 用 `assembleProductTools({ configHome })`、server 用 `buildTools()`，当插件声明 MCP，则工具面出现 `mcp__<server>__<tool>`；server `/chat` 的 `agentProfile` 能选中插件 agent；CLI 没有 agent 入口（负向：不宣称支持）。
+- AC-9：假设临时 XDG 装一个同时带插件 agent 与 stdio MCP echo 的插件，当 server `/chat` 选中该 agent、CLI 会话调用 echo，则 agent 的 scope=plugin、echo 回执来自插件 MCP；显式 env 同名 server 覆盖插件版本。CLI 没有 agent 入口（负向边界）。
+- AC-10：假设没有插件 agents/MCP 声明，当装配，则 agent 列表与 MCP 配置与大改前逐字一致（不扫描、不新增工具）。
+
+## 真机证据（2026-12-03）
+
+临时 XDG 插件 `demo-agent`：`agents/helper.md`（`PLUGIN_AGENT_MARKER`、`tools: [read_file]`）+
+`.mcp.json` 的 stdio echo server。
+
+**CLI**（真实会话，`--output-format stream-json`）：模型调用 `mcp__demo__echo {"text":"hello"}`，
+工具结果含 `PLUGIN_MCP_ECHO:hello`；证据 `.scratch/plugin-components-evidence/cli-mcp.session.ndjson`。
+
+**Server**（`daluo web` + `POST /chat`）：请求 `agentProfile:"demo-agent:helper"`，响应
+`{"reply":"好",...,"agentProfile":{"name":"demo-agent:helper","scope":"plugin"}}`；
+证据 `.scratch/plugin-components-evidence/chat-agent.json`。
+
+CLI 没有 `--agent` 入口，所以插件 agent 只在 server `/chat` 验收；CLI 只验插件 MCP。

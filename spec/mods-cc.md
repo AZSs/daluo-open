@@ -46,7 +46,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 
 ## 插件包内 skills（2026-12-02）
 
-> 状态：**本轮只做 skills**。`agents/`、插件自带 MCP 声明不在本轮；依赖它们的 skill 要明说缺口，不假装成功。
+> 状态：skills 已落地；agents/MCP 在 `spec/plugins-agents-mcp.md` 另立一轮（声明式组件，已接）。
 
 ### 来源与形状
 
@@ -123,8 +123,8 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 | **skills** | **已支持（需显式开关）** | 插件包 `skills/**/SKILL.md` 进 daluo `SkillRegistry`；默认关，`DALUO_PLUGIN_SKILLS=1` 开；CC/Wave manifest 都认 |
 | **commands** | **已支持** | `commands/*.md` 进命令面（AC-35）；`$ARGUMENTS` / `$1..$9` 展开后经 `$.prompt.fill+submit` 交付 |
 | **hooks** | **已支持** | `hooks.json modules`（AC-4）与 classic shell hooks（AC-14）都已接；未服务事件加载时告警 |
-| **agents** | **未支持（本轮）** | 插件包 `agents/` 未注册；依赖 agents 的 skill 必须显式报缺口，不假装成功 |
-| **MCP** | **需改造** | 插件自带 MCP 声明未读；daluo 的 MCP 仍走 `DALUO_MCP_SERVERS` / 装配面，插件包声明要另做一层映射 |
+| **agents** | **已支持（server /chat）** | 插件 `agents/` 以 `<plugin>:<path>` 命名空间进 profile roots；CLI/run/tui 暂无 `--agent` 入口（另立一项） |
+| **MCP** | **已支持（stdio/http）** | 插件 `.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象）按 manifest 形状分流优先级；显式 `DALUO_MCP_SERVERS` 胜；sse/ws/sdk 不支持 |
 
 ## 真机证据：插件包内 skills（2026-12-02）
 

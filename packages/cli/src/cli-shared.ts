@@ -13,7 +13,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
-  assembleTools, sessionBudgetFromEnv, sessionCompactBudget, smallEditLinesFromEnv, verifyBudgetFromEnv, parsePlanModeEnv,
+  assembleTools, pluginMcpServers, sessionBudgetFromEnv, sessionCompactBudget, smallEditLinesFromEnv, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置, SETTING_PLUGINS_DISABLED,
 } from '@daluo/core'
@@ -36,7 +36,7 @@ import {
   // 规则自证（P1-04）：样例真跑一遍匹配器 —— 装配层提供「工具名 → 声明」与基点，判定本身在 core
   校验规则自证, toolMetaOf, 遮蔽检测, type 规则自证, type 遮蔽,
 } from '@daluo/core/internal'
-import { resolveLlmEnv } from './user-config.ts'
+import { resolveLlmEnv, userConfigDir } from './user-config.ts'
 import { resolvePersona } from './persona.ts'
 import { 技能注册表 } from './skill-assembly.ts'
 // 可读根的**来源**（刀71）：装配层只产出数据，文案在 `read-roots.ts`（面板与回执共用一份）
@@ -390,8 +390,20 @@ export interface SessionSetup {
  * @daluo/lsp（`createLspAssemblyForEnv`），内核管合并与 close 收口。MCP 面与判据共用这一份
  * （暴露面同源：agent 面有 LSP 工具，MCP 面就也有）；chat/tui 走 setupSession（内部同款）。
  */
-export async function assembleProductTools(input: { cwd: string; env: Record<string, string | undefined> }): Promise<ToolAssembly> {
-  return assembleTools({ cwd: input.cwd, env: input.env, lsp: createLspAssemblyForEnv(input.cwd, input.env) })
+export async function assembleProductTools(input: {
+  cwd: string
+  env: Record<string, string | undefined>
+  /** 用户配置目录（测试/宿主注入；缺省按进程 env）。 */
+  configHome?: string
+}): Promise<ToolAssembly> {
+  const 配置根 = input.configHome ?? userConfigDir()
+  const 插件Mcp = pluginMcpServers(配置根, { env: input.env, warn: (m) => console.warn(m) })
+  return assembleTools({
+    cwd: input.cwd,
+    env: input.env,
+    lsp: createLspAssemblyForEnv(input.cwd, input.env),
+    ...(插件Mcp.servers.length === 0 ? {} : { mcpServers: 插件Mcp.servers }),
+  })
 }
 
 export async function setupSession(input: {
@@ -493,7 +505,7 @@ export async function setupSession(input: {
    * 否则用户会看到「说好不弹还是弹了」。CUA 的同意通道同理（它也不经 policy）。
    */
   const 通道 = confirmChannelsOf(knobs, input.confirm !== undefined)
-  const 内核assembly = await assembleProductTools({ cwd, env })
+  const 内核assembly = await assembleProductTools({ cwd, env, ...(input.configHome === undefined ? {} : { configHome: input.configHome }) })
   // `dontAsk` 下不接 CUA 同意通道（它不经 policy）：没有 ask 时 CUA 回落成「只认配置允许列表」，
   // 仍是 fail-closed，不是静默授权。
   // CUA 的首次同意通道也按档位接（`dontAsk` / `bypassPermissions` 都不接）：它同样**不经 policy**，

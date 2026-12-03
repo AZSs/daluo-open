@@ -225,6 +225,27 @@ describe('/chat 的 agentProfile', () => {
     }
   })
 
+  it('[AC-8] ★ 插件 agents 可被 /chat agentProfile 按命名空间选中', async () => {
+    const h = await 起服务()
+    try {
+      const 包 = join(h.dir, 'cfg', 'plugins', 'p')
+      await mkdir(join(包, '.claude-plugin'), { recursive: true })
+      await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
+      await mkdir(join(包, 'agents'), { recursive: true })
+      await writeFile(
+        join(包, 'agents', 'helper.md'),
+        '---\ndescription: 插件助手\ntools: [read_file]\n---\nPLUGIN_AGENT_MARKER\n',
+        'utf8',
+      )
+      const res = await 请求(h, '/chat', { prompt: '只回一个字：好', agentProfile: 'p:helper' })
+      expect(res.status).toBeLessThan(300)
+      expect(res.json.agentProfile).toEqual({ name: 'p:helper', scope: 'plugin' })
+      expect(全文(0, h)).toContain('PLUGIN_AGENT_MARKER')
+    } finally {
+      await h.close()
+    }
+  })
+
   it('不带 agentProfile ⇒ 逐字同改动前（宿主模型、完整工具面、没有档文本）', async () => {
     const h = await 起服务({ 档文件: [档('model: m-profile\ntools: [read_file]', '标记 ROLE_MARKER')] })
     try {

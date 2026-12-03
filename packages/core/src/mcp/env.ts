@@ -98,10 +98,16 @@ export function parseMcpServersEnv(
     const command = it.command as string
     if (!command) return pushIssue('transport=stdio 但缺 command')
     reserveName()
+    const env = typeof it.env === 'object' && it.env !== null && !Array.isArray(it.env)
+      ? Object.fromEntries(Object.entries(it.env as Record<string, unknown>).filter(([, v]) => typeof v === 'string')) as Record<string, string>
+      : undefined
+    const cwd = typeof it.cwd === 'string' && it.cwd.trim() !== '' ? it.cwd : undefined
     servers.push({
       command,
       ...common,
       ...(Array.isArray(it.args) ? { args: (it.args as unknown[]).filter((a) => typeof a === 'string') } : {}),
+      ...(env === undefined ? {} : { env }),
+      ...(cwd === undefined ? {} : { cwd }),
     })
   })
   return { servers, issues }

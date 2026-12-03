@@ -42,7 +42,7 @@
  * `narrowSkills`）在 `profile-tools.ts`——那是消费档的一步，与解析/加载是两件事。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
@@ -107,6 +107,10 @@ export interface AgentProfile {
    * 判据与审计据此说「用的是哪份」。
    */
   source?: string
+  /** 插件来源（`scope === 'plugin'` 时是 manifest.name；其它来源不填）。 */
+  plugin?: string
+  /** 插件 agent 被忽略的 frontmatter 键（只对插件来源；项目/用户档仍 fail loud）。 */
+  warnings?: readonly string[]
   /**
    * 这份档来自哪一级目录（只由 `loadAgentProfile` / `loadAgentProfiles` 填，`parseAgentProfile`
    * 不知道目录所以留空）。
@@ -173,6 +177,68 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
 }
 
 /**
+ * **插件 agent 的解析**（`spec/plugins-agents-mcp.md`）。
+ *
+ * 不能复用 `parseAgentProfile`：它对未知键 fail loud，而 CC/Wave 的插件 agent 常带
+ * `color/disallowedTools/background/...`；整档报错会让插件 agent 全部不可用。
+ *
+ * 安全口径（与 CC 一致）：`permissionMode` / `hooks` / `mcpServers` **故意忽略**——插件是第三方
+ * 代码，单个 agent 文件不能静默扩权；plugin 级 MCP/hooks 才是安装期信任边界。
+ */
+export function parsePluginAgentProfile(
+  name: string,
+  text: string,
+  source: string,
+  plugin: string,
+  pluginRoot: string,
+): AgentProfile {
+  if (Buffer.byteLength(text, 'utf8') > MAX_AGENT_PROFILE_BYTES) {
+    throw new Error(`agent 档超过 ${MAX_AGENT_PROFILE_BYTES} 字节上限：${source}`)
+  }
+  const { data, body } = splitFrontmatter(text)
+  const 支持 = new Set(['description', 'model', 'tools', 'skills', 'subagents'])
+  const 忽略 = new Set([
+    'name', 'permissionMode', 'hooks', 'hook', 'mcpServers', 'mcp', 'disallowedTools',
+    'disallowed_tools', 'color', 'background', 'memory', 'isolation', 'effort', 'maxTurns',
+  ])
+  const warnings: string[] = []
+  for (const key of Object.keys(data)) {
+    if (支持.has(key)) continue
+    warnings.push(
+      忽略.has(key)
+        ? `插件 agent ${name} 的 ${key} 已忽略（大罗无对应能力，或按 CC 安全口径不解析）`
+        : `插件 agent ${name} 的未知键 ${key} 已忽略`,
+    )
+  }
+  const modelRaw = typeof data.model === 'string' ? data.model.trim() : undefined
+  const model = modelRaw === undefined || modelRaw === '' || modelRaw.toLowerCase() === 'inherit'
+    ? undefined
+    : modelRaw
+  const description = typeof data.description === 'string' ? data.description.trim() : undefined
+  const tools = listOf(name, 'tools', data.tools)
+  const skills = listOf(name, 'skills', data.skills, { 允许空: true })
+  const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
+  // 用拼接构造：本仓工具名结构门会把单引号里的 `${大写常量}` 当成常量插值没生效
+  const 根变量 = (名: string): string => '$' + '{' + 名 + '}'
+  const prompt = body
+    .replaceAll(根变量('CLAUDE_PLUGIN_ROOT'), pluginRoot)
+    .replaceAll(根变量('WAVE_PLUGIN_ROOT'), pluginRoot)
+  return {
+    name,
+    ...(description !== undefined && description !== '' ? { description } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(tools !== undefined ? { tools } : {}),
+    ...(skills !== undefined ? { skills } : {}),
+    ...(subagents !== undefined ? { subagents } : {}),
+    prompt,
+    source,
+    scope: 'plugin',
+    plugin,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
+}
+
+/**
  * 扫若干目录（**顺序即优先级，先者胜**——调用方把用户级放前面，与人格「用户级覆盖项目级」一致）。
  *
  * 目录不存在 / 不是目录 ⇒ 跳过（「没有档」是合法状态，与技能根同款）；**单个文件坏 ⇒ 抛**
@@ -180,19 +246,29 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
  */
 export function loadAgentProfiles(roots: readonly AgentProfileRoot[]): Map<string, AgentProfile> {
   const out = new Map<string, AgentProfile>()
-  for (const { dir, scope } of roots) {
-    let 文件: string[]
+  for (const root of roots) {
+    const { dir, scope } = root
+    let 文件: { name: string; path: string }[]
     try {
-      if (!statSync(dir).isDirectory()) continue
-      文件 = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')).sort()
+      if (root.files !== undefined) {
+        文件 = [...root.files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, path]) => ({ name, path }))
+      } else {
+        if (!statSync(dir).isDirectory()) continue
+        文件 = readdirSync(dir)
+          .filter((f) => f.toLowerCase().endsWith('.md'))
+          .sort()
+          .map((f) => ({ name: f.slice(0, -'.md'.length), path: join(dir, f) }))
+      }
     } catch {
       continue
     }
-    for (const file of 文件) {
-      const name = file.slice(0, -'.md'.length)
+    for (const { name, path } of 文件) {
       if (name === '' || out.has(name)) continue
-      const path = join(dir, file)
-      out.set(name, { ...parseAgentProfile(name, readFileSync(path, 'utf8'), path), scope })
+      const text = readFileSync(path, 'utf8')
+      const parsed = scope === 'plugin'
+        ? parsePluginAgentProfile(name, text, path, root.plugin ?? '', dirname(dir))
+        : parseAgentProfile(name, text, path)
+      out.set(name, { ...parsed, scope, ...(root.plugin === undefined ? {} : { plugin: root.plugin }) })
     }
   }
   return out
@@ -216,10 +292,14 @@ export function resolveAgentProfile(name: string, profiles: ReadonlyMap<string, 
  */
 export function listAgentProfileNames(roots: readonly AgentProfileRoot[]): string[] {
   const out = new Set<string>()
-  for (const { dir } of roots) {
+  for (const root of roots) {
+    if (root.files !== undefined) {
+      for (const name of root.files.keys()) if (name !== '') out.add(name)
+      continue
+    }
     try {
-      if (!statSync(dir).isDirectory()) continue
-      for (const file of readdirSync(dir)) {
+      if (!statSync(root.dir).isDirectory()) continue
+      for (const file of readdirSync(root.dir)) {
         if (!file.toLowerCase().endsWith('.md')) continue
         const name = file.slice(0, -'.md'.length)
         if (name !== '') out.add(name)
@@ -248,10 +328,15 @@ export function loadAgentProfile(name: string, roots: readonly AgentProfileRoot[
   if (name.trim() === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
     throw new Error(`agent 档名不合法：${JSON.stringify(name)}（就是文件名去掉 .md，不许带路径）`)
   }
-  for (const { dir, scope } of roots) {
-    const path = join(dir, `${name}.md`)
+  for (const root of roots) {
+    const path = root.files !== undefined ? root.files.get(name) : join(root.dir, `${name}.md`)
+    if (path === undefined) continue
     try {
-      return { ...parseAgentProfile(name, readFileSync(path, 'utf8'), path), scope }
+      const text = readFileSync(path, 'utf8')
+      const parsed = root.scope === 'plugin'
+        ? parsePluginAgentProfile(name, text, path, root.plugin ?? '', dirname(root.dir))
+        : parseAgentProfile(name, text, path)
+      return { ...parsed, scope: root.scope, ...(root.plugin === undefined ? {} : { plugin: root.plugin }) }
     } catch (error) {
       // 只有「这一层没有这个文件」才继续找下一层。**文件在、但解析坏了 ⇒ 立刻抛**：
       // 那是请求点名的档，跳过它等于静默换了一套装配。
@@ -286,3 +371,5 @@ export function profileSubagentRoles(
   })
 }
 
+
+export { agentProfileRoots } from './profile-roots.ts'

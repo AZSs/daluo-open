@@ -26,6 +26,7 @@ import {
   BundledSkillProvider,
   会话技能授权,
   PluginSkillProvider,
+  pluginMcpServers,
   内置技能开着,
   插件技能开着,
   外部Hook配置,
@@ -165,10 +166,12 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   const enableMemory = deps.opts.enableMemory ?? 记忆面开着(配置env)
   async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
     if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
+    const 插件Mcp = pluginMcpServers(deps.configDir(), { env: 配置env, warn: (m) => console.warn(m) })
     toolsAssembly ??= assembleTools({
       cwd: deps.root(),
       env: 配置env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
       enableSessionIndex: enableIndex,
+      ...(插件Mcp.servers.length === 0 ? {} : { mcpServers: 插件Mcp.servers }),
       // LSP（第 6 刀拆出 core）：env 解析 + 探测 + 单 manager 在 @daluo/lsp；装配产出注入
       // 内核（管理合并与 close 收口）。注意与 toolsAssembly 同缓存同失效——切根时随 close 一起走。
       lsp: createLspAssemblyForEnv(deps.root(), 配置env),

@@ -18,6 +18,7 @@ import { daluoTools } from './tools/index.ts'
 import { createPowershellTool, resolvePowershell } from './tools/powershell.ts'
 import type { SessionIndex } from '../session/search-index.ts'
 import { mcpAssemblyFromEnv, mcpTrustAnnotations } from '../mcp/assembly.ts'
+import type { McpEnvServer } from '../mcp/env.ts'
 import { 校验工具组目录 } from './tool-groups.ts'
 import { createSessionSearchTool } from './tools/session-search.ts'
 import { createSessionReadTool } from './tools/session-read.ts'
@@ -73,6 +74,8 @@ export interface AssembleToolsInput {
   lsp?: LspAssemblyInput
   /** 是否按 env 挂 MCP 工具（缺省 true）。 */
   enableMcp?: boolean
+  /** 插件包声明的 MCP server（显式 env 同名时 env 胜）。 */
+  mcpServers?: readonly McpEnvServer[]
   /** 是否挂会话检索索引（缺省 true；`DALUO_SEARCH_INDEX=off` 亦关闭）。 */
   enableSessionIndex?: boolean
   /** 是否挂文档检索索引（缺省 true；`DALUO_DOC_INDEX=off` 亦关闭）。工具本身始终注册。 */
@@ -136,6 +139,7 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
     ? await mcpAssemblyFromEnv(env, {
         artifactDir: join(toolResultsDirOf(cwd), 'mcp-images'),
         trustAnnotations: mcpTrustAnnotations(env),
+        ...(input.mcpServers === undefined ? {} : { extraServers: input.mcpServers }),
       })
     : undefined
 

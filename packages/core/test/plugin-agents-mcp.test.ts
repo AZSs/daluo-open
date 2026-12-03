@@ -1,0 +1,246 @@
+/**
+ * 插件包内 agents / MCP（`spec/plugins-agents-mcp.md`）：
+ * agents 命名空间 + 安全子集 + 优先级；MCP 两种来源 + 按 manifest 形状分流优先级 + 单条隔离。
+ *
+ * 这层只读声明与文件，**不执行插件代码**；MCP 的连接测试在 cli/server 集成里做。
+ */
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, symlink, link, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { agentProfileRoots, loadAgentProfile, listAgentProfileNames } from '../src/agent/profile.ts'
+import { pluginAgentProfileRoots } from '../src/agent/plugin-agents.ts'
+import { 插件Mcp开着, pluginMcpServers } from '../src/mcp/plugin.ts'
+import { parseMcpServersEnv } from '../src/mcp/env.ts'
+
+const dirs: string[] = []
+async function 临时目录(prefix = 'daluo-plugin-components-'): Promise<string> {
+  const d = await mkdtemp(join(tmpdir(), prefix))
+  dirs.push(d)
+  return d
+}
+afterEach(async () => {
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })))
+  dirs.length = 0
+})
+
+async function 写(path: string, body: string): Promise<void> {
+  await mkdir(join(path, '..'), { recursive: true })
+  await writeFile(path, body, 'utf8')
+}
+
+async function 建包(
+  root: string,
+  dir: string,
+  kind: 'cc' | 'wave' | 'daluo',
+  name: string,
+  manifestExtra: Record<string, unknown> = {},
+): Promise<string> {
+  const 包 = join(root, 'plugins', dir)
+  const manifestDir = kind === 'cc' ? '.claude-plugin' : kind === 'wave' ? '.wave-plugin' : ''
+  const manifest = manifestDir === '' ? join(包, 'plugin.json') : join(包, manifestDir, 'plugin.json')
+  await 写(manifest, JSON.stringify({ name, ...manifestExtra }))
+  return 包
+}
+
+async function 写Agent(包: string, rel: string, body: string): Promise<void> {
+  await 写(join(包, 'agents', rel), body)
+}
+
+describe('插件 agents：发现/命名空间/安全子集（AC-1）', () => {
+  it('[AC-1] ★ agents/**/*.md 递归发现，命名 <pkg>:<path>:<file>；支持的 frontmatter 映射', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'helper.md', [
+      '---',
+      'description: 通用助手',
+      'model: inherit',
+      'tools: Read, Grep',
+      'skills: [review]',
+      'color: blue',
+      'disallowedTools: Bash',
+      'permissionMode: bypassPermissions',
+      '---',
+      '你是 <pkg> 的助手。',
+    ].join('\n'))
+    await 写Agent(包, 'review/bug.md', [
+      '---',
+      'description: bug 审查',
+      'model: fast-model',
+      '---',
+      '审查 bug。',
+    ].join('\n'))
+
+    const warns: string[] = []
+    const 正确 = pluginAgentProfileRoots(根, { warn: (m) => warns.push(m) })
+    const 名s = listAgentProfileNames(正确)
+    expect(名s).toEqual(['p:helper', 'p:review:bug'])
+    const helper = loadAgentProfile('p:helper', 正确)
+    expect(helper.description).toBe('通用助手')
+    expect(helper.model, 'inherit ⇒ 跟随会话').toBeUndefined()
+    expect(helper.tools).toEqual(['Read', 'Grep'])
+    expect(helper.skills).toEqual(['review'])
+    expect(helper.scope).toBe('plugin')
+    expect(helper.plugin).toBe('p')
+    expect(helper.prompt).toContain('你是 <pkg> 的助手。')
+    expect(helper.warnings?.some((w) => w.includes('color')), 'CC 非支持键要进 warnings').toBe(true)
+    expect(helper.warnings?.some((w) => w.includes('permissionMode')), '危险键要进 warnings').toBe(true)
+    const bug = loadAgentProfile('p:review:bug', 正确)
+    expect(bug.model).toBe('fast-model')
+  })
+
+  it('[AC-1] ★ ${CLAUDE_PLUGIN_ROOT}/${WAVE_PLUGIN_ROOT} 在 prompt 中展开到插件根', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'wave', 'p')
+    await 写Agent(包, 'a.md', 'CLAUDE=${CLAUDE_PLUGIN_ROOT} WAVE=${WAVE_PLUGIN_ROOT}\n')
+    const roots = pluginAgentProfileRoots(根)
+    const a = loadAgentProfile('p:a', roots)
+    expect(a.prompt).toContain(`CLAUDE=${包}`)
+    expect(a.prompt).toContain(`WAVE=${包}`)
+  })
+})
+
+describe('插件 agents：优先级与零变化（AC-2/AC-10）', () => {
+  it('[AC-2] ★ 插件 agent 用命名空间，不与项目/用户 plain 档撞名；两者都能列出', async () => {
+    const 根 = await 临时目录()
+    const 项目 = join(根, 'proj')
+    await 写(join(项目, '.daluo', 'agents', 'helper.md'), '项目 helper\n')
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'helper.md', '插件 helper\n')
+    const roots = agentProfileRoots(项目, 根, {})
+    const names = listAgentProfileNames(roots)
+    expect(names).toContain('helper')
+    expect(names).toContain('p:helper')
+    expect(loadAgentProfile('helper', roots).prompt).toContain('项目 helper')
+    expect(loadAgentProfile('p:helper', roots).prompt).toContain('插件 helper')
+  })
+
+  it('[AC-10] ★ 没有插件 agents 时根表与改动前一致（user/project 两级）', async () => {
+    const 根 = await 临时目录()
+    const roots = agentProfileRoots(join(根, 'proj'), join(根, 'cfg'), {})
+    expect(roots.map((r) => r.scope)).toEqual(['user', 'project'])
+  })
+})
+
+describe('插件 agents：安全门（AC-3）', () => {
+  it('[AC-3] ★ 越界软链/硬链/超大文件/agents 目录软链：跳过并点名，不拖垮其它 agent', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'good.md', '好\n')
+    const 外部 = join(根, 'outside.md')
+    await 写(外部, '---\ndescription: 包外\n---\n包外\n')
+    await mkdir(join(包, 'agents', 'link'), { recursive: true })
+    await symlink(外部, join(包, 'agents', 'link', 'escape.md'))
+    await link(外部, join(包, 'agents', 'hard.md'))
+    await 写(join(包, 'agents', 'huge.md'), 'x'.repeat(64 * 1024 + 1))
+    const warns: string[] = []
+    const roots = pluginAgentProfileRoots(根, { warn: (m) => warns.push(m) })
+    expect(listAgentProfileNames(roots)).toEqual(['p:good'])
+    expect(warns.some((w) => w.includes('escape') && w.includes('越界'))).toBe(true)
+    expect(warns.some((w) => w.includes('hard') && w.includes('硬链接'))).toBe(true)
+    expect(warns.some((w) => w.includes('huge') && w.includes('过大'))).toBe(true)
+  })
+
+  it('[AC-3] ★ 不执行插件代码：agent 文件里写 import/spawn 文本也不会被执行', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    const 标记 = join(根, 'executed')
+    await 写Agent(包, 'a.md', `import('node:fs').then(()=>require('node:fs').writeFileSync('${标记}','x'))\n`)
+    const roots = pluginAgentProfileRoots(根)
+    expect(loadAgentProfile('p:a', roots).prompt).toContain("import('node:fs')")
+    expect(existsSync(标记)).toBe(false)
+  })
+})
+
+describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6）', () => {
+  it('[AC-4] ★ .mcp.json 包裹/扁平 + manifest 内联对象；stdio env/cwd 与 http url/headers 都映射', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p', {
+      mcpServers: {
+        inline: { command: 'node', args: ['inline.js'], env: { TOKEN: 'x' }, cwd: '/tmp' },
+        remote: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer t' } },
+      },
+    })
+    await 写(join(包, '.mcp.json'), JSON.stringify({ mcpServers: { wrapped: { command: 'node', args: ['w.js'] } } }))
+    const r = pluginMcpServers(根, { env: {} })
+    const names = r.servers.map((s) => s.serverName).sort()
+    expect(names).toEqual(['inline', 'remote', 'wrapped'])
+    const inline = r.servers.find((s) => s.serverName === 'inline') as any
+    expect(inline).toMatchObject({ command: 'node', args: ['inline.js'], env: { TOKEN: 'x' }, cwd: '/tmp' })
+    const remote = r.servers.find((s) => s.serverName === 'remote') as any
+    expect(remote).toMatchObject({ transport: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer t' } })
+  })
+
+  it('[AC-5] ★ 同名优先级：CC manifest 胜；Wave .mcp.json 胜；大罗根 manifest 胜', async () => {
+    const 根 = await 临时目录()
+    const cc = await 建包(根, 'cc', 'cc', 'cc', { mcpServers: { xcc: { command: 'manifest-cc' } } })
+    await 写(join(cc, '.mcp.json'), JSON.stringify({ mcpServers: { xcc: { command: 'json-cc' } } }))
+    const wave = await 建包(根, 'wave', 'wave', 'wave', { mcpServers: { xwave: { command: 'manifest-wave' } } })
+    await 写(join(wave, '.mcp.json'), JSON.stringify({ mcpServers: { xwave: { command: 'json-wave' } } }))
+    const daluo = await 建包(根, 'daluo', 'daluo', 'daluo', { mcpServers: { xdaluo: { command: 'manifest-daluo' } } })
+    await 写(join(daluo, '.mcp.json'), JSON.stringify({ mcpServers: { xdaluo: { command: 'json-daluo' } } }))
+    const r = pluginMcpServers(根, { env: {} })
+    const by = (n: string) => r.servers.find((s) => s.serverName === n) as any
+    expect(by('xcc').command).toBe('manifest-cc')
+    expect(by('xwave').command).toBe('json-wave')
+    expect(by('xdaluo').command).toBe('manifest-daluo')
+  })
+
+  it('[AC-6] ★ manifest string/array、sse/ws/sdk、坏 server：逐条 issue，只跳过该条', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p', {
+      mcpServers: { good: { command: 'node' }, bad: {} },
+    })
+    await 写(join(包, '.mcp.json'), JSON.stringify({
+      mcpServers: {
+        sse: { type: 'sse', url: 'https://example.com/sse' },
+        ws: { type: 'ws', url: 'wss://example.com/ws' },
+      },
+    }))
+    const r = pluginMcpServers(根, { env: {} })
+    expect(r.servers.map((s) => s.serverName)).toEqual(['good'])
+    expect(r.issues.some((i) => i.source.includes('manifest') && i.reason.includes('缺 command'))).toBe(true)
+    expect(r.issues.some((i) => i.source.includes('.mcp.json') && i.reason.includes('不支持'))).toBe(true)
+  })
+
+  it('[AC-6] ★ manifest mcpServers 是 string/array 时明确不支持，不猜', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p', { mcpServers: './servers.json' })
+    await 写(join(包, '.mcp.json'), JSON.stringify({ mcpServers: { ok: { command: 'node' } } }))
+    const r = pluginMcpServers(根, { env: {} })
+    expect(r.servers.map((s) => s.serverName)).toEqual(['ok'])
+    expect(r.issues.some((i) => i.reason.includes('只支持对象'))).toBe(true)
+  })
+})
+
+describe('插件 MCP：开关与零变化（AC-7/AC-10）', () => {
+  it('[AC-7] ★ DALUO_PLUGIN_MCP 三态；关闭时不读声明、不产生 issue', async () => {
+    expect(插件Mcp开着({})).toBe(true)
+    expect(插件Mcp开着({ DALUO_PLUGIN_MCP: '0' })).toBe(false)
+    expect(插件Mcp开着({ DALUO_PLUGIN_MCP: 'off' })).toBe(false)
+    expect(插件Mcp开着({ DALUO_PLUGIN_MCP: '1' })).toBe(true)
+    expect(() => 插件Mcp开着({ DALUO_PLUGIN_MCP: 'abc' })).toThrow(/DALUO_PLUGIN_MCP/)
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写(join(包, '.mcp.json'), '不是 JSON')
+    const r = pluginMcpServers(根, { env: { DALUO_PLUGIN_MCP: '0' } })
+    expect(r.servers).toEqual([])
+    expect(r.issues).toEqual([])
+  })
+
+  it('[AC-10] ★ 没有插件 MCP 声明时返回空，不新增 server', async () => {
+    const 根 = await 临时目录()
+    const r = pluginMcpServers(根, { env: {} })
+    expect(r.servers).toEqual([])
+    expect(r.issues).toEqual([])
+  })
+
+  it('[AC-4] ★ parseMcpServersEnv 透传 env/cwd（插件映射不丢字段）', () => {
+    const r = parseMcpServersEnv({
+      DALUO_MCP_SERVERS: JSON.stringify([{ name: 'x', command: 'node', env: { A: 'b' }, cwd: '/tmp' }]),
+    })
+    expect(r?.servers[0]).toMatchObject({ serverName: 'x', command: 'node', env: { A: 'b' }, cwd: '/tmp' })
+  })
+})
