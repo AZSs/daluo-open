@@ -19,6 +19,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { inlineElide } from '../agent/tool-result-budget.ts'
+import { 规范工具名 } from '../agent/tools/names.ts'
 
 /** 一条 hook 的缺省超时。够跑 lint/格式化，又短到用户不会以为「卡住了」。 */
 export const DEFAULT_HOOK_TIMEOUT_MS = 10_000
@@ -103,11 +104,17 @@ export function normalizeHookConfigs(原始: unknown): NormalizedHooks {
   return { configs, dropped }
 }
 
-/** 工具名匹配（矩阵在 spec 的判据里）：省略/空串/`*` = 全部；否则按逗号列表逐项精确比。 */
+/**
+ * 工具名匹配（矩阵在 spec 的判据里）：省略/空串/`*` = 全部；否则按逗号列表逐项精确比。
+ *
+ * **大小写仍敏感**（不猜），但旧名要认：配置是用户手写的，改名（`write_file`→`write`）之后
+ * 旧的 `预工具` 守卫不能静默失效——两侧都过 `规范工具名()` 再比。
+ */
 export function matchesTool(匹配: string | undefined, toolName: string): boolean {
   const 表 = (匹配 ?? '').trim()
   if (表 === '' || 表 === '*') return true
-  return 表.split(',').map((s) => s.trim()).filter(Boolean).includes(toolName)
+  const 名 = 规范工具名(toolName)
+  return 表.split(',').map((s) => 规范工具名(s.trim())).filter(Boolean).includes(名)
 }
 
 /**

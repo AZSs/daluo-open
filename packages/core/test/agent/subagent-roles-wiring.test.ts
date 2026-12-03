@@ -110,6 +110,9 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     const 子工具名 = 子请求.tools?.map((t) => t.function?.name) ?? []
     expect(子工具名, '角色白名单里的那个在').toContain('read')
     expect(子工具名, '白名单外的**目录**工具一个都不给（write 是最要紧的那个）').not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(子工具名, '白名单外的**目录**工具一个都不给（write 是最要紧的那个）').not.toContain('write')
+    expect(子工具名, '旧名泄漏').not.toContain('write_file')
     expect(子工具名, 'grep 不在白名单 ⇒ 也不给').not.toContain('grep')
     // 基座脚手架（todo/plan/task_list/declare_unverifiable）**不受角色控制**——它们是"跑一个 agent"的
     // 最小面，不是产品的可下发能力（spec/subagent-roles.md 决策 8）。这里**显式断言它们在**：
@@ -198,6 +201,9 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     const 名 = 请求[1]!.tools?.map((t) => t.function?.name) ?? []
     expect(名).toContain('read')
     expect(名, '白名单外的目录工具仍被挡（与 model 缺省无关）').not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(名, '白名单外的目录工具仍被挡（与 model 缺省无关）').not.toContain('write')
+    expect(名, '旧名泄漏').not.toContain('write_file')
   })
 
   it('★ 装配期 fail loud：角色白名单里有目录里没有的工具 ⇒ 整轮起不来（不是悄悄少给）', async () => {

@@ -6,7 +6,7 @@ import type { EventLog } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { isDeniedToolResult } from '../agent/denial.ts'
-import { 规范工具名 } from '../agent/tools/names.ts'
+import { EDIT, MULTIEDIT, READ_FILE, WRITE_FILE, 规范工具名 } from '../agent/tools/names.ts'
 import { isWithinDir } from '../agent/bash-escape.ts'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
@@ -46,8 +46,8 @@ export const REINJECT_MAX_PER_FILE_CHARS = 8_000
 /** 重注总量上限（字符）。40k ≈ 10k token，仍低于本仓单条工具结果的 50k 字符预算（不喧宾夺主）。 */
 export const REINJECT_MAX_TOTAL_CHARS = 40_000
 
-/** 会「读过/改过文件」的工具（重注候选来源）。 */
-const FILE_TOOL_NAMES = new Set(['read', 'write', 'edit', 'multiedit'])
+/** 会「读过/改过文件」的工具（重注候选来源）。名字走 `names.ts` 单一来源。 */
+const FILE_TOOL_NAMES = new Set([READ_FILE, WRITE_FILE, EDIT, MULTIEDIT])
 
 export interface CompactionAttachment {
   path: string

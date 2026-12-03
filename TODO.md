@@ -227,6 +227,18 @@ P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未
 **判据**：`npm run typecheck` 0 错误；`npm run check:tools-table`（22 个工具与 `assembleTools` 逐行一致）；
 `packages/core/test/agent/tools/tool-names.test.ts` 等改名相关用例全绿；旧名用例见下（权限规则/所有权/完成门）。
 
+**对抗审查（2026-12-03，两路 claude-code 只读审查 + 逐条复核）**：抓到 **P0 一处**——外挂钩子
+`matchesTool` 按裸名精确比，旧配置 `write_file` 的 PreToolUse 守卫改名后**静默失效**（安全面），已归一
+（`hooks/external.ts`，带旧名用例）；**P1 一处**——agent 档 `tools` 写旧名会让 `narrowTools` 抛错、
+服务端每个请求 400（`profile.ts` 解析期归一）。另修：4 处硬编码名集合改走 `names.ts` 常量
+（`mutation-checkpoint`/`permission-rules`/`compaction`/`turn-changes`）、结构门与目录断言的字串边界
+（`read` 是 `read_file` 的子串，旧断言会空转）、负向数组断言补旧名、`auth stats`/Web 汇总/`disallowed-tools`/
+`subagent({tools})` 的旧名归一，并新增 `session-files` 旧名用例。
+**经复核为误报**：`lessons.ts` 的 `需先 read` 正则本来就同时命中 `需先 read_file`（子串）。
+**如实留档未修**：①其余 git 子进程仍未全部走 `gitSpawnEnv()`（钩子环境下的潜在认错仓库，非本次引入）；
+②`multiedit` 的 `edits[]` 在 `mutationPaths`/turn-changes/compaction 里未被识别（改名之前就有的缺陷）；
+③完成门 `collectCalls` 的旧名归一仍只有构造性保证、没有直接用例。
+
 ### `D-02` spec 验收场景改成 GWT ✅（2026-11-27）
 
 参考 **wave-agent** 的 spec 体例（126 份里 **125 份**用「假设/当/则」，共 5312 条）。对比后决定**合并而不照搬**：

@@ -27,7 +27,7 @@ import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
 import { 切链式段, 段可匹配 } from './bash-chain.ts'
 import { splitSegments } from './bash-escape.ts'
-import { 规范工具名 } from './tools/names.ts'
+import { EDIT, MULTIEDIT, WRITE_FILE, 规范工具名 } from './tools/names.ts'
 import type { ToolMetadata } from './tool.ts'
 
 /** 规则能表的两态。`ask` 不在这里：它已有 `ask.paths` / `ask.commands`（装配输入），本刀不动。 */
@@ -289,7 +289,7 @@ export const 过宽放行程序: ReadonlySet<string> = new Set([
 ])
 
 /** 路径类工具里「写」的那几个：allow 规则不写 prefix = 整个写工具免问（同样是过宽）。 */
-const 过宽无前缀工具: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit'])
+const 过宽无前缀工具: ReadonlySet<string> = new Set([WRITE_FILE, EDIT, MULTIEDIT])
 
 /**
  * **这条 allow 规则是不是过宽**（`P1-i`）：返回原因（undefined = 宽度可接受）。
@@ -374,7 +374,7 @@ export function 校验规则自证(
       // 通配工具没有确定的匹配维度：`prefix` 在这条规则上对任何具体工具都可能失效，样例无从解释
       return { rule, results: [], skip: '通配工具（`*`）+ prefix：没有确定的匹配维度' }
     }
-    const meta = rule.tool === '*' ? undefined : metaOf(rule.tool)
+    const meta = rule.tool === '*' ? undefined : metaOf(规范工具名(rule.tool))
     if (rule.prefix !== undefined && rule.tool !== '*') {
       if (meta === undefined) return { rule, results: [], skip: `工具「${rule.tool}」不在本次装配里，判不了` }
       if (meta.shell !== true && meta.pathScoped !== true) {
@@ -442,7 +442,8 @@ function 域包含(
   meta: ToolMetadata | undefined,
   基点: string,
 ): '完全' | '判不了' | '否' {
-  if (S.tool !== '*' && S.tool !== R.tool) return '否'
+  // 旧名归一（T-04）：诊断面（遮蔽/自证）也要认旧规则名，否则 `/permissions` 对旧配置判不了。
+  if (S.tool !== '*' && 规范工具名(S.tool) !== 规范工具名(R.tool)) return '否'
   if (R.tool === '*' && S.tool !== '*') return '否'
   // 通配工具 + prefix：没有确定的匹配维度（同一个 prefix 对 shell 工具与路径工具含义不同）⇒ 判不了
   if (S.tool === '*' && S.prefix !== undefined) return '判不了'
@@ -482,7 +483,7 @@ export function 遮蔽检测(
 ): 遮蔽[] {
   const out: 遮蔽[] = []
   rules.forEach((R, i) => {
-    const meta = R.tool === '*' ? undefined : metaOf(R.tool)
+    const meta = R.tool === '*' ? undefined : metaOf(规范工具名(R.tool))
     // ① 完全遮蔽：R 的整个域被吃掉
     for (let j = 0; j < rules.length; j += 1) {
       if (j === i) continue

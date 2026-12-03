@@ -243,6 +243,9 @@ describe('[P0] 工具名校验只在全量装配目录做一次（收窄子 run 
     const 子 = await 跑({ tools: [x], responses: [文本('子会话跑完')] })
     const 名 = 工具名(子.bodies[0]!)
     expect(名, '被收窄的工具不可见').not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(名, '被收窄的工具不可见').not.toContain('write')
+    expect(名, '旧名泄漏').not.toContain('write_file')
     expect(名).toContain('x_tool')
     // 子会话不继承母会话激活（从空激活集开始）
     expect((await EventLog.restore(子.logFile)).state.activatedToolGroups).toEqual([])

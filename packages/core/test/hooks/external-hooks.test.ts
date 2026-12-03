@@ -80,6 +80,14 @@ describe('匹配', () => {
     expect(matchesTool('bash', 'Bash')).toBe(false)
     expect(matchesTool('', 'bash')).toBe(true) // 空串按省略（配置面手滑成空串，不该变成"什么都不匹配"）
   })
+
+  it('旧名兼容（T-04）：配置写 write_file 也拦得住新的 write 调用，反向同样成立', () => {
+    expect(matchesTool('write_file', 'write')).toBe(true)
+    expect(matchesTool('write', 'write_file')).toBe(true)
+    expect(matchesTool('write_file,edit', 'edit')).toBe(true)
+    expect(matchesTool('read_file', 'write')).toBe(false) // 不是「一律放行」
+    expect(matchesTool('Write_file', 'write')).toBe(false) // 仍然不折大小写
+  })
 })
 
 describe('输出解析：退出码三档 + 坏 JSON 不猜', () => {

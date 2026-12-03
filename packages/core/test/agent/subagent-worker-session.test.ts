@@ -179,6 +179,9 @@ describe('★ G5-01 子代理独立 worker 会话：三骨架', () => {
     expect(子工具名).toContain('read')
     expect(子工具名).not.toContain('grep')
     expect(子工具名).not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(子工具名).not.toContain('write')
+    expect(子工具名, '旧名泄漏').not.toContain('write_file')
     expect(名字(父请求[0]!)).toContain('grep') // 对照：父那边 still 有
   })
 

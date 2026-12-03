@@ -858,7 +858,9 @@ commit message 里的结论：
 - `LEGACY_READ_FILE` / `LEGACY_WRITE_FILE` + `规范工具名(name)`：把旧名映射回规范名，认不出原样返回。
 - 接入点（都只在**读旧数据**时用，不参与新调用的派发）：`permission.rules` 匹配、技能 `allowed-tools`、
   `DALUO_TOOL_GROUPS`、压缩「最近写过的文件」、完成门 `collectCalls`、`session-files` 所有权、
-  turn-changes、嵌套 `AGENTS.md` 注入。
+  turn-changes、嵌套 `AGENTS.md` 注入、**外挂钩子 matcher**（`hooks/external.ts` 的 `matchesTool`）、
+  **agent 档 `tools`**（`profile.ts` 解析期）、技能 `disallowed-tools` 的渲染、`auth stats` 聚合、
+  Web 汇总类别。
 - **为什么必须做**：`write_file` 是**会改文件**的工具名。旧日志里认不出它 ⇒ 完成门的「改过文件要独立验证」
   静默失效；用户手写的 `deny write_file` 旧规则认不出新名 ⇒ 直接绕过权限。宁可多一条映射，不要静默失效。
 
