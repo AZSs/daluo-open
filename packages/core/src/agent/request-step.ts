@@ -294,7 +294,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         if (权限 !== undefined) parts.push({ kind: 'policy', text: policyContextText(权限(), ctx.askPermission !== undefined || ctx.askUser !== undefined) })
         /**
          * 子目录规范懒注入（`M-02`，`nested-docs.ts`）：从 fold 态的调用历史推「我刚读过哪些目录」，
-         * 把那些目录里的 `AGENTS.md`/`CLAUDE.md` 注入。**只读触发**（`write_file`/`edit` 不算），
+         * 把那些目录里的 `AGENTS.md`/`CLAUDE.md` 注入。**只读触发**（`write`/`edit` 不算），
          * 且**不新增状态**——块文本只取决于历史 + 磁盘，稳定 ⇒ 走下面既有的前缀去重。
          *
          * **必须排在记忆块之前**（第三轮独立审查指出）：记忆块的前缀去重不变量依赖
@@ -337,7 +337,7 @@ if (log.state.planMode) {
           const planTurns = planTurnsSinceEnter(log.snapshot(), true)
           // 计划文件（spec/plan-mode.md 演进节）：plan 模式下**唯一**可写对象——上游的收敛机制。
           // 路径由装配方给的 cwd 推导；拿不到 cwd 就不提（不给模型指不存在的路径）。
-          // agent 面路径统一 POSIX 形态（与 grep-glob/read_file 的既有约定一致）：
+          // agent 面路径统一 POSIX 形态（与 grep-glob/read 的既有约定一致）：
           // `join()` 在 Windows 给反斜杠，模型看到的路径会与其它工具的回显不一致
           const planFile = ctx.workspace?.cwd
             ? join(起点根(ctx) ?? ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`).replaceAll('\\', '/')

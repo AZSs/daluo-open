@@ -8,7 +8,7 @@ import { readFileTool } from '../../../src/agent/tools/read-file.ts'
 /**
  * 读文件的编码（`G2-02`，spec/tools.md 演进节）。
  *
- * 缺口：`read_file` 固定 `readFile(path, 'utf8')` —— 一个 GBK / UTF-16 文件（或一个 `<meta charset>`
+ * 缺口：`read` 固定 `readFile(path, 'utf8')` —— 一个 GBK / UTF-16 文件（或一个 `<meta charset>`
  * 说得很清楚的 HTML）到模型手里就是**一片乱码，而工具什么都不说**（静默 mojibake 比报错更坏：
  * 模型会拿乱码当正文推理）。口径与 `net/charset.ts`（`G2-05`）一致：**只认声明**（BOM / 文件里的
  * meta）、**不认识就如实说**、**不猜**（不试 GBK / Big5）。
@@ -31,7 +31,7 @@ async function 读(file: string): Promise<string> {
   return String((果 as { output?: unknown }).output)
 }
 
-describe('read_file 的编码（G2-02）', () => {
+describe('read 的编码（G2-02）', () => {
   it('★ 零回归：普通 UTF-8 逐字读出，**不加任何编码行**', async () => {
     const dir = tempDir()
     const 文件 = join(dir, 'a.ts')

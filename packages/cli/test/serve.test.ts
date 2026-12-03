@@ -759,7 +759,7 @@ describe('★ serve 的运行预算：env 旋钮要真的到 /chat 的 runner �
           message: {
             role: 'assistant',
             content: `第 ${正文请求} 轮`,
-            ...(还转 ? { tool_calls: [{ id: `c${正文请求}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }] } : {}),
+            ...(还转 ? { tool_calls: [{ id: `c${正文请求}`, type: 'function', function: { name: 'read', arguments: '{}' } }] } : {}),
           },
         }],
       }), { status: 200 })

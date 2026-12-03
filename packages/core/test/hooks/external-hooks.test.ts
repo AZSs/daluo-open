@@ -74,9 +74,9 @@ describe('配置归一化：脏项逐条丢、缺省的缺省', () => {
 describe('匹配', () => {
   it('* / 逗号列表 / 省略 = 全部；不命中就是不命中（大小写不折叠——不猜）', () => {
     expect(matchesTool(undefined, 'bash')).toBe(true)
-    expect(matchesTool('*', 'write_file')).toBe(true)
+    expect(matchesTool('*', 'write')).toBe(true)
     expect(matchesTool('bash, edit', 'edit')).toBe(true)
-    expect(matchesTool('bash,edit', 'write_file')).toBe(false)
+    expect(matchesTool('bash,edit', 'write')).toBe(false)
     expect(matchesTool('bash', 'Bash')).toBe(false)
     expect(matchesTool('', 'bash')).toBe(true) // 空串按省略（配置面手滑成空串，不该变成"什么都不匹配"）
   })
@@ -182,7 +182,7 @@ describe('真跑 sh -c', () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-hook-'))
     try {
       const 标记 = join(dir, 'ran')
-      const r = await runPreToolUseHooks([hook(`touch ${标记}`, { 匹配: 'write_file' })], {
+      const r = await runPreToolUseHooks([hook(`touch ${标记}`, { 匹配: 'write' })], {
         cwd: dir, toolName: 'bash', input: {},
       })
       expect(r).toBeUndefined()

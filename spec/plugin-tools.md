@@ -70,7 +70,7 @@
 profile=read-only   → {"kind":"allow","input":{"url":"https://example.com"}}   ← 非路径、readOnly:false
 profile=workspace   → {"kind":"allow",…}
 profile=danger-full → {"kind":"allow",…}
-对照 write_file（pathScoped）→ {"kind":"ask",…}      ← 路径类是对的
+对照 write（pathScoped）→ {"kind":"ask",…}      ← 路径类是对的
 ```
 
 即：**非 bash、非 `pathScoped` 的副作用工具在当前 policy 下每一档都放行**，插件工具与内置的

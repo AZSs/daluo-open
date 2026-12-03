@@ -13,7 +13,7 @@ import { createDaluoServer } from '../src/server.ts'
  * ① **逐字节**（不做「读成字符串再写回去」——那会改掉非 UTF-8 的字节）；
  * ② **永不覆盖**（这是「写面不做逐次审批」的交换条件）；
  * ③ 名字门（只取 basename）；
- * ④ 端到端：上传 → `@` 提及 → **模型真能 read_file 读回**（走真 dispatch/policy，不是看返回值）。
+ * ④ 端到端：上传 → `@` 提及 → **模型真能 read 读回**（走真 dispatch/policy，不是看返回值）。
  */
 
 const dirs: string[] = []
@@ -84,7 +84,7 @@ async function upload(h: Handle, name: string, body: Uint8Array): Promise<{ stat
 const uploadsDir = (root: string): string => join(root, '.daluo', 'uploads')
 
 describe('附件上传（spec/attachments.md）', () => {
-  it('★ 判据 1：**逐字节**落盘 + `read_file` 那面读得回（上传落盘 → 能读回）', async () => {
+  it('★ 判据 1：**逐字节**落盘 + `read` 那面读得回（上传落盘 → 能读回）', async () => {
     const root = await tempRoot()
     const h = await startServer(root)
     try {
@@ -96,7 +96,7 @@ describe('附件上传（spec/attachments.md）', () => {
       expect(res.body.note, '文本不该带「模型读不到」的提示').toBeUndefined()
       // 磁盘上逐字节一致
       expect((await readFile(join(uploadsDir(root), '笔记.txt'))).equals(bytes)).toBe(true)
-      // 文件读面读得回同样内容（模型 read_file 走的是同一条路径门）
+      // 文件读面读得回同样内容（模型 read 走的是同一条路径门）
       const page = await fetch(`${h.base}/file?path=${encodeURIComponent('.daluo/uploads/笔记.txt')}`, { headers: { cookie: h.cookie } })
       expect(page.status).toBe(200)
       // `/file` 的行窗口规则：末尾的 `\n` 是**终止符**、不算新起一个空行 ⇒ 正文去掉尾部一个换行。
@@ -191,11 +191,11 @@ describe('附件上传（spec/attachments.md）', () => {
     }
   })
 
-  it('★ 判据 7（端到端）：上传 → 提及它跑一轮 → **模型真 read_file 读回内容**', async () => {
+  it('★ 判据 7（端到端）：上传 → 提及它跑一轮 → **模型真 read 读回内容**', async () => {
     const root = await tempRoot()
     const content = '附件里的独有标记：ZXCV-2026\n'
     const llm = mockLlm([
-      { toolCalls: [{ id: 'call_read', name: 'read_file', args: { path: '.daluo/uploads/marker.txt' } }] },
+      { toolCalls: [{ id: 'call_read', name: 'read', args: { path: '.daluo/uploads/marker.txt' } }] },
       { content: '读到了。' },
     ])
     const h = await startServer(root, llm)
@@ -211,7 +211,7 @@ describe('附件上传（spec/attachments.md）', () => {
       const events = raw.split('\n').filter((l) => l.trim().startsWith('{')).map((l) => JSON.parse(l) as { type?: string; content?: unknown; output?: unknown })
       expect(JSON.stringify(events.find((e) => e.type === 'message/user')?.content)).toContain('.daluo/uploads/marker.txt')
       const toolResult = JSON.stringify(events.find((e) => e.type === 'tool/result')?.output ?? '')
-      expect(toolResult, 'read_file 真读到了附件内容').toContain('ZXCV-2026')
+      expect(toolResult, 'read 真读到了附件内容').toContain('ZXCV-2026')
     } finally {
       await h.close()
     }
@@ -232,4 +232,4 @@ describe('附件上传（spec/attachments.md）', () => {
 //    `:66`（非文本「模型拿不到内容」），失败码经 `store.uploadFile` 的 catch 进 note；
 //  · 判据：`packages/web/test/composer/attach.test.ts`（超限指路 / 插提及 / 非文本如实 / 回执文案）。
 //
-// 服务端上传契约（`POST /upload` 的形态、落盘、@ 提及、read_file 真读到内容）由本文件上面的用例原样保留。
+// 服务端上传契约（`POST /upload` 的形态、落盘、@ 提及、read 真读到内容）由本文件上面的用例原样保留。

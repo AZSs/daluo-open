@@ -73,7 +73,7 @@ export const SESSION_KEEP_MESSAGES_ENV = 'DALUO_SESSION_KEEP_MESSAGES'
  * 压缩后「保留窗口」的 **token 上限** env 覆盖（正整数）——`G1-53`。
  *
  * 为什么光有「条数」不够：`keepMessages = 40` 是**条数**口径，而 40 条里可能塞着一条**巨大的**
- * tool result（`read_file` 全文 / 一次 build 日志）⇒ 「压完仍在阈值之上」：压缩付了摘要那次调用、
+ * tool result（`read` 全文 / 一次 build 日志）⇒ 「压完仍在阈值之上」：压缩付了摘要那次调用、
  * 重写了历史头（炸掉暖前缀），却**没解决问题**。token 预算压在条数之上，两者取**小**。
  */
 export const SESSION_KEEP_TOKENS_ENV = 'DALUO_SESSION_KEEP_TOKENS'
@@ -131,7 +131,7 @@ function llmSummaryFromEnv(env: Record<string, string | undefined>): boolean {
  *
  * 为什么不给窗口定产品默认值、替客户猜：猜小就是这次的事故——旧默认 64k 使触发阈值只有
  * `64k − 20k 预留 − 13k buffer = 31k`，而任务工作集一开始就超过它 ⇒ **每轮都压缩**（实测 215 次/200 轮）
- * ⇒ 上一轮读进来的东西下一轮被压掉 ⇒ **91% 的 read_file 是重复读** ⇒ 200 轮跑满预算而**写文件 0 次**；
+ * ⇒ 上一轮读进来的东西下一轮被压掉 ⇒ **91% 的 read 是重复读** ⇒ 200 轮跑满预算而**写文件 0 次**；
  * 猜大则可能撞窗口 400。两种错都由客户声明窗口来消除。
  *
  * `keepMessages` 8 → **40**（本次事故一并改）：8 条时模型连任务书都保不住（任务书被重读 21–25 次）。

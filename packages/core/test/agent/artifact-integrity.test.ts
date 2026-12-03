@@ -15,7 +15,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 /**
  * 工件**完整性校验**（`G2-34` 第四格 + `G2-36`，spec/result-budget.md 演进节）。
  *
- * 缺口：溢出产物（`<id>.txt`）被**外部改写 / 截断**时，`read_file` 读到的是一份「看起来正常的另一份内容」，
+ * 缺口：溢出产物（`<id>.txt`）被**外部改写 / 截断**时，`read` 读到的是一份「看起来正常的另一份内容」，
  * 而**没有任何一层知道**。落盘时记一份指纹侧车、读时比一次，才能把「损坏」**明说**出来。
  */
 
@@ -37,11 +37,11 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
 async function 跑一轮(cwd: string): Promise<{ log: EventLog; 产物目录: string }> {
   let i = 0
   // 120 000 字符：**稳稳超过 50_000 的单结果限额**（会落盘），又**低于 `MAX_READ_BYTES`(256KB)**
-  // ——这样「整读」这条路走得通，判据才能直接看 read_file 的结论（大产物走 offset/limit 那条也验：
+  // ——这样「整读」这条路走得通，判据才能直接看 read 的结论（大产物走 offset/limit 那条也验：
   // 校验读的是整份文件、不随切片跳过 —— 见 spec）。
   const responses = [
     { toolCalls: [call('big', 'bash', { command: `node -e "process.stdout.write('y'.repeat(120000))"` })] },
-    { toolCalls: [call('r1', 'read_file', { path: join(cwd, '.daluo', 'tool-results', 's1', 'big.txt') })] },
+    { toolCalls: [call('r1', 'read', { path: join(cwd, '.daluo', 'tool-results', 's1', 'big.txt') })] },
     { content: '读完了' },
   ]
   const fetchMock = (async () => {
@@ -82,7 +82,7 @@ describe.skipIf(!有可用POSIX壳()) ('工件的完整性校验（G2-34 / G2-36
     expect(侧车.bytes).toBe((await stat(join(产物目录, 'big.txt'))).size)
   })
 
-  it('★ 产物被**改写** ⇒ read_file 明说「工件损坏」+ 指路（不拿脏字节当依据）', async () => {
+  it('★ 产物被**改写** ⇒ read 明说「工件损坏」+ 指路（不拿脏字节当依据）', async () => {
     const cwd = await tempDir()
     const { 产物目录 } = await 跑一轮(cwd)
     const 产物 = join(产物目录, 'big.txt')

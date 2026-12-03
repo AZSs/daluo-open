@@ -115,7 +115,7 @@ describe('动作要点：确认条第一段是对象（不是审查模型那句�
   })
 
   it('★ 写 / 改文件 ⇒ 点出**哪个文件**（multiedit 带处数）', async () => {
-    expect(await 动作要点('write_file', { path: '/ws/a.md', content: 'x' })).toEqual(['要写文件：/ws/a.md'])
+    expect(await 动作要点('write', { path: '/ws/a.md', content: 'x' })).toEqual(['要写文件：/ws/a.md'])
     expect(await 动作要点('edit', { path: '/ws/a.ts', old_string: 'a', new_string: 'b' })).toEqual(['要改文件：/ws/a.ts'])
     expect(await 动作要点('multiedit', { path: '/ws/a.ts', edits: [{}, {}, {}] })).toEqual(['要改文件：/ws/a.ts（3 处）'])
   })

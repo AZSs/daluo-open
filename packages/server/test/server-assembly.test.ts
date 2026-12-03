@@ -105,12 +105,12 @@ async function postChat(
 describe('G7 工具结果落盘根', () => {
   it('缺省给出 toolResultsDir（大输出可落盘 → agent 能 read 续读）', async () => {
     const cwd = await tempDir()
-    // 让 agent 产生超大输出：read_file 一个超长文件（超预算 → 落盘 stub）
+    // 让 agent 产生超大输出：read 一个超长文件（超预算 → 落盘 stub）
     const big = join(cwd, 'big.txt')
     await writeFile(big, 'x'.repeat(300_000), 'utf8')
 
     const llm = mockLlm([
-      { toolCalls: [{ id: 'c1', name: 'read_file', args: { path: big } }] },
+      { toolCalls: [{ id: 'c1', name: 'read', args: { path: big } }] },
       { content: '读完了' },
     ])
     await withServer(llm, cwd, async (base, af) => {
@@ -150,7 +150,7 @@ describe('与 CLI/MCP 同源装配（消除 server 手写装配的漂移）', ()
       else process.env.DALUO_LSP_SERVERS = prev
     }
     expect(seenTools[0]).toContain('lsp') // 与 CLI 同一份装配 → env 配了就该挂
-    expect(seenTools[0]).toContain('read_file') // 基线工具仍在
+    expect(seenTools[0]).toContain('read') // 基线工具仍在
   })
 })
 
@@ -205,14 +205,14 @@ describe('G8 装配补齐（不再降级）', () => {
         }), { status: 200 })
       }
       void url
-      // 正常 agent 响应：调 write_file
+      // 正常 agent 响应：调 write
       if (call === 1) {
         return new Response(JSON.stringify({
           choices: [{
             index: 0, finish_reason: 'tool_calls',
             message: {
               role: 'assistant', content: null,
-              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: target, content: '写入' }) } }],
+              tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write', arguments: JSON.stringify({ path: target, content: '写入' }) } }],
             },
           }],
         }), { status: 200 })
@@ -245,7 +245,7 @@ describe('G8 装配补齐（不再降级）', () => {
     const envPath = join(cwd, '.env')
     const askUser = vi.fn(async () => false) // 用户拒绝
     const llm = mockLlm([
-      { toolCalls: [{ id: 'c1', name: 'write_file', args: { path: envPath, content: 'S=1' } }] },
+      { toolCalls: [{ id: 'c1', name: 'write', args: { path: envPath, content: 'S=1' } }] },
       { content: '被拒了' },
     ])
     await withServer(
@@ -270,7 +270,7 @@ describe('G8 装配补齐（不再降级）', () => {
     const cwd = await tempDir()
     const envPath = join(cwd, '.env')
     const llm = mockLlm([
-      { toolCalls: [{ id: 'c1', name: 'write_file', args: { path: envPath, content: 'S=1' } }] },
+      { toolCalls: [{ id: 'c1', name: 'write', args: { path: envPath, content: 'S=1' } }] },
       { content: '没通道' },
     ])
     await withServer(

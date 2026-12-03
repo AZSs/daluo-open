@@ -15,7 +15,7 @@ import type { Tool } from '../../src/agent/tool.ts'
 /**
  * 工具执行侧的资源闸（spec/tool-registry.md「演进：timeoutMs 接线」+ spec/parallel-tools.md「演进：批并发上限」）。
  *
- * 依据（有复现）：fs 类工具链上**没有任何超时**——`read_file` 走 `fs/promises.readFile`（不认 AbortSignal），
+ * 依据（有复现）：fs 类工具链上**没有任何超时**——`read` 走 `fs/promises.readFile`（不认 AbortSignal），
  * 读到 FIFO 即永久挂住整个 run（探针见 spec/compat-guards.md §3）；批并发 v1 无上限，
  * 模型一次吐 N 个调用就真起 N 个（claudecode/dsh 都设 10）。
  */
@@ -40,7 +40,7 @@ function registryOf(...tools: Tool[]): ToolRegistry {
 }
 
 describe.skipIf(process.platform === 'win32')('★ 真工具 + 真 FIFO：文件门快速拒（不挂住、不靠超时兜底）', () => {
-  it('read_file 读到 FIFO → 秒级 error result（此前永久挂住整轮；加了超时后也要等 30s 才报错）', async () => {
+  it('read 读到 FIFO → 秒级 error result（此前永久挂住整轮；加了超时后也要等 30s 才报错）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-fifo-'))
     dirs.push(dir)
     const fifo = join(dir, 'pipe1')
@@ -51,7 +51,7 @@ describe.skipIf(process.platform === 'win32')('★ 真工具 + 真 FIFO：文件
     const decision = new Context()
     const t0 = Date.now()
     const out = await executeCall(
-      decision, registryOf(readFileTool), { toolCallId: 'c1', toolName: 'read_file', input: { path: fifo } },
+      decision, registryOf(readFileTool), { toolCallId: 'c1', toolName: 'read', input: { path: fifo } },
       new Set(), new Map(),
     )
     const elapsed = Date.now() - t0

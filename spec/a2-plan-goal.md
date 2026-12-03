@@ -102,7 +102,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 | 判据 | 成立条件 | 行为 |
 |---|---|---|
-| `verificationMissing` | 本轮出现**需可执行验证的改动**（成功的 `write_file`/`edit`/`multiedit`；哪些路径算「需验证」由 `needsExecutableVerification` 判，**扩展名表以代码里的 `DOC_EXTENSIONS` 为准，本文不复述**）**且**最后一次改动之后没有**成功通过**的验证命令 | 未确认完成：提醒「先跑验证」→ 游标回归 request |
+| `verificationMissing` | 本轮出现**需可执行验证的改动**（成功的 `write`/`edit`/`multiedit`；哪些路径算「需验证」由 `needsExecutableVerification` 判，**扩展名表以代码里的 `DOC_EXTENSIONS` 为准，本文不复述**）**且**最后一次改动之后没有**成功通过**的验证命令 | 未确认完成：提醒「先跑验证」→ 游标回归 request |
 | 豁免 | 本轮显式 `goal update status=blocked`（显式承认没干完——没有「完成」被声称） | 不要求验证 |
 | 超限（默认提醒 2 次） | — | 如实结束：`stopReason: 'verification-missing'` + 返回文本写明「完成未被确认」 |
 
@@ -135,7 +135,7 @@ _Avoid_: 照搬 dsh 重 goal（GoalService/round-driver/CAS——agent 会话内
 
 | 项 | 取值 |
 |---|---|
-| 动作 | 本轮**调用过非只读工具**（工具自身的 `readOnly` 元数据，装配方从 registry 注入 `actionTools`）——改文件、跑命令、派子代理/成员、写记忆…… 只读（read_file/grep/glob/recall/lsp）不算 |
+| 动作 | 本轮**调用过非只读工具**（工具自身的 `readOnly` 元数据，装配方从 registry 注入 `actionTools`）——改文件、跑命令、派子代理/成员、写记忆…… 只读（read/grep/glob/recall/lsp）不算 |
 | 声明 | 本轮窗口内出现 `goal/set` 且 `status ∈ {completed, blocked}`（**本轮**表态才算，历史轮次不算） |
 | 未满足 | ~~有动作、无本轮声明、且不在计划模式 → **harness 自动立目标**（objective = 本轮 prompt，goalId `g-auto-*`）并提醒「显式声明完成」；超限如实收尾（`stopReason: 'goal-incomplete'`）~~ **（2026-09-16 翻面：不再代建；该判据整条删除）** |
 | 零打扰 | 纯文本回复、只读轮次、计划模式 |

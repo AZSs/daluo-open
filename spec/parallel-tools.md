@@ -4,7 +4,7 @@
 
 ## Problem Statement
 
-agent 要读 3 个文件时，LLM 发 3 个 read_file tool_calls。现在 tool-dispatch 一个 for 循环串行执行——第 1 个读完才读第 2 个，慢。工具彼此独立（无共享状态），应可并发。
+agent 要读 3 个文件时，LLM 发 3 个 read tool_calls。现在 tool-dispatch 一个 for 循环串行执行——第 1 个读完才读第 2 个，慢。工具彼此独立（无共享状态），应可并发。
 
 ## Solution
 
@@ -56,7 +56,7 @@ for (const { toolCallId, result } of executions) {
 ## Testing Decisions
 
 - **测什么**：多 tool_calls 并发执行 + tool/result 顺序 append。
-- **好测试的样子**：①mock LLM 一次回 2 个 read_file（不同文件）→ 两个 tool/result 都落、内容正确、seq 连续；②工具并发（一个延迟模拟，测总耗时 < 串行——可选，不易稳定，用调用顺序断言替代）；③单工具失败不影响其他（一个 error result + 一个 success result 并存）；④executions 保序 append seq 连续。
+- **好测试的样子**：①mock LLM 一次回 2 个 read（不同文件）→ 两个 tool/result 都落、内容正确、seq 连续；②工具并发（一个延迟模拟，测总耗时 < 串行——可选，不易稳定，用调用顺序断言替代）；③单工具失败不影响其他（一个 error result + 一个 success result 并存）；④executions 保序 append seq 连续。
 - **在哪测**：`packages/core/test/agent/parallel-tools.test.ts`（沿用 tool-loop mock LLM 模式）。
 - **seam 确认**：测 AgentRunner 或 tool-dispatch 公共行为。
 
@@ -110,7 +110,7 @@ for (const { toolCallId, result } of executions) {
 总耗时 = 两条之和），「多个并行时报个数」的文案仍由状态栏纯函数用例钉住。
 
 **测试**：`test/agent/parallel-tools.test.ts` 的「副作用串行 + exec 失败屏障」三例
-（只读并行峰值 >1 / 副作用峰值 = 1 且顺序 = calls 顺序 / `[bash(失败), write_file]` ⇒
+（只读并行峰值 >1 / 副作用峰值 = 1 且顺序 = calls 顺序 / `[bash(失败), write]` ⇒
 `skipped-prior-failure` + 文件未生成 + `tool/batch.skipped === 1` / 写失败不连坐）、
 `test/agent/tool-dispatch-limits.test.ts`（并发上限改用只读工具——上限这条轴与串行无关）、
 `cli/test/tui-interactive-e2e.test.ts`（真 pty：串行硬证据 ≥ 两条 sleep 之和）。

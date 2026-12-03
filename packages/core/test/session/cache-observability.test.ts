@@ -163,17 +163,17 @@ describe('缓存断裂归因的读侧（G1-04）', () => {
     ...base,
     seq,
     type: 'prompt/cache-break',
-    findings: [{ field: 'tool-schema', before: 'aaaa', after: 'bbbb', detail: 'read_file' }],
+    findings: [{ field: 'tool-schema', before: 'aaaa', after: 'bbbb', detail: 'read' }],
     prevSystemSeq: 9,
     ...extra,
   })
 
   it('★ 从**事件**读出断裂（不走 fold 态）并渲染成一行（含点名与复盘指引）', () => {
     const d = cacheDiagnosticsForEvents([...events({ promptTokens: 5000, completionTokens: 10, cachedTokens: 4000 }), 断裂(7)])
-    expect(d.breaks).toEqual([{ seq: 7, summary: '工具 schema 变了（read_file）', prevSystemSeq: 9 }])
+    expect(d.breaks).toEqual([{ seq: 7, summary: '工具 schema 变了（read）', prevSystemSeq: 9 }])
     const line = formatCacheBreaks(d.breaks)
     expect(line).toContain('#7')
-    expect(line).toContain('read_file')
+    expect(line).toContain('read')
     // 复盘指引：**system 断裂看两份 prompt/system 原文；工具断裂看 detail**（逐工具原文不在日志里）
     expect(formatCacheDiagnostics(cacheDiagnosticsForEvents([断裂(8)]))).toBeDefined()
     expect(formatCacheBreaks(cacheDiagnosticsForEvents([{ ...断裂(9), findings: [{ field: 'system', before: 'a', after: 'b' }] } as SessionEvent]).breaks))
@@ -248,8 +248,8 @@ describe('断裂归因的文案与总数（G1-04 自审 M6）', () => {
     expect(describeCacheBreak([{ field: 'history-rewritten', before: '40', after: '3' }])).toBe('历史被重写（40 → 3 条）')
     expect(describeCacheBreak([{ field: 'model', before: 'm1', after: 'm2' }])).toBe('模型变了（m1 → m2）')
     expect(describeCacheBreak([{ field: 'system', before: 'a', after: 'b' }])).toBe('静态 system 变了')
-    expect(describeCacheBreak([{ field: 'tool-schema', before: 'a', after: 'b', detail: 'read_file（description 变了）' }]))
-      .toBe('工具 schema 变了（read_file（description 变了））')
+    expect(describeCacheBreak([{ field: 'tool-schema', before: 'a', after: 'b', detail: 'read（description 变了）' }]))
+      .toBe('工具 schema 变了（read（description 变了））')
     expect(describeCacheBreak([{ field: 'tools', before: 'a', after: 'b' }]), 'detail 为空时不许渲染成裸词').toBe('工具清单变了')
   })
 

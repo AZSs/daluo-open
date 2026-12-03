@@ -146,7 +146,7 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
         })
         // 每 10ms 报一次进展（< 30ms 阈值）⇒ 一直不算卡住
         for (let i = 0; i < 8; i += 1) {
-          onToolCall?.({ toolCallId: `c${i}`, toolName: 'read_file', summary: `第${i}次` })
+          onToolCall?.({ toolCallId: `c${i}`, toolName: 'read', summary: `第${i}次` })
           await new Promise((r) => setTimeout(r, 10))
         }
         return { reply: '干完了', logFile: 'x', sessionId: 'x' }

@@ -179,7 +179,7 @@ export const MOD_TOOL_INPUT_MAX = 64 * 1024
 
 /**
  * **把工具 input 变成可安全交给 mod 的数据**：过大截断、循环/不可序列化给标记。
- * 不这样做的话，一个 10MB 的 write_file content 会被逐 handler JSON 化 + 进 context，拖慢真正的执行。
+ * 不这样做的话，一个 10MB 的 write content 会被逐 handler JSON 化 + 进 context，拖慢真正的执行。
  */
 export function mod钩子输入(input: unknown): unknown {
   let 文本: string
@@ -551,7 +551,7 @@ export async function executeCall(
 
   // 段4：record 成功 run 态（确定性，进程内运行态；多 path 逐个记）
   if (outcome.kind === 'success' && fileOp) {
-    // read_file 命中单次输出上限时返回 TruncatedReadEnvelope（模型只看到前一段）⇒ 不建外部改动基线。
+    // read 命中单次输出上限时返回 TruncatedReadEnvelope（模型只看到前一段）⇒ 不建外部改动基线。
     const 截断读 = fileOp === 'read' && typeof outcome.output === 'object' && outcome.output !== null
       && (outcome.output as { truncated?: unknown }).truncated === true
     for (const p of filePathsList) {
@@ -628,7 +628,7 @@ function 本批写目标s(call: { toolName: string; input: unknown }, tools: Too
  * 白名单口径 = 「**真花时间、且时间会改变策略**的那几类」：shell（命令要跑多久决定要不要转后台/调 timeout）、
  * 交互式终端、网络类（`external`：抓取/外部 API）、MCP 工具（外部进程）、以及编排三件
  * （subagent / workflow / team —— 派活是分钟级，模型该知道等了多久）。
- * **廉价本地读不加**（read_file/grep/glob/edit：耗时不构成策略输入，加了只是刷屏）。
+ * **廉价本地读不加**（read/grep/glob/edit：耗时不构成策略输入，加了只是刷屏）。
  *
  * 为什么放 dispatch 而不是让每个工具自己报：耗时是**调度侧的事实**，一处量、一处加，才不会出现
  * 「这个工具报了、那个没报」的漂移；工具自己报还容易把「用户等待」与「执行」两段时间混起来。

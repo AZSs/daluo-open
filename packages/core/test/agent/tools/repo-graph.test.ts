@@ -281,9 +281,9 @@ describe('[AC-44] repo_graph：max_nodes 上限（U-26）', () => {
 describe('[AC-55] repo_graph 两种路径基准都要认（U-31）', () => {
   const KEY = 'packages/core/src/session/fold.ts'
 
-  it('★ 会话在**子目录**里时：`read_file` 形态（会话相对）能查到', async () => {
+  it('★ 会话在**子目录**里时：`read` 形态（会话相对）能查到', async () => {
     const dir = await withIndex()
-    // 会话工作目录 = 仓库里的一个子目录；模型拿 read_file 看到的相对路径是 `fold.ts`
+    // 会话工作目录 = 仓库里的一个子目录；模型拿 read 看到的相对路径是 `fold.ts`
     const 会话 = join(dir, 'packages/core/src/session')
     const r = await createRepoGraphTool(dir).run({ query: 'module', path: 'fold.ts', cwd: 会话 })
     expect(r.kind, `★ 会话相对路径查不到：${String((r as { message?: string }).message ?? '')}`).toBe('success')

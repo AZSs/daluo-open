@@ -1,14 +1,14 @@
 /**
  * 工具名常量（单一来源，防改名静默失效）。
  * 消费方（policy / tool-dispatch / request-step / runner 装配）不再手写字面量——
- * 工具改名只改这里；谁硬编码 'read_file' 谁就在 toolName 变更时悄悄失效。
+ * 工具改名只改这里；谁硬编码 'read' 谁就在 toolName 变更时悄悄失效。
  */
-export const READ_FILE = 'read_file'
+export const READ_FILE = 'read'
 /** 请求界面打开文件/行号（issue #89；不读内容）。 */
 export const OPEN_FILE = 'open_file'
 /** 把工作区里的文件**交付给用户**（`T-02`）：界面收到后预览/下载，工具不返回内容。 */
 export const SEND_FILE = 'send_file'
-export const WRITE_FILE = 'write_file'
+export const WRITE_FILE = 'write'
 export const BASH = 'bash'
 /** Windows 上的命令面（`T-03`：没有 Git Bash 时的 PowerShell）。 */
 export const POWERSHELL = 'powershell'
@@ -67,5 +67,27 @@ export const REPO_GRAPH = 'repo_graph'
 export const SKILL = 'skill'
 /** computer use（`@trycua/cua-driver` 原生提供方，spec/mcp-client.md 演进节）：工具名前缀。 */
 export const CUA_TOOL_PREFIX = 'cua_driver__'
+
+/**
+ * **改名前的旧名**（2026-12：`read_file`→`read`、`write_file`→`write`，向单字命名对齐）。
+ *
+ * 只用于**读旧数据**：旧会话日志里的 tool-call、用户 `permission.rules` 里手写的旧名、
+ * 旧技能的 `allowed-tools`、旧 `DALUO_TOOL_GROUPS` 声明。它们**不再注册**——新调用一律用规范名。
+ *
+ * 为什么必须留：`write_file` 是**会改文件**的工具名。旧日志里认不出它 ⇒ 完成门的「改过文件要
+ * 独立验证」会静默失效；用户写的 `deny write_file` 旧规则认不出新名 ⇒ 直接绕过权限。
+ */
+export const LEGACY_READ_FILE = 'read_file'
+export const LEGACY_WRITE_FILE = 'write_file'
+
+const LEGACY_ALIASES: Readonly<Record<string, string>> = {
+  [LEGACY_READ_FILE]: READ_FILE,
+  [LEGACY_WRITE_FILE]: WRITE_FILE,
+}
+
+/** 旧名 → 规范名（认不出的原样返回）。用在**读事件 / 读配置**这一侧，不要用在写路径。 */
+export function 规范工具名(name: string): string {
+  return LEGACY_ALIASES[name] ?? name
+}
 // Agent Teams 的 13 个工具名常量已随引擎拆出（第 7 刀，@daluo/team 的 src/names.ts）——
 // core 侧零消费（policy/文件门只认 bash/edit 等内核工具名），契约跟搬不留垫印。

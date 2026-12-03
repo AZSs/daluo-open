@@ -9,7 +9,7 @@ import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { editTool, readFileTool, writeFileTool } from '../../src/agent/tools/index.ts'
 
-/** read-first 门集成（spec/edit-tool.md）：edit 未 read_file 被拦、read 后放行（AgentRunner + mock LLM）。 */
+/** read-first 门集成（spec/edit-tool.md）：edit 未 read 被拦、read 后放行（AgentRunner + mock LLM）。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -43,7 +43,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 }
 
 describe('read-first 门（dispatch 层）', () => {
-  it('未 read_file 直接 edit → 被拦（tool/result error 需先 read）', async () => {
+  it('未 read 直接 edit → 被拦（tool/result error 需先 read）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'code.ts')
     await writeFile(file, 'const a = 1\n', 'utf8')
@@ -69,21 +69,21 @@ describe('read-first 门（dispatch 层）', () => {
       (e) => e.type === 'tool/result' && e.toolCallId === 'call_1',
     )
     expect(deniedEdit?.type === 'tool/result' ? deniedEdit.output : null).toMatchObject({
-      error: expect.stringContaining('需先 read_file'),
+      error: expect.stringContaining('需先 read'),
     })
     // 文件未被改（edit 没执行）
     await expect(import('node:fs/promises').then((fs) => fs.readFile(file, 'utf8'))).resolves.toBe('const a = 1\n')
     await decision.fiber.dispose()
   })
 
-  it('read_file 后 edit → 放行改成功', async () => {
+  it('read 后 edit → 放行改成功', async () => {
     const dir = await tempDir()
     const file = join(dir, 'code.ts')
     await writeFile(file, 'const a = 1\n', 'utf8')
 
-    // mock LLM：read_file 成功后 edit
+    // mock LLM：read 成功后 edit
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: file }) }] },
       { toolCalls: [{ id: 'call_e', type: 'function' as const, name: 'edit', arguments: JSON.stringify({ path: file, old_string: 'const a', new_string: 'let a' }) }] },
       { content: '改好了' },
     ])
@@ -108,8 +108,8 @@ describe('read-first 门（dispatch 层）', () => {
   /**
    * **跨轮**（2026-10-22 改判，证据在真实会话日志里）：同一会话里第一轮 read 过、第二轮 edit 要放行。
    *
-   * 从前 readSet 每 run 新建 ⇒ 这条会被拒「需先 read_file」。真日志里量到 10 次这类拒绝，其中 8 次
-   * 是同路径**上一轮确实读过**（一份会话里 `read_file` 154 次、`cua-driver.ts` 整份读了 36 次）。
+   * 从前 readSet 每 run 新建 ⇒ 这条会被拒「需先 read」。真日志里量到 10 次这类拒绝，其中 8 次
+   * 是同路径**上一轮确实读过**（一份会话里 `read` 154 次、`cua-driver.ts` 整份读了 36 次）。
    * 判据钉的是**跨 run 的存活**：两轮之间没有任何 read，第二轮必须能改。
    */
   it('★ 跨 run：上一轮 read 过，这一轮 edit 不再被拒（会话级凭据）', async () => {
@@ -122,7 +122,7 @@ describe('read-first 门（dispatch 层）', () => {
 
     // 第一轮：只 read
     const 一 = sequencedLlm([
-      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: file }) }] },
       { content: '读到了' },
     ])
     await runner.run({ prompt: '读一下', sessionId: 's1', logFile, llm: 一.llm, decision, tools: [editTool, readFileTool] })
@@ -151,7 +151,7 @@ describe('read-first 门（dispatch 层）', () => {
     const runner = new AgentRunner()
 
     const 一 = sequencedLlm([
-      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+      { toolCalls: [{ id: 'call_r', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: file }) }] },
       { content: '读到了' },
     ])
     await runner.run({ prompt: '读一下', sessionId: 's1', logFile, llm: 一.llm, decision, tools: [editTool, readFileTool] })
@@ -167,20 +167,20 @@ describe('read-first 门（dispatch 层）', () => {
     const log = await EventLog.restore(logFile2)
     const denied = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_e2')
     expect(denied?.type === 'tool/result' ? denied.output : null, '★ 凭据串到了另一个会话').toMatchObject({
-      error: expect.stringContaining('需先 read_file'),
+      error: expect.stringContaining('需先 read'),
     })
     await expect(readFile(file, 'utf8'), '文件不该被改').resolves.toBe('const a = 1\n')
     await decision.fiber.dispose()
   })
 
-  it('write_file 覆盖已存在文件但未先 read_file → 被拦（dispatch 文件门）', async () => {
+  it('write 覆盖已存在文件但未先 read → 被拦（dispatch 文件门）', async () => {
     const dir = await tempDir()
     const file = join(dir, 'doc.txt')
     await writeFile(file, '旧内容\n', 'utf8')
 
     // mock LLM：第一轮直接 write（覆盖，没先 read）
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_w', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: file, content: '新内容\n' }) }] },
+      { toolCalls: [{ id: 'call_w', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: file, content: '新内容\n' }) }] },
       { content: '需要先读' },
     ])
     const decision = new Context()
@@ -196,7 +196,7 @@ describe('read-first 门（dispatch 层）', () => {
     const log = await EventLog.restore(logFile)
     const denied = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'call_w')
     expect(denied?.type === 'tool/result' ? denied.output : null).toMatchObject({
-      error: expect.stringContaining('需先 read_file'),
+      error: expect.stringContaining('需先 read'),
     })
     // 文件未被覆盖（旧内容保留）
     await expect(import('node:fs/promises').then((fs) => fs.readFile(file, 'utf8'))).resolves.toBe('旧内容\n')

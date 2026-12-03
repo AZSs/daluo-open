@@ -9,8 +9,8 @@ const 调 = (toolName: string, input: unknown, state: 'running' | 'done' | 'erro
  * 而交付一个**未修改**的文件时改动卡里根本不会出现它（没有 diff）。这一行补的就是这个缺口。
  */
 describe('[AC-34] 交付物派生', () => {
-  it('★ 只认 `send_file`：`write_file`/`edit` 是**改动卡**的活（重复统计就是两个真相）', () => {
-    const r = 交付物们([调('write_file', { path: 'a.ts' }), 调('edit', { path: 'b.ts' }), 调('bash', { command: 'x' })])
+  it('★ 只认 `send_file`：`write`/`edit` 是**改动卡**的活（重复统计就是两个真相）', () => {
+    const r = 交付物们([调('write', { path: 'a.ts' }), 调('edit', { path: 'b.ts' }), 调('bash', { command: 'x' })])
     expect(r).toEqual([])
     expect(交付物们([调('send_file', { path: 'report.md' })])).toEqual([{ 路径: 'report.md', 来源: 'send_file' }])
   })

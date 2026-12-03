@@ -27,12 +27,12 @@ async function makeStore(): Promise<MemoryLog> {
 }
 const 候选 = (覆盖: Partial<LessonCandidate> = {}): LessonCandidate => ({
   cue: '要 edit 一个没读过的文件',
-  lesson: '先 `read_file` 它再 edit',
+  lesson: '先 `read` 它再 edit',
   count: 12,
   sessions: 2,
   kind: 'order',
-  signature: 'edit 需先 read_file：<路径>',
-  evidence: [{ file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read_file：/p/a.ts' }],
+  signature: 'edit 需先 read：<路径>',
+  evidence: [{ file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read：/p/a.ts' }],
   ...覆盖,
 })
 
@@ -43,10 +43,10 @@ describe('教训记忆载荷（纯函数）', () => {
     expect(教训记忆Key(条.signature), '不同签名不同 key').not.toBe(教训记忆Key('别的签名'))
     const 载荷 = 教训记忆载荷(条)
     expect(载荷.key).toMatch(/^lesson-[0-9a-f]{12}$/)
-    expect(载荷.content, '正文要带可执行做法').toContain('先 `read_file` 它再 edit')
+    expect(载荷.content, '正文要带可执行做法').toContain('先 `read` 它再 edit')
     expect(载荷.content).toContain('12 次')
     expect(载荷.condition).toBe(条.cue)
-    expect(载荷.evidence).toEqual([{ id: 's-1.jsonl#170', quote: 'edit 需先 read_file：/p/a.ts' }])
+    expect(载荷.evidence).toEqual([{ id: 's-1.jsonl#170', quote: 'edit 需先 read：/p/a.ts' }])
   })
 })
 
@@ -64,7 +64,7 @@ describe('写入教训记忆（真 MemoryLog）', () => {
     expect(fact.condition).toBe(候选().cue)
     expect(fact.evidence?.[0]?.id).toBe('s-1.jsonl#170')
     // `daluo memory show` 读的就是这份投影（recall 能查到 = show 能看见）
-    expect(store.recall('read_file').some((f) => f.key === r.key)).toBe(true)
+    expect(store.recall('read').some((f) => f.key === r.key)).toBe(true)
   })
 
   it('★ 同 cue 不重复写：第二次采纳 ⇒ 已存在、不追加事件、条目仍一条', async () => {

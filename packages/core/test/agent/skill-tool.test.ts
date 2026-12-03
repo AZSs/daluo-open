@@ -280,7 +280,7 @@ describe('加载结果的声明面（K-01）', () => {
   }
 
   it('★ `disallowed-tools` 渲染成一条**禁令**（不含「policy 不拦」这种反向提示）', async () => {
-    const r = await 造({ 'disallowed-tools': ['bash', 'write_file'] }).run({ name: 'alpha' })
+    const r = await 造({ 'disallowed-tools': ['bash', 'write'] }).run({ name: 'alpha' })
     const 文 = r.kind === 'success' ? String(r.output) : ''
     expect(文).toContain('不要使用这些工具')
     expect(文).toContain('bash')

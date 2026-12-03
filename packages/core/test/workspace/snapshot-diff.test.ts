@@ -151,7 +151,7 @@ describe('createCheckpoint：点目录里的文件（首个快照）', () => {
 })
 
 describe('createCheckpoint：paths 里有「还不存在」的新文件', () => {
-  it('★ write_file 新建文件时打点在写之前：不存在的路径不该让整批快照失败', async () => {
+  it('★ write 新建文件时打点在写之前：不存在的路径不该让整批快照失败', async () => {
     const cwd = await tempRepo()
     await writeFile(join(cwd, 'a.txt'), 'a\n')
     const first = await createCheckpoint({ cwd, label: 'before: 新建 b.md', paths: [join(cwd, 'b.md'), join(cwd, 'a.txt')] })

@@ -19,7 +19,7 @@ import { 遮蔽提示, 权限总览 } from '../src/tui/permission-panel.ts'
 const 规则 = (): PermissionRule[] => [
   { action: 'allow', tool: 'bash', prefix: 'npm test' },
   { action: 'deny', tool: 'bash', prefix: 'rm -rf' },
-  { action: 'allow', tool: 'read_file', prefix: '/Users/me/src/other' },
+  { action: 'allow', tool: 'read', prefix: '/Users/me/src/other' },
 ]
 
 /** 一条账本行（`SessionGrants.list()` 的形状；只填本命令用得到的字段）。 */
@@ -70,14 +70,14 @@ function 造面板(输入: {
 
 describe('/permissions（刀69）：看现在什么不被问', () => {
   it('★ 不带参数：设置里的规则逐条编号 + 本会话授予（含时刻），两组的寿命分开说', () => {
-    const { 面板, 文字 } = 造面板({ 授予: [授予行('read_file', '2026-10-20T09:31:02.000Z')] })
+    const { 面板, 文字 } = 造面板({ 授予: [授予行('read', '2026-10-20T09:31:02.000Z')] })
     面板.permissions('')
     const 屏 = 文字()
     expect(屏, '★ 跨会话那一组：编号 + `规则描述` 的形状').toContain('1. allow bash ← npm test')
     expect(屏).toContain('2. deny bash ← rm -rf')
-    expect(屏, '三档都在（不截断）').toContain('3. allow read_file ← /Users/me/src/other')
+    expect(屏, '三档都在（不截断）').toContain('3. allow read ← /Users/me/src/other')
     expect(屏, '★ 删的用法就在这一组标题上（不必去查帮助）').toContain('/permissions rm <序号>')
-    expect(屏, '★ 本会话那一组：工具名 + 批的时刻').toContain('read_file（09:31:02 批的）')
+    expect(屏, '★ 本会话那一组：工具名 + 批的时刻').toContain('read（09:31:02 批的）')
     expect(屏, '两组寿命不同，必须分开写').toContain('重启即消失')
     expect(屏, '可读根不是「什么不问」，别混进来').toContain('/allow-dir')
   })
@@ -94,12 +94,12 @@ describe('/permissions（刀69）：看现在什么不被问', () => {
           说明: '被 #2（deny bash ← rm）整个覆盖 —— deny 优先（与书写顺序无关），这条永远不会生效',
         },
         {
-          rule: { action: 'allow', tool: 'write_file' },
+          rule: { action: 'allow', tool: 'write' },
           序号: 4,
-          by: { action: 'deny', tool: 'write_file', prefix: '/etc' },
+          by: { action: 'deny', tool: 'write', prefix: '/etc' },
           by序号: 1,
           完全: false,
-          说明: '只在 #1（deny write_file ← /etc）之外生效 —— 那一段永远走拒绝',
+          说明: '只在 #1（deny write ← /etc）之外生效 —— 那一段永远走拒绝',
         },
       ],
     })
@@ -107,7 +107,7 @@ describe('/permissions（刀69）：看现在什么不被问', () => {
     const 屏 = 文字()
     expect(屏, '★ 先说清有几条（不是一条一句流水账）').toContain('⚠ 2 条规则被别的规则覆盖')
     expect(屏, '★ 逐条：序号 + 规则本身 + 被谁覆盖').toContain('#3 allow bash ← rm -rf：被 #2（deny bash ← rm）整个覆盖')
-    expect(屏, '部分遮蔽也要说（「这个工具没全免问」）').toContain('#4 allow write_file：只在 #1')
+    expect(屏, '部分遮蔽也要说（「这个工具没全免问」）').toContain('#4 allow write：只在 #1')
     expect(屏, '序号与 `rm <序号>` 同一套编号，照着就能删').toContain('/permissions rm <序号>')
   })
 
@@ -204,10 +204,10 @@ describe('/permissions（刀69）：看现在什么不被问', () => {
   })
 
   it('★ `revoke <工具>`：撤本会话授予，回执说下一次会重新问、设置里的规则不受影响', () => {
-    const { 面板, 文字, 撤过 } = 造面板({ 授予: [授予行('read_file', '2026-10-20T09:31:02.000Z')] })
-    面板.permissions('revoke read_file')
-    expect(撤过).toEqual(['read_file'])
-    expect(文字()).toContain('已撤销本会话对 read_file 的授予')
+    const { 面板, 文字, 撤过 } = 造面板({ 授予: [授予行('read', '2026-10-20T09:31:02.000Z')] })
+    面板.permissions('revoke read')
+    expect(撤过).toEqual(['read'])
+    expect(文字()).toContain('已撤销本会话对 read 的授予')
     expect(文字(), '★ 会话授予与持久规则是两件事，别让用户以为删了设置').toContain('设置里的规则不受影响')
   })
 

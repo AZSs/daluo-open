@@ -42,7 +42,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 }
 
 describe('policy + tool 循环', () => {
-  it('逃逸 cwd 的 read_file 被拒 → LLM 改允许路径 → 成功读到（spec 决策⑥）', async () => {
+  it('逃逸 cwd 的 read 被拒 → LLM 改允许路径 → 成功读到（spec 决策⑥）', async () => {
     const dir = await tempDir() // cwd（策略白名单）
     const cwd = dir
     const allowed = join(cwd, 'allowed.txt') // cwd 内（允许）
@@ -53,8 +53,8 @@ describe('policy + tool 循环', () => {
 
     // 3 轮：逃逸路径被拒 → LLM 改 allowed 路径 → 成功 → 最终答复
     const llm = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: victim }) }] },
-      { toolCalls: [{ id: 'call_2', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: allowed }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: victim }) }] },
+      { toolCalls: [{ id: 'call_2', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: allowed }) }] },
       { content: '读了 allowed 文件，内容是 ALLOWED_CONTENT' },
     ])
     const decision = new Context()

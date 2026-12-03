@@ -55,7 +55,7 @@ describe('policy getProfile 消费 escalation', () => {
     const e = new ProfileEscalation('read-only')
     const policy = createPolicy({ cwd: '/w', forbiddenCommands: [], getProfile: () => e.profile })
 
-    const writeExec = { toolCallId: 'c', toolName: 'write_file', input: { path: '/w/a.ts' }, meta: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' as const } } } as never
+    const writeExec = { toolCallId: 'c', toolName: 'write', input: { path: '/w/a.ts' }, meta: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' as const } } } as never
     // read-only 下 write → ask
     expect(policy(writeExec).kind).toBe('ask')
 

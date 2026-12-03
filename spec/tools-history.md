@@ -12,8 +12,8 @@
 ## 演进：`cat` 看过也算「读过」（2026-10-14，`G2-10`）
 
 
-**缺口**：read-first 门只认 `read_file` —— 模型用 `bash cat` 看过内容之后，`write_file` 仍被拒
-（「需先 read_file」），于是它只好再 read 一遍：**同一份内容进上下文两次**（token 白烧，还容易被看成
+**缺口**：read-first 门只认 `read` —— 模型用 `bash cat` 看过内容之后，`write` 仍被拒
+（「需先 read」），于是它只好再 read 一遍：**同一份内容进上下文两次**（token 白烧，还容易被看成
 「工具在刁难人」）。上游那条的原文是「含『哪些 Bash 查看命令算读过文件』」——就是这件事。
 
 **落法**：dispatch 在**结果预算之后**（那时才知道最终形态）补一次记账，**三个条件都成立**才算：
@@ -27,8 +27,8 @@
 记账 = `readSet.add(绝对路径)` + `recordFileState({ op: 'read', viaShell: true })`：
 
 - 满足 write/edit 的 read-first ✓；**防陈旧照旧**（mtime 比得上，不会被这条放宽）；
-- **`viaShell` 的戳不参与 read 去重** —— 一次 `read_file` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
-  （那是把 shell 输出当成 read_file 的窗口；判据里有一条专钉它）。
+- **`viaShell` 的戳不参与 read 去重** —— 一次 `read` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
+  （那是把 shell 输出当成 read 的窗口；判据里有一条专钉它）。
 
 **残余（如实记）**：只认 `cat` 且只有一个参数。别的查看形态（`bat`、`less`、`gd`、`sed -n '1,200p'`）
 **不算** —— 宁可让模型多读一次，也不把「局部视图」当成整份（这一侧的错误方向是**盲覆盖**，比多读一次贵得多）。
@@ -37,7 +37,7 @@
 
 # 演进（2026-10-14 第 93 批）：读文件按声明解码（`G2-02`）
 
-**缺口**：`read_file` 固定 `readFile(path, 'utf8')` —— 一个 GBK / UTF-16 文件（或一个
+**缺口**：`read` 固定 `readFile(path, 'utf8')` —— 一个 GBK / UTF-16 文件（或一个
 `<meta charset>` 说得很清楚的 HTML）到了模型手里就是**一片乱码，而工具什么都不说**
 （静默 mojibake 比报错更坏：模型会拿乱码当正文推理）。
 

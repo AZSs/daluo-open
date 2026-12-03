@@ -3533,7 +3533,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const home = await tempDir()
     const 会话目录 = join(cwd, '.daluo', 'sessions')
     await mkdir(会话目录, { recursive: true })
-    /** 造一份「改文件前没 read_file」的真会话（seq 单调、checksum 由 EventLog 写）。 */
+    /** 造一份「改文件前没 read」的真会话（seq 单调、checksum 由 EventLog 写）。 */
     const 造会话 = async (名字: string): Promise<void> => {
       const log = await EventLog.create(join(会话目录, 名字))
       const ts = '2026-10-20T00:00:00.000Z'
@@ -3544,7 +3544,7 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       })
       await log.append({
         sessionId: 's1', seq: log.nextSeq(), ts, type: 'tool/result', toolCallId: 'c1',
-        output: { error: `edit 需先 read_file：/p/${名字}.ts` },
+        output: { error: `edit 需先 read：/p/${名字}.ts` },
       })
     }
     await 造会话('s-a.jsonl')
@@ -3726,7 +3726,7 @@ describe.skipIf(pty === null).concurrent('采纳教训：/lessons 回车写进 C
       })
       await log.append({
         sessionId: 's1', seq: log.nextSeq(), ts, type: 'tool/result', toolCallId: 'c1',
-        output: { error: `edit 需先 read_file：/p/${名字}.ts` },
+        output: { error: `edit 需先 read：/p/${名字}.ts` },
       })
     }
     await 造会话('s-a.jsonl')

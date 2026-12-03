@@ -105,7 +105,7 @@ describe('debugLine（纯函数）', () => {
     expect(debugLine({ ...基, seq: 3, type: 'session/model-changed', model: 'm-2' } as SessionEvent)).toContain('m-2')
     const 断裂 = debugLine({
       ...基, seq: 9, type: 'prompt/cache-break',
-      findings: [{ field: 'tools', before: 'abc123', after: 'def456', detail: '加了 read_file' }],
+      findings: [{ field: 'tools', before: 'abc123', after: 'def456', detail: '加了 read' }],
     } as SessionEvent)
     expect(断裂).toContain('tools')
     expect(断裂).toContain('abc123')

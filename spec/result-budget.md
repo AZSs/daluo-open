@@ -15,9 +15,9 @@
 ## 领域语言
 
 - **结果预算（result budget）**：对单个工具产物序列化的**字符**限额；超限不再让模型看到全文（全文移出上下文，经文件可续读）。单位用字符（对齐 claudecode，不用 token——daluo 无 tokenizer，字符即序列化长度）。
-- **持久化 stub（persisted-output stub）**：超限结果正文替换成的有界内容：声明输出过大 + 完整内容已存到的**绝对路径** + **头尾预览**（中段省略，见 §4）。模型据此用 read_file 续读完整输出。
+- **持久化 stub（persisted-output stub）**：超限结果正文替换成的有界内容：声明输出过大 + 完整内容已存到的**绝对路径** + **头尾预览**（中段省略，见 §4）。模型据此用 read 续读完整输出。
 - **内联省略（inline elide）**：产物根不可用 / 落盘失败时退化的截断：保留头 + 有界尾注（无文件引用）。
-- **工具结果根（tool-results root）**：溢出文件落盘目录（agent 自己的 read_file 能读到的位置）。经 ctx 装配（RunInput→StepContext，与 readSet 同 seam）。
+- **工具结果根（tool-results root）**：溢出文件落盘目录（agent 自己的 read 能读到的位置）。经 ctx 装配（RunInput→StepContext，与 readSet 同 seam）。
 
 ## 三原则 reconcile（本 spec 的豁免声明）
 
@@ -55,7 +55,7 @@ export const RESULT_ELIDE_TAIL_CHARS = 300              // 内联省略尾注长
 
 对 `tool.run` 成功产物 `output`：
 - **measure**（预算尺寸）= `JSON.stringify(output).length`（string/object 一律序列化长度）——to-llm 对 `output` 一律 `JSON.stringify`（`tool role` 内容），**模型实际可见长度即此**；string 因引号/换行转义会比 raw 略大，预算按可见长度计（I2 对齐，不多算也不少放）。
-- **persist text**（落盘内容）：string → 原文（read 友好）；object/其它 → **pretty `JSON.stringify(output, null, 2)`**（多行 → read_file 的 offset/limit 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
+- **persist text**（落盘内容）：string → 原文（read 友好）；object/其它 → **pretty `JSON.stringify(output, null, 2)`**（多行 → read 的 offset/limit 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
 - 限额判定用 measure 值；A/B 超限落盘 persist text；stub 预览 = persist text 的**中段截断**（head+tail，`truncateMiddle`，多行时两侧都按新行边界切）。
 
 ### 4. 持久化 stub 模板
@@ -80,7 +80,7 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
   预算 **50/50 对分**（同 codex `split_budget`），两侧**尽量切在换行边界**（本仓既有取舍，codex 不做这件事）；
   中段插**省略标记并报出实际省略量**（对齐 `format_truncation_marker`）。
 - **自证规模**：stub 头部报**尺寸 + 总行数**（对齐 codex 的 `original token count / Total output lines`，本仓
-  无 tokenizer 故按字符）——模型据此决定「值不值得 read_file 补全」，而不是看到一个模糊的「太大了」。
+  无 tokenizer 故按字符）——模型据此决定「值不值得 read 补全」，而不是看到一个模糊的「太大了」。
 - stub 确定性：同一 full + path → 同 stub（测试断言）。
 
 ### 5. 内联省略（无产物根/写失败 fallback）
@@ -146,7 +146,7 @@ Preview (head+tail of 2.0 KB chars; the middle is omitted):
 
 ### 7. 装配（产物根怎么到 dispatch）
 
-- `StepContext` 加可选 `toolResultsDir?: string`；`AgentRunner.run` 的 `RunInput` 加 `toolResultsDir?: string` → ctx 透传。CLI（run/chat）设 `cwd/.daluo/tool-results/`（`mkdir -p`；在 policy cwd 内 → read_file 放行 → agent 可续读）。
+- `StepContext` 加可选 `toolResultsDir?: string`；`AgentRunner.run` 的 `RunInput` 加 `toolResultsDir?: string` → ctx 透传。CLI（run/chat）设 `cwd/.daluo/tool-results/`（`mkdir -p`；在 policy cwd 内 → read 放行 → agent 可续读）。
 - **子代理复用主会话产物根**：subagent 工厂 closure 把 `input.toolResultsDir` 透传给 `runSubagent` → 子 run 同根（子代理共享主 policy cwd，读放行）。
 - **产物根按 sessionId 嵌套**（dispatch 侧 `join(ctx.toolResultsDir, <sessionId>)`）：防跨会话同名 toolCallId 覆盖溢出文件（旧 stub 路径不再被新会话顶掉）。
 - 缺省/无根（测试、服务端未配）→ **A 级照跑（内联省略，每项自限 ≤ 限额）**；**B 级批聚合需产物根**（落盘是唯一释放途径）——无根不强制批预算（每项已被 A 各自主限；产品 CLI/chat 装配总有根，真实场景批预算生效）。spec 诚实语义，非「B 照跑」。

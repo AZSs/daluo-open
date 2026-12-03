@@ -177,7 +177,7 @@ describe('运行中续写 messageInbox（request step 每轮 request 前取消�
       let callCount = 0
       const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
         const r = callCount === 0
-          ? { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] }
+          ? { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] }
           : { content: '读了' }
         callCount += 1
         return new Response(JSON.stringify({
@@ -377,7 +377,7 @@ describe('subagent_stop 交出部分产出（2026-10-31）', () => {
 
 /**
  * issue #68：`subagent_send` 续跑时没把**原来的工具集**传回 `runSubagent` ⇒ 续跑那一轮工具面为空
- * （模型看得到历史，却没有 read_file/edit/bash）。判据用**真 AgentRunner + 真 read_file**：
+ * （模型看得到历史，却没有 read/edit/bash）。判据用**真 AgentRunner + 真 read**：
  * 续跑那轮真的执行了读文件并把内容带回。
  */
 describe('subagent_send 续跑带原工具集（issue #68，真 runner）', () => {
@@ -389,7 +389,7 @@ describe('subagent_send 续跑带原工具集（issue #68，真 runner）', () =
         ? {
             choices: [{ index: 0, finish_reason: 'tool_calls', message: {
               role: 'assistant', content: null,
-              tool_calls: [{ id: 'call-read-1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 文件 }) } }],
+              tool_calls: [{ id: 'call-read-1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 文件 }) } }],
             } }],
           }
         : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 文本 } }] }), { status: 200 })
@@ -444,11 +444,11 @@ describe('subagent_send 续跑带原工具集（issue #68，真 runner）', () =
     )
     const sent = await sendTool.run({ agent_id: 首跑.agentId, message: '再读一次 a.txt 并报告内容' })
     expect(sent.kind, `续跑该成功：${sent.kind === 'error' ? sent.message : ''}`).toBe('success')
-    // 续跑子会话日志里应有 read_file 的**成功**结果（真读到内容；工具面为空时这里会是「未注册工具」错误）
+    // 续跑子会话日志里应有 read 的**成功**结果（真读到内容；工具面为空时这里会是「未注册工具」错误）
     const 子日志 = await EventLog.restore(join((await import('../../src/agent/async-agent.ts')).SUBAGENTS_DIR, `${首跑.agentId}.jsonl`))
     const 结果s = 子日志.snapshot().filter((e) => e.type === 'tool/result')
     const 文本 = JSON.stringify(结果s)
-    expect(文本, '续跑那轮真的执行了 read_file').toContain('read_file')
+    expect(文本, '续跑那轮真的执行了 read').toContain('read')
     expect(文本, '并且真读到文件内容').toContain('内容-A')
   })
 })

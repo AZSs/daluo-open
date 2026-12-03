@@ -10,7 +10,7 @@ describe('[AC-57] 工具调用汇总', () => {
   const 调 = (toolName: string, state: 'running' | 'done' | 'error' = 'done'): { toolName: string; state: 'running' | 'done' | 'error' } => ({ toolName, state })
 
   it('★ 按类别计数，顺序固定（读→改→命令→搜→其它）', () => {
-    const s = 汇总工具调用([调('bash'), 调('read_file'), 调('read_file'), 调('edit'), 调('grep')])
+    const s = 汇总工具调用([调('bash'), 调('read'), 调('read'), 调('edit'), 调('grep')])
     expect(s.文案).toBe('读了 2 处，改了 1 处，跑了 1 条命令，搜了 1 次')
   })
 
@@ -27,7 +27,7 @@ describe('[AC-57] 工具调用汇总', () => {
   })
 
   it('★ 进行中单独标注', () => {
-    expect(汇总工具调用([调('read_file', 'running')]).文案).toBe('读了 1 处（1 个进行中）')
+    expect(汇总工具调用([调('read', 'running')]).文案).toBe('读了 1 处（1 个进行中）')
   })
 
   it('★ 不认识的工具归「其它」，**不静默消失**（新工具上线那天摘要会漏数）', () => {
@@ -36,8 +36,8 @@ describe('[AC-57] 工具调用汇总', () => {
   })
 
   it('★ 同一批调用在任何顺序下得到同一句话（摘要不许随渲染顺序抖动）', () => {
-    const 甲 = 汇总工具调用([调('edit'), 调('read_file'), 调('bash')]).文案
-    const 乙 = 汇总工具调用([调('bash'), 调('edit'), 调('read_file')]).文案
+    const 甲 = 汇总工具调用([调('edit'), 调('read'), 调('bash')]).文案
+    const 乙 = 汇总工具调用([调('bash'), 调('edit'), 调('read')]).文案
     expect(甲).toBe(乙)
   })
 })
@@ -59,7 +59,7 @@ describe('[AC-57] 摘要逐条判定进行中', () => {
   })
 
   it('★ 同一条调用**不许**同时算进行中与中断', () => {
-    const s = 汇总工具调用([{ toolName: 'read_file', state: 'running' }], () => true)
+    const s = 汇总工具调用([{ toolName: 'read', state: 'running' }], () => true)
     expect(s.进行中).toBe(1)
     expect(s.中断).toBe(0)
   })

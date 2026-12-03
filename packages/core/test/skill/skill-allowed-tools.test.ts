@@ -33,9 +33,9 @@ const 是路径 = { pathScoped: true } as ToolMetadata
 
 describe('解析允许工具（AC-4）', () => {
   it('[AC-4] 声明 bash(git diff*) 只放行 git diff 前缀，rm 不被这条放行', () => {
-    const 规则 = 解析允许工具(['bash(git diff*)', 'read_file'])
+    const 规则 = 解析允许工具(['bash(git diff*)', 'read'])
     const grants = new SkillGrants()
-    grants.declare('code-review', ['bash(git diff*)', 'read_file'])
+    grants.declare('code-review', ['bash(git diff*)', 'read'])
 
     // 命中的那条在，且是 allow
     expect(命中权限规则(grants.snapshot(), 事实('bash', { command: 'git diff --stat' }, 是shell), 'allow')).toBeDefined()
@@ -43,7 +43,7 @@ describe('解析允许工具（AC-4）', () => {
     // 没声明的命令不受影响
     expect(命中权限规则(grants.snapshot(), 事实('bash', { command: 'rm -rf /tmp/x' }, 是shell), 'allow')).toBeUndefined()
     // 非 shell 工具按名命中
-    expect(命中权限规则(grants.snapshot(), 事实('read_file', { path: '/tmp/ws/a.ts' }, 是路径), 'allow')).toBeDefined()
+    expect(命中权限规则(grants.snapshot(), 事实('read', { path: '/tmp/ws/a.ts' }, 是路径), 'allow')).toBeDefined()
     // 末尾的 `*` 被剥掉（否则前缀永远命中不了）
     expect(规则.every((r) => (r.prefix ?? '').endsWith('*') === false)).toBe(true)
   })
@@ -69,10 +69,10 @@ describe('生命周期（AC-5）', () => {
   it('按技能释放只撤那一个技能，别的技能仍在生效', () => {
     const grants = new SkillGrants()
     grants.declare('a', ['bash(git diff*)'])
-    grants.declare('b', ['read_file'])
+    grants.declare('b', ['read'])
     grants.release('a')
     expect(命中权限规则(grants.snapshot(), 事实('bash', { command: 'git diff' }, 是shell), 'allow')).toBeUndefined()
-    expect(命中权限规则(grants.snapshot(), 事实('read_file', { path: '/tmp/ws/b.ts' }, 是路径), 'allow')).toBeDefined()
+    expect(命中权限规则(grants.snapshot(), 事实('read', { path: '/tmp/ws/b.ts' }, 是路径), 'allow')).toBeDefined()
   })
 })
 
@@ -86,7 +86,7 @@ describe('加载时落地（AC-4 端到端）', () => {
           sources: [
             {
               name: 'code-review',
-              skillMd: '---\nname: code-review\ndescription: 评审\nallowed-tools: bash(git diff*), read_file\n---\n正文',
+              skillMd: '---\nname: code-review\ndescription: 评审\nallowed-tools: bash(git diff*), read\n---\n正文',
             },
           ],
         }),
@@ -134,7 +134,7 @@ describe('会话隔离（server 面）', () => {
     expect(命中权限规则(授权.snapshot('s-a'), 事实('bash', { command: 'git diff' }, 是shell), 'allow')).toBeDefined()
 
     // 会话结束清掉本会话，另一个会话不受影响
-    授权.for('s-b').declare('x', ['read_file'])
+    授权.for('s-b').declare('x', ['read'])
     授权.clear('s-a')
     expect(授权.snapshot('s-a')).toEqual([])
     expect(授权.snapshot('s-b')).toHaveLength(1)
@@ -144,5 +144,17 @@ describe('会话隔离（server 面）', () => {
     const 授权 = new 会话技能授权()
     授权.for('s-a').declare('code-review', ['bash(*)'])
     expect(授权.snapshot(undefined)).toEqual([])
+  })
+})
+
+/**
+ * `T-04`（2026-12-03）：`read_file`→`read`、`write_file`→`write`。
+ * 旧技能文档里还写着旧名（我们自己的 `code-index-builder` 就教模型用 CC 的 `Read`），
+ * 加载时必须归一到规范名，否则那条 `allowed-tools` 永远不命中。
+ */
+describe('旧名兼容（T-04）', () => {
+  it('声明 read_file/write_file 收进授权表时归一为 read/write', () => {
+    const rules = 解析允许工具(['read_file', 'write_file'])
+    expect(rules.map((r) => r.tool)).toEqual(['read', 'write'])
   })
 })

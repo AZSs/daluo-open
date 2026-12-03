@@ -13,14 +13,14 @@ import type { LessonCandidate } from '@daluo/core/internal'
 function 候选(覆盖: Partial<LessonCandidate> = {}): LessonCandidate {
   return {
     cue: '要 edit 一个没读过的文件',
-    lesson: '先 `read_file` 它再 edit——工具拒绝对没读过的文件动手',
+    lesson: '先 `read` 它再 edit——工具拒绝对没读过的文件动手',
     count: 12,
     sessions: 2,
     kind: 'order',
-    signature: 'edit 需先 read_file：<路径>',
+    signature: 'edit 需先 read：<路径>',
     evidence: [
-      { file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read_file：/p/a.ts' },
-      { file: 's-1.jsonl', seq: 360, tool: 'edit', error: 'edit 需先 read_file：/p/b.ts' },
+      { file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read：/p/a.ts' },
+      { file: 's-1.jsonl', seq: 360, tool: 'edit', error: 'edit 需先 read：/p/b.ts' },
     ],
     ...覆盖,
   }
@@ -39,7 +39,7 @@ function 删掉块(文本: string): string {
 describe('教训条：一条 bullet 要带齐 cue / lesson / 次数 / 证据', () => {
   it('★ 三段都上：`- **cue**：lesson。\\`/lessons\\` 里 N 次 / M 会话，证据 …`', () => {
     expect(教训条(候选())).toBe(
-      '- **要 edit 一个没读过的文件**：先 `read_file` 它再 edit——工具拒绝对没读过的文件动手。'
+      '- **要 edit 一个没读过的文件**：先 `read` 它再 edit——工具拒绝对没读过的文件动手。'
       + '`/lessons` 里 12 次 / 2 会话，证据 `.daluo/sessions/s-1.jsonl#170 s-1.jsonl#360`。',
     )
   })

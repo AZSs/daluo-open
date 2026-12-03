@@ -292,7 +292,7 @@ export interface SessionSetup {
   readRootsWithSource: () => ReadRootEntry[]
   /**
    * 显式加一个**只读**根（刀64，对应 claudecode 的 `/add-dir`、opencode 的 `external_directory`）：
-   * 加完 `read_file`/`grep`/`glob` 就能读它，**`write`/`edit` 仍旧拒**（policy 的双根只在只读工具上生效）。
+   * 加完 `read`/`grep`/`glob` 就能读它，**`write`/`edit` 仍旧拒**（policy 的双根只在只读工具上生效）。
    *
    * `保存: true` ⇒ 一并写进设置 `permission.readRoots`（跨项目、跨会话）；否则只在本会话生效。
    * 失败（路径不存在/不是目录）**抛错**，由壳如实回执——静默成功是这里最坏的结果。

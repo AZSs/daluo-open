@@ -37,7 +37,7 @@ describe.skipIf(!hasKey)('前缀缓存 真实冒烟', () => {
       try {
         await new AgentRunner().run({
           // 必须真的调工具：只有这样才会有「同一前缀 + 尾部追加」的第二轮（缓存命中的前提）
-          prompt: `用 read_file 读 ${file}，然后用一句话告诉我里面的名字。`,
+          prompt: `用 read 读 ${file}，然后用一句话告诉我里面的名字。`,
           sessionId: 's1', logFile, llm, decision,
           env: { cwd: dir },
           tools: [readFileTool],

@@ -159,7 +159,7 @@ describe('结构化解——选项表 / 改后批准（spec/permission-response.
     const envPath = join(dir, '.env')
     const h = await startServer({
       cwd: dir,
-      llm: 脚本llm([{ name: 'write_file', args: { path: envPath, content: 'A' } }]),
+      llm: 脚本llm([{ name: 'write', args: { path: envPath, content: 'A' } }]),
       policyAsk: { paths: ['.env'], commands: ['touch'] },
     })
     try {
@@ -167,7 +167,7 @@ describe('结构化解——选项表 / 改后批准（spec/permission-response.
       const chat = post(h, '/chat', { prompt: '写 .env', logFile: session })
       const 问 = (await waitForAsks(join(dir, '.daluo', 'sessions', session), 1))[0]!
 
-      expect(问.toolName).toBe('write_file') // 呈现方要标「批准什么」，会话授予也按它记账
+      expect(问.toolName).toBe('write') // 呈现方要标「批准什么」，会话授予也按它记账
       expect(问.permissionOptions?.map((o) => o.optionId)).toEqual(['allow-once', 'allow-session', 'deny'])
       // **非 shell 工具不给「改后批准」**：改 write 的输入 = 让用户手改文件内容，呈现面做不了、
       // 语义也含糊（见 permission-options.ts 的头注）。这一档只由请求方声明，不由呈现方猜。
@@ -226,7 +226,7 @@ describe('结构化解——选项表 / 改后批准（spec/permission-response.
     const envPath = join(dir, '.env')
     const h = await startServer({
       cwd: dir,
-      llm: 脚本llm([{ name: 'write_file', args: { path: envPath, content: 'A' } }]),
+      llm: 脚本llm([{ name: 'write', args: { path: envPath, content: 'A' } }]),
       policyAsk: { paths: ['.env'], commands: ['touch'] },
     })
     try {
@@ -256,16 +256,16 @@ describe('本会话总是允许：可枚举、可撤销（spec/permission-respon
     // 两条与**被测性质无关**的环境隔离，各记原因：
     // ①目标用 `.md`：非文档文件的改动会触发完成契约（「改过文件却没跑验证」），那个 nudge
     //   会多打几次 LLM，把回合推演搅乱；
-    // ②**每回合换一个目标**：`write_file` 自己有「覆盖已存在文件需先 read_file」的闸
+    // ②**每回合换一个目标**：`write` 自己有「覆盖已存在文件需先 read」的闸
     //   （活体抓到过：同一路径的第二次写被它挡下，症状是「第二回合什么都没改」）。
     const 目标 = [join(dir, 'a.md'), join(dir, 'b.md'), join(dir, 'c.md')] as const
     const 日志路径 = join(dir, '.daluo', 'sessions', 's-grant.jsonl')
     const h = await startServer({
       cwd: dir,
       llm: 脚本llm([
-        { name: 'write_file', args: { path: 目标[0], content: 'A' } },
-        { name: 'write_file', args: { path: 目标[1], content: 'B' } },
-        { name: 'write_file', args: { path: 目标[2], content: 'C' } },
+        { name: 'write', args: { path: 目标[0], content: 'A' } },
+        { name: 'write', args: { path: 目标[1], content: 'B' } },
+        { name: 'write', args: { path: 目标[2], content: 'C' } },
       ]),
       policyAsk: { paths: ['a.md', 'b.md', 'c.md'] },
     })
@@ -281,7 +281,7 @@ describe('本会话总是允许：可枚举、可撤销（spec/permission-respon
       // ② 账本**可枚举**（这是「撤得掉」的前提）——描述、来源时刻都在
       const 授予 = await grantsOf(h, session)
       expect(授予).toHaveLength(1)
-      expect(授予[0]).toMatchObject({ toolName: 'write_file', allowed: true, description: '本会话内 write_file 的权限确认' })
+      expect(授予[0]).toMatchObject({ toolName: 'write', allowed: true, description: '本会话内 write 的权限确认' })
       expect(typeof 授予[0]!.at).toBe('string')
 
       // ③ 第二回合（**新的一次 /chat**，同一个会话）：同一个工具 ⇒ 不再问。
@@ -291,12 +291,12 @@ describe('本会话总是允许：可枚举、可撤销（spec/permission-respon
       expect((await readAsks(日志路径)).length).toBe(1) // 没有新的询问
 
       // ④ 撤销：**立刻**恢复询问（否则「可撤销」只是总览上的一句话）
-      const 撤 = await post(h, '/grants/revoke', { session, toolName: 'write_file' })
+      const 撤 = await post(h, '/grants/revoke', { session, toolName: 'write' })
       expect(await 撤.json()).toEqual({ ok: true, changed: true })
       // 幂等：再撤一次不是错误，只是没变化
-      expect(await (await post(h, '/grants/revoke', { session, toolName: 'write_file' })).json()).toEqual({ ok: true, changed: false })
+      expect(await (await post(h, '/grants/revoke', { session, toolName: 'write' })).json()).toEqual({ ok: true, changed: false })
       // 账本视图里那一条还在（审计：我撤过它），但不再放行——呈现侧只画 allowed 的
-      expect(await grantsOf(h, session)).toMatchObject([{ toolName: 'write_file', allowed: false }])
+      expect(await grantsOf(h, session)).toMatchObject([{ toolName: 'write', allowed: false }])
 
       const chat3 = post(h, '/chat', { prompt: '第三次', logFile: session })
       const a3 = (await waitForAsks(日志路径, 2))[1]!

@@ -6,14 +6,14 @@ import { readFileTool, writeFileTool, bashTool } from '../../src/agent/tools/ind
 /** tool.parameters（JSON schema）→ zod 校验器（spec/tools.md 校验收敛：唯一来源喂 LLM + 校验）。 */
 
 describe('parametersToZod', () => {
-  it('read_file 合法 input 通过、缺 path 拒', () => {
+  it('read 合法 input 通过、缺 path 拒', () => {
     const schema = parametersToZod(readFileTool.parameters)
     expect(schema.safeParse({ path: '/a.txt' }).success).toBe(true)
     expect(schema.safeParse({}).success).toBe(false)
     expect(schema.safeParse({ path: 123 }).success).toBe(false)
   })
 
-  it('write_file content 空串合法、缺 content 拒', () => {
+  it('write content 空串合法、缺 content 拒', () => {
     const schema = parametersToZod(writeFileTool.parameters)
     expect(schema.safeParse({ path: '/a', content: '' }).success).toBe(true)
     expect(schema.safeParse({ path: '/a' }).success).toBe(false)

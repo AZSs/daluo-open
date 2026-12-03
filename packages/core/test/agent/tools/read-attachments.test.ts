@@ -11,7 +11,7 @@ import { TOOL_IMAGE_MAX_BYTES } from '../../../src/agent/tool-images.ts'
  * 读面的非文本：图片走视觉管道、PDF **明确报不支持 + 指路**（`G2-23` / `G2-04`，spec/tools.md 演进节）。
  *
  * 缺口：图片与 PDF 以前都撞同一句「文件是二进制」—— 模型拿到它只能放弃或瞎试。现在按**是什么**分流：
- * - **图片**：`read_file` 把图登记成**图像附件**（`tool/result.images` —— MCP 截图工具走的就是这条路），
+ * - **图片**：`read` 把图登记成**图像附件**（`tool/result.images` —— MCP 截图工具走的就是这条路），
  *   真发不发由 `planToolImages` 按「模型声明不声明视觉」定，正文里如实说清这一点；
  * - **PDF**：**不解析**（解出来是排版碎片，喂给模型比不给更坏），但给出可执行的转文本出口；
  * - **web_fetch 的非文本响应**：同样按类型给各自那条出口（这条以前只有一句「仅文本类」）。
@@ -31,7 +31,7 @@ afterEach(() => {
 /** 一点点 PNG 头（内容不重要：这条判据钉的是「分流」而不是解码）。 */
 const PNG头 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-describe('read_file 的图片（G2-23）', () => {
+describe('read 的图片（G2-23）', () => {
   it('★ 图片 ⇒ 结果里带**图像附件**（path 就是文件本身，不复制），正文如实说清「发不发看模型声明」', async () => {
     const dir = tempDir()
     const 图 = join(dir, 'shot.png')
@@ -96,10 +96,10 @@ describe('web_fetch 的非文本响应：按类型给出各自那条出口（G2-
     expect(msg).toContain('pdftotext')
   })
 
-  it('★ 图片 ⇒ 指到「下载到磁盘再 read_file」（那条路会把它当图像附件）', async () => {
+  it('★ 图片 ⇒ 指到「下载到磁盘再 read」（那条路会把它当图像附件）', async () => {
     const 果 = await 工具('image/png').run({ url: 'https://x/a.png' })
     const msg = String((果 as { message?: unknown }).message)
-    expect(msg).toContain('read_file')
+    expect(msg).toContain('read')
     expect(msg).toContain('图像附件')
   })
 

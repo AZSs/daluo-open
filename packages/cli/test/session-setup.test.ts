@@ -142,7 +142,7 @@ describe('setupSession 装配（G4 防再犯）', () => {
     const cwd = await tempDir()
     const s = await setupSession({ cwd, env: ENV, sessionId: 's1' })
     const names = s.assembly.tools.map((t) => t.name)
-    for (const expected of ['read_file', 'write_file', 'bash', 'edit', 'remember', 'recall', 'session_search']) {
+    for (const expected of ['read', 'write', 'bash', 'edit', 'remember', 'recall', 'session_search']) {
       expect(names).toContain(expected)
     }
     await s.assembly.close()
@@ -448,11 +448,11 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
     cwd: string,
     path: string,
     askUser?: (q: string) => Promise<boolean>,
-    toolName = 'read_file',
+    toolName = 'read',
   ): Promise<{ output: unknown; 问题: string[] }> {
     const 问题: string[] = []
     const logFile = join(await tempDir(), 's.jsonl')
-    const args = toolName === 'read_file' ? { path } : { path, content: 'x\n' }
+    const args = toolName === 'read' ? { path } : { path, content: 'x\n' }
     await new AgentRunner().run({
       prompt: '动手', sessionId: 's1', logFile, llm: 发一次(toolName, args),
       decision: s.decision, tools: [...s.tools],
@@ -489,7 +489,7 @@ describe('显式加只读根（刀64 /allow-dir）', () => {
 
       // ③ 「只加读」得能验：同一个目录**写**仍是硬墙（真跑一次写，不是读 policy 的返回值）
       const 写目标 = join(外部, 'x.txt')
-      const 写 = await 跑一轮(s, cwd, 写目标, async () => { throw new Error('写跨根不该问，直接拒') }, 'write_file')
+      const 写 = await 跑一轮(s, cwd, 写目标, async () => { throw new Error('写跨根不该问，直接拒') }, 'write')
       expect(JSON.stringify(写.output), '★ 写跨出去仍是硬墙：只加了读').toContain('工作目录之外')
       expect(写.问题, '写跨根是硬墙，不问').toEqual([])
       await expect(readFile(写目标, 'utf8'), '★ 一个字节都没写').rejects.toThrow()
@@ -749,7 +749,7 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
     // ① 对照组：没写规则 ⇒ 问一句、拒绝后没读到
     const s0 = await setupSession({ cwd, env: ENV, sessionId: 's0', configHome: home })
     try {
-      const r = await 跑一轮(s0, 'read_file', { path: 目标 }, async () => false)
+      const r = await 跑一轮(s0, 'read', { path: 目标 }, async () => false)
       expect(r.问题, '跨根读本来要问').toHaveLength(1)
       expect(JSON.stringify(r.output), '拒绝 ⇒ 没读到内容').not.toContain('OUTSIDE')
     } finally {
@@ -757,10 +757,10 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
       await s0.decision.fiber.dispose()
     }
     // ② 写规则 ⇒ 同一个动作不再问，且内容真的读到
-    await 写规则(home, [{ action: 'allow', tool: 'read_file', prefix: 外部 }])
+    await 写规则(home, [{ action: 'allow', tool: 'read', prefix: 外部 }])
     const s1 = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
     try {
-      const r = await 跑一轮(s1, 'read_file', { path: 目标 }, async () => { throw new Error('命中规则就不该问') })
+      const r = await 跑一轮(s1, 'read', { path: 目标 }, async () => { throw new Error('命中规则就不该问') })
       expect(r.问题, '★ 规则接了没').toEqual([])
       expect(JSON.stringify(r.output), '★ 真读到了（不是「回了个 allow」）').toContain('OUTSIDE')
     } finally {
@@ -773,11 +773,11 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
     const cwd = await tempDir()
     const home = await tempDir()
     const 目标 = join(cwd, 'b.txt')
-    await 写规则(home, [{ action: 'deny', tool: 'write_file' }])
+    await 写规则(home, [{ action: 'deny', tool: 'write' }])
     const s = await setupSession({ cwd, env: { ...ENV, DALUO_PROFILE: 'danger-full' }, sessionId: 's1', configHome: home })
     try {
       // danger-full 平时全自动 ⇒ 这条判据顺带证明 deny 规则比「自动放行」更早
-      const r = await 跑一轮(s, 'write_file', { path: 目标, content: 'x\n' }, async () => { throw new Error('不该问') })
+      const r = await 跑一轮(s, 'write', { path: 目标, content: 'x\n' }, async () => { throw new Error('不该问') })
       expect(r.问题).toEqual([])
       expect(JSON.stringify(r.output)).toContain('命中你的权限规则')
       await expect(readFile(目标, 'utf8')).rejects.toThrow()
@@ -793,10 +793,10 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
     const 外部 = await tempDir()
     const 目标 = join(外部, 'd.txt')
     await writeFile(目标, 'STILL\n', 'utf8')
-    await 写规则(home, ['oops', { action: 'permit', tool: 'read_file' }, { action: 'allow', tool: 'read_file', prefix: 外部 }])
+    await 写规则(home, ['oops', { action: 'permit', tool: 'read' }, { action: 'allow', tool: 'read', prefix: 外部 }])
     const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
     try {
-      const r = await 跑一轮(s, 'read_file', { path: 目标 }, async () => { throw new Error('不该问') })
+      const r = await 跑一轮(s, 'read', { path: 目标 }, async () => { throw new Error('不该问') })
       expect(r.问题).toEqual([])
       expect(JSON.stringify(r.output)).toContain('STILL')
     } finally {
@@ -814,7 +814,7 @@ describe('用户权限规则表（刀66 permission.rules）', () => {
  * 与真 pty e2e 管（`tui-interactive-e2e.test.ts` 的刀67b）。
  */
 describe('persistPermissionRule（刀67b 写侧）', () => {
-  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read_file', prefix: 外部 })
+  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read', prefix: 外部 })
 
   it('★ 写一条规则 ⇒ 盘上有它，且**同一个会话的下一轮不再问**（内存那份与 policy 是同一个数组）', async () => {
     const cwd = await tempDir()
@@ -825,7 +825,7 @@ describe('persistPermissionRule（刀67b 写侧）', () => {
     const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome: home })
     try {
       // ① 动手之前：跨根读照问（对照组，证明后面的「不问」是这条规则带来的）
-      const r0 = await 跑一轮(s, 'read_file', { path: 目标 }, async () => false)
+      const r0 = await 跑一轮(s, 'read', { path: 目标 }, async () => false)
       expect(r0.问题, '没有规则时本来要问').toHaveLength(1)
 
       // ② 落盘（= 用户点了「总是允许（写进设置）」）
@@ -834,7 +834,7 @@ describe('persistPermissionRule（刀67b 写侧）', () => {
       expect(写.已在).toBe(false)
 
       // ③ ★ 同一个会话里，下一次就不再问 —— 不需要重启、不需要重装配
-      const r1 = await 跑一轮(s, 'read_file', { path: 目标 }, async () => { throw new Error('已写进规则，不该问') })
+      const r1 = await 跑一轮(s, 'read', { path: 目标 }, async () => { throw new Error('已写进规则，不该问') })
       expect(r1.问题, '★ 内存那份即时生效').toEqual([])
       expect(JSON.stringify(r1.output), '★ 真读到了').toContain('WIRE')
 
@@ -895,7 +895,7 @@ describe('persistPermissionRule（刀67b 写侧）', () => {
  *    且不碰别的条目（只删内存 ⇒ 重启之后它又回来了）。
  */
 describe('removePermissionRule（刀69 /permissions rm）', () => {
-  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read_file', prefix: 外部 })
+  const 规则 = (外部: string): PermissionRule => ({ action: 'allow', tool: 'read', prefix: 外部 })
 
   it('★ 删一条 ⇒ 盘上没了，且**同一个会话的下一次调用重新问**（另一条仍在生效）', async () => {
     const cwd = await tempDir()
@@ -918,10 +918,10 @@ describe('removePermissionRule（刀69 /permissions rm）', () => {
       expect(解析权限规则(盘.values[SETTING_PERMISSION_RULES]), '★ 盘上也只剩另一条').toEqual([规则(乙)])
 
       // ★ 删掉的那条：下一次调用重新问（改前这里是 0 条问题——规则还在免问）
-      const 甲轮 = await 跑一轮(s, 'read_file', { path: join(甲, 'a.txt') }, async () => false)
+      const 甲轮 = await 跑一轮(s, 'read', { path: join(甲, 'a.txt') }, async () => false)
       expect(甲轮.问题, '★ 删掉之后重新问').toHaveLength(1)
       // 对照：没删的那条照旧不问（证明「重新问」是删对了，不是把整张表清了）
-      const 乙轮 = await 跑一轮(s, 'read_file', { path: join(乙, 'b.txt') }, async () => { throw new Error('另一条仍在生效，不该问') })
+      const 乙轮 = await 跑一轮(s, 'read', { path: join(乙, 'b.txt') }, async () => { throw new Error('另一条仍在生效，不该问') })
       expect(乙轮.问题).toEqual([])
     } finally {
       await s.assembly.close()

@@ -162,7 +162,7 @@ describe('撕裂 turn 的语义级闭合（P0-5 / P0-1）', () => {
     await log.append({ sessionId: 's1', seq: 2, ts: ISO, type: 'message/user', content: '写个大文件' })
     await log.append({
       sessionId: 's1', seq: 3, ts: ISO, type: 'message/assistant',
-      content: [{ type: 'tool-call', toolCallId: 'big', toolName: 'write_file', input: { path: '/tmp/big.txt', content: 'A'.repeat(4000) } }],
+      content: [{ type: 'tool-call', toolCallId: 'big', toolName: 'write', input: { path: '/tmp/big.txt', content: 'A'.repeat(4000) } }],
     })
 
     const r = await closeInterruptedTurn(log)

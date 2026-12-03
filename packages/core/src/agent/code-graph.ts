@@ -2,7 +2,7 @@ import { fileHash } from './content-hash.ts'
 /**
  * 代码结构图（spec/code-graph.md）：**派生索引**（可丢弃、不当真相）+ 只读查询。
  *
- * 为什么要有它（实测，见 spec「Problem Statement」）：本站自审两次真跑里，`read_file` 158 次只涉 15 个文件
+ * 为什么要有它（实测，见 spec「Problem Statement」）：本站自审两次真跑里，`read` 158 次只涉 15 个文件
  * （91% 重复读）；即使修好压缩预算，169 轮里大头仍是 `grep/sed` 一条条拼 `file:line`。缺的是
  * 「模块 → 导出符号 → 依赖谁」这种**可查的结构**——于是 agent 只能用文搜罗结构，代价同时体现在
  * 工作集（token）与引用正确性（闸验的正是引用真实性）。

@@ -24,7 +24,7 @@ describe('foldToLlmMessages', () => {
       {
         role: 'assistant' as const,
         content: [
-          { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read_file', input: { path: '/a.txt' } },
+          { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read', input: { path: '/a.txt' } },
         ],
       },
     ] } as unknown as FoldedSession
@@ -34,7 +34,7 @@ describe('foldToLlmMessages', () => {
     expect(assistant).toEqual({
       role: 'assistant',
       content: null,
-      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"/a.txt"}' } }],
+      tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"path":"/a.txt"}' } }],
     })
   })
 
@@ -45,11 +45,11 @@ describe('foldToLlmMessages', () => {
         {
           role: 'assistant' as const,
           content: [
-            { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read_file', input: { path: '/a.txt' } },
+            { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read', input: { path: '/a.txt' } },
           ],
         },
       ],
-      toolCalls: new Map([['call_1', { toolCallId: 'call_1', toolName: 'read_file', input: { path: '/a.txt' }, output: 'CONTENT' }]]),
+      toolCalls: new Map([['call_1', { toolCallId: 'call_1', toolName: 'read', input: { path: '/a.txt' }, output: 'CONTENT' }]]),
     } as unknown as FoldedSession
 
     const result = foldToLlmMessages(state)
@@ -64,11 +64,11 @@ describe('foldToLlmMessages', () => {
         {
           role: 'assistant' as const,
           content: [
-            { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read_file', input: { path: '/a.txt' } },
+            { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'read', input: { path: '/a.txt' } },
           ],
         },
       ],
-      toolCalls: new Map([['call_1', { toolCallId: 'call_1', toolName: 'read_file', input: { path: '/a.txt' }, output: { error: 'ENOENT' } }]]),
+      toolCalls: new Map([['call_1', { toolCallId: 'call_1', toolName: 'read', input: { path: '/a.txt' }, output: { error: 'ENOENT' } }]]),
     } as unknown as FoldedSession
 
     const result = foldToLlmMessages(state)
@@ -90,14 +90,14 @@ function stateWithOutput(output: unknown, images?: readonly { dataUrl: string }[
       {
         role: 'assistant' as const,
         content: [
-          { type: 'tool-call' as const, toolCallId: 'c1', toolName: 'read_file', input: { path: '/a.txt' } },
+          { type: 'tool-call' as const, toolCallId: 'c1', toolName: 'read', input: { path: '/a.txt' } },
         ],
       },
     ],
     toolCalls: new Map([
       ['c1', {
         toolCallId: 'c1',
-        toolName: 'read_file',
+        toolName: 'read',
         input: { path: '/a.txt' },
         output,
         ...(images === undefined ? {} : { images }),
@@ -121,7 +121,7 @@ describe('空工具结果 → 注入带工具名的占位符（绝不发出空 c
     const content = toolContentOf(stateWithOutput(output))
     expect(typeof content).toBe('string')
     expect(content).not.toBe('')
-    expect(content).toContain('read_file')
+    expect(content).toContain('read')
     // 形态与其它 tool 结果一致（本仓 tool content 一律 JSON.stringify 产物），且可解析
     expect(() => JSON.parse(content as string)).not.toThrow()
   })
@@ -149,7 +149,7 @@ describe('空工具结果 → 注入带工具名的占位符（绝不发出空 c
         {
           role: 'assistant' as const,
           content: [
-            { type: 'tool-call' as const, toolCallId: 'c1', toolName: 'read_file', input: undefined },
+            { type: 'tool-call' as const, toolCallId: 'c1', toolName: 'read', input: undefined },
           ],
         },
       ],

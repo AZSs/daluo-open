@@ -464,7 +464,7 @@ describe('SessionEvent.workflow（演进加入）', () => {
   it('workflow/start 合法 parse（nodes + dependsOn）', () => {
     expect(SessionEvent.safeParse({
       sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',
-      workflowId: 'wf-1', nodes: [{ id: 'a', task: '探索', tools: ['read_file'] }], dependsOn: {},
+      workflowId: 'wf-1', nodes: [{ id: 'a', task: '探索', tools: ['read'] }], dependsOn: {},
     }).success).toBe(true)
     expect(SessionEvent.safeParse({
       sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',

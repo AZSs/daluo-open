@@ -83,7 +83,7 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
 **决策**：
 
 - **类指纹 `classOf(toolName, input)`**：`input.command` 是字符串时取**命令首个 token**（去目录前缀），
-  形如 `bash:rm`、`bash:node`、`bash:grep`；其余工具取**工具名**（`read_file`、`grep`…）。
+  形如 `bash:rm`、`bash:node`、`bash:grep`；其余工具取**工具名**（`read`、`grep`…）。
   **比 Tianshu 少一维**：它的 class bin 是「program + 错误类」（`grep·error`），我们**观测在执行之前**
   （决策 6），拿不到错误类，故只有 program。改观测点才能补——不做（会把 warn 延后一整轮）。
 - **class 档阈值远高于 exact**（照抄上条约束）：`DEFAULT_CLASS_WARN = 12`（提醒）、`DEFAULT_CLASS_STOP = 16`（熔断）。
@@ -99,13 +99,13 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
 ### 9.1 修正：class 档**限定 shell 工具**（2026-09-14，真跑后收紧）
 
 **触发证据**（真跑，见 spec/compat-guards.md 附录）：拿真需求在 `opencode`（6095 文件）上跑
-「只读探索 + 出计划」，模型 60 轮里做了 **59 次 `grep` 工具调用**（不同 pattern）、29 次 read_file。
+「只读探索 + 出计划」，模型 60 轮里做了 **59 次 `grep` 工具调用**（不同 pattern）、29 次 read。
 按实现同款判定重放：exact 最长连续 **1**（不触发），**class 最长连续 13 次**（`grep` 同名同类，
 阈 12 提醒 / 16 熔断）。也就是说——**只要它再多连 3 次 grep（换个 pattern），就会被自己的闸
 以「无进展死循环」停掉，而它明明在稳步推进**（ground truth 的 5 个关键文件命中 4 个）。
 
 **根因**：决策 9 给非 shell 工具定了「class = 工具名」的兜底——于是「连续用同一**只读**工具
-读不同东西」被当成了同类重复。但 `read_file`×N（不同路径）/`grep`×N（不同 pattern）**恰恰是进展**，
+读不同东西」被当成了同类重复。但 `read`×N（不同路径）/`grep`×N（不同 pattern）**恰恰是进展**，
 不是打转。
 
 **改判**（并承认这是照 Tianshu 的真实结构对齐——它的 class 分桶**本就是 bash 专属**，
@@ -115,7 +115,7 @@ PROBE llmCalls=250  assistantTurns=250  thrown=Scheduler: 超过 1000 步仍未�
 
 - **class 档只对 `meta.shell === true` 的工具计数**（`classOf` 取命令 program → `bash:rm`）；
   非 shell 调用对 class 链**透明**（既不计数也不重置，与 `exclude` 同语义）。
-- **exact 档不变**（所有工具）：`read_file` 同一路径连读 12 次仍是「无新信息」，照停。
+- **exact 档不变**（所有工具）：`read` 同一路径连读 12 次仍是「无新信息」，照停。
 - 于是分工变成：**exact 管「一模一样重复」（含只读），class 管「同一种副作用操作反复来」**
   （`bash:node test.mjs`×16、`bash:rm`×16…）。只读探索的边界交由**预算**兜（不另加
   `exploration-stall` 那类闸——本次证据里 13 连 grep 是正常探索，加 15 的硬拦反而会误伤）。
@@ -170,9 +170,9 @@ daluo 没有 shell parser；而「首段里第一个可信 program」对真跑�
 - `repeat-guard` step：无 tracker / 未到档 → 直通（不置 `repeatStop`）；exact 到档 → `end` + `kind:'exact'`；
   class 到档（**shell**）→ `end` + `kind:'class'`（含 className）；**goal 激活 → class 档放宽到 24**（20 次不停、24 次才停）；
   两档同到 → 报 exact；非法 `stopAt`/`classStopAt` → 构造时 throw。
-- **非 shell 只读探索零误停（决策 9.1 的回归用例）**：`read_file` 变参连调 20 次（超 classStop 16）→
+- **非 shell 只读探索零误停（决策 9.1 的回归用例）**：`read` 变参连调 20 次（超 classStop 16）→
   **不**触发 repeat-loop，由预算兜（`budget-turns`）。
-- E2E：连续 3 次相同 read_file → 第 4 轮 request 含 `[context:repeat-reminder]`，工具仍正常执行（不否决）。
+- E2E：连续 3 次相同 read → 第 4 轮 request 含 `[context:repeat-reminder]`，工具仍正常执行（不否决）。
 - **E2E 事故回归**（`test/agent/repeat-guard.test.ts`）：同工具同参数永远重复 + 无预算 → **不抛异常**、
   `stopReason='repeat-loop'`、返回文本含工具名与次数、LLM 调用次数被熔断在阈值附近（不再是 250）。
 - **E2E 类指纹**：同工具**变参**永远重复 → 在 class 档（16）优雅停 + `kind:'class'`；**且活跃目标下放宽到 24**（对照用例）。

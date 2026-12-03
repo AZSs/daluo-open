@@ -17,12 +17,12 @@ import { rm } from 'node:fs/promises'
 function 候选(覆盖: Partial<LessonCandidate> = {}): LessonCandidate {
   return {
     cue: '要 edit 一个没读过的文件',
-    lesson: '先 `read_file` 它再 edit',
+    lesson: '先 `read` 它再 edit',
     count: 12,
     sessions: 2,
     kind: 'order',
-    signature: 'edit 需先 read_file：<路径>',
-    evidence: [{ file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read_file：/p/a.ts' }],
+    signature: 'edit 需先 read：<路径>',
+    evidence: [{ file: 's-1.jsonl', seq: 170, tool: 'edit', error: 'edit 需先 read：/p/a.ts' }],
     ...覆盖,
   }
 }
@@ -64,7 +64,7 @@ describe('采纳成功：写进 CLAUDE.md 的生成块', () => {
     const { d, 盘, 写记录 } = 造环境({
       文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n\n## 三原则\n', '/proj/AGENTS.md': 'codemap 生成的东西\n' },
     })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(写记录).toHaveLength(1)
@@ -75,7 +75,7 @@ describe('采纳成功：写进 CLAUDE.md 的生成块', () => {
     const 新 = 盘.get('/proj/CLAUDE.md')!
     expect(新).toContain(块首)
     expect(新).toContain(小节标题)
-    expect(新).toContain('- **要 edit 一个没读过的文件**：先 `read_file` 它再 edit。')
+    expect(新).toContain('- **要 edit 一个没读过的文件**：先 `read` 它再 edit。')
     expect(新).toContain('`/lessons` 里 12 次 / 2 会话')
     expect(新).toContain('s-1.jsonl#170')
     // 原来那份规范一个字节没丢
@@ -84,14 +84,14 @@ describe('采纳成功：写进 CLAUDE.md 的生成块', () => {
 
   it('只有 AGENTS.md ⇒ 写它（没有 CLAUDE.md 的仓也要能用）', async () => {
     const { d, 写记录 } = 造环境({ 文件: { '/proj/AGENTS.md': '# AGENTS\n' } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(true)
     expect(写记录[0]!.路径).toBe('/proj/AGENTS.md')
   })
 
   it('两个都没有 ⇒ 报错并不写盘（不擅自新建规范文件——那等于让 daluo 按自造的规范干活）', async () => {
     const { d, 写记录 } = 造环境({})
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('没有 CLAUDE.md / AGENTS.md')
@@ -101,9 +101,9 @@ describe('采纳成功：写进 CLAUDE.md 的生成块', () => {
 
 describe('幂等：同一条不写第二遍', () => {
   it('★ 已经采纳过 ⇒ 文件一个字节不变、不写盘、回执说「第几行、没重复写」', async () => {
-    const 已采纳 = `# CLAUDE.md\n\n${块首}\n${小节标题}\n\n- **要 edit 一个没读过的文件**：先 \`read_file\` 它再 edit。\`/lessons\` 里 4 次 / 2 会话，证据 \`.daluo/sessions/x.jsonl#1\`。\n${块尾}\n`
+    const 已采纳 = `# CLAUDE.md\n\n${块首}\n${小节标题}\n\n- **要 edit 一个没读过的文件**：先 \`read\` 它再 edit。\`/lessons\` 里 4 次 / 2 会话，证据 \`.daluo/sessions/x.jsonl#1\`。\n${块尾}\n`
     const { d, 盘, 写记录 } = 造环境({ 文件: { '/proj/CLAUDE.md': 已采纳 } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(写记录, '★ 重复采纳写了盘').toHaveLength(0)
@@ -116,7 +116,7 @@ describe('幂等：同一条不写第二遍', () => {
 describe('每一步失败都不许动文件', () => {
   it('签名在重挖结果里找不到 ⇒ 报「重新 /lessons」，不写盘', async () => {
     const { d, 写记录 } = 造环境({ 候选们: [候选({ signature: '别的签名' })], 文件: { '/proj/CLAUDE.md': '# A\n' } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('不在列表里了')
@@ -128,7 +128,7 @@ describe('每一步失败都不许动文件', () => {
       文件: { '/proj/CLAUDE.md': '# A\n' },
       mine: async () => { throw new Error('磁盘满了') },
     })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('扫会话日志失败')
@@ -147,7 +147,7 @@ describe('每一步失败都不许动文件', () => {
 
   it('文件读不动（权限之类）⇒ 报「读不动 + 没动它」', async () => {
     const { d, 写记录 } = 造环境({ 文件: { '/proj/CLAUDE.md': '# A\n' } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', { ...d, read: async () => { throw new Error('EACCES') } })
+    const r = await 采纳教训('edit 需先 read：<路径>', { ...d, read: async () => { throw new Error('EACCES') } })
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('读不动 CLAUDE.md')
@@ -158,7 +158,7 @@ describe('每一步失败都不许动文件', () => {
   it('★ 写不进去 ⇒ 报「写不进 + 原样没动」（这条最要紧：不能让人以为采纳成功）', async () => {
     const 原文 = '# A\n'
     const { d } = 造环境({ 文件: { '/proj/CLAUDE.md': 原文 } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', {
+    const r = await 采纳教训('edit 需先 read：<路径>', {
       ...d,
       write: async () => { throw new Error('EROFS') },
     })
@@ -171,7 +171,7 @@ describe('每一步失败都不许动文件', () => {
   it('块坏了（有头无尾）⇒ 报错并不写盘（把块算法那条错误原样带上来）', async () => {
     const 坏 = `# A\n${块首}\n- 老的\n`
     const { d, 写记录 } = 造环境({ 文件: { '/proj/CLAUDE.md': 坏 } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', d)
+    const r = await 采纳教训('edit 需先 read：<路径>', d)
     expect(r.ok).toBe(false)
     if (r.ok) return
     expect(r.error).toContain('有开始标记、没有结束标记')
@@ -185,7 +185,7 @@ describe('两次采纳：块里两条，块尾仍在最后', () => {
       候选们: [候选(), 候选({ cue: '接活后想直接改文件', lesson: '先 create 目标', signature: 'no goal', count: 4, sessions: 4 })],
       文件: { '/proj/CLAUDE.md': '# A\n' },
     })
-    expect((await 采纳教训('edit 需先 read_file：<路径>', d)).ok).toBe(true)
+    expect((await 采纳教训('edit 需先 read：<路径>', d)).ok).toBe(true)
     expect((await 采纳教训('no goal', d)).ok).toBe(true)
     const 文 = 盘.get('/proj/CLAUDE.md')!
     expect(文.match(new RegExp(块首.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))).toHaveLength(1)
@@ -205,7 +205,7 @@ describe('采纳同时写长期记忆（P2：教训闭环进记忆库）', () =>
   it('★ 规范写成功 + 记忆写成功 ⇒ 回执两半都在；记进记忆收到同一候选', async () => {
     const { d } = 造环境({ 文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n' } })
     const 收到: LessonCandidate[] = []
-    const r = await 采纳教训('edit 需先 read_file：<路径>', {
+    const r = await 采纳教训('edit 需先 read：<路径>', {
       ...d,
       记进记忆: async (条) => {
         收到.push(条)
@@ -215,13 +215,13 @@ describe('采纳同时写长期记忆（P2：教训闭环进记忆库）', () =>
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(收到).toHaveLength(1)
-    expect(收到[0]!.signature).toBe('edit 需先 read_file：<路径>')
+    expect(收到[0]!.signature).toBe('edit 需先 read：<路径>')
     expect(r.回执).toContain('已写进长期记忆')
   })
 
   it('★ 记忆写入失败 ⇒ 规范那半已生效、但回执**如实说**（不静默半成功）', async () => {
     const { d, 写记录 } = 造环境({ 文件: { '/proj/CLAUDE.md': '# CLAUDE.md\n' } })
-    const r = await 采纳教训('edit 需先 read_file：<路径>', {
+    const r = await 采纳教训('edit 需先 read：<路径>', {
       ...d,
       记进记忆: async () => ({ ok: false, error: '磁盘满了' }),
     })
@@ -267,12 +267,12 @@ describe('采纳同时写长期记忆（P2：教训闭环进记忆库）', () =>
         sessionsDir: join(cwd, '.daluo', 'sessions'),
         记进记忆: (条: LessonCandidate) => 写入教训记忆(store, 条, { sessionId: 's1' }),
       }
-      const 一 = await 采纳教训('edit 需先 read_file：<路径>', 依赖)
+      const 一 = await 采纳教训('edit 需先 read：<路径>', 依赖)
       expect(一.ok).toBe(true)
       const show = await runMemoryGrantCommand({ args: ['show', '--project', cwd], cwd })
-      expect(show.out, 'daluo memory show 能看见采纳的教训').toContain('先 `read_file` 它再 edit')
+      expect(show.out, 'daluo memory show 能看见采纳的教训').toContain('先 `read` 它再 edit')
       const 事件数 = store.snapshot().length
-      const 二 = await 采纳教训('edit 需先 read_file：<路径>', 依赖)
+      const 二 = await 采纳教训('edit 需先 read：<路径>', 依赖)
       expect(二.ok).toBe(true)
       if (!二.ok) return
       expect(二.回执).toContain('没有重复写')

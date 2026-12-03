@@ -20,7 +20,7 @@ function sampleSession(): SessionEvent[] {
     ev(2, { type: 'message/user', content: '改一下 README（这是正文，不该出现在轨迹里）' }),
     ev(3, { type: 'message/assistant', content: [
       { type: 'text', text: '先读一下（正文）' },
-      { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'README.md' } },
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'README.md' } },
     ] }),
     ev(4, { type: 'tool/result', toolCallId: 'c1', output: '文件内容（正文）' }),
     ev(5, { type: 'message/assistant', content: [{ type: 'text', text: '改好了（正文）' }] }),
@@ -171,7 +171,7 @@ describe('轨迹格的时间戳与实测时长（spec/web-ui.md 决策 53）', (
       ev(4, '2026-09-18T10:00:05.000Z', 'message/assistant', {
         content: [
           { type: 'text', text: '我先读一下' },
-          { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: '/x' } },
+          { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: '/x' } },
         ],
       }),
       // 工具往返：调用 10:00:05 → 结果 10:00:07 ⇒ 2000ms
@@ -183,7 +183,7 @@ describe('轨迹格的时间戳与实测时长（spec/web-ui.md 决策 53）', (
     // 每格都有 ts（逐字来自事件）
     expect(byLabel('读个文件').ts).toBe('2026-09-18T10:00:01.000Z')
     // 工具格：调用 → 结果 = 2000ms
-    expect(byLabel('read_file').durationMs, '工具格时长 = 调用→结果').toBe(2000)
+    expect(byLabel('read').durationMs, '工具格时长 = 调用→结果').toBe(2000)
     // 助手格（带工具调用那条）：上一条事件 = prompt/system(10:00:02) → 10:00:05 = 3000ms
     expect(byLabel('我先读一下').durationMs, '助手格 = 上一条事件→它').toBe(3000)
     // 收尾那条助手格：上一条事件是 tool/result(10:00:07) → 10:00:09 = 2000ms

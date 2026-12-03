@@ -417,7 +417,7 @@ describe('[AC-28] 二轮补漏（U-11）', () => {
 })
 
 // **`U-29` 跨工具契约冲突**（四核心工具全量回归对抗抓到的 3 条）。
-// 共同点：`read_file`（认编码）/ `write_file`（曾不认）/ `edit`（认）对同一份文件的**编码与行尾**
+// 共同点：`read`（认编码）/ `write`（曾不认）/ `edit`（认）对同一份文件的**编码与行尾**
 // 口径不一致 —— 模型照着「读到的」原样写回，磁盘就变了。
 describe('[AC-48] 编码与行尾：三方口径必须一致（U-29）', () => {
   const 建 = (字节: Buffer, name = 'a.txt'): string => {
@@ -427,7 +427,7 @@ describe('[AC-48] 编码与行尾：三方口径必须一致（U-29）', () => {
     return f
   }
 
-  it('★ GBK 文件：`write_file` 必须**拒绝**且一字节不动（原来静默写成 UTF-8）', async () => {
+  it('★ GBK 文件：`write` 必须**拒绝**且一字节不动（原来静默写成 UTF-8）', async () => {
     const 原 = Buffer.concat([Buffer.from('<meta charset="gbk">', 'utf8'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('\n')])
     const f = 建(原)
     const r = await writeFileTool.run({ path: f, content: '新内容\n' })
@@ -453,7 +453,7 @@ describe('[AC-48] 编码与行尾：三方口径必须一致（U-29）', () => {
     expect(readFileSync(新)[0], '新建不该凭空多一个 BOM').not.toBe(0xef)
   })
 
-  it('★ 含 NUL 的 content ⇒ 拒绝（写进去 read_file 读不回来，往返不可逆）', async () => {
+  it('★ 含 NUL 的 content ⇒ 拒绝（写进去 read 读不回来，往返不可逆）', async () => {
     const f = 建(Buffer.from(''))
     const r = await writeFileTool.run({ path: f, content: 'a\u0000b' })
     expect(r.kind).toBe('error')

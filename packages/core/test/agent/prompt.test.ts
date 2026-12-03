@@ -19,7 +19,7 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
   it('工具选择偏好：明确 read/edit/write/glob/grep 专用，禁 sed/cat 裸干', () => {
     expect(AGENT_SYSTEM_PROMPT).toContain('定位文件用 glob')
     expect(AGENT_SYSTEM_PROMPT).toContain('搜代码内容用 grep')
-    expect(AGENT_SYSTEM_PROMPT).toContain('读文件用 read_file')
+    expect(AGENT_SYSTEM_PROMPT).toContain('读文件用 read')
     expect(AGENT_SYSTEM_PROMPT).toContain('不要用 cat/head/tail/sed 代替')
     expect(AGENT_SYSTEM_PROMPT).toContain('不要用 sed -i/awk 代替')
     expect(AGENT_SYSTEM_PROMPT).toContain('bash 用于执行命令/运行测试/验证')
@@ -60,9 +60,9 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
   })
 
   it('工具偏好按**在场工具**渲染：不在场的不提', () => {
-    // 只给 read_file 与 bash → 不该出现 grep/glob/edit 的引导
-    const only = assembleSystemPrompt({ hasTool: (n) => n === 'read_file' || n === 'bash' })
-    expect(only).toContain('读文件用 read_file')
+    // 只给 read 与 bash → 不该出现 grep/glob/edit 的引导
+    const only = assembleSystemPrompt({ hasTool: (n) => n === 'read' || n === 'bash' })
+    expect(only).toContain('读文件用 read')
     expect(only).not.toContain('搜代码内容用 grep')
     expect(only).not.toContain('定位文件用 glob')
     expect(only).not.toContain('改既有文件用 edit')
@@ -89,9 +89,9 @@ describe('AGENT_SYSTEM_PROMPT（工具偏好 + 新机制行为引导）', () => 
 
   it('结果预算与文件门引导：stub 续读、内容未变、文件已变化重读、绝对路径', () => {
     expect(AGENT_SYSTEM_PROMPT).toContain('<persisted-output>')
-    expect(AGENT_SYSTEM_PROMPT).toContain('用 read_file 读该路径获取完整输出')
+    expect(AGENT_SYSTEM_PROMPT).toContain('用 read 读该路径获取完整输出')
     expect(AGENT_SYSTEM_PROMPT).toContain('「内容未变」')
-    expect(AGENT_SYSTEM_PROMPT).toContain('先重新 read_file 再操作')
+    expect(AGENT_SYSTEM_PROMPT).toContain('先重新 read 再操作')
     expect(AGENT_SYSTEM_PROMPT).toContain('path 一律用绝对路径')
     expect(AGENT_SYSTEM_PROMPT).toContain('offset/limit 分段读')
     expect(AGENT_SYSTEM_PROMPT).toContain('小改动优先 edit')
@@ -339,9 +339,9 @@ describe('工具 description 引导', () => {
     expect(readFileTool.description).toContain('offset/limit')
     expect(readFileTool.description).toContain('内容未变')
     expect(editTool.description).toContain('绝对路径')
-    expect(editTool.description).toContain('先 read_file')
+    expect(editTool.description).toContain('先 read')
     expect(writeFileTool.description).toContain('绝对路径')
-    expect(writeFileTool.description).toContain('须先用 read_file')
+    expect(writeFileTool.description).toContain('须先用 read')
   })
 
   it('搜索/执行工具带截断/上限引导', () => {

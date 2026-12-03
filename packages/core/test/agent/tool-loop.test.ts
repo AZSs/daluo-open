@@ -101,7 +101,7 @@ describe('tool 循环', () => {
     await writeFile(target, 'SECRET_CONTENT', 'utf8')
 
     const { llm, fetchMock } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '文件内容是 SECRET_CONTENT' },
     ])
     const decision = new Context()
@@ -145,7 +145,7 @@ describe('tool 循环', () => {
     const target = join(dir, 'data.txt')
     await writeFile(target, 'X', 'utf8')
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '看完了' },
     ])
     const decision = new Context()
@@ -165,7 +165,7 @@ describe('tool 循环', () => {
     expect(意图.type).toBe('tool/intent')
     if (意图.type === 'tool/intent') {
       expect(意图.toolCallId).toBe('call_1')
-      expect(意图.toolName).toBe('read_file')
+      expect(意图.toolName).toBe('read')
       const 参数 = JSON.stringify({ path: target })
       expect(意图.inputDigest, '摘要 = 参数 JSON 的 sha256（确定性）').toBe(createHash('sha256').update(参数, 'utf8').digest('hex'))
       expect(意图.inputChars).toBe(参数.length)
@@ -181,7 +181,7 @@ describe('tool 循环', () => {
     const missing = join(dir, 'nope.txt') // 不存在
 
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: missing }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: missing }) }] },
       { content: '那个文件不存在，我无法读取' },
     ])
     const decision = new Context()
@@ -219,7 +219,7 @@ describe('tool 循环', () => {
       logFile,
       llm,
       decision,
-      tools: [readFileTool], // 只注册 read_file
+      tools: [readFileTool], // 只注册 read
     })
 
     expect(result.reply).toBe('没有这个工具')
@@ -238,7 +238,7 @@ describe('tool 循环', () => {
 
     // LLM 想读一个不存在的路径，决策点把它改成真实路径
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'wrong.txt') }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: join(dir, 'wrong.txt') }) }] },
       { content: '读到了' },
     ])
     const decision = new Context()
@@ -256,7 +256,7 @@ describe('tool 循环', () => {
 
   it('LLM 回缺参 tool_call → dispatch schema 校验 error result（不靠工具 run 兜底）', async () => {
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: '{}' }] }, // 缺 path
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: '{}' }] }, // 缺 path
       { content: '参数不对，我重新来' },
     ])
     const decision = new Context()
@@ -287,7 +287,7 @@ describe('tool 循环', () => {
     await writeFile(target, 'DATA', 'utf8')
 
     const { llm, fetchMock } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '读了 DATA' },
     ])
     const decision = new Context()

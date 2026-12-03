@@ -5,12 +5,12 @@
 
 ## Problem Statement
 
-现有 read_file/edit 需知道**具体文件路径**——但 agent 面对未知代码库不知道改哪。需要定位工具：grep（按内容找）让 agent 找到含某函数/模式的代码，glob（按文件模式）找文件清单。锚点：不是简单文件搜——是 agent 在未知结构代码库定位相关代码（多文件、模式匹配、结果可消费）。
+现有 read/edit 需知道**具体文件路径**——但 agent 面对未知代码库不知道改哪。需要定位工具：grep（按内容找）让 agent 找到含某函数/模式的代码，glob（按文件模式）找文件清单。锚点：不是简单文件搜——是 agent 在未知结构代码库定位相关代码（多文件、模式匹配、结果可消费）。
 
 ## Solution
 
 ripgrep 子进程：
-- **grep(pattern, path?, include?)**：内容搜索，`rg --json` 解析 match → `{path, lineNumber, line}[]`（结构化，agent 据此 read_file）。
+- **grep(pattern, path?, include?)**：内容搜索，`rg --json` 解析 match → `{path, lineNumber, line}[]`（结构化，agent 据此 read）。
 - **glob(pattern, path?)**：文件名模式搜索，`rg --files -g pattern` → 文件路径列表。
 - 显式忽略 node_modules/.git（rg 默认只尊重 .gitignore，裸目录 node_modules 不忽略——实测确认）。
 
@@ -19,14 +19,14 @@ ripgrep 子进程：
 - **用 ripgrep**（对齐 sirius-base/dsh）：性能 + regex 强。代价：rg 非系统默认（homebrew 装）。
   ~~未装 → error result「需安装 ripgrep」~~ **已翻面（2026-09-20）**：未装 → 内置纯 Node 兜底（见下节）。
 - 结果上限（对齐参考）：grep 250 match / glob 100 文件——防大代码库刷屏。
-- 参考锚点：sirius-base grep 返回结构化 {path,lineNumber,line}（非纯文本）——agent 能据此 read_file 精确行。
+- 参考锚点：sirius-base grep 返回结构化 {path,lineNumber,line}（非纯文本）——agent 能据此 read 精确行。
 
 ## User Stories
 
 1. 作为 agent，我想 grep(pattern) 搜内容找到含某函数的文件+行号，以便定位要改的代码。
 2. 作为 agent，我想 glob('**/*.ts') 找文件清单，以便了解代码库结构。
 3. 作为核心，我想搜索忽略 node_modules/.git，以便不搜依赖噪音。
-4. 作为 agent，我想搜索结果结构化（path+line），以便直接 read_file 精确行。
+4. 作为 agent，我想搜索结果结构化（path+line），以便直接 read 精确行。
 
 ## Implementation Decisions
 
@@ -125,7 +125,7 @@ grep/glob 进 daluoTools。policy：搜索范围须在 cwd 内（path 逃逸拒�
 
 - **rg 依赖**：首个外部二进制依赖。工具运行依赖已装 rg（本机有 15.1.0）；未装报清晰 error。
 - **sandbox 定案**：grep/glob 的 rg 子进程**不额外 sandbox**——rg 只读文件，policy 已限 path 范围；bash sandbox 禁写不影响读。统一 sandbox 隔离留 C4（跨平台沙箱扩展）。
-- **结构化结果**：grep 返回 {path,lineNumber,line}——A1c 闭环时 agent 靠它 read_file 精确行 + edit。read-first 门不适用于 grep（只读不写）。
+- **结构化结果**：grep 返回 {path,lineNumber,line}——A1c 闭环时 agent 靠它 read 精确行 + edit。read-first 门不适用于 grep（只读不写）。
 - **实现定案**：①rg 无命中 exit code 1（合法非错误）→ 容忍返回空结果；②忽略用 `!**/node_modules/**` 递归（绝对 path 下 `!node_modules/**` 不生效）；③glob 结果统一转相对 searchPath（rg 绝对 path 时输出绝对）。
 - 对齐参考锚点：sirius-base grep 结构化匹配 + glob 结果上限，均采纳。
 
@@ -184,7 +184,7 @@ $ rg --encoding gbk '中文' .
 |---|---|---|
 | 哪些文件里有 | 只能靠 `head_limit` 截到不刷屏，再自己从 `path` 去重 | `output_mode: 'files_with_matches'` |
 | 每个文件几处 | 自己数 `matches` 里同 path 的条数（条数一多就会点错） | `output_mode: 'count'` |
-| 命中前后长什么样 | `read_file` 再按行号**猜**（多一次往返，还可能猜偏） | `context` / `context_before` / `context_after` |
+| 命中前后长什么样 | `read` 再按行号**猜**（多一次往返，还可能猜偏） | `context` / `context_before` / `context_after` |
 | 模式跨行（一个函数签名断成两行） | 搜不到 ⇒ 模型以为仓库里没有 | `multiline: true` |
 
 **参考项目的真实水平**（2026-11-26 读源码核过）：

@@ -64,7 +64,7 @@ const fpOf = (input: {
 }): ReturnType<typeof fingerprintPrompt> =>
   fingerprintPrompt({
     system: input.system ?? 'SYS',
-    tools: input.tools ?? [{ function: { name: 'bash' } }, { function: { name: 'read_file' } }],
+    tools: input.tools ?? [{ function: { name: 'bash' } }, { function: { name: 'read' } }],
     model: input.model ?? 'm',
     messages: input.messages ?? ['a', 'b', 'c'],
   })
@@ -86,7 +86,7 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
       system: 'SYS',
       tools: [
         { function: { name: 'bash' }, description: '跑命令' },
-        { function: { name: 'read_file' }, description: '读文件' },
+        { function: { name: 'read' }, description: '读文件' },
       ],
       model: 'm',
       messages: 投影(2),
@@ -95,14 +95,14 @@ describe('fingerprintPrompt（逐字段指纹）', () => {
       system: 'SYS',
       tools: [
         { function: { name: 'bash' }, description: '跑命令' },
-        { function: { name: 'read_file' }, description: '读文件（改了这里）' },
+        { function: { name: 'read' }, description: '读文件（改了这里）' },
       ],
       model: 'm',
       messages: 投影(2),
     })
     expect(乙.toolsHash).not.toBe(甲.toolsHash)
     expect(乙.toolNames).toEqual(甲.toolNames)
-    expect(乙.perToolHashes['read_file']).not.toBe(甲.perToolHashes['read_file'])
+    expect(乙.perToolHashes['read']).not.toBe(甲.perToolHashes['read'])
     expect(乙.perToolHashes['bash'], '没动的工具指纹必须一模一样').toBe(甲.perToolHashes['bash'])
   })
 })
@@ -297,10 +297,10 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
     const 稳定 = tool('bash', '跑命令')
-    const 读改后 = tool('read_file', '读文件（描述改了）')
+    const 读改后 = tool('read', '读文件（描述改了）')
 
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [稳定, tool('read_file', '读文件')] })
-    // 第二轮：同一个会话、同一个工具名，但 read_file 的 description 变了
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [稳定, tool('read', '读文件')] })
+    // 第二轮：同一个会话、同一个工具名，但 read 的 description 变了
     await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [稳定, 读改后] })
 
     const log = await EventLog.restore(logFile)
@@ -310,7 +310,7 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     if (ev.type !== 'prompt/cache-break') throw new Error('unreachable')
     expect(ev.findings).toEqual([
       // 真工具的 description 也嵌在 parameters 里（本仓 toolToDef 的形状）⇒ 两半都变，如实说
-      { field: 'tool-schema', before: expect.any(String), after: expect.any(String), detail: 'read_file（description 与 parameters 变了）' },
+      { field: 'tool-schema', before: expect.any(String), after: expect.any(String), detail: 'read（description 与 parameters 变了）' },
     ])
     expect(ev.findings[0]!.before).not.toBe(ev.findings[0]!.after)
     expect(ev.prevSystemSeq, '复盘指针：据此取回上一次的 prompt/system 原文').toBeGreaterThan(0)
@@ -324,7 +324,7 @@ describe('E2E：缓存断裂被点名（G1-04）', () => {
     expect(bodies).toHaveLength(2)
     const 第二份 = bodies[1]!
     const 发出去的 = 第二份.tools as { function: { name: string; description: string; parameters: unknown } }[]
-    const 读 = 发出去的.find((t) => t.function.name === 'read_file')
+    const 读 = 发出去的.find((t) => t.function.name === 'read')
     expect(读, '本体工具与传入的工具面共用同一个注册表').toBeDefined()
     expect(读!.function.description, '发出去的就是声明的那一份（归因没改它）').toBe('读文件（描述改了）')
     expect(读!.function.parameters, 'schema 也没被动过').toEqual(读改后.parameters)
@@ -354,8 +354,8 @@ describe('G1-54/55/56：触发看实测、解释看指纹、自造的下降不�
     const fetchMock = vi.fn(async () => chatResponse(10_000)) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', '读文件')] })
-    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', '读文件（描述改了）')] })
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read', '读文件')] })
+    await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read', '读文件（描述改了）')] })
     const log = await EventLog.restore(logFile)
     expect(
       log.snapshot().filter((e) => e.type === 'prompt/cache-break'),
@@ -371,7 +371,7 @@ describe('G1-54/55/56：触发看实测、解释看指纹、自造的下降不�
     const fetchMock = vi.fn(async () => { 轮 += 1; return chatResponse(轮 === 1 ? 10_000 : 3_000) }) as unknown as typeof fetch
     const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock)
     const runner = new AgentRunner()
-    const 同 = tool('read_file', '读文件')
+    const 同 = tool('read', '读文件')
     await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [同] })
     await runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [同] })
     const log = await EventLog.restore(logFile)
@@ -490,13 +490,13 @@ describe('★ 归因读的是「真发出去的那一份」', () => {
     const runner = new AgentRunner()
     const 描述 = ['读文件', '读文件（描述改了）', '读文件（描述改了）']
 
-    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[0]!)] })
+    await runner.run({ prompt: '第一问', sessionId: 's1', logFile, llm, decision, tools: [tool('read', 描述[0]!)] })
     // 第二轮：工具描述变了、但请求失败 ⇒ 这一轮**没有**成为基线
     await expect(
-      runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[1]!)] }),
+      runner.run({ prompt: '第二问', sessionId: 's1', logFile, llm, decision, tools: [tool('read', 描述[1]!)] }),
     ).rejects.toThrow(/网络断了/)
     // 第三轮：工具面与第二轮相同 ⇒ 与**第一轮**（上次真拿到响应的那次）比，工具 schema 变了
-    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm, decision, tools: [tool('read_file', 描述[2]!)] })
+    await runner.run({ prompt: '第三问', sessionId: 's1', logFile, llm, decision, tools: [tool('read', 描述[2]!)] })
 
     const log = await EventLog.restore(logFile)
     const 断裂 = log.snapshot().filter((e) => e.type === 'prompt/cache-break')

@@ -67,11 +67,11 @@ describe('自动打点：开关与路径（单元）', () => {
   })
 
   it('路径口径：write/edit 取 path，multiedit 取 paths[]；非文件类工具为空（防把命令当路径）', () => {
-    expect(mutationPaths('write_file', { path: '/a.txt' })).toEqual(['/a.txt'])
+    expect(mutationPaths('write', { path: '/a.txt' })).toEqual(['/a.txt'])
     expect(mutationPaths('edit', { path: '/a.txt', old_string: 'x' })).toEqual(['/a.txt'])
     expect(mutationPaths('multiedit', { paths: ['/a.txt', '/b.txt'] })).toEqual(['/a.txt', '/b.txt'])
     expect(mutationPaths('bash', { command: 'rm -rf x' })).toEqual([])
-    expect(mutationPaths('read_file', { path: '/a.txt' })).toEqual([])
+    expect(mutationPaths('read', { path: '/a.txt' })).toEqual([])
   })
 
   it('无 cwd / 关了 / 非文件类工具 → undefined（静默 no-op，不是错误）', async () => {
@@ -95,7 +95,7 @@ describe('自动打点：走真 dispatch 路径（端到端）', () => {
     const logFile = join(cwd, 's.jsonl')
     const llm = sequencedLlm([
       // edit 有 read-first 门（spec/edit-tool.md）：先读一次才放行——这本身也是这条端到端判据的一部分
-      { toolCalls: [{ id: 'c0', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'c0', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'edit', arguments: JSON.stringify({ path: target, old_string: 'v1', new_string: 'v2-改坏了' }) }] },
       { content: '改好了' },
     ])
@@ -126,7 +126,7 @@ describe('自动打点：走真 dispatch 路径（端到端）', () => {
     await writeFile(target, 'v1', 'utf8')
     const logFile = join(cwd, 's.jsonl')
     const llm = sequencedLlm([
-      { toolCalls: [{ id: 'c0', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'c0', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'edit', arguments: JSON.stringify({ path: target, old_string: 'v1', new_string: 'v2' }) }] },
       { content: '好了' },
     ])

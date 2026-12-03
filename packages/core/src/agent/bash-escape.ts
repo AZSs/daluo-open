@@ -41,7 +41,7 @@ function withinByString(base: string, abs: string): boolean {
 
 /**
  * 对**已存在的部分**取 realpath，再把不存在的尾段接回去。
- * 为什么不能直接 `realpathSync(p)`：write_file 的目标常常还不存在，realpath 会 throw。
+ * 为什么不能直接 `realpathSync(p)`：write 的目标常常还不存在，realpath 会 throw。
  *
  * **导出是给 `workspace/snapshot.ts` 用的**（issue #37）：快照判定「路径在不在工作区内」与这里的
  * 逃逸判定是**同一个问题**（同一套 symlink 别名口径），两处各写一份必然漂移——macOS 的

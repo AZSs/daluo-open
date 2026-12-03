@@ -16,7 +16,7 @@ describe('[AC-58] 摘要行渲染', () => {
   }
 
   it('★ 有调用 ⇒ 画出摘要文案（带 className，样式才挂得上）', () => {
-    const html = 画([{ toolName: 'read_file', state: 'done' }, { toolName: 'edit', state: 'done' }])
+    const html = 画([{ toolName: 'read', state: 'done' }, { toolName: 'edit', state: 'done' }])
     expect(html).toContain('tool-summary')
     expect(html).toContain('读了 1 处')
     expect(html).toContain('改了 1 处')

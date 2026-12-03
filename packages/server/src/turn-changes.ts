@@ -2,13 +2,13 @@
  * 回合文件改动卡（`spec/web-turn-changes.md`）的**服务端统计 + 撤销**。
  *
  * 为什么在服务端算（用户 2026-11-04 定稿：「按服务端算」）：+X −Y 必须来自**真 diff**，
- * 不是把 edit 输入的行数加起来——`write_file` 覆盖已有文件、`multiedit`、bash 里重定向
+ * 不是把 edit 输入的行数加起来——`write` 覆盖已有文件、`multiedit`、bash 里重定向
  * 都不在输入里，客户端算不准。真源是影子仓库（`workspace/snapshot.ts`）的快照：
  * 每条自动打点的 label 带 `#seq=<n>`（承载该批工具调用的 assistant 消息 seq），
  * 于是「这一轮从哪到哪」可以直接用 seq 对齐，不需要另存一份真相。
  *
  * 口径（写进 spec，别在别处再解释一遍）：
- * - **只看工具改过文件的路径**（`write_file`/`edit`/`multiedit` 的 `path`/`paths`，成功的才进；
+ * - **只看工具改过文件的路径**（`write`/`edit`/`multiedit` 的 `path`/`paths`，成功的才进；
  *   被拒的只计数不并进 +/−）——bash 重定向、外部编辑器改动**不算**（它们没有「这一轮的工具调用」可归因）；
  * - `before` = 这一轮助手 seq 范围内**最早**的快照；`after` = 全程**第一条 seq 更大**的快照；
  *   没有 after（= 最后一轮）就 diff 到**当前工作区**（含未跟踪的新文件，临时 index 算）；
@@ -25,10 +25,11 @@ import {
   restoreCheckpoint,
   type ThreadTurn,
   type ThreadView,
+  规范工具名,
 } from '@daluo/core/internal'
 
 /** 会改文件的工具（与 `workspace/mutation-checkpoint.ts` 的 `FILE_MUTATING` 同一组）。 */
-const 文件工具: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+const 文件工具: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit'])
 
 /** 一「轮」在文件统计里的定位（从 thread 投影算；不携带内容，只带位置与路径）。 */
 export interface 回合定位 {
@@ -76,7 +77,8 @@ export function 定位回合(view: ThreadView): 回合定位[] {
     }
     当前.助手seq们.push(turn.seq)
     for (const call of turn.toolCalls) {
-      if (!文件工具.has(call.toolName)) continue
+      // 旧名归一：旧会话日志里的 `write_file` 也要算进「这一轮改过哪些文件」。
+      if (!文件工具.has(规范工具名(call.toolName))) continue
       if (call.state === 'error') {
         当前.被拒 += 1
         continue
