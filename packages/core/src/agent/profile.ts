@@ -423,4 +423,28 @@ export function profileSubagentRoles(
 }
 
 
+/**
+ * 解析并加载父档声明的子档，产出 `SubagentRole[]`（server 与 CLI 共用）。
+ *
+ * 插件父档的子档只从同插件 root 取（项目字面 `p:x.md` 不能 shadow）；身份按 `scope+plugin`
+ * 由 `profileSubagentRoles` 再校验。缺子档/坏子档照常抛，由调用方按输入错误回。
+ */
+export function resolveAgentSubagentRoles(
+  profile: AgentProfile,
+  roots: readonly AgentProfileRoot[],
+): SubagentRole[] {
+  if (profile.subagents === undefined) return []
+  const 表 = new Map<string, AgentProfile>([[profile.name, profile]])
+  const 子档目录们 = profile.scope === 'plugin'
+    ? roots.filter((r) => r.scope === 'plugin' && r.plugin === profile.plugin)
+    : roots
+  for (const 子名 of profile.subagents) {
+    if (profile.scope === 'plugin' && !子名.startsWith(`${profile.plugin ?? ''}:`)) {
+      throw new Error(`插件 agent ${profile.name} 的 subagents 只能引用同插件（收到：${子名}）`)
+    }
+    if (!表.has(子名)) 表.set(子名, loadAgentProfile(子名, 子档目录们))
+  }
+  return profileSubagentRoles(profile, 表)
+}
+
 export { agentProfileRoots } from './profile-roots.ts'
