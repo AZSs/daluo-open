@@ -2763,6 +2763,15 @@ mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插�
 `resolveAgentSubagentRoles`（同插件 root、前缀、scope+plugin 身份校验）；server `/chat` 改用这两个 helper，
 行为不变。CLI `--agent` 接线仍在下一刀。测试：`profile.test.ts` 25 条 + server `chat-agent-profile` 20 条。
 
+### 阶段 3：插件 MCP 生命周期决策（2026-12-03）
+
+**决策**：插件 MCP 不做热重载。`createToolAssembly` 的 `toolsAssembly` 与 `插件McpCache` 按根缓存，
+`invalidate()` 是切根唯一弃缓存入口；增删改 `.mcp.json`/manifest `mcpServers` 需重启或切根生效。
+agents 每 `/chat` 重扫、下一轮生效，与 MCP 不同。
+
+**文档**：`spec/plugins-agents-mcp.md` 的「插件 MCP 生命周期：不做热重载」；含手工验收与「不写自动热重载测试」的理由。
+**代码**：无改动（决策即实现边界）。**对抗**：Claude Code 只读复核（2026-12-03）指出「切根生效」与 `invalidate` 不清 `插件McpCache` 的代码不符；已改为**仅重启进程生效**，并清掉同文件「CLI 无 --agent」残留。
+
 ### CLI `--agent`（阶段 2，2026-12-03）
 
 **落地**：`run`/`chat`/`tui` 共享 `--agent <档名>`（含 `--agent=name`）；`loadCliAgentProfile` 把未知/坏档

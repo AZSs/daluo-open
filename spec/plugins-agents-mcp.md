@@ -39,8 +39,8 @@
   忽略不让整个 agent 失败。
 - `${CLAUDE_PLUGIN_ROOT}` / `${WAVE_PLUGIN_ROOT}` 在 prompt 中替换为插件包根 realpath。
 - 安全：包内 realpath、普通文件、≤64KB、`nlink=1`、不跟随目录软链；越界/坏文件点名跳过，不拖垮其它 agent。
-- 入口：**server `/chat` 的 `agentProfile`** 可以按命名空间名选中；CLI/run/tui 目前没有 `--agent` 入口，
-  本轮不假装 CLI 可用（另立一项）。
+- 入口：**server `/chat` 的 `agentProfile`** 可按命名空间名选中；CLI/run/tui 的 `--agent` 已接（`spec/cli-agent.md`），
+  两入口共用同一套档解析/收窄。
 
 ## MCP：映射与安全
 
@@ -80,10 +80,21 @@
 - AC-11：假设插件目录名、agent 文件名、MCP server 名或 `.mcp.json` 错误文本含 ESC/换行等控制字符，当产生 loader 日志、skill/MCP warning、插件 agent warnings 或 `/chat` 400，则输出经 `诊断单行` 净化（C0/C1/DEL、折叠、截断、不切代理对），正常文案逐字不变。
 - AC-12：假设插件 agent 的 `subagents` 引用了 user/project 档（非 `<plugin>:...`），当 server `/chat` 选中该 agent，则 400、零 LLM 调用并点名；引用同插件 `<plugin>:<name>` 则正常加载。
 
+## 插件 MCP 生命周期：不做热重载（决策，2026-12-03）
+
+**决策：插件 MCP 声明只在进程内装配一次；增删改 `.mcp.json` / manifest `mcpServers` 后，同一进程的工具面不变，**只有重启进程**才生效。切根（`invalidate`）也不重建插件 MCP（`configDir` 不随 activeRoot 变，且 `插件McpCache` 不在 invalidate 的清理范围）。本轮不做文件监听/热重载。**
+
+- 代码事实：`createToolAssembly` 里 `toolsAssembly` 按根缓存；`pluginMcpServers` 结果另有一份 `插件McpCache`（`packages/server/src/tool-assembly.ts`），**`invalidate()` 只弃 tools/cua/decision 三份，不清 `插件McpCache`**。CLI 每次 `setupSession` 装配一次（`assembleProductTools`），即新进程才重扫。
+- 为什么不做：MCP 不是纯声明——每条 server 对应一个长驻子进程/连接与 close 收口。按请求重扫会反复 spawn/握手；做热重载则要处理「旧连接还在跑工具时被替换」、失败回滚、跨进程失效，风险远高于收益。
+- 与 agents 的差异（如实记，不当 bug）：
+  - agents：每次 `/chat` 点名 agent 时重扫；插件增删/改名**下一轮生效**。
+  - MCP：进程内装配缓存；插件增删/改名**重启进程生效**（切根不重扫，见上）。
+- 验收方式（手工/真机）：同一进程改 `.mcp.json` 后工具面不变；重启后新 server 出现/旧 server 消失。**不为这条写自动热重载测试**（本轮没有热重载实现）。
+
 ## 生命周期与已知边界
 
 - agents 在每次 `/chat` 点名 agent 时重扫（插件增删/改名下一轮生效）；没有 `agentProfile` 的请求不扫。
-- 插件 MCP 随 `buildTools` 的根级缓存生效；新增/删除 `.mcp.json` 需要重启或切根（`invalidate`），agent 与 MCP 的生效时机不同。
+- 插件 MCP 随 `buildTools` 的进程内缓存生效；新增/删除 `.mcp.json` **需要重启进程**（切根不重扫），agent 与 MCP 的生效时机不同。
 - `subagents` **已收窄到同插件**（按 `scope+plugin` 身份校验，不只是名字前缀）；`skills` 仍可引用 user/project 档（CC 同款）。
 - **诊断净化**：所有插件来源 warning/issue 在出口经 `诊断单行`（剥 C0/C1/DEL、折叠空白、截断、不切代理对）；
   覆盖 mods loader/manager stderr、skill provider、MCP issue/连接失败、插件 agent 名与 `/chat` 400。
@@ -100,4 +111,4 @@
 `{"reply":"好",...,"agentProfile":{"name":"demo-agent:helper","scope":"plugin"}}`；
 证据 `.scratch/plugin-components-evidence/chat-agent.json`。
 
-CLI 没有 `--agent` 入口，所以插件 agent 只在 server `/chat` 验收；CLI 只验插件 MCP。
+CLI 的 `--agent` 已接（见 `spec/cli-agent.md`）；本证据的 CLI 只验插件 MCP，插件 agent 由 server `/chat` 真机与 CLI `--agent` e2e 覆盖。
