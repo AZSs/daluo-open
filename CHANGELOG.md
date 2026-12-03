@@ -5,6 +5,64 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+> 主体是 **CC（Claude Code）插件兼容层**与**技能斜杠**，再加 serve 对外形态的一整套硬化（跨源 API 面、就绪探针、
+> 公开源多值、禁切根、并发闸、时长预算可观测）。含两处 **breaking**（mods 子系统与 loader 目录，见 Changed），
+> 另有一个新渠道（飞书）与内置 verify / code-review。
+
+### Added
+
+- **CC 插件兼容层（mods）**：`<configHome>/plugins` 下的插件包可被加载并跑起来——manifest / `hooks.json` /
+  `commands/` / 包内 `skills/`；CC 服务面 `$.fs` / `$.process`（白名单子进程）/ `$.http` / `$.env` / `$.tool` /
+  `$.noun` / `$.ui`（Pane、Raster、blit、open）；classic shell hooks 与 `tool.call` 的 deny 进决策；
+  桌面端右侧 Dock 的 mod 面板、TUI 的 `/mods` 命令面；`DALUO_MODS_ISOLATE=1` 把执行搬进常驻子进程（隔离宿主）；
+  热重载（watch `plugins/`）。
+- **技能可斜杠触发**：`/技能名 参数` 在 CLI、TUI、Web 与 `daluo run -p` 四个入口同语义；`GET /skills` 供 Web 的 `/`
+  补全；技能正文里的 `!cmd` 与 `${…}` 插值走 policy 门（`DecisionAssembly.policy` 单份）；插件包内 skills 以
+  `plugin:<包名>` 为来源注册（`DALUO_PLUGIN_SKILLS=1`）。
+- **内置技能与钩子**：内置技能来源与声明面、代码钩子（注册表盖章的信任边界）、托管方事实。
+- **内置 verify / code-review**：`verify`（含 run-skill-generator 与端类型判定、Web 与桌面驱动的真浏览器 harness）、
+  `report_findings` 工具 + 三端呈现（TUI 工具卡、Web 卡片）。
+- **serve 对外形态**（`spec/web-transport*.md`）：
+  - `GET /ready` 就绪探针（查活动根 / 会话目录 / 配置目录 / 凭据四件本地事实，**不打模型**）；
+  - **跨源 API 面** `DALUO_SERVE_TRUSTED_ORIGINS`：受信浏览器源用 Bearer 直连（cookie 一律不算、CORS、预检 204）；
+  - 公开源**逗号分隔多值**；
+  - 对外模式**禁止运行中切根**（`DALUO_SERVE_ALLOW_WORKSPACE_SWITCH=1` 才放）；
+  - **会话级并发闸** `DALUO_SERVE_MAX_CONCURRENT_RUNS`（本机缺省不限、对外缺省 4），满了 429 + `Retry-After`；
+    `GET /runs` 报 `limit`。
+- **时长预算可观测**：`DALUO_SESSION_DURATION_BUDGET_MINUTES` / `DALUO_VERIFY_DURATION_BUDGET_MINUTES`（旧名仍有效）、
+  `RunOutput.elapsedMs` / `budgetOverrunMs` / `runElapsedMs`、到 80% 预警一次（`/live` 帧 + CLI 一行）。
+- **飞书渠道**：插件入口与发送面、`/chat` 桥与拒绝/审批/失败回投、事件层吃 SDK 拍平载荷、按会话串行。
+
+### Changed
+
+- **[breaking] mods 子系统改为 cordis 插件**：mod 宿主从宿主的私有实现改为 `ctx.mods` 服务面（`spec/mods-isolation.md`）；
+  依赖旧内部入口的写法需要改为插件面。
+- **[breaking] mods loader 目录切到 `<configHome>/plugins`**（原目录不再扫描）；插件包内 `skills/` 发现另需
+  `DALUO_PLUGIN_SKILLS=1`。
+- **对外模式的三处默认行为变了**（都是新形态的默认，本机形态不受影响）：切根默认 403；`/chat` 并发缺省 4；
+  `/health` 的探针豁免只给 `/health` 与 `/ready`（`/auth` 仍过完整围栏）。
+- **时长旋钮改名**（旧名继续生效，两者都设且值不同则启动报错）；`budget-time` 的语义未变（回合边界判据）。
+- **项目 `.env` 不许再设网络暴露/凭据类旋钮**：`DALUO_SERVE_HOST` / `PUBLIC_ORIGIN` / `TRUST_HOST_SUFFIX` /
+  `TOKEN` / `TRUSTED_ORIGINS` / `ALLOW_WORKSPACE_SWITCH` 只能来自进程环境或用户设置（与 `DALUO_DANGER` 同规矩）。
+- Web 端：工作台四区域停靠、mod 面板落右侧 Dock、设置页移除「默认模型」卡片。
+
+### Fixed
+
+- **serve 对外形态的四堵静默墙**：对外模式缺 token 不再静默退回随机 token（启动即抛）；`/health` 不再被围栏挡
+  （kubelet 直连 Pod IP 可探）；工作根及其来源进启动行（不再静默继承设置里上次的项目）；provider 设置页的项目根
+  与其余路由同源。
+- **对抗审查的 33 处缺陷**（四路独立审查，逐条复现后修）：其中 P0 性质的「仓库自带 `.env` 能把握服务开成对外监听、
+  且 Bearer 就在仓库里」已堵；`isLoopbackHostname('[::1]evil.com')` 为真、`Origin` 带 userinfo 被当公开源、
+  手写策略后缀漏点命中子串、API 面围栏失败的 403 无 CORS 等均已收口。
+- **queued 回合的预算作用域**：`runElapsedMs` 给出整段墙钟；预算耗尽后不再开新回合（此前调用方看到「成功」而
+  实际超预算多跑一段）；预警在整次 run 里只报一次；CLI 三个入口都接预警。
+- **同会话并发从 500 `internal` 改为 409 `busy`**（「日志已被外部改动」是并发写者冲突，不是内部错误）。
+- 技能斜杠在 `-p` / TUI 的接线漏传（`authorized-tools` 与 `!cmd` 曾哑火）、钩子信任边界收窄、插值执行器
+  policy 门；CC mods 的 Raster base64 解码、`$.fs` 形状与绝对路径、`tool.call` 返回 `{}` 等一批验收修复。
+- Web/桌面：工具结果结构化 `data` 接到工具行、Dock 页签换行、远端窗口不走本机路径。
+
 ## [0.4.0] - 2026-11-29
 
 > 按《daluo 改造总清单》完成 S1–S14，并收口四个已知边界与「字符串当身份」的系统性病根。
