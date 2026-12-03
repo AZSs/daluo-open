@@ -141,10 +141,10 @@ export function pluginMcpServers(
       if (pkg === undefined) continue
       const 已有 = 包名s.get(pkg.name)
       if (已有 !== undefined) {
-        issues.push({ plugin: pkg.name, source: 'manifest', reason: `manifest.name 重复：${已有} 与 ${目录名}` })
-      } else {
-        包名s.set(pkg.name, 目录名)
+        issues.push({ plugin: pkg.name, source: 'manifest', reason: `manifest.name 重复：${已有} 与 ${目录名}，后者跳过` })
+        continue
       }
+      包名s.set(pkg.name, 目录名)
       包s.push({ 目录名, pkg })
     } catch (error) {
       issues.push({ plugin: 目录名, source: 'manifest', reason: error instanceof Error ? error.message : String(error) })

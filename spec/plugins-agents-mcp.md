@@ -15,7 +15,7 @@
 
 | 面 | 来源 | 优先级 |
 |---|---|---|
-| agents | `<pkg>/agents/**/*.md`（递归，深度 ≤8，最多 200 个；plugins/ 最多 100 包） | user/project 用 plain 名；插件 agent 用 `<plugin>:<path>` 命名空间，**不与前者撞名**；插件之间按 manifest.name 码点序；重复 manifest.name 告警 |
+| agents | `<pkg>/agents/**/*.md`（递归，深度 ≤8，最多 200 个；plugins/ 最多 100 包） | user/project 用 plain 名；插件 agent 用 `<plugin>:<path>` 命名空间，**不与前者撞名**；插件之间按 manifest.name 码点序；重复 manifest.name **跳过后者并告警** |
 | MCP | 插件根 `.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象） | 显式 `DALUO_MCP_SERVERS` **永远最高**；插件之间按 manifest.name 码点序；同名先者胜并点名；plugins/ 最多 100 包 |
 | MCP（同一插件内） | 见下表 | 按 manifest 形状分流，**不猜** |
 
@@ -33,6 +33,7 @@
   扁平 `p/helper.md` → `p:helper`。这样 CC 的递归命名与 Wave 的扁平命名都覆盖。
 - 支持的 frontmatter：`description`、`model`、`tools`、`skills`、`subagents`、`disallowedTools`（减法）、`mcp`（选择）；正文进 prompt。
   `model: inherit` → 跟随会话（undefined）；`tools: "*"` → 不收窄；CC 工具名（Read/Grep/Bash/...）映射为大罗名。
+  `subagents` 只允许同插件 `<plugin>:...`；跨 scope 在 `/chat` 选中时 400、零 LLM。`skills` 保持跨 scope（CC 同款）。
 - **忽略并 warn**（大罗无对应能力，或按 CC 安全口径故意不解析）：`permissionMode`、`hooks`、`mcpServers`、
   `color`、`background`、`memory`、`isolation`、`effort`、`maxTurns`、`name` 以及未知键。
   忽略不让整个 agent 失败。
@@ -77,12 +78,13 @@
 - AC-9：假设临时 XDG 装一个同时带插件 agent 与 stdio MCP echo 的插件，当 server `/chat` 选中该 agent、CLI 会话调用 echo，则 agent 的 scope=plugin、echo 回执来自插件 MCP；显式 env 同名 server 覆盖插件版本。CLI 没有 agent 入口（负向边界）。
 - AC-10：假设没有插件 agents/MCP 声明，当装配，则 agent 列表与 MCP 配置与大改前逐字一致（不扫描、不新增工具）。
 - AC-11：假设插件目录名、agent 文件名、MCP server 名或 `.mcp.json` 错误文本含 ESC/换行等控制字符，当产生 loader 日志、skill/MCP warning、插件 agent warnings 或 `/chat` 400，则输出经 `诊断单行` 净化（C0/C1/DEL、折叠、截断、不切代理对），正常文案逐字不变。
+- AC-12：假设插件 agent 的 `subagents` 引用了 user/project 档（非 `<plugin>:...`），当 server `/chat` 选中该 agent，则 400、零 LLM 调用并点名；引用同插件 `<plugin>:<name>` 则正常加载。
 
 ## 生命周期与已知边界
 
 - agents 在每次 `/chat` 点名 agent 时重扫（插件增删/改名下一轮生效）；没有 `agentProfile` 的请求不扫。
 - 插件 MCP 随 `buildTools` 的根级缓存生效；新增/删除 `.mcp.json` 需要重启或切根（`invalidate`），agent 与 MCP 的生效时机不同。
-- 插件 agent 的 `subagents`/`skills` 仍可引用 user/project 档；这是与 CC 的同款行为，但会扩大插件能触达的上下文（未收窄）。
+- `subagents` **已收窄到同插件**（按 `scope+plugin` 身份校验，不只是名字前缀）；`skills` 仍可引用 user/project 档（CC 同款）。
 - **诊断净化**：所有插件来源 warning/issue 在出口经 `诊断单行`（剥 C0/C1/DEL、折叠空白、截断、不切代理对）；
   覆盖 mods loader/manager stderr、skill provider、MCP issue/连接失败、插件 agent 名与 `/chat` 400。
 

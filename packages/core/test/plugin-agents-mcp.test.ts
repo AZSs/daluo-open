@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { agentProfileRoots, loadAgentProfile, listAgentProfileNames } from '../src/agent/profile.ts'
+import { agentProfileRoots, loadAgentProfile, loadAgentProfiles, listAgentProfileNames, profileSubagentRoles } from '../src/agent/profile.ts'
 import { pluginAgentProfileRoots } from '../src/agent/plugin-agents.ts'
 import { 插件Mcp开着, pluginMcpServers } from '../src/mcp/plugin.ts'
 import { 加载mods } from '../src/mods/loader.ts'
@@ -126,6 +126,35 @@ describe('插件 agents：优先级与零变化（AC-2/AC-10）', () => {
     expect(names).toContain('p:helper')
     expect(loadAgentProfile('helper', roots).prompt).toContain('项目 helper')
     expect(loadAgentProfile('p:helper', roots).prompt).toContain('插件 helper')
+  })
+
+  it('[AC-12] ★ 重复 manifest.name：后者整包跳过（agent root 与 MCP 都不可见）', async () => {
+    const 根 = await 临时目录()
+    const 先 = await 建包(根, 'aa', 'cc', 'dup', { mcpServers: { same: { command: 'from-first' } } })
+    const 后 = await 建包(根, 'zz', 'cc', 'dup', { mcpServers: { same: { command: 'from-second' } } })
+    await 写Agent(先, 'helper.md', 'FIRST\n')
+    await 写Agent(后, 'helper.md', 'SECOND\n')
+    const warns: string[] = []
+    const roots = pluginAgentProfileRoots(根, { warn: (m) => warns.push(m) })
+    expect(listAgentProfileNames(roots)).toEqual(['dup:helper'])
+    expect(loadAgentProfile('dup:helper', roots).prompt).toContain('FIRST')
+    expect(warns.some((w) => w.includes('后者跳过'))).toBe(true)
+    const r = pluginMcpServers(根, { env: {} })
+    expect((r.servers.find((s) => s.serverName === 'same') as any)?.command).toBe('from-first')
+    expect(r.issues.some((i) => i.reason.includes('后者跳过'))).toBe(true)
+  })
+
+  it('[AC-12] ★ 子档身份按 scope+plugin 校验，不接受 user/project 里的同名 <plugin>:x', async () => {
+    const 根 = await 临时目录()
+    const 项目 = join(根, 'proj')
+    await 写(join(项目, '.daluo', 'agents', 'p:reviewer.md'), '---\ntools: [read_file]\n---\n项目同名\n')
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'helper.md', '---\nsubagents: [p:reviewer]\n---\n插件 helper\n')
+    const roots = agentProfileRoots(项目, 根, {})
+    const 表 = loadAgentProfiles(roots)
+    const helper = loadAgentProfile('p:helper', roots)
+    expect(表.get('p:reviewer')?.scope, '项目档先命中').toBe('project')
+    expect(() => profileSubagentRoles(helper, 表)).toThrow(/同插件/)
   })
 
   it('[AC-10] ★ 没有插件 agents 时根表与改动前一致（user/project 两级）', async () => {

@@ -225,6 +225,41 @@ describe('/chat 的 agentProfile', () => {
     }
   })
 
+  it('[AC-12] ★ 插件 agent 的 subagents 只能同插件：跨 scope 400 零 LLM，同插件可用', async () => {
+    const h = await 起服务({ 档文件: [{ name: 'secret', text: '---\ntools: [read_file]\n---\nSECRET_PROJECT_PROMPT\n' }] })
+    try {
+      const 包 = join(h.dir, 'cfg', 'plugins', 'p')
+      await mkdir(join(包, '.claude-plugin'), { recursive: true })
+      await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
+      await mkdir(join(包, 'agents'), { recursive: true })
+      await writeFile(
+        join(包, 'agents', 'helper.md'),
+        '---\ndescription: 插件助手\nsubagents: [secret]\n---\nPLUGIN\n',
+        'utf8',
+      )
+      const 跨 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'p:helper' })
+      expect(跨.status, '插件 agent 引用项目档必须 400').toBe(400)
+      expect(跨.text).toContain('subagents')
+      expect(h.请求体.length, '拒在装配前，零 LLM 调用').toBe(0)
+
+      // 同插件子档：允许
+      await writeFile(join(包, 'agents', 'reviewer.md'), '---\ndescription: 插件子档\ntools: [read_file]\n---\nREVIEWER\n', 'utf8')
+      await writeFile(
+        join(包, 'agents', 'helper.md'),
+        '---\ndescription: 插件助手\nsubagents: [p:reviewer]\n---\nPLUGIN\n',
+        'utf8',
+      )
+      const 同 = await 请求(h, '/chat', { prompt: 'b', agentProfile: 'p:helper' })
+      expect(同.status).toBeLessThan(300)
+      expect((同.json.agentProfile as any).scope).toBe('plugin')
+      const 子工具 = (h.请求体[0]?.tools ?? []).find((t) => t.function?.name === 'subagent')
+      const 角色 = (子工具?.function?.parameters as { properties?: { role?: { enum?: string[] } } } | undefined)?.properties?.role?.enum
+      expect(角色).toContain('p:reviewer')
+    } finally {
+      await h.close()
+    }
+  })
+
   it('[AC-8] ★ 插件 MCP 也受 agent 的 mcp 收窄：mcp: [] 不泄漏，mcp: [demo] 可用', async () => {
     const h = await 起服务({
       档文件: [
