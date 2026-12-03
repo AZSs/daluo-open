@@ -260,6 +260,17 @@ describe('/chat 的 agentProfile', () => {
     }
   })
 
+  it('[AC-8] ★ 共享 helper 抽取后：server /chat 的 tools 白名单仍精确生效', async () => {
+    const h = await 起服务({ 档文件: [档('tools: [read]', '只读档')] })
+    try {
+      const r = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
+      expect(r.status).toBeLessThan(300)
+      expect(h.工具名(0)).toEqual(['read'])
+    } finally {
+      await h.close()
+    }
+  })
+
   it('[AC-8] ★ 插件 MCP 也受 agent 的 mcp 收窄：mcp: [] 不泄漏，mcp: [demo] 可用', async () => {
     const h = await 起服务({
       档文件: [

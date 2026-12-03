@@ -2772,5 +2772,4 @@ MCP（含插件 server）、skills（未知 42）、prompt（extraSystem）、su
 **对抗**：Claude Code 首轮发现 TUI P0、校验错误 exit 1、`model:inherit`/`tools:"*"` 不生效、参数面
 （`--agent=`/重复）等问题；修复后 CLI 定向 6 条 + session-setup 2 条全绿。
 **测试**：`cli-agent-e2e.test.ts` AC-1..4（含 TUI 真子进程、`tools:"*"`、inherit、`--agent=`/重复）；
-`session-setup.test.ts` 装配/未知档。全量 `npm run check`：9297 passed / 7 skipped；1 条 SSE 心跳用例
-在 load≈8 下假红，单跑绿（同文件注释已记录该负载抖动）。spec/cli-agent.md 的 AC-5..8 与场景闸绑定仍待补。
+`session-setup.test.ts` 装配/未知档。全量 `npm run check`：9301 passed / 7 skipped（含 TUI 真子进程；本次跑绿）。spec/cli-agent.md 已绑进场景闸（AC-1..8 各有测试引用）；AC-2 chat 半边、AC-7 子代理归属仍待补强。

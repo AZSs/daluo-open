@@ -274,8 +274,11 @@ describe('每模型窗口真的驱动压缩（本片最承重的一条）', () =
     expect(src, '会话模型与它的来源来自会话日志').toMatch(
       /const \{ model: 会话model, source: 模型来源 \} = await (?:deps\.)?modelFor\(logFile\)/,
     )
+    expect(src, '档模型 inherit 归一').toMatch(
+      /const 档模型 = 档\?\.model !== undefined && 档\.model !== 'inherit' \? 档\.model : undefined/,
+    )
     expect(src, '优先级：会话内显式切换 > 档（源的判断与取值同一行）').toMatch(
-      /const chosenModel = 模型来源 === 'session' \? 会话model : 档\?\.model \?\? 会话model/,
+      /const chosenModel = 模型来源 === 'session' \? 会话model : 档模型 \?\? 会话model/,
     )
     expect(src, '预算与最终模型在同一处').toMatch(/const chosenModel = [^\n]*[\s\S]{0,600}compactBudgetForModel/)
   })
