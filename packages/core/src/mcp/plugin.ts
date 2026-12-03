@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { COMPONENT_PLUGIN_MANIFEST_PATHS, PLUGIN_COMPONENT_MAX_PACKAGES, 读插件包 } from '../mods/packages.ts'
 import type { McpEnvServer } from './env.ts'
 import type { McpToolEffects } from './client.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 
 export const PLUGIN_MCP_ENV = 'DALUO_PLUGIN_MCP'
 
@@ -68,6 +69,7 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   const isHttp = type === 'http' || url !== undefined
   if (isHttp) {
     if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'http 缺合法 url（须 http(s)://）' }
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'http url 含控制字符' }
     const headers = 字符串表(it.headers)
     return {
       server: {
@@ -81,6 +83,7 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
     }
   }
   if (typeof it.command !== 'string' || it.command.trim() === '') return { reason: 'stdio 缺 command' }
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(it.command)) return { reason: 'stdio command 含控制字符' }
   const args = Array.isArray(it.args) ? it.args.filter((a): a is string => typeof a === 'string') : undefined
   const env = 字符串表(it.env)
   const cwd = typeof it.cwd === 'string' && it.cwd.trim() !== '' ? it.cwd : undefined
@@ -177,6 +180,11 @@ export function pluginMcpServers(
       servers.push(r.server)
     }
   }
-  for (const i of issues) warn(`插件 ${i.plugin} 的 ${i.source}：${i.reason}`)
-  return { servers, issues }
+  const 净化 = issues.map((i) => ({
+    plugin: 诊断单行(i.plugin),
+    source: 诊断单行(i.source),
+    reason: 诊断单行(i.reason),
+  }))
+  for (const i of 净化) warn(`插件 ${i.plugin} 的 ${i.source}：${i.reason}`)
+  return { servers, issues: 净化 }
 }

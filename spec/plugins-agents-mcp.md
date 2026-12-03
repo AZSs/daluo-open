@@ -76,12 +76,15 @@
 - AC-8：假设 CLI 用 `assembleProductTools({ configHome })`、server 用 `buildTools()`，当插件声明 MCP，则工具面出现 `mcp__<server>__<tool>`；server `/chat` 的 `agentProfile` 能选中插件 agent，且 `mcp: []` 会把插件 MCP 工具一起收掉、`mcp:[插件server]` 不 400；CLI 没有 agent 入口（负向：不宣称支持）。
 - AC-9：假设临时 XDG 装一个同时带插件 agent 与 stdio MCP echo 的插件，当 server `/chat` 选中该 agent、CLI 会话调用 echo，则 agent 的 scope=plugin、echo 回执来自插件 MCP；显式 env 同名 server 覆盖插件版本。CLI 没有 agent 入口（负向边界）。
 - AC-10：假设没有插件 agents/MCP 声明，当装配，则 agent 列表与 MCP 配置与大改前逐字一致（不扫描、不新增工具）。
+- AC-11：假设插件目录名、agent 文件名、MCP server 名或 `.mcp.json` 错误文本含 ESC/换行等控制字符，当产生 loader 日志、skill/MCP warning、插件 agent warnings 或 `/chat` 400，则输出经 `诊断单行` 净化（C0/C1/DEL、折叠、截断、不切代理对），正常文案逐字不变。
 
 ## 生命周期与已知边界
 
 - agents 在每次 `/chat` 点名 agent 时重扫（插件增删/改名下一轮生效）；没有 `agentProfile` 的请求不扫。
 - 插件 MCP 随 `buildTools` 的根级缓存生效；新增/删除 `.mcp.json` 需要重启或切根（`invalidate`），agent 与 MCP 的生效时机不同。
 - 插件 agent 的 `subagents`/`skills` 仍可引用 user/project 档；这是与 CC 的同款行为，但会扩大插件能触达的上下文（未收窄）。
+- **诊断净化**：所有插件来源 warning/issue 在出口经 `诊断单行`（剥 C0/C1/DEL、折叠空白、截断、不切代理对）；
+  覆盖 mods loader/manager stderr、skill provider、MCP issue/连接失败、插件 agent 名与 `/chat` 400。
 
 ## 真机证据（2026-12-03）
 

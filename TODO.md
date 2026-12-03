@@ -2666,3 +2666,13 @@ writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会�
 真机 CLI `mcp__demo__echo` 回 `PLUGIN_MCP_ECHO:hello`；server `/chat` 回
 `agentProfile:{name:'demo-agent:helper',scope:'plugin'}`。证据在 `.scratch/plugin-components-evidence/`。
 `DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**824 文件通过 / 1 skipped，9243 passed / 7 skipped**（2026-12-03；共享工作树含并发写者的其它改动）。
+
+### 插件诊断净化（P2，2026-12-03）
+
+**缺口**：插件目录名/agent 文件名/MCP server 名可带 ESC/换行，被原样拼进 warning/issue 后进入 stderr/TUI，
+可伪造日志行或注入终端序列。
+
+**落地**：`packages/core/src/mods/diagnostics.ts` 的 `诊断单行`（C0/C1/DEL、折叠、截断、不切代理对）；
+mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插件 agent 名、`/chat` 400 全部走它。
+测试：`plugin-agents-mcp.test.ts` 加 loader ESC 目录、小体积 ESC agent 名、MCP ESC server 名、正常文案回归。
+全量 `DALUO_TEST_MAX_WORKERS=3 npm run check`：**824 文件通过 / 1 skipped，9246 passed / 7 skipped**（2026-12-03）。

@@ -12,6 +12,8 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import { 诊断单行 } from './diagnostics.ts'
+
 /**
  * **mods 执行面**的 manifest 候选（按优先序）：CC 形状与大罗最小形状。
  *
@@ -166,14 +168,15 @@ export function 读插件包(
     }
   }
   const warnings: string[] = []
+  const 警告 = (message: string): void => { warnings.push(诊断单行(message)) }
   const mods: string[] = []
   const community: string[] = []
   const 收 = (rel: unknown, 目标: string[] = mods, 基准: string = dir): void => {
     if (typeof rel !== 'string' || rel.trim() === '') return
     // hooks.json 的 modules 相对 `hooks/` 解析；manifest 的 mods 相对包根
     const abs = 在包内(基准, rel)
-    if (abs === undefined) { warnings.push(`mod 路径越界：${rel}`); return }
-    if (!existsSync(abs) || !statSync(abs).isFile()) { warnings.push(`mod 文件不存在：${rel}`); return }
+    if (abs === undefined) { 警告(`mod 路径越界：${rel}`); return }
+    if (!existsSync(abs) || !statSync(abs).isFile()) { 警告(`mod 文件不存在：${rel}`); return }
     if (!目标.includes(abs)) 目标.push(abs)
   }
   let declared = Object.prototype.hasOwnProperty.call(m, 'mods')
@@ -210,7 +213,7 @@ export function 读插件包(
         }
       }
     } catch (e) {
-      warnings.push(`hooks.json 读不了：${e instanceof Error ? e.message : String(e)}`)
+      警告(`hooks.json 读不了：${e instanceof Error ? e.message : String(e)}`)
     }
   }
   const commands: string[] = []
@@ -221,14 +224,14 @@ export function 读插件包(
         if (!/\.md$/i.test(f)) continue
         // 与 mod 路径同一套门：词法 + realpath（commands/x.md 也能是 symlink）
         const abs = 在包内(dir, relative(dir, join(commandsDir, f)))
-        if (abs === undefined) { warnings.push(`命令路径越界：${f}`); continue }
+        if (abs === undefined) { 警告(`命令路径越界：${f}`); continue }
         try {
           // 与 $.fs 读口径对齐：命令 md 不该无限大
           const st = statSync(abs)
-          if (!st.isFile()) { warnings.push(`命令文件不是普通文件：${f}`); continue }
-          if (st.size > 262_144) { warnings.push(`命令文件过大（>262144 字节）：${f}`); continue }
+          if (!st.isFile()) { 警告(`命令文件不是普通文件：${f}`); continue }
+          if (st.size > 262_144) { 警告(`命令文件过大（>262144 字节）：${f}`); continue }
         } catch {
-          warnings.push(`命令文件读不了：${f}`)
+          警告(`命令文件读不了：${f}`)
           continue
         }
         commands.push(abs)
@@ -246,13 +249,13 @@ export function 读插件包(
     if (agentCount >= 200) return
     try {
       const st = statSync(abs)
-      if (!st.isFile()) { warnings.push(`agent 不是普通文件：${rel}`); return }
-      if (st.nlink > 1) { warnings.push(`agent 是硬链接：${rel}`); return }
-      if (st.size > 64 * 1024) { warnings.push(`agent 过大（>64KB）：${rel}`); return }
+      if (!st.isFile()) { 警告(`agent 不是普通文件：${rel}`); return }
+      if (st.nlink > 1) { 警告(`agent 是硬链接：${rel}`); return }
+      if (st.size > 64 * 1024) { 警告(`agent 过大（>64KB）：${rel}`); return }
       agentCount += 1
       agents.push(abs)
     } catch {
-      warnings.push(`agent 读不了：${rel}`)
+      警告(`agent 读不了：${rel}`)
     }
   }
   const 走Agents = (dirPath: string, depth: number): void => {
@@ -261,12 +264,12 @@ export function 读插件包(
     try {
       entries = readdirSync(dirPath, { withFileTypes: true })
     } catch {
-      warnings.push(`agents 目录读不了：${relative(dir, dirPath)}`)
+      警告(`agents 目录读不了：${relative(dir, dirPath)}`)
       return
     }
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       if (entry.isSymbolicLink()) {
-        warnings.push(`agent 软链不跟随（越界风险）：${relative(dir, join(dirPath, entry.name))}`)
+        警告(`agent 软链不跟随（越界风险）：${relative(dir, join(dirPath, entry.name))}`)
         continue
       }
       const abs = join(dirPath, entry.name)
@@ -277,14 +280,14 @@ export function 读插件包(
       }
       if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue
       const 收 = 在包内(dir, relative(dir, abs))
-      if (收 === undefined) { warnings.push(`agent 路径越界：${relative(dir, abs)}`); continue }
+      if (收 === undefined) { 警告(`agent 路径越界：${relative(dir, abs)}`); continue }
       收Agent(收, relative(dir, 收))
     }
   }
   const agentsDir = join(dir, 'agents')
   try {
     const st = lstatSync(agentsDir)
-    if (st.isSymbolicLink()) warnings.push('agents 目录是软链，不跟随')
+    if (st.isSymbolicLink()) 警告('agents 目录是软链，不跟随')
     else if (st.isDirectory()) 走Agents(agentsDir, 0)
   } catch { /* 没有 agents/ 是常态 */ }
 
@@ -302,7 +305,7 @@ export function 读插件包(
         : parsed as Record<string, unknown>
       mcpJsonServers = servers
     } catch (e) {
-      warnings.push(`.mcp.json 读不了：${e instanceof Error ? e.message : String(e)}`)
+      警告(`.mcp.json 读不了：${e instanceof Error ? e.message : String(e)}`)
     }
   }
   let mcpServers: Record<string, unknown> | undefined
@@ -310,7 +313,7 @@ export function 读插件包(
     if (typeof m.mcpServers === 'object' && m.mcpServers !== null && !Array.isArray(m.mcpServers)) {
       mcpServers = m.mcpServers as Record<string, unknown>
     } else {
-      warnings.push('manifest mcpServers 只支持对象形态（string/array 不支持）')
+      警告('manifest mcpServers 只支持对象形态（string/array 不支持）')
     }
   }
 
@@ -348,7 +351,7 @@ export function 发现插件包s(root: string): PackageScan {
       const pkg = 读插件包(dir)
       if (pkg !== undefined) packages.push(pkg)
     } catch (e) {
-      bad.push({ dir, reason: e instanceof Error ? e.message : String(e) })
+      bad.push({ dir, reason: 诊断单行(e instanceof Error ? e.message : String(e)) })
     }
   }
   return { packages, bad }

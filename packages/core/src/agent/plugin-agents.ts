@@ -11,6 +11,7 @@ import { join } from 'node:path'
 
 import { COMPONENT_PLUGIN_MANIFEST_PATHS, PLUGIN_COMPONENT_MAX_PACKAGES, 读插件包 } from '../mods/packages.ts'
 import type { AgentProfileRoot } from './profile-roots.ts'
+import { 诊断单行 } from '../mods/diagnostics.ts'
 
 export interface PluginAgentRootsOptions {
   /** 诊断通道（越界/坏 manifest 等；缺省不打印）。 */
@@ -26,6 +27,7 @@ export function pluginAgentProfileRoots(
   opts: PluginAgentRootsOptions = {},
 ): AgentProfileRoot[] {
   const warn = opts.warn ?? (() => {})
+  const 报 = (message: string): void => warn(诊断单行(message))
   const pluginsDir = join(configDir, 'plugins')
   let entries: string[]
   try {
@@ -34,7 +36,7 @@ export function pluginAgentProfileRoots(
     return []
   }
   if (entries.length > PLUGIN_COMPONENT_MAX_PACKAGES) {
-    warn(`插件包数量超过 ${PLUGIN_COMPONENT_MAX_PACKAGES}，只扫前 ${PLUGIN_COMPONENT_MAX_PACKAGES} 个：${entries[PLUGIN_COMPONENT_MAX_PACKAGES] ?? ''}`)
+    报(`插件包数量超过 ${PLUGIN_COMPONENT_MAX_PACKAGES}，只扫前 ${PLUGIN_COMPONENT_MAX_PACKAGES} 个：${entries[PLUGIN_COMPONENT_MAX_PACKAGES] ?? ''}`)
     entries = entries.slice(0, PLUGIN_COMPONENT_MAX_PACKAGES)
   }
   const roots: AgentProfileRoot[] = []
@@ -47,17 +49,21 @@ export function pluginAgentProfileRoots(
       const pkg = 读插件包(包目录, { manifestPaths: COMPONENT_PLUGIN_MANIFEST_PATHS })
       if (pkg === undefined) continue
       const 已有 = 包名s.get(pkg.name)
-      if (已有 !== undefined) warn(`插件 manifest.name 重复：${pkg.name}（${已有} 与 ${目录名}）`)
+      if (已有 !== undefined) 报(`插件 manifest.name 重复：${pkg.name}（${已有} 与 ${目录名}）`)
       else 包名s.set(pkg.name, 目录名)
-      for (const w of pkg.warnings) if (w.includes('agent')) warn(`插件 ${pkg.name}：${w}`)
+      for (const w of pkg.warnings) if (w.includes('agent')) 报(`插件 ${pkg.name}：${w}`)
       if (pkg.agents.length === 0) continue
       const agentsRoot = join(pkg.dir, 'agents')
       const files = new Map<string, string>()
       for (const abs of pkg.agents) {
         const rel = abs.slice(agentsRoot.length + 1).replace(/\.md$/i, '')
         const name = `${pkg.name}:${rel.split(/[\\/]/).join(':')}`
+        if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+          报(`插件 ${pkg.name} 的 agent 名含控制字符，已跳过：${name}`)
+          continue
+        }
         if (files.has(name)) {
-          warn(`插件 ${pkg.name} 的 agent 重名：${name}（后一个忽略）`)
+          报(`插件 ${pkg.name} 的 agent 重名：${name}（后一个忽略）`)
           continue
         }
         files.set(name, abs)
@@ -70,7 +76,7 @@ export function pluginAgentProfileRoots(
         files,
       })
     } catch (error) {
-      warn(`插件 ${目录名} 的 agents 读不了（跳过）：${error instanceof Error ? error.message : String(error)}`)
+      报(`插件 ${目录名} 的 agents 读不了（跳过）：${error instanceof Error ? error.message : String(error)}`)
     }
   }
   // 插件之间按 manifest.name 码点序（目录名只做 tie-break）

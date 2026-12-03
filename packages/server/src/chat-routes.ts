@@ -50,6 +50,7 @@ import {
 } from '@daluo/core'
 import type { BudgetTimeWarning } from '@daluo/core'
 import type { ModsService } from '@daluo/core/internal'
+import { 诊断单行 } from '@daluo/core/internal'
 import { redactServerPaths } from './redact-paths.ts'
 import {
   createAskChannel,
@@ -363,14 +364,17 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * 与静态文件 404 同一条纪律：别把服务器目录结构告诉调用方；但保留相对后半段，
            * 可定位性不能一起脱掉。
            */
-          const 档错误 = (error: unknown) =>
-            json(400, {
-              error: redactServerPaths(error instanceof Error ? error.message : String(error), {
-                root: deps.root(),
-                configDir: deps.configDir(),
-              }),
+          const 档错误 = (error: unknown) => {
+            const 文本 = redactServerPaths(error instanceof Error ? error.message : String(error), {
+              root: deps.root(),
+              configDir: deps.configDir(),
+            })
+            return json(400, {
+              // 插件 agent 名/档路径可带 ESC；JSON 会被转义，但客户端渲染到终端时仍要防
+              error: 诊断单行(文本),
               code: 'bad-request',
             })
+          }
 
           let 档: AgentProfile | undefined
           let 档子代理: ReturnType<typeof profileSubagentRoles> = []

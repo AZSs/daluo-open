@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { agentProfileRoots, loadAgentProfile, listAgentProfileNames } from '../src/agent/profile.ts'
 import { pluginAgentProfileRoots } from '../src/agent/plugin-agents.ts'
 import { 插件Mcp开着, pluginMcpServers } from '../src/mcp/plugin.ts'
+import { 加载mods } from '../src/mods/loader.ts'
 import { parseMcpServersEnv } from '../src/mcp/env.ts'
 
 const dirs: string[] = []
@@ -161,6 +162,53 @@ describe('插件 agents：安全门（AC-3）', () => {
     const roots = pluginAgentProfileRoots(根)
     expect(loadAgentProfile('p:a', roots).prompt).toContain("import('node:fs')")
     expect(existsSync(标记)).toBe(false)
+  })
+})
+
+describe('插件诊断：控制字符净化（P2）', () => {
+  it('[AC-11] ★ mods loader 的 stderr 日志也对插件目录名净化', async () => {
+    const 根 = await 临时目录()
+    const esc = String.fromCharCode(27)
+    const 坏包 = join(根, `bad${esc}[31m`)
+    await mkdir(坏包, { recursive: true })
+    await writeFile(join(坏包, 'plugin.json'), '{not json', 'utf8')
+    const 日志: string[] = []
+    加载mods({ dir: 根, 日志: (level, 文本) => { if (level !== 'log') 日志.push(文本) } })
+    expect(日志.length).toBeGreaterThan(0)
+    expect(日志.join('\n')).not.toContain(esc)
+  })
+
+  it('[AC-11] ★ 小体积 ESC agent 名被跳过并告警（不只测超大文件路径）', async () => {
+    const 根 = await 临时目录()
+    const esc = String.fromCharCode(27)
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, `bad${esc}[31m.md`, '正文\n')
+    const warns: string[] = []
+    const roots = pluginAgentProfileRoots(根, { warn: (m) => warns.push(m) })
+    expect(listAgentProfileNames(roots)).toEqual([])
+    expect(warns.some((w) => w.includes('控制字符'))).toBe(true)
+    expect(warns.join('\n')).not.toContain(esc)
+  })
+
+  it('[AC-11] ★ 插件 agent 文件名/MCP server 名里的 ESC/换行不进入 warning/issue', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    const esc = String.fromCharCode(27)
+    await 写Agent(包, 'good.md', '好\n')
+    await 写(join(包, 'agents', `bad${esc}[31m.md`), 'x'.repeat(64 * 1024 + 1))
+    const warns: string[] = []
+    pluginAgentProfileRoots(根, { warn: (m) => warns.push(m) })
+    expect(warns.length).toBeGreaterThan(0)
+    expect(warns.join('\n')).not.toContain(esc)
+
+    const 包2 = await 建包(根, 'q', 'cc', 'q', {
+      mcpServers: { [`bad${esc}[31m`]: {} },
+    })
+    expect(包2).toBeTruthy()
+    const r = pluginMcpServers(根, { env: {}, warn: (m) => warns.push(m) })
+    expect(r.issues.length).toBeGreaterThan(0)
+    expect(r.issues.map((i) => `${i.plugin}|${i.source}|${i.reason}`).join('\n')).not.toContain(esc)
+    expect(warns.join('\n')).not.toContain(esc)
   })
 })
 
