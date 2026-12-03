@@ -1,6 +1,6 @@
 # 回炉作战计划（块级重构施工清单）
 
-> 状态：**active（2026-09-09）**。用户判定前几轮「简单件 + 贴片补丁」不够——read_file offset/limit、bash capOutput 是往旧工具上贴小改。本计划改为**管线/能力块级重构**：放开改接口与行为、不保留旧兼容位、靠测试定义新行为、全量重测。
+> 状态：**active（2026-09-09）**。用户判定前几轮「简单件 + 贴片补丁」不够——read offset/limit、bash capOutput 是往旧工具上贴小改。本计划改为**管线/能力块级重构**：放开改接口与行为、不保留旧兼容位、靠测试定义新行为、全量重测。
 > 方法纪律：spec 先行 + 与实现同 commit；每块 TDD；`tsc --noEmit` 0 错 + vitest 全绿才 commit；一次到位不铺空壳。现有测试若断言旧行为，**允许按新语义重定义**（非向后兼容——本计划明确放开兼容位）。
 > 参考仓库：claudecode（官方，当教材读实现不整搬）、sirius / sirius-base。daluo 只做语义对齐。
 > 完成即从本清单对应节标 ✅ + 勾 TODO.md「待办（回炉工程）」区——TODO 是进度追踪入口，本清单是范围/参考语义/判据。
@@ -15,7 +15,7 @@
 ### 回炉 0：工具结果统一预算管线 —— ✅ 完成（`9ff1f7a`，spec 落 `spec/result-budget.md`）
 
 - **现状浅点**：
-  - 预算散在各工具自封顶：bash `capOutput`（MAX_BASH_OUTPUT_CHARS 200k，tools/bash.ts）；read_file 大文件整读拒绝 + offset/limit 引导（tools/read-file.ts）——`executeCall`/dispatch 层无统一结果预算。
+  - 预算散在各工具自封顶：bash `capOutput`（MAX_BASH_OUTPUT_CHARS 200k，tools/bash.ts）；read 大文件整读拒绝 + offset/limit 引导（tools/read-file.ts）——`executeCall`/dispatch 层无统一结果预算。
   - bash `execFile maxBuffer: 10MB` 会先于任何 cap 把超长 stdout 截成 error（stdout 丢失），与「统一预算」冲突——工具层先失真，dispatch 层管不到。
   - `tool/result.output` 是 `z.unknown()`，任意大对象直接 JSON 序列化进事件日志 → 一次 bash 输出就可能灌爆后续 fold→to-llm 上下文。
 - **上游锚点（claudecode 已实读）——三层护栏，统一预算在 dispatch 包装层，单位字符**：
@@ -28,9 +28,9 @@
   1. **统一结果预算模块**（dispatch 层）：`executeCall` 内对 `tool.run` 产物做字符预算（默认阈值 50k；工具可声明更小如 grep 20k）→ 超限把**序列化全文**落盘 + 内容替换为 `<persisted-output>` stub（含预览 + 路径，模型可 read 续读）。`tool/result` 事件存**有界 stub = agent 决策真相**（可重放、与 LLM 所见一致）；溢出文件是**可丢弃派生缓存**（声明豁免：不进 fold/snapshot/compaction，进程死/清理可丢不承诺）。schema 的 `output` 仍是 unknown（stub 就是一段 string 内容）——**契约零改动**。
   2. **B 级聚合预算在 dispatch 批次内做**（本轮并行 results 序列化总长超 200k → 逐个落盘最大的）：dispatch 已知整批将 append 的结果，等价 claudecode「单消息聚合」；to-llm 保持纯函数不动。
   3. **吸收贴片 cap**：删 bash `capOutput`（预算归 dispatch）；bash `maxBuffer` 提到高上限防 execFile 先截断失真（预算层之前不失真）。
-  4. read_file 的 offset/limit 大文件预检 + 二进制探测 = **read 自身语义**（对齐上游 Read Infinity 不落盘——整读超限引导分段），保留在 read 内。
-  - **产物目录 × read 路径白名单耦合**：溢出文件须在 agent 可读处。设计：产物根经 **ctx 装配**（RunInput→StepContext，与 readSet 同 seam）注入，CLI 设为 `cwd/.daluo/tool-results/`（在 policy cwd 内 → read_file 放行）；缺 ctx 或写失败 → **内联截断 fallback**（仍保 stub 有界，无文件引用）。子代理复用主会话产物根（共享 policy cwd）。
-- **判据**：单条 > 预算的 bash/grep 输出 → dispatch 统一 stub（`<persisted-output>` + 路径）；同批多结果聚合 > 预算 → 最大者落盘；事件日志只含有界 stub、重放同态（stub 由 raw 确定性导出，测试证明）；模型可 read_file 续读完整；bash 去掉工具层 cap 后仍不灌爆。
+  4. read 的 offset/limit 大文件预检 + 二进制探测 = **read 自身语义**（对齐上游 Read Infinity 不落盘——整读超限引导分段），保留在 read 内。
+  - **产物目录 × read 路径白名单耦合**：溢出文件须在 agent 可读处。设计：产物根经 **ctx 装配**（RunInput→StepContext，与 readSet 同 seam）注入，CLI 设为 `cwd/.daluo/tool-results/`（在 policy cwd 内 → read 放行）；缺 ctx 或写失败 → **内联截断 fallback**（仍保 stub 有界，无文件引用）。子代理复用主会话产物根（共享 policy cwd）。
+- **判据**：单条 > 预算的 bash/grep 输出 → dispatch 统一 stub（`<persisted-output>` + 路径）；同批多结果聚合 > 预算 → 最大者落盘；事件日志只含有界 stub、重放同态（stub 由 raw 确定性导出，测试证明）；模型可 read 续读完整；bash 去掉工具层 cap 后仍不灌爆。
 - **涉及**：新 `agent/tool-result-budget.ts`（预算+落盘+stub 模板，纯函数部分可单测）、tool-dispatch.ts、tools/bash.ts、runner.ts/StepContext（ctx 产物根）；spec: tool-loop.md、tools.md（本计划回炉 0 节落成 spec）。
 - **现有测试将变**：bash-cap.test（工具级截断断言 → dispatch 级 stub）、read-file.test 护栏部分（大文件预检语义保留则不动）；新增预算/聚合/fallback 用例。
 
@@ -67,8 +67,8 @@
   - **描述引导**：路径 schema 标绝对；Bash prompt 明列 tool-preference（Glob 非 find/ls、Grep 非 grep/rg、Read 非 cat、Edit 非 sed/awk、Write 非 echo>…）防模型走 shell 裸干。
 - **重构目标（对齐 + 定取舍，逐工具 spec 落定）**：
   1. **文件状态追踪 run 态**（新，替代纯 readSet 布尔）：`ctx.fileState: Map<path, {mtimeMs}>`——read 成功记录，供 read 去重、write/edit 防陈旧、edit read-first 升级为「须完整 read」；read-first 门保留 bool 版语义（放行），只增 mtime 校验。**这是本块地基，read/write/edit 共享**。
-  2. read_file：去重 stub（同 offset/limit + mtime 未变 → 哨兵提示用上文）；空文件/越界 offset/不存在提示（带 cwd note）；偏移语义已对齐。
-  3. write_file：已存在文件**须先 read_file**（本 run 内），否则拒；mtime 比 read 时新 → 拒（防覆盖过期）；description 引导「既有小改用 edit、write 建新/整体重写」。
+  2. read：去重 stub（同 offset/limit + mtime 未变 → 哨兵提示用上文）；空文件/越界 offset/不存在提示（带 cwd note）；偏移语义已对齐。
+  3. write：已存在文件**须先 read**（本 run 内），否则拒；mtime 比 read 时新 → 拒（防覆盖过期）；description 引导「既有小改用 edit、write 建新/整体重写」。
   4. bash：默认超时 30s→120s（max 600s 入 schema）；stderr/stdout 合并保留（对齐上游 interleaved，不拆）；exit code 结构化进 error detail 已有。
   5. grep/glob：grep 加 `head_limit` 参数（默认 250、0=无限）替代硬编码截断 + 截断提示 + no-match 文案 + files 模式按 mtime 降序（rg `--sort=modified` + 翻转）+ 固定 `--hidden`；glob 加 mtime 排序 + 截断提示（`truncated` 标记）；返回结构 daluo 保留结构化 matches（其 grep→edit 流程依赖，比上游 text 更结构化——**取舍：不搬 text 输出，搬排序/上限/文案语义**）。
   6. edit：`old==new` 拒；new_string 空 + old 以 `\n` 结尾 → 整行删除特判；弯引号归一化（取舍：先评估真实需求，低优先可跳过——daluo 尚无弯引号 bug 实证）。

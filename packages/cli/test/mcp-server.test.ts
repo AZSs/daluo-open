@@ -14,7 +14,7 @@ import { 有可用POSIX壳 } from '../../core/test/helpers/posix-shell.ts'
  * ——对手方现成，协议镜像是否真的一致由它来判，不是我自说自话。
  *
  * 要锁死的性质：
- * ① `tools/list` **从实际装配面派生**且默认只读收窄（write_file / bash / edit 都不该出现）；
+ * ① `tools/list` **从实际装配面派生**且默认只读收窄（write / bash / edit 都不该出现）；
  * ② `tools/call` 真能读到文件（走的是 agent 循环同一条 dispatch，policy 在场）；
  * ③ 未暴露的工具被**边界**拒绝（不是「模型不会去调」）——`--all-tools` 才放开；
  * ④ `run_agent`（写类）默认**不在**暴露面，`--all-tools` 下能真跑一次会话并返回回复。
@@ -103,16 +103,16 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
     await withServer([], dir, async (client) => {
       const tools = await client.listTools()
       const names = tools.map((t) => t.name)
-      expect(names).toContain('read_file')
+      expect(names).toContain('read')
       expect(names).toContain('grep')
       expect(names).toContain('glob')
       // 默认不该暴露任何有副作用的工具
-      for (const forbidden of ['write_file', 'edit', 'multiedit', 'bash', 'web_fetch']) {
+      for (const forbidden of ['write', 'edit', 'multiedit', 'bash', 'web_fetch']) {
         expect(names, `不应暴露 ${forbidden}`).not.toContain(forbidden)
       }
       // 声明带 schema（客户端按 inputSchema 建 daluo 工具）
-      expect(tools.find((t) => t.name === 'read_file')?.inputSchema).toBeDefined()
-      expect(tools.find((t) => t.name === 'read_file')?.description).toBeTruthy()
+      expect(tools.find((t) => t.name === 'read')?.inputSchema).toBeDefined()
+      expect(tools.find((t) => t.name === 'read')?.description).toBeTruthy()
     })
   })
 
@@ -121,7 +121,7 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
     const target = join(dir, 'data.txt')
     await writeFile(target, 'MCP_E2E_TEXT', 'utf8')
     await withServer([], dir, async (client) => {
-      const res = await client.callTool('read_file', { path: target })
+      const res = await client.callTool('read', { path: target })
       // 失败时把工具返回的内容带进断言信息——否则 CI 上只看到 `expected true to be false`，
       // 拿不到「为什么错」（本行在 ubuntu 上就红过，正是靠这条信息定位）
       expect(res.isError, `工具返回：${res.content}`).toBe(false)
@@ -133,7 +133,7 @@ describe('daluo mcp（MCP server 侧，本仓 client 当对手方）', () => {
     const dir = await tempDir()
     await withServer([], dir, async (client) => {
       await expect(client.callTool('bash', { command: 'echo hi' })).rejects.toThrow(/未暴露/)
-      await expect(client.callTool('write_file', { path: join(dir, 'x.txt'), content: 'x' })).rejects.toThrow(/未暴露/)
+      await expect(client.callTool('write', { path: join(dir, 'x.txt'), content: 'x' })).rejects.toThrow(/未暴露/)
     })
   })
 

@@ -1,5 +1,5 @@
 /**
- * read_file 工具（spec/tools.md + 对齐上游 claudecode FileReadTool）：读取文件 utf8 内容。
+ * read 工具（spec/tools.md + 对齐上游 claudecode FileReadTool）：读取文件 utf8 内容。
  * 上游护栏对齐：大文件预检（超 MAX_READ_BYTES 引导 offset/limit 分段读，防整读灌爆 LLM 上下文）+
  * 行范围读（offset/limit）+ limit 行数上限 + 二进制探测 + 单次输出字符上限。
  * dispatch 预算例外（spec/result-budget.md）：maxResultSizeChars=Infinity —— read 内容即代码本体，
@@ -121,7 +121,7 @@ export const readFileTool: Tool = {
       const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
 
       /**
-       * **图片**（`G2-23`）：`read_file` 对图片不是「不支持」，而是**把图交给视觉那条管道** ——
+       * **图片**（`G2-23`）：`read` 对图片不是「不支持」，而是**把图交给视觉那条管道** ——
        * 事件里的 `images` 字段本来就是为这件事存在的（MCP 截图工具走同一条路）。
        * 这里只登记**引用**（`path` 就是文件本身，不复制、不 base64）；真发不发由 `planToolImages`
        * 按「模型声明不声明视觉」定，所以正文里**如实说清**这件事（没声明视觉时那张图不会发出去，

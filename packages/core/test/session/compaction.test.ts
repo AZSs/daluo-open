@@ -246,7 +246,7 @@ describe('摘要请求从日志装配（`/compact` 那条路，刀17e）', () =>
 
 describe('压缩后重注文件附件（P0-2）', () => {
   /** 造一轮：user + assistant(文件类工具 tool-call) + tool/result。 */
-  function fileRound(seq: number, path: string, toolName = 'read_file'): SessionEvent[] {
+  function fileRound(seq: number, path: string, toolName = 'read'): SessionEvent[] {
     return [
       { sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `看 ${path}` },
       {
@@ -389,7 +389,7 @@ describe('压缩后重注文件附件（P0-2）', () => {
   })
 /**
  * issue #51：压缩重注（最近读过的文件正文重新注入摘要）此前既不对账工具结果、也不经过权限判定：
- * 一次**被 policy 拒绝**的 `read_file ~/.ssh/id_rsa`（或工作区外路径）会在下一次压缩时被读进摘要并进上下文
+ * 一次**被 policy 拒绝**的 `read ~/.ssh/id_rsa`（或工作区外路径）会在下一次压缩时被读进摘要并进上下文
  * ——读权限在压缩路径上被降级成无。
  */
 describe('压缩重注的权限边界（issue #51）', () => {
@@ -397,7 +397,7 @@ describe('压缩重注的权限边界（issue #51）', () => {
     { sessionId: 's1', seq, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: `读 ${path}` },
     {
       sessionId: 's1', seq: seq + 1, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
-      content: [{ type: 'tool-call', toolCallId: `cr_${seq}`, toolName: 'read_file', input: { path } }],
+      content: [{ type: 'tool-call', toolCallId: `cr_${seq}`, toolName: 'read', input: { path } }],
     },
     {
       sessionId: 's1', seq: seq + 2, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: `cr_${seq}`,
@@ -405,7 +405,7 @@ describe('压缩重注的权限边界（issue #51）', () => {
     },
   ]
 
-  it('★ 被 policy 拒绝的 read_file 不进重注清单（成功结果才收）', async () => {
+  it('★ 被 policy 拒绝的 read 不进重注清单（成功结果才收）', async () => {
     const dir = await tempDirWith('daluo-rj-')
     const 私钥 = join(dir, 'ghost-rsa')
     await writeFile(私钥, 'SECRET', 'utf8')
@@ -420,7 +420,7 @@ describe('压缩重注的权限边界（issue #51）', () => {
       { sessionId: 's1', seq: 2, ts: '2026-09-07T00:00:00.000Z', type: 'message/user', content: '读' },
       {
         sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:00.000Z', type: 'message/assistant',
-        content: [{ type: 'tool-call', toolCallId: 'cf_2', toolName: 'read_file', input: { path: 不存在 } }],
+        content: [{ type: 'tool-call', toolCallId: 'cf_2', toolName: 'read', input: { path: 不存在 } }],
       },
       { sessionId: 's1', seq: 4, ts: '2026-09-07T00:00:00.000Z', type: 'tool/result', toolCallId: 'cf_2', output: { error: 'ENOENT' } },
     ]

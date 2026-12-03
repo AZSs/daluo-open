@@ -46,7 +46,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 }
 
 describe('并行工具执行', () => {
-  it('LLM 一次回 2 个 read_file → 都执行、tool/result 内容正确、seq 连续', async () => {
+  it('LLM 一次回 2 个 read → 都执行、tool/result 内容正确、seq 连续', async () => {
     const dir = await tempDir()
     const a = join(dir, 'a.txt')
     const b = join(dir, 'b.txt')
@@ -56,8 +56,8 @@ describe('并行工具执行', () => {
     const { llm } = sequencedLlm([
       {
         toolCalls: [
-          { id: 'call_a', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: a }) },
-          { id: 'call_b', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: b }) },
+          { id: 'call_a', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: a }) },
+          { id: 'call_b', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: b }) },
         ],
       },
       { content: '读完了' },
@@ -98,8 +98,8 @@ describe('并行工具执行', () => {
     const { llm } = sequencedLlm([
       {
         toolCalls: [
-          { id: 'call_a', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: a }) },
-          { id: 'call_b', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: b }) },
+          { id: 'call_a', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: a }) },
+          { id: 'call_b', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: b }) },
         ],
       },
       { content: '读完了' },
@@ -132,8 +132,8 @@ describe('并行工具执行', () => {
     const { llm } = sequencedLlm([
       {
         toolCalls: [
-          { id: 'call_miss', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: missing }) },
-          { id: 'call_ok', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: ok }) },
+          { id: 'call_miss', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: missing }) },
+          { id: 'call_ok', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: ok }) },
         ],
       },
       { content: '一个失败一个成功' },
@@ -166,8 +166,8 @@ describe('并行工具执行', () => {
     const { llm } = sequencedLlm([
       {
         toolCalls: [
-          { id: 'w1', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: '第一份\n' }) },
-          { id: 'w2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: '第二份\n' }) },
+          { id: 'w1', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: a, content: '第一份\n' }) },
+          { id: 'w2', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: a, content: '第二份\n' }) },
         ],
       },
       { content: '写完了' },
@@ -195,8 +195,8 @@ describe('并行工具执行', () => {
     const { llm } = sequencedLlm([
       {
         toolCalls: [
-          { id: 'w1', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: a, content: 'A\n' }) },
-          { id: 'w2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: b, content: 'B\n' }) },
+          { id: 'w1', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: a, content: 'A\n' }) },
+          { id: 'w2', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: b, content: 'B\n' }) },
         ],
       },
       { content: '写完了' },
@@ -281,14 +281,14 @@ describe('副作用串行 + exec 失败屏障（P1-a）', () => {
     await decision.fiber.dispose()
   }, 60_000)
 
-  it('★ [bash(失败), write_file] 同批 ⇒ write 标 skipped-prior-failure、文件未生成；tool/batch 记 skipped:1', async () => {
+  it('★ [bash(失败), write] 同批 ⇒ write 标 skipped-prior-failure、文件未生成；tool/batch 记 skipped:1', async () => {
     const dir = await tempDir()
     const target = join(dir, 'should-not-exist.txt')
     const { llm } = sequencedLlm([
       {
         toolCalls: [
           调用('c_bash', 'bash', { command: 'exit 7' }),
-          调用('c_write', 'write_file', { path: target, content: '不应写入' }),
+          调用('c_write', 'write', { path: target, content: '不应写入' }),
         ],
       },
       { content: '好' },

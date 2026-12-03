@@ -294,7 +294,7 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         if (权限 !== undefined) parts.push({ kind: 'policy', text: policyContextText(权限(), ctx.askPermission !== undefined || ctx.askUser !== undefined) })
         /**
          * 子目录规范懒注入（`M-02`，`nested-docs.ts`）：从 fold 态的调用历史推「我刚读过哪些目录」，
-         * 把那些目录里的 `AGENTS.md`/`CLAUDE.md` 注入。**只读触发**（`write_file`/`edit` 不算），
+         * 把那些目录里的 `AGENTS.md`/`CLAUDE.md` 注入。**只读触发**（`write`/`edit` 不算），
          * 且**不新增状态**——块文本只取决于历史 + 磁盘，稳定 ⇒ 走下面既有的前缀去重。
          *
          * **必须排在记忆块之前**（第三轮独立审查指出）：记忆块的前缀去重不变量依赖
@@ -337,7 +337,7 @@ if (log.state.planMode) {
           const planTurns = planTurnsSinceEnter(log.snapshot(), true)
           // 计划文件（spec/plan-mode.md 演进节）：plan 模式下**唯一**可写对象——上游的收敛机制。
           // 路径由装配方给的 cwd 推导；拿不到 cwd 就不提（不给模型指不存在的路径）。
-          // agent 面路径统一 POSIX 形态（与 grep-glob/read_file 的既有约定一致）：
+          // agent 面路径统一 POSIX 形态（与 grep-glob/read 的既有约定一致）：
           // `join()` 在 Windows 给反斜杠，模型看到的路径会与其它工具的回显不一致
           const planFile = ctx.workspace?.cwd
             ? join(起点根(ctx) ?? ctx.workspace.cwd, '.daluo', 'plans', `${log.state.sessionId ?? 'session'}.md`).replaceAll('\\', '/')
@@ -810,7 +810,19 @@ if (log.state.planMode) {
               response.finishReason === '' ? undefined : response.finishReason,
             )
           }
-          return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
+          // **工具名归一（T-05）**：模型可能带着别的 harness 的写法（`Read`/`Bash`/`Task`/`TodoWrite`）。
+          // 精确名 → 旧名 → 跨 harness 别名 → 大小写不敏感且**唯一**命中；歧义/未知一律保留原名，
+          // 让 dispatch 落「未注册工具」并给出可用清单——**不猜**（猜错会静默执行另一把工具）。
+          // 归一后的规范名进日志（下游按名比对的子系统才一致），原始拼写留在 `rawToolName` 供追查。
+          const 规范名 = ctx.tools?.resolveName(tc.name)
+          const 归一 = 规范名 !== undefined && 规范名 !== tc.name
+          return {
+            type: 'tool-call' as const,
+            toolCallId: tc.id,
+            toolName: 规范名 ?? tc.name,
+            ...(归一 ? { rawToolName: tc.name } : {}),
+            input,
+          }
         })
         // 有文本才加块（空串/缺省不塞空 text 块——形状与从前一致）。
         // **思维链排在最前**（spec/llm-transport.md 演进3，2026-09-20 顺序翻面）：阅读顺序=先想后答，

@@ -19,7 +19,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-describe('read_file', () => {
+describe('read', () => {
   it('读存在的文件返回内容', async () => {
     const dir = await tempDir()
     const file = join(dir, 'a.txt')
@@ -40,7 +40,7 @@ describe('read_file', () => {
   })
 })
 
-describe('write_file', () => {
+describe('write', () => {
   it('写文件后可读到', async () => {
     const dir = await tempDir()
     const file = join(dir, 'out.txt')

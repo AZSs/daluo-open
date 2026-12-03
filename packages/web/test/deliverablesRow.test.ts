@@ -27,8 +27,8 @@ describe('[AC-35] 交付物行渲染', () => {
     expect(renderToStaticMarkup(createElement(交付物行, { 交付: [] }))).toBe('')
   })
 
-  it('★ 只算 `send_file`：`write_file` 不进这一行（那是回合改动卡的活）', () => {
-    const 只有写 = 交付物们([{ toolName: 'write_file', input: { path: 'a.ts' }, state: 'done' }])
+  it('★ 只算 `send_file`：`write` 不进这一行（那是回合改动卡的活）', () => {
+    const 只有写 = 交付物们([{ toolName: 'write', input: { path: 'a.ts' }, state: 'done' }])
     expect(renderToStaticMarkup(createElement(交付物行, { 交付: 只有写 }))).toBe('')
   })
 })

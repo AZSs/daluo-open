@@ -1,5 +1,5 @@
 /**
- * 文件变更**之前**的自动打点（P0-8 第二片）：只要这一批里要跑 `write_file` / `edit` / `multiedit`，
+ * 文件变更**之前**的自动打点（P0-8 第二片）：只要这一批里要跑 `write` / `edit` / `multiedit`，
  * 就先把**变更前**的状态快照下来。
  *
  * **为什么是「之前」而不是「之后」**（这一步想错会让整个功能没意义）：快照记录的是「那一时刻的磁盘」。
@@ -18,6 +18,7 @@
  * ③**无 cwd 则不打点**（如实返回 undefined，**不猜** `process.cwd()`——猜错会把快照写进**别的仓**）。
  */
 import { sideChannelWarn, type WarnSink } from '../session/storage/side-channel.ts'
+import { EDIT, MULTIEDIT, WRITE_FILE } from '../agent/tools/names.ts'
 import { createCheckpoint, type CheckpointResult } from './snapshot.ts'
 
 /** 关掉的旋钮值（`DALUO_SNAPSHOT=off`）。 */
@@ -29,7 +30,7 @@ export function snapshotEnabled(env: Record<string, string | undefined>): boolea
 }
 
 /** 「改文件」的工具（与编辑器/写工具的名字单一来源一致：`tools/names.ts` 的常量值）。 */
-const FILE_MUTATING: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+const FILE_MUTATING: ReadonlySet<string> = new Set([WRITE_FILE, EDIT, MULTIEDIT])
 
 /** 从工具 input 取被改的路径（与引擎 `pathsOfInput` 同口径：`path` 或 `paths[]`）。 */
 export function mutationPaths(toolName: string, input: unknown): string[] {

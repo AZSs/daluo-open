@@ -36,7 +36,7 @@ async function seedWithTool(dir: string): Promise<string> {
   const 事件: SessionEvent[] = [
     { sessionId: 's-src', seq: 1, ts, type: 'session/created' },
     { sessionId: 's-src', seq: 2, ts, type: 'message/user', content: '看一下文件' },
-    { sessionId: 's-src', seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: 's-src', seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.ts' } }] },
     { sessionId: 's-src', seq: 4, ts, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
     { sessionId: 's-src', seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
   ]

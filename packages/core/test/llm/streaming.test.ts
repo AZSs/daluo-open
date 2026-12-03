@@ -156,7 +156,7 @@ describe('LlmClient.completeStream', () => {
   it('tool_calls 流式聚合：delta.tool_calls 按 index 分片 → arguments 跨块拼成完整 JSON', async () => {
     // 分片模拟：首块 id/name/空 arguments，后续块 arguments 增量
     const fetchMock = vi.fn(async () => new Response(
-      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}\n\n' +
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":""}}]}}]}\n\n' +
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"path\\":"}}]}}]}\n\n' +
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"/tmp/a.txt\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n' +
       'data: [DONE]\n\n',
@@ -167,7 +167,7 @@ describe('LlmClient.completeStream', () => {
     const result = await client.completeStream([{ role: 'user', content: '读文件' }])
     expect(result.finishReason).toBe('tool_calls')
     expect(result.tool_calls).toEqual([
-      { id: 'call_1', type: 'function', name: 'read_file', arguments: '{"path":"/tmp/a.txt"}' },
+      { id: 'call_1', type: 'function', name: 'read', arguments: '{"path":"/tmp/a.txt"}' },
     ])
   })
 
@@ -178,7 +178,7 @@ describe('LlmClient.completeStream', () => {
    */
   it('★ tool_calls 分片不带 index：两个不同 id ⇒ 仍是两个调用（改前合并成一个且 arguments 非法）', async () => {
     const fetchMock = vi.fn(async () => sseResponse([
-      { choices: [{ delta: { tool_calls: [{ id: 'call_a', type: 'function', function: { name: 'read_file', arguments: '{"path":"/a"}' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ id: 'call_a', type: 'function', function: { name: 'read', arguments: '{"path":"/a"}' } }] } }] },
       { choices: [{ delta: { tool_calls: [{ id: 'call_b', type: 'function', function: { name: 'bash', arguments: '{}' } }] } }] },
       { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
     ])) as unknown as typeof fetch
@@ -186,14 +186,14 @@ describe('LlmClient.completeStream', () => {
 
     const result = await client.completeStream([{ role: 'user', content: 'hi' }])
     expect(result.tool_calls).toEqual([
-      { id: 'call_a', type: 'function', name: 'read_file', arguments: '{"path":"/a"}' },
+      { id: 'call_a', type: 'function', name: 'read', arguments: '{"path":"/a"}' },
       { id: 'call_b', type: 'function', name: 'bash', arguments: '{}' },
     ])
   })
 
   it('★ tool_calls 分片 index 恒为 0 却给两个不同 id ⇒ fail loud（不静默挑一个、不拼坏参数）', async () => {
     const fetchMock = vi.fn(async () => sseResponse([
-      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', function: { name: 'read_file', arguments: '{"path":"/a"}' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', function: { name: 'read', arguments: '{"path":"/a"}' } }] } }] },
       { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_b', function: { name: 'bash', arguments: '{}' } }] } }] },
       { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
     ])) as unknown as typeof fetch

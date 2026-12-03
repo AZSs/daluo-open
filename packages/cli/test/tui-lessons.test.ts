@@ -50,14 +50,14 @@ async function 造会话(dir: string, name: string, 错误: string): Promise<voi
 function 候选(over: Partial<LessonCandidate> = {}): LessonCandidate {
   return {
     cue: '要 edit 一个没读过的文件',
-    lesson: '先 `read_file` 它再 edit（工具拒绝对没读过的文件动手）',
+    lesson: '先 `read` 它再 edit（工具拒绝对没读过的文件动手）',
     count: 2,
     sessions: 2,
     kind: 'order',
-    signature: 'edit 需先 read_file：<path>',
+    signature: 'edit 需先 read：<path>',
     evidence: [
-      { file: 's-1.jsonl', seq: 3, tool: 'edit_file', error: 'edit 需先 read_file：/p/a.ts' },
-      { file: 's-2.jsonl', seq: 3, tool: 'edit_file', error: 'edit 需先 read_file：/p/b.ts' },
+      { file: 's-1.jsonl', seq: 3, tool: 'edit_file', error: 'edit 需先 read：/p/a.ts' },
+      { file: 's-2.jsonl', seq: 3, tool: 'edit_file', error: 'edit 需先 read：/p/b.ts' },
     ],
     ...over,
   }
@@ -69,11 +69,11 @@ describe('lessonsItems：候选怎么摆（三段都要在屏上）', () => {
     const [项] = lessonsItems(报告([候选()]))
     expect(项!.label, '★ 归类型的记号在最前（一列宽度很贵，文字交给 cue）').toBe('序 要 edit 一个没读过的文件')
     // 只读面板只画 `label` + `describe`（`value` 是 select 面板采纳时用的）⇒ 证据必须在这一行里
-    expect(项!.describe, '★ 第二段是**动作**，不是「请注意」').toContain('先 `read_file`')
+    expect(项!.describe, '★ 第二段是**动作**，不是「请注意」').toContain('先 `read`')
     expect(项!.describe, '★ 证据必须带文件名与 seq（被质疑时人要能一条条翻回去）')
       .toContain('2 次 / 2 会话 · 证据：s-1.jsonl#3 s-2.jsonl#3')
     // 刀77 起 `value` 放候选签名（采纳时按它重挖）——**不是**摆放信息的槽位：屏上只画 label/describe
-    expect(项!.value).toBe('edit 需先 read_file：<path>')
+    expect(项!.value).toBe('edit 需先 read：<path>')
   })
 
   it('一列看下来能分辨类型（五类记号互不相同）', () => {
@@ -107,8 +107,8 @@ describe('lessonsNote：抬头那句「扫了多少 / 只读」', () => {
 describe('loadLessons：真读盘（这一层不 mock 文件系统）', () => {
   it('★ 两份会话各踩一次同一处坑 ⇒ 一条候选 + 带份数的 note', async () => {
     const dir = await 临时目录()
-    await 造会话(dir, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
-    await 造会话(dir, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
+    await 造会话(dir, 's-1.jsonl', 'edit 需先 read：/p/a.ts')
+    await 造会话(dir, 's-2.jsonl', 'edit 需先 read：/p/b.ts')
     const r = await loadLessons(dir)
     expect(r.items).toHaveLength(1)
     expect(r.items[0]!.describe).toContain('2 次 / 2 会话')
@@ -168,8 +168,8 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
     const 根 = await 临时目录()
     const 会话目录 = join(根, 'proj', '.daluo', 'sessions')
     const 当前日志 = join(会话目录, 's-cur.jsonl')
-    await 造会话(会话目录, 's-cur.jsonl', 'edit 需先 read_file：/p/cur.ts')
-    await 造会话(会话目录, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
+    await 造会话(会话目录, 's-cur.jsonl', 'edit 需先 read：/p/cur.ts')
+    await 造会话(会话目录, 's-1.jsonl', 'edit 需先 read：/p/a.ts')
     // 干扰项：另一处的坑更显眼（在**别的**目录里）。扫错地方就会挖到它
     await 造会话(join(根, 'elsewhere'), 's-x.jsonl', '权限拒绝：bash 命令试图逃逸工作目录')
     await 造会话(join(根, 'elsewhere'), 's-y.jsonl', '权限拒绝：bash 命令试图逃逸工作目录')
@@ -181,7 +181,7 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
     expect(屏.note).toContain('扫 2 份会话')
     expect(屏.all).toHaveLength(1)
     expect(屏.all[0]!.label).toContain('没读过的文件')
-    expect(屏.all[0]!.describe).toContain('read_file')
+    expect(屏.all[0]!.describe).toContain('read')
     expect(JSON.stringify(屏.all), '★ 扫到别处去了').not.toContain('权限拒绝')
   })
 
@@ -197,8 +197,8 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
 
   it('★ 回填按标题认领：期间用户 Esc 掉 ⇒ 旧候选不把面板重新弹出来', async () => {
     const 根 = await 临时目录()
-    await 造会话(根, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
-    await 造会话(根, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
+    await 造会话(根, 's-1.jsonl', 'edit 需先 read：/p/a.ts')
+    await 造会话(根, 's-2.jsonl', 'edit 需先 read：/p/b.ts')
     const { 面板, 现态, 置空 } = 造面板({ logFile: join(根, 's-1.jsonl') })
     面板.lessons()
     置空()
@@ -208,8 +208,8 @@ describe('/lessons 接线：扫哪个目录、回填怎么认领', () => {
 
   it('回填只喂给 intent=lesson 的面板（另开了一个面板就不许覆盖它）', async () => {
     const 根 = await 临时目录()
-    await 造会话(根, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
-    await 造会话(根, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
+    await 造会话(根, 's-1.jsonl', 'edit 需先 read：/p/a.ts')
+    await 造会话(根, 's-2.jsonl', 'edit 需先 read：/p/b.ts')
     const { 面板, 现态, 置 } = 造面板({ logFile: join(根, 's-1.jsonl') })
     面板.lessons()
     // 用户把它换成了另一个 info 面板（`/status` 那种）——回来的教训不许盖掉它。
@@ -240,15 +240,15 @@ describe('采纳（刀77）：面板形态、光标、空态不入口', () => {
 
   it('★ `/lessons` 开的是 select + intent=lesson（有采纳动作就必须有光标）', async () => {
     const 根 = await 临时目录()
-    await 造会话(根, 's-1.jsonl', 'edit 需先 read_file：/p/a.ts')
-    await 造会话(根, 's-2.jsonl', 'edit 需先 read_file：/p/b.ts')
+    await 造会话(根, 's-1.jsonl', 'edit 需先 read：/p/a.ts')
+    await 造会话(根, 's-2.jsonl', 'edit 需先 read：/p/b.ts')
     const 造 = 造面板({ logFile: join(根, 's-1.jsonl') })
     造.面板.lessons()
     const 屏 = await 等回填(造.现态)
     expect(屏.kind).toBe('select')
     expect(屏.intent).toBe('lesson')
     // 候选的 `value` 是签名：采纳时按它重挖，而不是靠序号（序号会因日志新增错位）
-    expect(屏.all[0]!.value).toContain('edit 需先 read_file')
+    expect(屏.all[0]!.value).toContain('edit 需先 read')
   })
 
   it('★ 回车采纳光标那一条：签名交给装配方，回执原样进消息区，面板随即关掉', async () => {
@@ -257,8 +257,8 @@ describe('采纳（刀77）：面板形态、光标、空态不入口', () => {
     造.面板.acceptLesson(屏)
     expect(造.现态(), '面板没关：回执会出现在一个看不见的地方').toBeNull()
     await new Promise((r) => setTimeout(r, 5))
-    expect(造.采纳记录).toEqual(['edit 需先 read_file：<path>'])
-    expect(造.回执).toEqual(['已采纳 edit 需先 read_file：<path>'])
+    expect(造.采纳记录).toEqual(['edit 需先 read：<path>'])
+    expect(造.回执).toEqual(['已采纳 edit 需先 read：<path>'])
   })
 
   it('失败如实说（`没采纳成：` + 原因），不假装成功', async () => {

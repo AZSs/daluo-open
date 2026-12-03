@@ -51,12 +51,12 @@ describe('guardianReview（三态）', () => {
 })
 
 describe('isHighRiskTool', () => {
-  it('edit/write_file/multiedit/bash 高风险；read/grep 低风险', () => {
+  it('edit/write/multiedit/bash 高风险；read/grep 低风险', () => {
     expect(isHighRiskTool('edit')).toBe(true)
-    expect(isHighRiskTool('write_file')).toBe(true)
+    expect(isHighRiskTool('write')).toBe(true)
     expect(isHighRiskTool('multiedit')).toBe(true)
     expect(isHighRiskTool('bash')).toBe(true)
-    expect(isHighRiskTool('read_file')).toBe(false)
+    expect(isHighRiskTool('read')).toBe(false)
     expect(isHighRiskTool('grep')).toBe(false)
   })
 })
@@ -113,7 +113,7 @@ describe('createGuardianListener（tools/execute listener）', () => {
     const llm = mockLlm('{}')
     const listener = createGuardianListener(llm)
     let called = false
-    const result = await listener({ toolCallId: 'c', toolName: 'read_file', input: {} }, async () => {
+    const result = await listener({ toolCallId: 'c', toolName: 'read', input: {} }, async () => {
       called = true
       return { kind: 'success' as const, output: 'ok' }
     })
@@ -259,8 +259,8 @@ describe('P1-09：声明驱动高风险集合', () => {
     const 监听 = createGuardianListener(计数.llm)
     await 跑一次(监听 as never, 'bash', { command: 'echo hi' })
     expect(计数.calls()).toBe(1)
-    expect(isHighRiskTool('read_file', { guardianReview: false })).toBe(false)
-    expect(isHighRiskTool('read_file', { guardianReview: true })).toBe(true)
+    expect(isHighRiskTool('read', { guardianReview: false })).toBe(false)
+    expect(isHighRiskTool('read', { guardianReview: true })).toBe(true)
   })
 })
 

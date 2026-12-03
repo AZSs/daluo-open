@@ -16,6 +16,7 @@
  * **边界**：只统计**本份事件流**能看到的（日志窗口由调用方决定）；没有 `toolName` 的旧 ask 事件
  * 无法归属（不猜）；纯派生、不写任何状态（原则①）。
  */
+import { 规范工具名 } from '../agent/tools/names.ts'
 import type { SessionEvent } from './event/schema.ts'
 
 export interface ToolPermissionStat {
@@ -39,15 +40,19 @@ export function permissionStats(events: readonly SessionEvent[]): ToolPermission
   for (const e of events) {
     if (e.type !== 'message/assistant') continue
     for (const part of e.content) {
-      if (part.type === 'tool-call') 调用数.set(part.toolName, (调用数.get(part.toolName) ?? 0) + 1)
+      // 旧名归一（T-04）：`daluo auth stats` 会把改名前的日志一起统计，`write_file` 与 `write` 要并成一行。
+      if (part.type === 'tool-call') {
+        const 名 = 规范工具名(part.toolName)
+        调用数.set(名, (调用数.get(名) ?? 0) + 1)
+      }
     }
   }
   const 询问 = new Map<string, number>()
   const 询问归属 = new Map<string, string>()
   for (const e of events) {
     if (e.type !== 'ask/requested' || e.kind !== 'permission' || e.toolName === undefined) continue
-    询问.set(e.toolName, (询问.get(e.toolName) ?? 0) + 1)
-    询问归属.set(e.id, e.toolName)
+    询问.set(规范工具名(e.toolName), (询问.get(规范工具名(e.toolName)) ?? 0) + 1)
+    询问归属.set(e.id, 规范工具名(e.toolName))
   }
   const 拒绝 = new Map<string, number>()
   for (const e of events) {

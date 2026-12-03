@@ -92,7 +92,7 @@ async function 跑一轮(opts: { 子工具子集?: readonly string[] } = {}) {
     // ① 父首轮：派子代理
     { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: 子任务, ...(opts.子工具子集 !== undefined ? { tools: opts.子工具子集 } : {}) }) }] },
     // ② 子首轮：读（中间产物 1）
-    { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: 'x.txt' }) }] },
+    { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: 'x.txt' }) }] },
     // ③ 子次轮：搜（中间产物 2）
     { toolCalls: [{ id: 'c3', type: 'function' as const, name: 'grep', arguments: JSON.stringify({ pattern: 'needle' }) }] },
     // ④ 子末轮：回报结论
@@ -108,7 +108,7 @@ async function 跑一轮(opts: { 子工具子集?: readonly string[] } = {}) {
     logFile,
     llm,
     decision,
-    tools: [假工具('read_file', 读哨兵), 假工具('grep', 搜哨兵), 假工具('write_file', 'write-ok', false)],
+    tools: [假工具('read', 读哨兵), 假工具('grep', 搜哨兵), 假工具('write', 'write-ok', false)],
     enableSubagent: true,
     requireGoalCompletion: false,
   })
@@ -173,12 +173,15 @@ describe('★ G5-01 子代理独立 worker 会话：三骨架', () => {
   })
 
   it('★ 独立工具集：模型传的 tools 子集在子代理里真的生效（收窄到那一件）', async () => {
-    const { 子请求, 父请求 } = await 跑一轮({ 子工具子集: ['read_file'] })
+    const { 子请求, 父请求 } = await 跑一轮({ 子工具子集: ['read'] })
     expect(子请求.length).toBeGreaterThanOrEqual(1)
     const 子工具名 = 名字(子请求[0]!)
-    expect(子工具名).toContain('read_file')
+    expect(子工具名).toContain('read')
     expect(子工具名).not.toContain('grep')
-    expect(子工具名).not.toContain('write_file')
+    expect(子工具名).not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(子工具名).not.toContain('write')
+    expect(子工具名, '旧名泄漏').not.toContain('write_file')
     expect(名字(父请求[0]!)).toContain('grep') // 对照：父那边 still 有
   })
 

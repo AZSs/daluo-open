@@ -81,7 +81,7 @@ describe('插件 agents：发现/命名空间/安全子集（AC-1）', () => {
     const helper = loadAgentProfile('p:helper', 正确)
     expect(helper.description).toBe('通用助手')
     expect(helper.model, 'inherit ⇒ 跟随会话').toBeUndefined()
-    expect(helper.tools).toEqual(['read_file', 'grep'])
+    expect(helper.tools).toEqual(['read', 'grep']) // 改名后 CC 的 Read 映射到 read（T-04）
     expect(helper.skills).toEqual(['review'])
     expect(helper.scope).toBe('plugin')
     expect(helper.plugin).toBe('p')

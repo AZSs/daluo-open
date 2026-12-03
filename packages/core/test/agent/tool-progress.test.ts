@@ -61,7 +61,7 @@ describe('工具进度回调（G2）', () => {
       sessionId: 's1',
       logFile: join(dir, 's.jsonl'),
       llm: sequencedLlm([
-        { toolCalls: [{ id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+        { toolCalls: [{ id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: file }) }] },
         { content: '读完了' },
       ]),
       decision,
@@ -72,8 +72,8 @@ describe('工具进度回调（G2）', () => {
     await decision.fiber.dispose()
 
     expect(events).toEqual([
-      { kind: 'call', toolName: 'read_file' },
-      { kind: 'result', toolName: 'read_file', ok: true },
+      { kind: 'call', toolName: 'read' },
+      { kind: 'result', toolName: 'read', ok: true },
     ])
   })
 
@@ -87,7 +87,7 @@ describe('工具进度回调（G2）', () => {
       sessionId: 's1',
       logFile: join(dir, 's.jsonl'),
       llm: sequencedLlm([
-        { toolCalls: [{ id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: '/nope/missing' }) }] },
+        { toolCalls: [{ id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: '/nope/missing' }) }] },
         { content: '失败' },
       ]),
       decision,
@@ -112,7 +112,7 @@ describe('工具进度回调（G2）', () => {
       sessionId: 's1',
       logFile: join(dir, 's.jsonl'),
       llm: sequencedLlm([
-        { toolCalls: [{ id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: file }) }] },
+        { toolCalls: [{ id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: file }) }] },
         { content: 'ok' },
       ]),
       decision,
@@ -122,7 +122,7 @@ describe('工具进度回调（G2）', () => {
     await decision.fiber.dispose()
 
     expect(calls).toHaveLength(1)
-    expect(calls[0]!.toolName).toBe('read_file')
+    expect(calls[0]!.toolName).toBe('read')
     expect(calls[0]!.summary).toContain('a.txt') // 摘要含路径，人能看懂
   })
 
@@ -161,8 +161,8 @@ describe('工具进度回调（G2）', () => {
       llm: sequencedLlm([
         {
           toolCalls: [
-            { id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: f1 }) },
-            { id: 'c2', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: f2 }) },
+            { id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: f1 }) },
+            { id: 'c2', type: 'function', name: 'read', arguments: JSON.stringify({ path: f2 }) },
           ],
         },
         { content: 'done' },
@@ -174,7 +174,7 @@ describe('工具进度回调（G2）', () => {
     })
     await decision.fiber.dispose()
 
-    expect(calls).toEqual(['read_file', 'read_file'])
-    expect(results).toEqual(['read_file', 'read_file'])
+    expect(calls).toEqual(['read', 'read'])
+    expect(results).toEqual(['read', 'read'])
   })
 })

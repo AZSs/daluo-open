@@ -223,21 +223,28 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   }
 
   it('未声明 tools ⇒ 继承全部子代理工具', async () => {
-    const { tool, received } = 装配([工具('read_file'), 工具('edit')])
+    const { tool, received } = 装配([工具('read'), 工具('edit')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't' }] })
     expect(out.kind).toBe('success')
-    expect(received[0]?.map((t) => t.name)).toEqual(['read_file', 'edit'])
+    expect(received[0]?.map((t) => t.name)).toEqual(['read', 'edit'])
   })
 
   it('声明子集 ⇒ 只传这些（按声明顺序，不夹带）', async () => {
-    const { tool, received } = 装配([工具('read_file'), 工具('edit'), 工具('bash')])
-    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['bash', 'read_file'] }] })
+    const { tool, received } = 装配([工具('read'), 工具('edit'), 工具('bash')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['bash', 'read'] }] })
     expect(out.kind).toBe('success')
-    expect(received[0]?.map((t) => t.name)).toEqual(['bash', 'read_file'])
+    expect(received[0]?.map((t) => t.name)).toEqual(['bash', 'read'])
+  })
+
+  it('节点 tools 名字归一（T-05）：写 Read 也能解析成 read', async () => {
+    const { tool, received } = 装配([工具('read'), 工具('edit')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['Read'] }] })
+    expect(out.kind).toBe('success')
+    expect(received[0]?.map((t) => t.name)).toEqual(['read'])
   })
 
   it('声明空数组 ⇒ 零工具（合法：纯推理/只读任务；不放大成全部工具）', async () => {
-    const { tool, received, 事件类型 } = 装配([工具('read_file')])
+    const { tool, received, 事件类型 } = 装配([工具('read')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: [] }] })
     expect(out.kind).toBe('success')
     expect(received[0], '子 run 真的拿到 0 个工具').toEqual([])
@@ -245,22 +252,22 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
   })
 
   it('声明了不存在的工具名 ⇒ error 点名（不静默 filter 成零工具空跑）', async () => {
-    const { tool, 事件类型 } = 装配([工具('read_file')])
-    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file', 'ghost_tool'] }] })
+    const { tool, 事件类型 } = 装配([工具('read')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read', 'ghost_tool'] }] })
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('ghost_tool')
     expect(事件类型).toEqual([])
   })
 
   it('tools 含非字符串 ⇒ error（不静默丢掉那一项）', async () => {
-    const { tool } = 装配([工具('read_file')])
-    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file', 123] }] })
+    const { tool } = 装配([工具('read')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read', 123] }] })
     expect(out.kind).toBe('error')
   })
 
   it('本载体未装配 subagentTools 却声明 tools ⇒ error（无法解析就不假装继承）', async () => {
     const { tool, 事件类型 } = 装配(undefined)
-    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read_file'] }] })
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['read'] }] })
     expect(out.kind).toBe('error')
     expect(out.kind === 'error' ? out.message : '').toContain('subagentTools')
     expect(事件类型).toEqual([])
@@ -651,7 +658,7 @@ describe('node 声明面（S3/D4：model / writes / retries）', () => {
     const tool = createWorkflowTool({
       annotate: async () => {},
       subagentTools: [{
-        name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+        name: 'read', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
         run: async () => ({ kind: 'success', output: 'x' }),
       }],
       runSubagent: async ({ logFile, sessionId, tools }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[] }) => {
@@ -661,7 +668,7 @@ describe('node 声明面（S3/D4：model / writes / retries）', () => {
       },
     })
     expect((await tool.run({ nodes: [{ id: 'a', task: 't', tools: undefined }] })).kind).toBe('success')
-    expect(received[0]?.map((t) => t.name)).toEqual(['read_file'])
+    expect(received[0]?.map((t) => t.name)).toEqual(['read'])
   })
 })
 

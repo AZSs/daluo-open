@@ -144,7 +144,7 @@ describe('静态 system 里的项目规范节', () => {
     const s = assembleSystemPrompt({ projectDocs: docs })
     expect(s).toContain('已截断')
     expect(s, '要报**原文**多大（不是截断后多大）').toContain('原文 12 字符')
-    expect(s, '要给出继续读的办法').toContain('read_file')
+    expect(s, '要给出继续读的办法').toContain('read')
   })
 
   it('没传 projectDocs ⇒ 这段不出现（零回归）', () => {

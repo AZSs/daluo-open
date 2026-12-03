@@ -44,6 +44,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
+import { 规范工具名 } from './tools/names.ts'
 import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
 import { splitFrontmatter, type FrontmatterValue } from '../skill/fs-provider.ts'
@@ -162,7 +163,9 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   const model = typeof data.model === 'string' ? data.model.trim() : undefined
   if (model !== undefined && model === '') throw new Error(`agent 档 ${name}：model 不得为空串（不要就整行删掉）`)
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
-  const tools = listOf(name, 'tools', data.tools)
+  // 旧名归一（`T-04`）：档是用户手写配置，`tools: [read_file]` 这类旧写法改名后要照旧可用，
+  // 否则 `narrowTools` 会抛「装配目录里没有」→ 服务端每个请求 400。
+  const tools = listOf(name, 'tools', data.tools)?.map(规范工具名)
   const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
   const skills = listOf(name, 'skills', data.skills, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
@@ -219,7 +222,7 @@ export function parsePluginAgentProfile(
     : modelRaw
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
   const 工具映射: Record<string, string> = {
-    Read: 'read_file', Write: 'write_file', Edit: 'edit', MultiEdit: 'multiedit',
+    Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'multiedit',
     Grep: 'grep', Glob: 'glob', Bash: 'bash', WebFetch: 'web_fetch', WebSearch: 'web_search',
     TodoWrite: 'todo_write', Task: 'subagent', Skill: 'skill', ExitPlanMode: 'exit_plan_mode',
     EnterPlanMode: 'enter_plan_mode', AskUserQuestion: 'ask_user_question',

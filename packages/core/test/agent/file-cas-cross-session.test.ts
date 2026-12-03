@@ -62,10 +62,10 @@ describe('S1 跨 session 写前校验', () => {
     const file = await tempFile('v1\n')
     const A = 新会话()
     const B = 新会话()
-    await 调用(A, 'read_file', { path: file })
-    await 调用(B, 'read_file', { path: file })
-    expect(错误(await 调用(B, 'write_file', { path: file, content: 'v2\n' }))).toBe('')
-    const aWrite = await 调用(A, 'write_file', { path: file, content: 'v3\n' })
+    await 调用(A, 'read', { path: file })
+    await 调用(B, 'read', { path: file })
+    expect(错误(await 调用(B, 'write', { path: file, content: 'v2\n' }))).toBe('')
+    const aWrite = await 调用(A, 'write', { path: file, content: 'v3\n' })
     expect(错误(aWrite)).toContain('文件已变化')
     expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toBe('v2\n')
   })
@@ -74,11 +74,11 @@ describe('S1 跨 session 写前校验', () => {
     const file = await tempFile('v1\n')
     const 读时 = (await stat(file)).mtime
     const A = 新会话()
-    await 调用(A, 'read_file', { path: file })
+    await 调用(A, 'read', { path: file })
     await writeFile(file, 'v2-other-longer\n', 'utf8')
     const 回拨 = new Date(读时.getTime() - 60_000)
     await utimes(file, 回拨, 回拨)
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v3\n' }))).toContain('文件已变化')
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v3\n' }))).toContain('文件已变化')
   })
 
   it('★ 同 mtime 替换也拦（内容 hash 分支）', async () => {
@@ -89,16 +89,16 @@ describe('S1 跨 session 写前校验', () => {
       readSet: new Set([file]),
       state: new Map([[file, { mtimeMs: st.mtimeMs, size: st.size, dirty: false, contentHash: '读时内容的哈希' }]]),
     }
-    const out = await 调用(A, 'write_file', { path: file, content: 'v3\n' })
+    const out = await 调用(A, 'write', { path: file, content: 'v3\n' })
     expect(错误(out)).toContain('内容与读时不一致')
   })
 
   it('同一 session 连续写不被误拦（写完的戳跟着更新）', async () => {
     const file = await tempFile('v1\n')
     const A = 新会话()
-    await 调用(A, 'read_file', { path: file })
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v2\n' }))).toBe('')
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v3\n' }))).toBe('')
+    await 调用(A, 'read', { path: file })
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v2\n' }))).toBe('')
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v3\n' }))).toBe('')
   })
 
   it('新文件 write 不需要先 read（既有行为不回归）', async () => {
@@ -106,7 +106,7 @@ describe('S1 跨 session 写前校验', () => {
     dirs.push(dir)
     const file = join(dir, 'new.ts')
     const A = 新会话()
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'x\n' }))).toBe('')
+    expect(错误(await 调用(A, 'write', { path: file, content: 'x\n' }))).toBe('')
   })
 
   it('mtime + size 都一致时 gate 才走 hash（单元层：size 不一致直接拒）', async () => {
@@ -134,24 +134,24 @@ describe('S1-B1：拒绝后必须可恢复（重读不能还是「未变」stub�
   it('★ 真 read → 同 size 改写 + utimes 精确回拨 → write 被内容 hash 拒，重读拿到新内容', async () => {
     const file = await tempFile('v1\n')
     const A = 新会话()
-    await 调用(A, 'read_file', { path: file })
+    await 调用(A, 'read', { path: file })
     const st = await stat(file)
     await writeFile(file, 'v2\n', 'utf8') // 同 size（3 字节）
     await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000) // mtime 精确还原
-    const out = await 调用(A, 'write_file', { path: file, content: 'v3\n' })
+    const out = await 调用(A, 'write', { path: file, content: 'v3\n' })
     expect(错误(out), 'mtime/size 都相同，只有 contentHash 能抓').toContain('内容与读时不一致')
-    const 重读 = await 调用(A, 'read_file', { path: file })
+    const 重读 = await 调用(A, 'read', { path: file })
     expect(String(重读.output)).toContain('v2')
   })
 
   it('★ 写门拒绝后把戳标脏：下一次 read 不再命中 dedupe', async () => {
     const file = await tempFile('v1\n')
     const A = 新会话()
-    await 调用(A, 'read_file', { path: file })
+    await 调用(A, 'read', { path: file })
     await writeFile(file, 'v2-longer\n', 'utf8')
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v3\n' }))).toContain('文件已变化')
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v3\n' }))).toContain('文件已变化')
     expect(A.state.get(file)?.dirty, '拒绝必须让旧戳失效').toBe(true)
-    const 重读 = await 调用(A, 'read_file', { path: file })
+    const 重读 = await 调用(A, 'read', { path: file })
     expect(String(重读.output), '重读要拿到磁盘新内容，不是「内容未变」').toContain('v2-longer')
     expect(String(重读.output)).not.toContain('内容与上次')
   })
@@ -162,11 +162,11 @@ describe('S1-B2：CAS 与落盘同临界区（两 session 同时写只允许一�
     const file = await tempFile('v1\n')
     const A = 新会话()
     const B = 新会话()
-    await 调用(A, 'read_file', { path: file })
-    await 调用(B, 'read_file', { path: file })
+    await 调用(A, 'read', { path: file })
+    await 调用(B, 'read', { path: file })
     const [ra, rb] = await Promise.all([
-      调用(A, 'write_file', { path: file, content: 'A\n' }),
-      调用(B, 'write_file', { path: file, content: 'B\n' }),
+      调用(A, 'write', { path: file, content: 'A\n' }),
+      调用(B, 'write', { path: file, content: 'B\n' }),
     ])
     const errors = [错误(ra), 错误(rb)].filter((e) => e !== '')
     expect(errors, '必须有一个失败（不允许双成功丢更新）').toHaveLength(1)
@@ -177,9 +177,9 @@ describe('S1-B2：CAS 与落盘同临界区（两 session 同时写只允许一�
     const file = await tempFile('v1\nhello\n')
     const A = 新会话()
     const B = 新会话()
-    await 调用(A, 'read_file', { path: file })
-    await 调用(B, 'read_file', { path: file })
-    await 调用(B, 'write_file', { path: file, content: 'v2\nhello\n' })
+    await 调用(A, 'read', { path: file })
+    await 调用(B, 'read', { path: file })
+    await 调用(B, 'write', { path: file, content: 'v2\nhello\n' })
     const out = await 调用(A, 'edit', { path: file, old_string: 'hello', new_string: 'hi' })
     expect(错误(out)).toContain('文件已变化')
     expect(await (await import('node:fs/promises')).readFile(file, 'utf8')).toBe('v2\nhello\n')
@@ -193,10 +193,10 @@ describe('S1-B2：CAS 与落盘同临界区（两 session 同时写只允许一�
     await writeFile(f2, 'b\n', 'utf8')
     const A = 新会话()
     const B = 新会话()
-    await 调用(A, 'read_file', { path: f1 })
-    await 调用(A, 'read_file', { path: f2 })
-    await 调用(B, 'read_file', { path: f2 })
-    await 调用(B, 'write_file', { path: f2, content: 'b2\n' })
+    await 调用(A, 'read', { path: f1 })
+    await 调用(A, 'read', { path: f2 })
+    await 调用(B, 'read', { path: f2 })
+    await 调用(B, 'write', { path: f2, content: 'b2\n' })
     const out = await 调用(A, 'multiedit', { edits: [
       { path: f1, old_string: 'a', new_string: 'A' },
       { path: f2, old_string: 'b', new_string: 'B' },
@@ -216,8 +216,8 @@ describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹'
     const A = 新会话()
     const B = 新会话()
     const [ra, rb] = await Promise.all([
-      调用(A, 'write_file', { path: file, content: 'A\n' }),
-      调用(B, 'write_file', { path: file, content: 'B\n' }),
+      调用(A, 'write', { path: file, content: 'A\n' }),
+      调用(B, 'write', { path: file, content: 'B\n' }),
     ])
     const errors = [错误(ra), 错误(rb)].filter((e) => e !== '')
     expect(errors, '新文件也只能有一个赢').toHaveLength(1)
@@ -260,12 +260,12 @@ describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹'
   it('★ 自己写完之后保留内容基线：外部等长改写 + mtime 回拨 ⇒ 仍被 hash 拒', async () => {
     const file = await tempFile('v1\n')
     const A = 新会话()
-    await 调用(A, 'read_file', { path: file })
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v2\n' }))).toBe('')
+    await 调用(A, 'read', { path: file })
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v2\n' }))).toBe('')
     const st = await stat(file)
     await writeFile(file, 'v3\n', 'utf8') // 同 size
     await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000)
-    expect(错误(await 调用(A, 'write_file', { path: file, content: 'v4\n' }))).toContain('内容与读时不一致')
+    expect(错误(await 调用(A, 'write', { path: file, content: 'v4\n' }))).toContain('内容与读时不一致')
   })
 
   it('★ 提醒扫描：mtime 与 size 都相同、内容变了也要报（不许漏报）', async () => {
@@ -280,7 +280,7 @@ describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹'
     expect(提醒[0]).toContain('外部文件变动')
   })
 
-  it('dispatch 真的把期望指纹注入给 edit / multiedit（不是只给 write_file）', async () => {
+  it('dispatch 真的把期望指纹注入给 edit / multiedit（不是只给 write）', async () => {
     const file = await tempFile('a\n')
     const 捕获: Record<string, unknown>[] = []
     const stub = (name: string): Tool => ({
@@ -298,7 +298,7 @@ describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹'
     reg.register(stub('multiedit'))
     const 调 = (toolName: string, input: Record<string, unknown>) =>
       executeCall(new Context(), reg, { toolCallId: `c-${Math.random()}`, toolName, input }, A.readSet, A.state)
-    await 调('read_file', { path: file })
+    await 调('read', { path: file })
     await 调('edit', { path: file })
     await 调('multiedit', { edits: [{ path: file, old_string: 'a', new_string: 'b' }] })
     expect(捕获).toHaveLength(2)

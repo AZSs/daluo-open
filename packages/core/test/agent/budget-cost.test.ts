@@ -40,7 +40,7 @@ function toolThenText(promptTokens = 1_000_000): { llm: LlmClient; fetchMock: Re
     n += 1
     const body = n === 1
       ? {
-          choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'a.txt' }) } }] } }],
+          choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'a.txt' }) } }] } }],
           usage: { prompt_tokens: promptTokens, completion_tokens: 0 },
         }
       : { choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '收尾' } }] }

@@ -79,9 +79,9 @@ describe('耗时头（G2-63）', () => {
     expect(要耗时头('subagent', m({ capability: 'subagent' }))).toBe(true)
     expect(要耗时头('workflow', m({ capability: 'workflow' }))).toBe(true)
     expect(要耗时头('task_report', m({ capability: 'team' }))).toBe(true)
-    expect(要耗时头('read_file', m({ readOnly: true })), '廉价本地读不该刷屏').toBe(false)
+    expect(要耗时头('read', m({ readOnly: true })), '廉价本地读不该刷屏').toBe(false)
     expect(要耗时头('grep', m({ readOnly: true, shell: false }))).toBe(false)
-    expect(要耗时头('write_file', m({ readOnly: false }))).toBe(false)
+    expect(要耗时头('write', m({ readOnly: false }))).toBe(false)
   })
 
   it('★ 对象结果不加（结构化载荷不该被塞一行）；毫秒缺省不加', () => {
@@ -110,14 +110,14 @@ describe('耗时头（G2-63）', () => {
     await writeFile(文件, 'AAA\n', 'utf8')
     const 结果 = await 跑一轮(
       [
-        { toolCalls: [call('r1', 'read_file', { path: 文件 })] },
+        { toolCalls: [call('r1', 'read', { path: 文件 })] },
         { toolCalls: [call('b1', 'bash', { command: 'rm -rf /' })] },
         { content: '好' },
       ],
       [readFileTool, bashTool],
       dir,
     )
-    expect(String(结果.get('r1')), 'read_file 是廉价本地读').not.toContain('[耗时')
+    expect(String(结果.get('r1')), 'read 是廉价本地读').not.toContain('[耗时')
     const 拒 = JSON.stringify(结果.get('b1'))
     expect(拒, '被禁命令拒了 —— 里头不该有耗时头').toContain('被策略禁止')
     expect(拒).not.toContain('[耗时')

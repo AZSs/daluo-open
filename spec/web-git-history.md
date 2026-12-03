@@ -22,7 +22,7 @@
 - `git_commit`（`core/src/agent/tools/git-commit.ts`）：参数只有 `message` 与 `paths`
   （**没有 push/remote/branch 这些旋钮**——判据钉住参数面）。
 - **归属**：只许提交**本会话自己写出来的文件**（`sessionWrittenPaths`，从**事件日志**推导：
-  成功的 `write_file`/`edit`/`multiedit` 调用；失败的、只读的、在飞的都不算）。这是 Tianshu
+  成功的 `write`/`edit`/`multiedit` 调用；失败的、只读的、在飞的都不算）。这是 Tianshu
   `ownedFiles` 的同款语义。调用方必须显式点名 `paths` 且是归属集合的**子集**；归属为空 ⇒ 拒绝
   （**不开「已暂存的随便提」这条后门**）。
   **为什么按会话而不是按 run**：按 run 会逼「写完这一轮必须同轮提交」——正常用法是写几轮再提交。

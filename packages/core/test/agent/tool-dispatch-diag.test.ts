@@ -57,7 +57,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     await writeFile(file, 'const a = 1\n', 'utf8')
     const probe = vi.fn(async (p: string) => `<lsp-diagnostics path="${p}">/X error\n</lsp-diagnostics>`)
     const llm = sequencedLlm([
-      { toolCalls: [call('call_r', 'read_file', { path: file })] },
+      { toolCalls: [call('call_r', 'read', { path: file })] },
       { toolCalls: [call('call_e', 'edit', { path: file, old_string: 'const a', new_string: 'let a' })] },
       { content: '改好了' },
     ])
@@ -82,7 +82,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     const file = join(dir, 'new.ts')
     const probe = vi.fn(async () => '')
     const llm = sequencedLlm([
-      { toolCalls: [call('call_w', 'write_file', { path: file, content: 'x = 1\n' })] },
+      { toolCalls: [call('call_w', 'write', { path: file, content: 'x = 1\n' })] },
       { content: '写了' },
     ])
     const decision = new Context()
@@ -104,7 +104,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     await writeFile(file, 'const a = 1\n', 'utf8')
     const probe = vi.fn(async () => 'block')
     const llm = sequencedLlm([
-      { toolCalls: [call('call_r', 'read_file', { path: file })] },
+      { toolCalls: [call('call_r', 'read', { path: file })] },
       { toolCalls: [call('call_e', 'edit', { path: file, old_string: 'not there', new_string: 'x' })] },
       { content: 'ok' },
     ])
@@ -126,7 +126,7 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     const file = join(dir, 'code.ts')
     await writeFile(file, 'const a = 1\n', 'utf8')
     const llm = sequencedLlm([
-      { toolCalls: [call('call_r', 'read_file', { path: file })] },
+      { toolCalls: [call('call_r', 'read', { path: file })] },
       { toolCalls: [call('call_e', 'edit', { path: file, old_string: 'const a', new_string: 'let a' })] },
       { content: 'done' },
     ])
@@ -154,8 +154,8 @@ describe('write/edit 后置诊断注入（dispatch 层）', () => {
     const llm = sequencedLlm([
       {
         toolCalls: [
-          call('call_1', 'write_file', { path: f1, content: 'a\n' }),
-          call('call_2', 'write_file', { path: f2, content: 'b\n' }),
+          call('call_1', 'write', { path: f1, content: 'a\n' }),
+          call('call_2', 'write', { path: f2, content: 'b\n' }),
         ],
       },
       { content: '都写了' },

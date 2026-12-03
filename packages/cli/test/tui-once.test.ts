@@ -27,7 +27,7 @@ async function tempDir(): Promise<string> {
   return dir
 }
 
-/** 本进程内的 mock LLM：第一轮要 read_file，第二轮收尾（**不连网、不要 key**）。 */
+/** 本进程内的 mock LLM：第一轮要 read，第二轮收尾（**不连网、不要 key**）。 */
 async function startMockLlm(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   let 轮 = 0
   const server: Server = createServer((req, res) => {
@@ -35,11 +35,11 @@ async function startMockLlm(): Promise<{ baseUrl: string; close: () => Promise<v
     req.on('data', (c) => { body += c })
     req.on('end', () => {
       轮 += 1
-      // 先工具、后收尾（`read_file` 是只读工具，不需要权限确认）
+      // 先工具、后收尾（`read` 是只读工具，不需要权限确认）
       const message = 轮 === 1
         ? {
             role: 'assistant', content: null, reasoning_content: '先看一眼',
-            tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: process.env['TUI_ONCE_TARGET'] }) } }],
+            tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: process.env['TUI_ONCE_TARGET'] }) } }],
           }
         : { role: 'assistant', content: '看完了：内容没问题。' }
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -89,7 +89,7 @@ describe('TUI 真闭环（G10-22：tuiOnce 真会话 → 真输出）', () => {
 
       expect(reply).toBe('看完了：内容没问题。')
       expect(output).toContain('daluo TUI · model m') // 会话头（真装配给的模型名）
-      expect(output).toContain('✓ read_file') // ★ 工具行（刀3：成功色点 ✓ + 名称）：headless 这条路此前不画（本片补上）
+      expect(output).toContain('✓ read') // ★ 工具行（刀3：成功色点 ✓ + 名称）：headless 这条路此前不画（本片补上）
       expect(output).toContain('看完了：内容没问题。') // 模型回复
       // ★ 会话日志真的落了盘（不是只在内存里跑）
       const 文件 = (await readdir(join(cwd, '.daluo', 'sessions'))).filter((f) => f.endsWith('.jsonl'))

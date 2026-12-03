@@ -90,7 +90,7 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
   it('★ 待应答的审批/提问原样带出（卡片形态由这些字段决定）', () => {
     const view = buildThread([
       ev(1, 'ask/requested', {
-        id: 'a1', kind: 'permission', question: '允许写 App.tsx？', toolName: 'write_file',
+        id: 'a1', kind: 'permission', question: '允许写 App.tsx？', toolName: 'write',
         input: { path: 'packages/web/src/App.tsx' }, riskLevel: 'medium', allowModify: true,
         permissionOptions: [{ optionId: 'allow', label: '允许执行', effect: 'allow' }],
         origin: 'agent', expiresAt: '2026-11-03T10:01:00.000Z',

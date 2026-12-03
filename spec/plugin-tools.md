@@ -38,6 +38,11 @@
 那是绕过安全面的正门。所以合并时撞名**一律抛错**，消息点名两个来源（内置 vs 插件），
 让作者改名（想覆盖内置能力应当走配置/开关，不是抢名字）。
 
+**撞名按等价类判**（`T-05`）：`Read`/`read`、`read_file`/`read`、`Task`/`subagent` 在模型眼里是
+同一把工具的不同拼写。只比精确相等会漏掉它们——插件叫 `Read` 时，模型按别的 harness 习惯写的
+`Read` 会**精确命中插件**，恰好复现本决策要防的「看起来像内置、实际是别的」。所以大小写/旧名/别名
+任一方向能归一就算冲突。
+
 ### 决策 4（R24 起为 **4'**）：合并发生在**装配内部**，载体不许自己拼
 
 `mergeTools(builtin, plugin): Tool[]` 仍是纯函数（core）：内置在前、插件在后、撞名抛错。
@@ -70,7 +75,7 @@
 profile=read-only   → {"kind":"allow","input":{"url":"https://example.com"}}   ← 非路径、readOnly:false
 profile=workspace   → {"kind":"allow",…}
 profile=danger-full → {"kind":"allow",…}
-对照 write_file（pathScoped）→ {"kind":"ask",…}      ← 路径类是对的
+对照 write（pathScoped）→ {"kind":"ask",…}      ← 路径类是对的
 ```
 
 即：**非 bash、非 `pathScoped` 的副作用工具在当前 policy 下每一档都放行**，插件工具与内置的

@@ -47,7 +47,7 @@ async function seedWithTool(dir: string): Promise<EventLog> {
   const events: SessionEventType[] = [
     { sessionId: 's-tool', seq: 1, ts: TS, type: 'session/created' },
     { sessionId: 's-tool', seq: 2, ts: TS, type: 'message/user', content: '看一下文件' },
-    { sessionId: 's-tool', seq: 3, ts: TS, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: 's-tool', seq: 3, ts: TS, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.ts' } }] },
     { sessionId: 's-tool', seq: 4, ts: TS, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
     { sessionId: 's-tool', seq: 5, ts: TS, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
   ]
@@ -70,7 +70,7 @@ describe('branchSummaryText：确定性渲染**被放弃路径**（源的 [atSeq
     const dir = await tempDir()
     const source = await seedWithTool(dir)
     const text = branchSummaryText(source.snapshot(), 2)
-    expect(text).toContain('read_file')
+    expect(text).toContain('read')
     expect(text).toContain('看完了') // 之后的助手正文也在
   })
 

@@ -24,7 +24,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     const calls: string[] = []
     const r = await runReplScript({
       // 多语句脚本要**自己 return**（与工具描述一致；单表达式脚本才自动取值）
-      script: 'const a = await tools.read_file({path:"a"}); const b = await tools.read_file({path:"b"}); const c = await tools.read_file({path:"c"}); return a + "|" + b + "|" + c',
+      script: 'const a = await tools.read({path:"a"}); const b = await tools.read({path:"b"}); const c = await tools.read({path:"c"}); return a + "|" + b + "|" + c',
       state: {}, declared: 声明,
       executor: async (toolName, args) => { calls.push(`${toolName}:${(args as {path:string}).path}`); return { ok: true, output: (args as {path:string}).path.toUpperCase() } },
     })
@@ -35,7 +35,7 @@ describe('runReplScript：脚本编排只读工具', () => {
     const 正文 = renderReplResult(r)
     expect(正文).not.toContain('A|B|C|') // 中间值没有逐条进正文
     expect(正文).toContain('trace')
-    expect(正文).toContain('read_file')
+    expect(正文).toContain('read')
   })
 
   it('[AC-2] ★ 跨调用变量只走 `state`；`var` 不跨调用（如实报错）', async () => {
@@ -65,7 +65,7 @@ describe('runReplScript：脚本编排只读工具', () => {
 
   it('★ 步数预算：超了给可读错误', async () => {
     const r = await runReplScript({
-      script: `for (let i = 0; i < ${REPL_MAX_STEPS + 5}; i++) { await tools.read_file({ path: String(i) }) }`,
+      script: `for (let i = 0; i < ${REPL_MAX_STEPS + 5}; i++) { await tools.read({ path: String(i) }) }`,
       state: {}, declared: 声明,
       executor: async () => ({ ok: true, output: 'x' }),
     })
@@ -75,20 +75,20 @@ describe('runReplScript：脚本编排只读工具', () => {
   it('★ 并发超上限 ⇒ 拒绝（不排队）', async () => {
     const 慢 = async () => { await new Promise((r) => setTimeout(r, 20)); return { ok: true, output: 'x' } }
     const r = await runReplScript({
-      script: `await Promise.all(Array.from({length: ${REPL_MAX_CONCURRENCY + 2}}, (_, i) => tools.read_file({ path: String(i) })))`,
+      script: `await Promise.all(Array.from({length: ${REPL_MAX_CONCURRENCY + 2}}, (_, i) => tools.read({ path: String(i) })))`,
       state: {}, declared: 声明, executor: 慢,
     })
     expect(r.error).toContain('并发超过上限')
   }, 20_000)
 
   it('[AC-6] ★ 未声明的工具名 ⇒ 可读错误 + 指路（不是 TypeError / 静默 undefined）', async () => {
-    const r = await runReplScript({ script: 'await tools.write_file({})', state: {}, declared: 声明, executor: 假执行({}) })
+    const r = await runReplScript({ script: 'await tools.write({})', state: {}, declared: 声明, executor: 假执行({}) })
     expect(r.error).toContain('不在本轮可用集合')
-    expect(r.error).toContain('write_file')
+    expect(r.error).toContain('write')
   })
 
   it('★ 声明集合 ∩ 只读名单为空 ⇒ fail loud（不给一个什么也调不了的 REPL）', async () => {
-    const r = await runReplScript({ script: '1', state: {}, declared: ['bash', 'write_file'], executor: 假执行({}) })
+    const r = await runReplScript({ script: '1', state: {}, declared: ['bash', 'write'], executor: 假执行({}) })
     expect(r.error).toContain('没有可用的只读工具')
   })
 
@@ -99,11 +99,11 @@ describe('runReplScript：脚本编排只读工具', () => {
 
   it('[AC-7] ★ 失败也带 trace（「它跑过什么」在出事时更要答得出）', async () => {
     const r = await runReplScript({
-      script: 'await tools.read_file({path:"a"}); throw new Error("炸了")',
-      state: {}, declared: 声明, executor: 假执行({ read_file: () => 'ok' }),
+      script: 'await tools.read({path:"a"}); throw new Error("炸了")',
+      state: {}, declared: 声明, executor: 假执行({ read: () => 'ok' }),
     })
     expect(r.error).toContain('炸了')
-    expect(r.trace.map((t) => t.tool)).toEqual(['read_file'])
+    expect(r.trace.map((t) => t.tool)).toEqual(['read'])
     const 正文 = renderReplResult(r)
     expect(正文, '失败结果也要有围栏').toContain('<repl-output>')
     expect(正文).toContain('错误')
@@ -170,7 +170,7 @@ describe('中止（signal）', () => {
     const ac = new AbortController()
     ac.abort()
     const r = await runReplScript({
-      script: 'await tools.read_file({ path: "a" })', state: {}, declared: 声明,
+      script: 'await tools.read({ path: "a" })', state: {}, declared: 声明,
       executor: async () => ({ ok: true, output: 'x' }),
       signal: ac.signal,
     })
@@ -231,7 +231,7 @@ describe('健壮性（第一轮审查 P1）', () => {
 describe('第二轮审查的 P1', () => {
   it('★ 等人批的时间**不计入**脚本墙钟（慢工具不会把脚本熬超时）', async () => {
     const r = await runReplScript({
-      script: 'const a = await tools.read_file({ path: "a" })\nreturn a',
+      script: 'const a = await tools.read({ path: "a" })\nreturn a',
       state: {}, declared: 声明, wallMs: 100,
       executor: async () => { await new Promise((res) => setTimeout(res, 400)); return { ok: true, output: 'ok' } },
       // 时钟按真实时间走：400ms 的等待已超 100ms 墙钟，但那是「等工具」不是脚本耗时
@@ -241,7 +241,7 @@ describe('第二轮审查的 P1', () => {
   }, 20_000)
 
   it('★ `REPL_TOOL_NAMES` 里没有 `repl` / 编排类工具（递归与嵌套 run 的防线）', () => {
-    for (const 禁 of ['repl', 'task_list', 'task_wait', 'spawn_subagent', 'workflow', 'bash', 'write_file', 'edit']) {
+    for (const 禁 of ['repl', 'task_list', 'task_wait', 'spawn_subagent', 'workflow', 'bash', 'write', 'edit']) {
       expect(REPL_TOOL_NAMES as readonly string[], `不许收 ${禁}`).not.toContain(禁)
     }
   })
@@ -269,5 +269,34 @@ describe('第二轮审查的 P1', () => {
     expect(replWallMs({ DALUO_REPL_TIMEOUT_MS: '5000' } as NodeJS.ProcessEnv)).toBe(5000)
     expect(replWallMs({ DALUO_REPL_TIMEOUT_MS: 'abc' } as NodeJS.ProcessEnv), '坏值不 fail loud').toBeUndefined()
     expect(replWallMs({ DALUO_REPL_TIMEOUT_MS: '10' } as NodeJS.ProcessEnv), '过小按缺省').toBeUndefined()
+  })
+})
+
+/**
+ * `T-05`：脚本里也是**模型写的名字**。写 `tools.Read(...)`（别的 harness 的写法）要归一到 `read`，
+ * 而不是落到「不在本轮可用集合」。
+ */
+describe('REPL 工具名归一（T-05）', () => {
+  it('★ `tools.Read(...)` ⇒ 按 `read` 执行（不是「不在可用集合」）', async () => {
+    const calls: string[] = []
+    const r = await runReplScript({
+      script: 'return await tools.Read({ path: "a" })',
+      state: {},
+      declared: 声明,
+      executor: async (toolName) => { calls.push(toolName); return { ok: true, output: 'OK' } },
+    })
+    expect(r.error).toBeUndefined()
+    expect(r.output).toBe('OK')
+    expect(calls).toEqual(['read'])
+  })
+
+  it('认不出的名字仍是可读错误（不猜）', async () => {
+    const r = await runReplScript({
+      script: 'return await tools.Reed({ path: "a" })',
+      state: {},
+      declared: 声明,
+      executor: async () => ({ ok: true, output: 'x' }),
+    })
+    expect(r.error).toContain('不在本轮可用集合')
   })
 })

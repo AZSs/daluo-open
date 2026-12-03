@@ -12,7 +12,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 
 /**
  * workflow 真实冒烟（spec/workflow.md）：真 LLM 主代理在引导下调用 workflow 工具声明 DAG，
- * node 复用子代理（真实 AgentRunner + read_file）跑独立 session，主会话落 workflow/start + subagent/start|report + workflow/end。
+ * node 复用子代理（真实 AgentRunner + read）跑独立 session，主会话落 workflow/start + subagent/start|report + workflow/end。
  * 无真实 key（DALUO_LLM_API_KEY 未设）时整组 skip——CI/无 .env 自动跳过，不入 pre-commit 依赖。
  */
 const hasKey =
@@ -39,8 +39,8 @@ describe.skipIf(!hasKey)('workflow 真实冒烟（主代理自主调 workflow）
     const runner = new AgentRunner()
     const result = await runner.run({
       prompt:
-        `你的环境有 read_file 与 workflow 工具。请用 workflow 工具声明一个 DAG（含 1 个 node），` +
-        `该 node 用 read_file 读取文件 ${target} 并回报内容；你收到 workflow 结果后，报告读到的内容。`,
+        `你的环境有 read 与 workflow 工具。请用 workflow 工具声明一个 DAG（含 1 个 node），` +
+        `该 node 用 read 读取文件 ${target} 并回报内容；你收到 workflow 结果后，报告读到的内容。`,
       sessionId: 'smoke_main',
       logFile,
       llm,

@@ -61,7 +61,7 @@ async function assembleWithGuard(deny: string): Promise<DecisionAssembly> {
 
 describe('装配层暴露的 policy（技能插值执行器的唯一判据来源）', () => {
   it('policy 可独立判定：危险命令 deny、普通命令 allow（与插件链同一份配置）', async () => {
-    const asm = await assembleWithGuard('write_file') // 不拦 bash
+    const asm = await assembleWithGuard('write') // 不拦 bash
     const 危 = asm.policy({ toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf /' }, meta: META_BASH, 工作目录: '/' })
     expect(危.kind).toBe('deny')
     const 好 = asm.policy({ toolCallId: 'c2', toolName: 'bash', input: { command: 'git diff --stat' }, meta: META_BASH, 工作目录: '/ws' })
@@ -78,7 +78,7 @@ describe('装配顺序 = 语义（waterfall 短路）', () => {
   })
 
   it('★ 用户插件放行（next()）时 policy 照样收紧：逃逸仍被拒、正常命令拿到 cwd 注入', async () => {
-    const asm = await assembleWithGuard('write_file') // 不拦 bash
+    const asm = await assembleWithGuard('write') // 不拦 bash
     const escape = await dispatchPreExecute(asm.ctx, { toolCallId: 'e', toolName: 'bash', input: { command: 'cd / && ls' }, meta: META_BASH })
     expect(escape.kind).toBe('deny') // policy 仍在链上（next() 把链交给了它）
     const ok = await dispatchPreExecute(asm.ctx, { toolCallId: 'o', toolName: 'bash', input: { command: 'echo hi' }, meta: META_BASH })

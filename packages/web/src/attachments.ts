@@ -6,7 +6,7 @@
  * - 上限与请求体**同源**（1 MiB），超限 413 原话交给页面显示；
  * - 响应 `textLike` 区分两种结局：**文本**能读；**非文本**（图片等）只落盘（读面 `/file` 只回文本，
  *   所以本模块里图不会变正文——`spec/web-ui.md` 模块 16 的边界）；
- * - 进对话靠 `@path` 纯文本提及（零契约变更）：真相仍只是那条 `message/user`，模型自己 `read_file`；
+ * - 进对话靠 `@path` 纯文本提及（零契约变更）：真相仍只是那条 `message/user`，模型自己 `read`；
  * - 图片附件另有一道发送闸（2026-11-05 用户裁定）：当前模型没声明图片输入时，发送那一刻直接提示
  *   「本模型不支持图片」，不把图静默丢掉、也不假装发过。
  */
@@ -70,7 +70,7 @@ export function 粘贴文件名(now: Date, index = 0): string {
  * 发送时并回正文的引用：只算已上传成功的，按路径去重（正文里同一条提及不出现两遍）。
  *
  * **图片不算正文引用**（模块 17）：它们随请求走 `images`（模型直接看见），
- * 正文里再留一行 `@.daluo/uploads/x.png` 只会诱使模型去 `read_file` 一个二进制（415）。
+ * 正文里再留一行 `@.daluo/uploads/x.png` 只会诱使模型去 `read` 一个二进制（415）。
  */
 export function 附件引用(附件: readonly 附件项[]): readonly MentionRef[] {
   const seen = new Set<string>()

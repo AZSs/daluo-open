@@ -2,12 +2,12 @@
  * **agent 面路径解析**（`U-30`）：读写工具解析**相对路径**时，统一以「会话工作目录」为基点。
  *
  * **为什么这一个函数值得单独拎出来**：跨工具契约对抗里抓到的两条 P0 都是「基准各说各的」——
- * ① `glob` 的输出相对 searchPath、而 `read_file` 按 `process.cwd()` 解析 ⇒ `ENOENT`
+ * ① `glob` 的输出相对 searchPath、而 `read` 按 `process.cwd()` 解析 ⇒ `ENOENT`
  *    （`path` 给绝对目录时必现）；
  * ② `git_commit` 的归属比对用 `config.cwd`，而 `edit` 落盘在会话工作目录 ⇒
  *    **会话真改动的那份没被提交**，用户看到「没有可提交的改动」。
  *
- * 根因同一个：`read_file` / `edit` / `write_file` / `multiedit` **根本没有「会话工作目录」这个概念**，
+ * 根因同一个：`read` / `edit` / `write` / `multiedit` **根本没有「会话工作目录」这个概念**，
  * 直接把路径交给 fs（按 `process.cwd()` 解析）。而 HTTP server 的 `opts.cwd` 与进程 cwd 可以不同
  * （`tool-dispatch.ts` 那段 `cwdScoped` 注释写的就是这件事）⇒ 它们在错的目录里干活**且不报错**。
  *

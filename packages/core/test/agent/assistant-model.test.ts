@@ -70,7 +70,7 @@ describe('模型身份进日志（G8-30 第 1 段）', () => {
     const logFile = join(dir, 's.jsonl')
 
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '读到了' },
     ], 'deepseek-v4-flash')
 
@@ -102,7 +102,7 @@ describe('模型身份进日志（G8-30 第 1 段）', () => {
     await writeFile(target, 'x', 'utf8')
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = sequencedLlm([
-      { toolCalls: [{ id: 'c1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'c1', type: 'function', name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '好了' },
     ])
 

@@ -124,7 +124,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 **根因**：可写档把 `(allow file-write* (subpath "<workspace>"))` 放在 `(deny file-write* (subpath "/Users"))`
 **之前**。SBPL 是**后写覆盖**（同族规则后出现者胜出），故 deny /Users 覆盖掉了 workspace 的写允许。
 工作区在 `/Users/...` 下时（= 几乎所有真实仓库）⇒ **bash 的任何写都失败**（`touch`、`mkdir`、构建产物、
-`git commit` 全受影响），而 `write_file`/`edit` 不经沙箱故照常——症状因此很隐蔽：模型**改得动文件、却跑不动命令**。
+`git commit` 全受影响），而 `write`/`edit` 不经沙箱故照常——症状因此很隐蔽：模型**改得动文件、却跑不动命令**。
 
 **为什么一直没抓到**：①单测把**错的顺序当成要求**钉住了（原文：*allow 子路径必须在 deny /Users 之前*）——
 而本文件示例块里写的顺序其实是**对的**（deny 在前、allow 末条），**注解与示例自相矛盾，实现跟错了那句注解**；
@@ -203,7 +203,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
     副作用（丢弃/终端），实测 `git status`/`git log | head` 恢复 rc=0，而 workspace 写仍被拒。
   - 这不是「模式识别不到的写法」那类漏洞面：豁免是**精确 literal 的字符设备**，四条全在 `/dev`，
     不含任何可写目录——断言在 `sandbox.test.ts` 里钉死「所有 allow file-write* 只许指向 /dev/*」。
-  **不做计划目录例外**：计划文件由 `write_file`/`edit` 写（**不经 bash、不进沙箱**，见 `spec/policy.md`），
+  **不做计划目录例外**：计划文件由 `write`/`edit` 写（**不经 bash、不进沙箱**，见 `spec/policy.md`），
   bash 里没有正当写需求。
 - `buildBwrapProfileArgs(ws, { readOnly: true })` → workspace 用 **`--ro-bind`** 而非 `--bind`（Linux 白名单式天然成立）。
 - `sandboxLaunch(ws, { readOnly })` 透传；policy 在 plan 分支给出 `sandbox: { workspace, readOnly: true }`，
@@ -272,7 +272,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 （dsh 的 linux 链确实是 `bwrap → landlock` 多档——那是它的可移植性阶梯，我们的规模不背这个复杂度。）
 **追记（同日，第二批）**：「不需要两套东西」的担心经复核落在**分派层**而非链——本批已把分派层补齐
 （见下一节），欠账清了，链可以名正言顺挂第二档。云端 bash **只读还是可写**这一问：回答是**可写**
-（编码 agent 的 build/test/commit 回路就是产品核心；`write_file`/`edit` 覆盖改文件、覆盖不了构建回路）——
+（编码 agent 的 build/test/commit 回路就是产品核心；`write`/`edit` 覆盖改文件、覆盖不了构建回路）——
 用户确认后即加 util-linux 后端（partial 如实标）——**已确认并落地，见下一节**。
 ；② `--ro-bind /proc` 档不做（递容器 procfs 进来比「无 /proc」代价更高，codex 同判）；
 ③ 直接 spawn 不过沙箱的四个点——**已收口（第三批，见末节）**：grep/glob 接进围栏 + 决策层
@@ -350,7 +350,7 @@ AppContainer 机制本身在未提权下可用（演进 3 已验：授权区内�
 
 - **grep/glob（rg）：包，而且翻出更深一层**——它们此前**不声明 `pathScoped`** ⇒ 走「非路径工具放行」，
   **决策层路径门也没有**（模型可对任意绝对路径搜索，读面外泄）。收口是两层的：
-  ① `pathScoped: true`（与 read_file 同门：搜索根必须在允许根内，相对根重写为 cwd 内绝对；
+  ① `pathScoped: true`（与 read 同门：搜索根必须在允许根内，相对根重写为 cwd 内绝对；
   只读工具多认 `readOnlyRoots`——R16「只加读不加写」同一条分界）；
   ② **ro 沙箱注入**（执行层围栏）：policy 的只读放行（路径分支末尾/相对重写/plan 分支）注入
   `cwd + sandbox{readOnly:true}`（开关与 bash 同一个 `enableBashSandbox`；plan 分支同 bash ③

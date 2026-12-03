@@ -62,7 +62,7 @@ function 思考型Provider(): { llm: LlmClient; 请求体: WireMessage[][]; 规�
           message: {
             role: 'assistant', content: null,
             reasoning_content: '用户要我看一个文件，先读它。',
-            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }],
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'seed.txt' }) } }],
           },
         }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -147,12 +147,12 @@ describe('思考模式回传（真 runner + 假 provider；spec/llm-transport.md
         return undefined
       }
       if (call === 1) {
-        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, reasoning_content: '第一轮的想法', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }] } }] }), { status: 200 })
+        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, reasoning_content: '第一轮的想法', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'seed.txt' }) } }] } }] }), { status: 200 })
       }
       const 违规 = 判卷(body.messages ?? [])
       if (违规 !== undefined) return 违规
       if (call === 2) {
-        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, reasoning_content: '第二轮的想法', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }] } }] }), { status: 200 })
+        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, reasoning_content: '第二轮的想法', tool_calls: [{ id: 'c2', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'seed.txt' }) } }] } }] }), { status: 200 })
       }
       return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '两轮都看完了。' } }] }), { status: 200 })
     }) as unknown as typeof fetch
@@ -187,7 +187,7 @@ describe('思考模式回传（真 runner + 假 provider；spec/llm-transport.md
       JSON.stringify({
         sessionId: 'sr', seq: 3, ts: '2026-09-16T00:00:02.000Z', type: 'message/assistant',
         content: [
-          { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'seed.txt' } },
+          { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'seed.txt' } },
           { type: 'reasoning', text: '上一轮（上次进程）留下的推理' },
         ],
       }),

@@ -57,7 +57,7 @@ try {
 }
 ```
 
-`assembleTools` 给的是基础工具集（`read_file` / `write_file` / `edit` / `multiedit` / `bash` / `grep` / `glob` / `web_fetch` / `terminal` / `git_commit` / `remember` / `recall` / `session_search` / `repo_graph` / `task_stop` / `forget`）。
+`assembleTools` 给的是基础工具集（`read` / `write` / `edit` / `multiedit` / `bash` / `grep` / `glob` / `web_fetch` / `terminal` / `git_commit` / `remember` / `recall` / `session_search` / `repo_graph` / `task_stop` / `forget`）。
 `web_search` — 联网搜索（**配了 `DALUO_WEB_SEARCH_URL` 才注册**；只回标题/URL/片段，正文走 `web_fetch`）
 
 权限档位、OS 沙箱、插件、技能、记忆沉淀这些**产品级装配**属于 CLI（`@daluo/cli`），本库不替你做决定 —— 你需要哪层就自己往 `decision`（cordis `Context`）上挂。

@@ -12,7 +12,7 @@ import { EventLog } from '../../src/session/event-log.ts'
 
 /**
  * A3 真实冒烟（spec/a3-subagent.md）：真 LLM 主代理在引导下调用 subagent 工具派子代理，
- * 子代理（真实 AgentRunner + read_file 工具）跑独立 session 并回报，主会话落 start/report。
+ * 子代理（真实 AgentRunner + read 工具）跑独立 session 并回报，主会话落 start/report。
  * 无真实 key（DALUO_LLM_API_KEY 未设）时整组 skip——CI/无 .env 自动跳过，不入 pre-commit 依赖。
  * 本地跑：仓库根 set -a; source .env; set +a 后 `npx vitest run test/agent/subagent.smoke.test.ts`。
  */
@@ -40,8 +40,8 @@ describe.skipIf(!hasKey)('subagent 真实冒烟（主代理自主调 subagent）
     const runner = new AgentRunner()
     const result = await runner.run({
       prompt:
-        `你的环境有 read_file 与 subagent 工具。请调用 subagent 工具派一个子代理，` +
-        `让它用 read_file 读取文件 ${target} 并回报内容；你收到子代理结果后，报告子代理读到的内容。`,
+        `你的环境有 read 与 subagent 工具。请调用 subagent 工具派一个子代理，` +
+        `让它用 read 读取文件 ${target} 并回报内容；你收到子代理结果后，报告子代理读到的内容。`,
       sessionId: 'smoke_main',
       logFile,
       llm,

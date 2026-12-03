@@ -208,6 +208,16 @@ describe('[AC-5] DALUO_TOOL_GROUPS 坏值 fail loud 并点名', () => {
     expect(() => 解析工具组(JSON.stringify({ k: 'x' }), ['x'])).toThrow(/非空工具名数组/)
   })
 
+  it('旧名归一（T-04）：组里写 write_file 也认，不因改名把旧配置判成「不存在的工具名」', () => {
+    const config = 解析工具组(JSON.stringify({ k: ['write_file'] }), ['write'])
+    expect(config?.组们('write')).toEqual(['k'])
+  })
+
+  it('别名/大小写也认（T-05）：Task 与 Write 按装配目录归一', () => {
+    expect(解析工具组(JSON.stringify({ k: ['Write'] }), ['write'])?.组们('write')).toEqual(['k'])
+    expect(解析工具组(JSON.stringify({ k: ['Task'] }), ['subagent'])?.组们('subagent')).toEqual(['k'])
+  })
+
   it('★ 启动即抛：坏配置的 run reject，工具不执行', async () => {
     process.env.DALUO_TOOL_GROUPS = '{bad'
     const x = 文器('x_tool')
@@ -226,18 +236,21 @@ describe('[AC-5] DALUO_TOOL_GROUPS 坏值 fail loud 并点名', () => {
 })
 
 describe('[P0] 工具名校验只在全量装配目录做一次（收窄子 run 不抛）', () => {
-  it('★ 组含 write_file：assembleTools 全量校验通过；收窄后的子 run 启动不抛、被收窄工具仍不可见', async () => {
-    process.env.DALUO_TOOL_GROUPS = JSON.stringify({ files: ['write_file'] })
+  it('★ 组含 write：assembleTools 全量校验通过；收窄后的子 run 启动不抛、被收窄工具仍不可见', async () => {
+    process.env.DALUO_TOOL_GROUPS = JSON.stringify({ files: ['write'] })
     const { assembleTools } = await import('../../src/agent/assembly.ts')
-    // 全量装配目录（任何 restrict 之前）：write_file 存在 ⇒ 校验通过
+    // 全量装配目录（任何 restrict 之前）：write 存在 ⇒ 校验通过
     const asm = await assembleTools({ cwd: process.cwd(), env: { ...process.env }, enableMcp: false, enableSessionIndex: false })
-    expect(asm.tools.some((t) => t.name === 'write_file')).toBe(true)
+    expect(asm.tools.some((t) => t.name === 'write')).toBe(true)
 
-    // 收窄子 run（模拟 verifier/subagent 的 tool 子集）：启动**不抛**，且 write_file 不在可见面
+    // 收窄子 run（模拟 verifier/subagent 的 tool 子集）：启动**不抛**，且 write 不在可见面
     const x = 文器('x_tool')
     const 子 = await 跑({ tools: [x], responses: [文本('子会话跑完')] })
     const 名 = 工具名(子.bodies[0]!)
-    expect(名, '被收窄的工具不可见').not.toContain('write_file')
+    expect(名, '被收窄的工具不可见').not.toContain('write')
+    // 旧名也不能漏（数组 toContain 是严格相等，`write_file` 不会被 `write` 抓到）
+    expect(名, '被收窄的工具不可见').not.toContain('write')
+    expect(名, '旧名泄漏').not.toContain('write_file')
     expect(名).toContain('x_tool')
     // 子会话不继承母会话激活（从空激活集开始）
     expect((await EventLog.restore(子.logFile)).state.activatedToolGroups).toEqual([])

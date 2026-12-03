@@ -50,23 +50,23 @@ describe('validateThresholds（fail loud）', () => {
 describe('RepeatCallTracker', () => {
   it('连续相同调用达阈值 → gentle（thresholds[0]）再 detailed', () => {
     const t = new RepeatCallTracker({ thresholds: [3, 5] })
-    expect(t.observe('read_file', { path: '/a' })).toBeUndefined() // 1
-    expect(t.observe('read_file', { path: '/a' })).toBeUndefined() // 2
-    const gentle = t.observe('read_file', { path: '/a' }) // 3 → gentle
+    expect(t.observe('read', { path: '/a' })).toBeUndefined() // 1
+    expect(t.observe('read', { path: '/a' })).toBeUndefined() // 2
+    const gentle = t.observe('read', { path: '/a' }) // 3 → gentle
     expect(gentle).toContain('重复调用同一个工具')
-    expect(t.observe('read_file', { path: '/a' })).toBeUndefined() // 4
-    const detailed = t.observe('read_file', { path: '/a' }) // 5 → detailed
+    expect(t.observe('read', { path: '/a' })).toBeUndefined() // 4
+    const detailed = t.observe('read', { path: '/a' }) // 5 → detailed
     expect(detailed).toContain('consecutive_calls: 5')
-    expect(detailed).toContain('read_file')
+    expect(detailed).toContain('read')
   })
 
   it('参数不同 / 工具不同 → 链重置（不误报）', () => {
     const t = new RepeatCallTracker({ thresholds: [3] })
-    t.observe('read_file', { path: '/a' })
-    t.observe('read_file', { path: '/a' })
-    expect(t.observe('read_file', { path: '/b' })).toBeUndefined() // 参数不同 → count 重置为 1
-    expect(t.observe('read_file', { path: '/b' })).toBeUndefined() // 2
-    expect(t.observe('read_file', { path: '/b' })).toContain('重复') // 3 → 命中
+    t.observe('read', { path: '/a' })
+    t.observe('read', { path: '/a' })
+    expect(t.observe('read', { path: '/b' })).toBeUndefined() // 参数不同 → count 重置为 1
+    expect(t.observe('read', { path: '/b' })).toBeUndefined() // 2
+    expect(t.observe('read', { path: '/b' })).toContain('重复') // 3 → 命中
   })
 
   it('参数属性顺序不同 → 仍算同一链（规范化）', () => {
@@ -78,41 +78,41 @@ describe('RepeatCallTracker', () => {
   it('exclude → 透明（既不计数也不重置）；reset → 清链', () => {
     const t = new RepeatCallTracker({ thresholds: [2], exclude: ['todo_write'] })
     expect(t.observe('todo_write', {})).toBeUndefined() // 透明
-    t.observe('read_file', { path: '/a' })
+    t.observe('read', { path: '/a' })
     expect(t.observe('todo_write', {})).toBeUndefined() // 透明：不重置链
-    expect(t.observe('read_file', { path: '/a' })).toContain('重复') // 链仍延续 → 命中
+    expect(t.observe('read', { path: '/a' })).toContain('重复') // 链仍延续 → 命中
 
     const t2 = new RepeatCallTracker({ thresholds: [2] })
-    t2.observe('read_file', { path: '/a' })
+    t2.observe('read', { path: '/a' })
     t2.reset() // 用户介入
-    expect(t2.observe('read_file', { path: '/a' })).toBeUndefined() // 重置后 count=1
+    expect(t2.observe('read', { path: '/a' })).toBeUndefined() // 重置后 count=1
   })
 
   it('include 限定：不匹配的工具透明', () => {
-    const t = new RepeatCallTracker({ thresholds: [2], include: ['read_*'] })
+    const t = new RepeatCallTracker({ thresholds: [2], include: ['read*'] })
     expect(t.observe('bash', { c: 1 })).toBeUndefined()
     expect(t.observe('bash', { c: 1 })).toBeUndefined() // 不在 include → 透明
-    t.observe('read_file', { p: 1 })
-    expect(t.observe('read_file', { p: 1 })).toContain('重复')
+    t.observe('read', { p: 1 })
+    expect(t.observe('read', { p: 1 })).toContain('重复')
   })
 
   it('detailed 参数预览截断 + 省略量标注', () => {
     const t = new RepeatCallTracker({ thresholds: [2, 3], argumentsPreviewChars: 10 })
-    t.observe('write_file', { content: 'x'.repeat(100) }) // 1
-    t.observe('write_file', { content: 'x'.repeat(100) }) // 2 → gentle（thresholds[0]）
-    const detailed = t.observe('write_file', { content: 'x'.repeat(100) }) // 3 → detailed
+    t.observe('write', { content: 'x'.repeat(100) }) // 1
+    t.observe('write', { content: 'x'.repeat(100) }) // 2 → gentle（thresholds[0]）
+    const detailed = t.observe('write', { content: 'x'.repeat(100) }) // 3 → detailed
     expect(detailed).toContain('more chars')
   })
 })
 
 describe('run 集成（命中提醒注入下一轮 request，不否决执行）', () => {
-  it('连续 3 次相同 read_file → 第 4 轮 request 含 repeat-reminder，工具仍正常执行', async () => {
+  it('连续 3 次相同 read → 第 4 轮 request 含 repeat-reminder，工具仍正常执行', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')
     await writeFile(target, 'DATA', 'utf8')
 
     // 4 轮工具调用（相同参数）+ 最终文本；第 3 次调用执行后（第 4 轮 request）应带提醒
-    const call: LlmToolCall = { id: 'c', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }
+    const call: LlmToolCall = { id: 'c', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }
     let callCount = 0
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       callCount += 1
@@ -192,7 +192,7 @@ describe('classOf（类指纹，spec/repeat-reminder.md 决策 9）', () => {
   })
 
   it('非 shell 工具 / 无 command → undefined（决策 9.1：class 档只对 shell 计数）', () => {
-    expect(classOf('read_file', { path: '/a/b.ts' })).toBeUndefined()
+    expect(classOf('read', { path: '/a/b.ts' })).toBeUndefined()
     expect(classOf('grep', { pattern: 'x' })).toBeUndefined()
     expect(classOf('bash', {})).toBeUndefined()
     expect(classOf('bash', { command: '   ' })).toBeUndefined()
@@ -203,7 +203,7 @@ describe('classOf（类指纹，spec/repeat-reminder.md 决策 9）', () => {
     const shell = { shell: true } as const
     for (let i = 0; i < 5; i++) t.observe('bash', { command: `node test${i}.mjs` }, shell)
     expect(t.lastClassChain()).toEqual({ className: 'bash:node', toolName: 'bash', count: 5 })
-    t.observe('read_file', { path: '/x.ts' }) // 非 shell：透明
+    t.observe('read', { path: '/x.ts' }) // 非 shell：透明
     t.observe('grep', { pattern: 'y' })
     expect(t.lastClassChain()).toEqual({ className: 'bash:node', toolName: 'bash', count: 5 })
     t.observe('bash', { command: 'node other.mjs' }, shell)

@@ -13,6 +13,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Tool, ToolOutcome } from '../tool.ts'
+import { resolveToolName } from '../tool-aliases.ts'
 import type { EventBody } from './subagent.ts'
 import type { RunOutput } from '../runner.ts'
 import type { AskOrigin, SessionEvent } from '../../session/event/schema.ts'
@@ -192,11 +193,12 @@ function 校验节点工具声明(nodes: WorkflowSpec['nodes'], subagentTools: r
     if (subagentTools === undefined) {
       return `workflow: 本载体未装配子代理工具面（deps.subagentTools 缺失）——node '${node.id}' 声明了 tools 无法解析；去掉 tools 或补装配`
     }
-    const 可用 = new Set(subagentTools.map((t) => t.name))
-    const 未知名 = node.tools.filter((name) => !可用.has(name))
+    const 可用 = subagentTools.map((t) => t.name)
+    // 名字归一（T-05）：节点声明也是模型写的，`Read`/`read_file` 不该被判「未注册」。
+    const 未知名 = node.tools.filter((name) => typeof name !== 'string' || resolveToolName(name, 可用) === undefined)
     if (未知名.length > 0) {
       const 清单 = subagentTools.length === 0 ? '（本载体子代理工具面为空）' : `（可用：${[...可用].join('、')}）`
-      return `workflow: node '${node.id}' 的 tools 含未注册的工具 ${未知名.map((n) => `'${n}'`).join('、')}${清单}`
+      return `workflow: node '${node.id}' 的 tools 含未注册的工具 ${未知名.map((n) => `'${String(n)}'`).join('、')}${清单}`
     }
   }
   return undefined
@@ -481,9 +483,11 @@ export function createWorkflowTool(deps: WorkflowDeps): Tool {
            * 都在本载体的工具面里）。不再用 `named.length > 0` 把「有没有声明」和「声明了非空」压成一条。
            */
           const 声明工具 = node.tools
+          const 可用名 = (deps.subagentTools ?? []).map((t) => t.name)
           const tools = 声明工具 === undefined
             ? deps.subagentTools
-            : [...new Set(声明工具)].flatMap((name) => (deps.subagentTools ?? []).filter((t) => t.name === name))
+            : [...new Set(声明工具.map((n) => resolveToolName(n, 可用名)).filter((n): n is string => n !== undefined))]
+              .flatMap((name) => (deps.subagentTools ?? []).filter((t) => t.name === name))
 
           /**
            * S8：节点级重试 / 中断。

@@ -13,9 +13,9 @@
 
 
 - AGENT_SYSTEM_PROMPT 增三层行为引导（防 shell 裸干 + 新机制用法）：
-  ① 工具选择偏好：glob/grep/read_file/edit/write_file 专用，明确禁 cat/head/sed -i/find/ls/rg 代替；bash 仅执行/测试/验证；
-  ② 结果预算续读：超限 `<persisted-output>` stub 用 read_file 读其路径续完整，勿重复跑大命令；read 同窗「内容未变」引用上文；
-  ③ 文件门行为：path 绝对路径、read 大文件 offset/limit、write/edit 先 read_file、文件已变化先重读、小改优先 edit。
+  ① 工具选择偏好：glob/grep/read/edit/write 专用，明确禁 cat/head/sed -i/find/ls/rg 代替；bash 仅执行/测试/验证；
+  ② 结果预算续读：超限 `<persisted-output>` stub 用 read 读其路径续完整，勿重复跑大命令；read 同窗「内容未变」引用上文；
+  ③ 文件门行为：path 绝对路径、read 大文件 offset/limit、write/edit 先 read、文件已变化先重读、小改优先 edit。
 - 保留执行纪律（真实测试验证 / 自主分步 / error 不盲目重试）。
 - 工具 description 补齐绝对路径/offset/先读约束。断言测试 `test/agent/prompt.test.ts` 6 例锁定关键引导词，防回归。
 

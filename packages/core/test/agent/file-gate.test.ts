@@ -71,14 +71,14 @@ describe('read 去重（file_unchanged）', () => {
 })
 
 describe('write/edit read-first + 防陈旧', () => {
-  it('write 已存在文件未先 read → deny（含需先 read_file）', async () => {
+  it('write 已存在文件未先 read → deny（含需先 read）', async () => {
     const dir = await tempDir()
     const p = join(dir, 'a.txt')
     await writeFile(p, 'x', 'utf8')
     const { state, readSet } = fresh()
     const g = await gateFileAccess({ op: 'write', path: p, state, readSet })
     expect(g.action).toBe('deny')
-    if (g.action === 'deny') expect(g.message).toContain('需先 read_file')
+    if (g.action === 'deny') expect(g.message).toContain('需先 read')
   })
 
   it('write 新文件（不存在）无需先 read → run', async () => {
@@ -124,7 +124,7 @@ describe('write/edit read-first + 防陈旧', () => {
     const { state, readSet } = fresh()
     const g = await gateFileAccess({ op: 'edit', path: p, state, readSet })
     expect(g.action).toBe('deny')
-    if (g.action === 'deny') expect(g.message).toContain('需先 read_file')
+    if (g.action === 'deny') expect(g.message).toContain('需先 read')
   })
 })
 

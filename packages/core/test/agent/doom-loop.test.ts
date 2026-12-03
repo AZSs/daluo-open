@@ -28,7 +28,7 @@ describe('指纹：同一个调用换键序也算同一个', () => {
   })
 
   it('不同工具名 / 不同值 ⇒ 不同指纹（否则会误报"重复"）', () => {
-    expect(调用指纹('read_file', { path: '/a' })).not.toBe(调用指纹('write_file', { path: '/a' }))
+    expect(调用指纹('read', { path: '/a' })).not.toBe(调用指纹('write', { path: '/a' }))
     expect(调用指纹('bash', { command: 'ls a' })).not.toBe(调用指纹('bash', { command: 'ls b' }))
   })
 })
@@ -57,11 +57,11 @@ describe('createDoomLoopListener（tools/execute listener）', () => {
     const listener = createDoomLoopListener({ confirm: async (q) => { 问.push(q); return true } })
     const 执行: number[] = []
     for (let i = 1; i <= 3; i += 1) {
-      await listener(exec('read_file', { path: '/a' }), async () => { 执行.push(i); return 成功() })
+      await listener(exec('read', { path: '/a' }), async () => { 执行.push(i); return 成功() })
     }
     expect(执行, '三次都真的执行了（问只是问，不是拦）').toEqual([1, 2, 3])
     expect(问).toHaveLength(1)
-    expect(问[0], '问句要说清重复的是哪件事').toContain('read_file')
+    expect(问[0], '问句要说清重复的是哪件事').toContain('read')
     expect(问[0]).toContain('/a')
     expect(问[0]).toContain('第 3 次')
     expect(问[0], '要说出"为什么值得停一下"').toContain('世界没有变')
@@ -70,18 +70,18 @@ describe('createDoomLoopListener（tools/execute listener）', () => {
   it('允许之后**同一次连续重复里不再问**（否则它自己成了骚扰源）', async () => {
     let 问次数 = 0
     const listener = createDoomLoopListener({ confirm: async () => { 问次数 += 1; return true } })
-    for (let i = 1; i <= 6; i += 1) await listener(exec('read_file', { path: '/a' }), 成功)
+    for (let i = 1; i <= 6; i += 1) await listener(exec('read', { path: '/a' }), 成功)
     expect(问次数).toBe(1)
   })
 
   it('拒绝 ⇒ 不执行，且**后续同指纹直接报错不再问**', async () => {
     let 问次数 = 0
     const listener = createDoomLoopListener({ confirm: async () => { 问次数 += 1; return false } })
-    for (let i = 1; i <= 2; i += 1) await listener(exec('read_file', { path: '/a' }), 成功)
-    const 拒 = await listener(exec('read_file', { path: '/a' }), 成功)
+    for (let i = 1; i <= 2; i += 1) await listener(exec('read', { path: '/a' }), 成功)
+    const 拒 = await listener(exec('read', { path: '/a' }), 成功)
     expect(拒.kind).toBe('error')
     if (拒.kind === 'error') expect(拒.message).toContain('用户拒绝继续重复')
-    const 后续 = await listener(exec('read_file', { path: '/a' }), 成功)
+    const 后续 = await listener(exec('read', { path: '/a' }), 成功)
     expect(后续.kind).toBe('error')
     expect(问次数, '同一件事不该问第三遍').toBe(1)
   })
@@ -89,13 +89,13 @@ describe('createDoomLoopListener（tools/execute listener）', () => {
   it('中间插了别的调用 ⇒ 连续计数清零，重新数', async () => {
     let 问次数 = 0
     const listener = createDoomLoopListener({ confirm: async () => { 问次数 += 1; return true } })
-    await listener(exec('read_file', { path: '/a' }), 成功)
-    await listener(exec('read_file', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
     await listener(exec('bash', { command: 'ls' }), 成功) // 打断
-    await listener(exec('read_file', { path: '/a' }), 成功)
-    await listener(exec('read_file', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
     expect(问次数, '被打断后只有 2 连，不该问').toBe(0)
-    await listener(exec('read_file', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
     expect(问次数, '重新数到第 3 次才问（打断不是暂停）').toBe(1)
   })
 
@@ -103,7 +103,7 @@ describe('createDoomLoopListener（tools/execute listener）', () => {
     const listener = createDoomLoopListener()
     const 结果: string[] = []
     for (let i = 1; i <= 3; i += 1) {
-      const r = await listener(exec('read_file', { path: '/a' }), async () => { 结果.push(`跑${i}`); return 成功() })
+      const r = await listener(exec('read', { path: '/a' }), async () => { 结果.push(`跑${i}`); return 成功() })
       if (r.kind === 'error') 结果.push('拒')
     }
     expect(结果).toEqual(['跑1', '跑2', '拒'])
@@ -112,7 +112,7 @@ describe('createDoomLoopListener（tools/execute listener）', () => {
   it('换了入参就算新调用（同一个工具换个文件不算重复）', async () => {
     let 问次数 = 0
     const listener = createDoomLoopListener({ confirm: async () => { 问次数 += 1; return true } })
-    for (const p of ['/a', '/b', '/c', '/d']) await listener(exec('read_file', { path: p }), 成功)
+    for (const p of ['/a', '/b', '/c', '/d']) await listener(exec('read', { path: p }), 成功)
     expect(问次数).toBe(0)
   })
 })
@@ -142,7 +142,7 @@ describe('等待语义：工具自报 unchanged 的同参重复不算打转', ()
     let 问次数 = 0
     const listener = createDoomLoopListener({ confirm: async () => { 问次数 += 1; return true } })
     // 完全相同的入参 + 完全相同的输出，但工具没说自己在等 ⇒ 这就是打转
-    for (let i = 1; i <= 3; i += 1) await listener(exec('read_file', { path: '/a' }), 成功)
+    for (let i = 1; i <= 3; i += 1) await listener(exec('read', { path: '/a' }), 成功)
     expect(问次数).toBe(1)
   })
 
@@ -179,12 +179,12 @@ describe('等待语义：工具自报 unchanged 的同参重复不算打转', ()
 
   it('被拒是**结果**、不是等待：拒绝之后不许因为「上次在等」把已拒的调用重新放行', async () => {
     const listener = createDoomLoopListener({ confirm: async () => false })
-    await listener(exec('read_file', { path: '/a' }), 成功)
-    await listener(exec('read_file', { path: '/a' }), 成功)
-    const 拒 = await listener(exec('read_file', { path: '/a' }), 在等)
+    await listener(exec('read', { path: '/a' }), 成功)
+    await listener(exec('read', { path: '/a' }), 成功)
+    const 拒 = await listener(exec('read', { path: '/a' }), 在等)
     expect(拒.kind).toBe('error')
     // 关键：`不执行` 分支必须记「没在等」——否则下一次会走等待豁免，把用户的拒绝悄悄绕过
-    const 又 = await listener(exec('read_file', { path: '/a' }), 在等)
+    const 又 = await listener(exec('read', { path: '/a' }), 在等)
     expect(又.kind, '拒绝不被下一次调用当成等待而重放').toBe('error')
   })
 })

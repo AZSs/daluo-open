@@ -64,7 +64,7 @@ function 解码基线(bytes: Uint8Array): string | undefined {
   return Buffer.from(text, 'utf8').equals(Buffer.from(bytes)) ? text : undefined
 }
 
-/** 按行切（与 read_file 的 `lineModel` 同口径：末行换行不算额外一行）。 */
+/** 按行切（与 read 的 `lineModel` 同口径：末行换行不算额外一行）。 */
 function 切行(text: string): string[] {
   if (text === '') return []
   const lines = text.split(/\r?\n/)
@@ -128,8 +128,8 @@ function 刷新基线(state: FileState, path: string, 种子: FileStamp, mtimeMs
   const 内容 = 解码基线(bytes)
   // `size` 必须一起刷新：它是 S1 写前 CAS 的一级判据；只刷 mtime/hash 会让「提醒已把当前内容展示给
   // 模型、它照着改」仍然被大小判据拒掉（file-change-reminder-runner 的真实用例抓到的）。
-  // `dirty: true`：提醒已经把新内容展示给模型，但上一次 `read_file` 的正文是旧版 ——
-  // 若下次 read 命中 dedupe 会回「内容与上次 read_file 一致」（假话）。标脏强制它真读一次。
+  // `dirty: true`：提醒已经把新内容展示给模型，但上一次 `read` 的正文是旧版 ——
+  // 若下次 read 命中 dedupe 会回「内容与上次 read 一致」（假话）。标脏强制它真读一次。
   const 新: FileStamp = { ...种子, mtimeMs, size: bytes.byteLength, dirty: true, contentHash: 字节指纹(bytes) }
   if (内容 === undefined) delete 新.content
   else 新.content = 内容

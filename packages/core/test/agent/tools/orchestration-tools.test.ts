@@ -255,7 +255,7 @@ describe('[AC-42] 剩余 P2：非法输入不许抛/静默/泄漏内部名（U-2
     expect(pick(rm), '★ remove 必须在**删除之前**取 realpath').toBe(pick(add))
   })
 
-  it('★ `write_file` 写目录 ⇒ 说人话，**不许泄漏内部 tmp 路径**', async () => {
+  it('★ `write` 写目录 ⇒ 说人话，**不许泄漏内部 tmp 路径**', async () => {
     const dir = await mkdtempSync(join(tmpdir(), 'daluo-u26-'))
     清理.push(dir)
     mkdirSync(join(dir, 'adir'), { recursive: true })

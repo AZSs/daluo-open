@@ -119,7 +119,7 @@ function recordingLlm(
 /** 一次工具往返的脚本：第 1 次要求调工具，之后给文本。 */
 const toolThenText = (n: number): Record<string, unknown> =>
   n === 1
-    ? { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'a.txt' }) } }] }
+    ? { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'a.txt' }) } }] }
     : { role: 'assistant', content: '看完了' }
 
 describe('② 真请求：工具循环里第 2 次请求以第 1 次为前缀', () => {
@@ -132,7 +132,7 @@ describe('② 真请求：工具循环里第 2 次请求以第 1 次为前缀', 
       await new AgentRunner().run({
         prompt: '读一下 a.txt', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         env: { cwd: dir },
-        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'hi' } } }],
+        tools: [{ name: 'read', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'hi' } } }],
       })
     } finally {
       await decision.fiber.dispose()
@@ -164,7 +164,7 @@ describe('③ 压缩摘要那次调用复用主请求的前缀（暖前缀）', 
         prompt: '读一下 a.txt', sessionId: 's1', logFile: join(dir, 's.jsonl'), llm, decision,
         env: { cwd: dir },
         compact: { contextWindowTokens: 10_000, keepMessages: 2, enableLlmSummary: true },
-        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'hi' } } }],
+        tools: [{ name: 'read', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'hi' } } }],
       })
     } finally {
       await decision.fiber.dispose()
@@ -221,7 +221,7 @@ describe('③ 压缩摘要那次调用复用主请求的前缀（暖前缀）', 
         // 「剩余上下文不足以生成语义摘要」直接降级成规则摘要（实测阈值=窗口=2_400 时剩余 −1572）。
         // 所以窗口给 20k、用预留把**阈值**压回 2_500：threshold = 20_000 − 17_500 − 0 = 2_500。
         compact: { contextWindowTokens: 20_000, reserveOutputTokens: 17_000, bufferTokens: 0, keepMessages: 40, enableLlmSummary: true },
-        tools: [{ name: 'read_file', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(8_000) } } }],
+        tools: [{ name: 'read', description: 'r', parameters: { type: 'object' }, readOnly: true, async run() { return { kind: 'success' as const, output: 'x'.repeat(8_000) } } }],
       })
     } finally {
       await decision.fiber.dispose()

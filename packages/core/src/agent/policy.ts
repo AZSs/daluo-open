@@ -80,7 +80,7 @@ export interface PolicyConfig {
    * 为什么需要它：技能随产品的代码仓走（`<repo>/skills`，git 管理），而**工作目录在别处**
    * ——技能目录自动进这个白名单，模型才能跑技能自带的取证脚本。
    *
-   * **只加读，不加写**：`read_file`/`lsp` 这类只读工具的越界判定放行这些根，
+   * **只加读，不加写**：`read`/`lsp` 这类只读工具的越界判定放行这些根，
    * `write`/`edit`/`multiedit` **不看它**（写仍限 `cwd`）；沙箱侧也是只读绑定。
    * 与 `skillRoots` 是同一份事实——装配时自动并入，产品不必写两遍（分两处写必然漂）。
    */
@@ -792,7 +792,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       const paths = extractPaths(input)
       /**
        * **可及根**（R16）：只读工具多认 `readOnlyRoots`（技能目录），**写工具只看 `cwd`**。
-       * 这条分界就是"只加读、不加写"的落点——同一个路径，`read_file` 放行、`write` 仍拒。
+       * 这条分界就是"只加读、不加写"的落点——同一个路径，`read` 放行、`write` 仍拒。
        */
       const 只读工具 = exec.meta?.readOnly === true
       const 可及根 = 只读工具 ? [config.cwd, ...(config.readOnlyRoots ?? [])] : [config.cwd]
@@ -806,7 +806,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           /**
            * **跨根的「读」改成问一句，不再不问就拒**（刀60，spec/policy.md 演进节）。
            *
-           * 真实现场（用户贴的 TUI 帧）：`read_file` 读一个**上游/兄弟项目**的绝对路径，回一句
+           * 真实现场（用户贴的 TUI 帧）：`read` 读一个**上游/兄弟项目**的绝对路径，回一句
            * 「仍被拒（路径在允许工作目录之外）」——用户的原话是「这是为什么」。查下来的答案是：
            * 这里对**读**与**写**用了同一条硬墙。写跨出去确实是硬墙（手滑会毁家目录），但读跨出去
            * 只是「要不要让它看这份文件」，那正是**该问人**的事——尤其在 TUI 已经有确认条的今天
@@ -858,7 +858,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        *
        * **只重写、不早退**（issue #29）：此前这里是 `return { kind: 'allow', input: 重写后 }`，
        * 发生在下面那道「副作用文件写降 ask」的闸**之前** —— 于是 `read-only` / `workspace` 档下
-       * `write_file {path:"inside.txt"}`（相对）直接落盘，同一操作换成绝对路径才会 ask。
+       * `write {path:"inside.txt"}`（相对）直接落盘，同一操作换成绝对路径才会 ask。
        * 同一策略两条路径两种结果，实际效果是**档位失效**（无 TTY/CI 时本应 fail-safe 拒的写被静默放行）。
        * 现在重写结果只落到 `走线`，闸对两种写法一视同仁。
        */
@@ -881,7 +881,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         return 有.slice(0, 3).join('；') + (有.length > 3 ? `（另有 ${有.length - 3} 处）` : '')
       })()
       const 说明段 = 改动说明 === '' ? '' : `；说明：${改动说明}`
-      // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read_file/lsp）自动
+      // workspace/read-only profile 下有副作用路径工具（write/edit/multiedit）降 ask；只读（read/lsp）自动
       if (exec.meta?.readOnly === false) {
         if (!pathToolAutoApprove(getProfile(), false, config.autoApproveEdits === true)) {
           return 问(`${exec.toolName} 需用户确认（profile=${getProfile()} 文件写无沙箱保护）${说明段}`, 走线, { 可会话记忆: true, 风险档: 'medium' })

@@ -59,7 +59,7 @@ function sequencedLlm(responses: { content?: string | null; toolCalls?: LlmToolC
 async function 跑一轮改文件(cwd: string, logFile: string, from: string, to: string, prompt: string): Promise<void> {
   const target = join(cwd, 'a.txt')
   const llm = sequencedLlm([
-    { toolCalls: [call(`r-${from}`, 'read_file', { path: target })] },
+    { toolCalls: [call(`r-${from}`, 'read', { path: target })] },
     { toolCalls: [call(`e-${from}`, 'edit', { path: target, old_string: from, new_string: to })] },
     { content: '改好了' },
   ])

@@ -37,8 +37,8 @@ function 跑(根: string): { code: number; out: string } {
 
 describe('解析工具表（纯函数）', () => {
   it('★ 只认「## 工具清单」段，readOnly 只接受 true/false', () => {
-    const md = '## 别的\n| x | true | n |\n## 工具清单\n| 工具 | readOnly | 说明 |\n|---|---|---|\n| `read_file` | true | 读 |\n| bash | false | 跑 |\n## 后面\n| ghost | true | 不算 |\n'
-    expect(解析工具表(md).map((r) => [r.name, r.readOnly])).toEqual([['read_file', true], ['bash', false]])
+    const md = '## 别的\n| x | true | n |\n## 工具清单\n| 工具 | readOnly | 说明 |\n|---|---|---|\n| `read` | true | 读 |\n| bash | false | 跑 |\n## 后面\n| ghost | true | 不算 |\n'
+    expect(解析工具表(md).map((r) => [r.name, r.readOnly])).toEqual([['read', true], ['bash', false]])
     expect(() => 解析工具表('## 工具清单\n| x | maybe | n |\n')).toThrow(/readOnly/)
   })
 })
@@ -66,7 +66,7 @@ describe('真跑闸', () => {
     清理.push(空)
     expect(跑(空).code).toBe(2)
     const 少 = 临时根()
-    writeFileSync(join(少, 'spec', 'tools.md'), '## 工具清单\n| 工具 | readOnly | 说明 |\n|---|---|---|\n| `read_file` | true | 读 |\n')
+    writeFileSync(join(少, 'spec', 'tools.md'), '## 工具清单\n| 工具 | readOnly | 说明 |\n|---|---|---|\n| `read` | true | 读 |\n')
     const r = 跑(少)
     expect(r.code).toBe(2)
     expect(r.out, `下限 ${MIN_工具行}`).toContain('下限')

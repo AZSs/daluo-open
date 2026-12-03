@@ -73,7 +73,7 @@ describe('dontAsk / plan 的接线（真装配，不是源码子串）', () => {
       confirm: async (q) => { 问过.push(q); return true },
     })
     const out = await dispatchPreExecute(s.decision, {
-      toolCallId: 'c1', toolName: 'read_file', input: { path: '/etc/passwd' },
+      toolCallId: 'c1', toolName: 'read', input: { path: '/etc/passwd' },
       meta: { pathScoped: true, readOnly: true } as never,
     })
     expect(out.kind, 'dontAsk = 不弹、直接拒').toBe('deny')
@@ -91,7 +91,7 @@ describe('dontAsk / plan 的接线（真装配，不是源码子串）', () => {
       confirm: async () => true, permissionMode: 'default',
     })
     const out = await dispatchPreExecute(s.decision, {
-      toolCallId: 'c2', toolName: 'read_file', input: { path: '/etc/passwd' },
+      toolCallId: 'c2', toolName: 'read', input: { path: '/etc/passwd' },
       meta: { pathScoped: true, readOnly: true } as never,
     })
     expect(out.kind).toBe('ask')
@@ -162,7 +162,7 @@ describe('dontAsk / plan 的接线（真装配，不是源码子串）', () => {
       configHome: await tempDir(), confirm: async () => { 问过 += 1; return true },
     })
     const 写 = await dispatchPreExecute(s.decision, {
-      toolCallId: 'w1', toolName: 'write_file', input: { path: join(cwd, 'a.txt'), content: 'x' },
+      toolCallId: 'w1', toolName: 'write', input: { path: join(cwd, 'a.txt'), content: 'x' },
       // `readOnly: false` 必须显式给：policy 的路径门就是按它分流（缺省 undefined 会落到「非路径工具放行」）
       meta: { pathScoped: true, readOnly: false } as never,
     })

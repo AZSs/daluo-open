@@ -83,3 +83,74 @@ describe('ToolRegistry', () => {
     expect(d2).toHaveBeenCalledTimes(1)
   })
 })
+
+/**
+ * `T-04`：模型写的名字 → 规范名。四层顺序：精确 → 旧名 → 跨 harness 别名 → 大小写不敏感且唯一。
+ * 两条硬约束：**歧义不猜**、**restriction 不放行的名字不能借归一变得可用**。
+ */
+describe('resolveName', () => {
+  const regWith = (...names: string[]): ToolRegistry => {
+    const reg = new ToolRegistry()
+    for (const n of names) reg.register(tool(n))
+    return reg
+  }
+
+  it('精确名原样返回', () => {
+    expect(regWith('read', 'bash').resolveName('read')).toBe('read')
+  })
+
+  it('★ 精确名优先于别名（删掉精确层会红）：同时注册 task 与 subagent ⇒ task 指 task 自身', () => {
+    // 别名表里 `task`→`subagent`；没有精确层时 `task` 会被别名抢走。
+    expect(regWith('task', 'subagent').resolveName('task')).toBe('task')
+    // 大小写变体同样优先于别名（`Task` 在真有 `task` 时指 `task`，不是 `subagent`）。
+    expect(regWith('task', 'subagent').resolveName('Task')).toBe('task')
+  })
+
+  it('大小写不敏感且唯一命中：Read→read、BASH→bash', () => {
+    const reg = regWith('read', 'bash')
+    expect(reg.resolveName('Read')).toBe('read')
+    expect(reg.resolveName('BASH')).toBe('bash')
+  })
+
+  it('本仓旧名：read_file→read、write_file→write', () => {
+    const reg = regWith('read', 'write')
+    expect(reg.resolveName('read_file')).toBe('read')
+    expect(reg.resolveName('write_file')).toBe('write')
+  })
+
+  it('跨 harness 别名：TodoWrite→todo_write、Task/Agent→subagent、WebFetch→web_fetch', () => {
+    const reg = regWith('todo_write', 'subagent', 'web_fetch')
+    expect(reg.resolveName('TodoWrite')).toBe('todo_write')
+    expect(reg.resolveName('Task')).toBe('subagent')
+    expect(reg.resolveName('Agent')).toBe('subagent')
+    expect(reg.resolveName('WebFetch')).toBe('web_fetch')
+  })
+
+  it('歧义不猜：同层同时有 read 与 Read ⇒ 大小写不敏感那层放弃', () => {
+    const reg = regWith('read', 'Read')
+    expect(reg.resolveName('READ')).toBeUndefined()
+  })
+
+  it('未知名 / 空串 ⇒ undefined（不模糊匹配）', () => {
+    const reg = regWith('read')
+    expect(reg.resolveName('reed')).toBeUndefined()
+    expect(reg.resolveName('')).toBeUndefined()
+  })
+
+  it('restriction 不放行的名字不能借归一变得可用', () => {
+    const reg = regWith('subagent')
+    reg.restrict((t) => t.name !== 'subagent')
+    expect(reg.resolveName('Task')).toBeUndefined()
+  })
+
+  it('★ 归一口径与派发一致：子层注册、父层 restriction 挡住的工具不可归一（`list()` 会错觉可见）', () => {
+    const parent = new ToolRegistry()
+    const child = parent.child()
+    child.register(tool('foo'))
+    parent.restrict((t) => t.name !== 'foo')
+    // list() 认为可见，get() 拒绝 ⇒ 归一必须跟 get()（否则「归一到 foo、dispatch 却拒绝」）
+    expect(child.list().map((t) => t.name)).toEqual(['foo'])
+    expect(child.get('foo')).toBeUndefined()
+    expect(child.resolveName('foo')).toBeUndefined()
+  })
+})

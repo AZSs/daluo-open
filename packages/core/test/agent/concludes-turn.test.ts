@@ -65,7 +65,7 @@ function llmWith(responses: { toolCalls?: LlmToolCall[]; content?: string }[]): 
 }
 
 describe('Tool.concludesTurn 契约', () => {
-  it('exit_plan_mode 声明 concludesTurn；enter_plan_mode / read_file 不声明', async () => {
+  it('exit_plan_mode 声明 concludesTurn；enter_plan_mode / read 不声明', async () => {
     const { createEnterPlanModeTool } = await import('../../src/agent/tools/plan.ts')
     expect(createExitPlanModeTool(async () => undefined).concludesTurn).toBe(true)
     expect(createEnterPlanModeTool(async () => undefined).concludesTurn).toBeUndefined()
@@ -85,7 +85,7 @@ describe('runner E2E：交计划即收尾（事故回归）', () => {
       { toolCalls: [call('c2', 'stub_action', {})] },
       { toolCalls: [call('c3', 'exit_plan_mode', { plan: PLAN })] },
       // 第 4 轮**不该被请求**（收尾了）——故意给一个会继续探索的响应来证伪
-      { toolCalls: [call('c4', 'read_file', { path: '/nope' })] },
+      { toolCalls: [call('c4', 'read', { path: '/nope' })] },
     ])
     const result = await new AgentRunner().run({
       prompt: '先探索再给计划', sessionId: 's1', logFile, llm, decision,
@@ -107,7 +107,7 @@ describe('runner E2E：交计划即收尾（事故回归）', () => {
     const logFile = await tempLogFile()
     const decision = new Context()
     const { llm, calls } = llmWith([
-      { toolCalls: [call('c1', 'read_file', { path: join(await tempLogFile(), 'x.ts') })] },
+      { toolCalls: [call('c1', 'read', { path: join(await tempLogFile(), 'x.ts') })] },
       { content: '读完了' },
     ])
     const result = await new AgentRunner().run({

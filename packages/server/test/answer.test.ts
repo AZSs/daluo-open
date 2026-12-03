@@ -24,7 +24,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** mock LLM：先调 write_file 写 <path>，再文本收尾。 */
+/** mock LLM：先调 write 写 <path>，再文本收尾。 */
 function toolCallLlm(path: string): LlmClient {
   // 两处坑（我都踩过）：① `mockResolvedValue` 复用同一个 Response 实例，而 body 只能读一次
   // ⇒ 第二次调用抛「Body is unusable」；② **每次都回 tool_call** 会让完成契约纠正后又调一次工具
@@ -37,7 +37,7 @@ function toolCallLlm(path: string): LlmClient {
       choices: [toolCall
         ? { index: 0, finish_reason: 'tool_calls', message: {
             role: 'assistant', content: null,
-            tool_calls: [{ id: 'call_env', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path, content: 'ASK=1' }) } }],
+            tool_calls: [{ id: 'call_env', type: 'function', function: { name: 'write', arguments: JSON.stringify({ path, content: 'ASK=1' }) } }],
           } }
         : { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已处理' } }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })

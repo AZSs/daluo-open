@@ -82,7 +82,7 @@ async function 跑一轮改文件(cwd: string, logFile: string, from: string, to
   const target = join(cwd, 'a.txt')
   const llm = sequencedLlm([
     // edit 有 read-first 门（spec/edit-tool.md）：先读一次才放行
-    { toolCalls: [call(`r-${from}`, 'read_file', { path: target })] },
+    { toolCalls: [call(`r-${from}`, 'read', { path: target })] },
     { toolCalls: [call(`e-${from}`, 'edit', { path: target, old_string: from, new_string: to })] },
     { content: '改好了' },
   ])

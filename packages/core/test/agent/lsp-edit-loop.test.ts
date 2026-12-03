@@ -64,7 +64,7 @@ describe('write/edit 后置诊断 E2E（真 demo LSP server）', () => {
     const probe = createDiagnosticsProbeFromManager(manager, { timeoutMs: 5000 })
     // mock LLM：r1 新建含 BROKEN 文件 → r2 edit 修复 → r3 收尾
     const llm = sequencedLlm([
-      { toolCalls: [call('call_w', 'write_file', { path: file, content: 'const BROKEN = 1;\n' })] },
+      { toolCalls: [call('call_w', 'write', { path: file, content: 'const BROKEN = 1;\n' })] },
       { toolCalls: [call('call_e', 'edit', { path: file, old_string: 'BROKEN', new_string: 'OK' })] },
       { content: '写完并修复' },
     ])

@@ -32,7 +32,7 @@ import type { SessionEvent } from '../../src/session/event/schema.ts'
  */
 
 const TS = '2026-09-13T00:00:00.000Z'
-const TOOLS: VerificationTools = { mutationTools: ['write_file', 'edit', 'multiedit'], bashTool: 'bash' }
+const TOOLS: VerificationTools = { mutationTools: ['write', 'edit', 'multiedit'], bashTool: 'bash' }
 /**
  * 早先这里注入一条模式把 `node --test` 纳入候选（理由是「daluo 自家用 vitest，缺省表里没有它
  * ⇒ 不镀金」）。**2026-11-10 起缺省表里有了**（评测 `eval/suites/real/01` 跑出来的缺口：

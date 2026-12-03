@@ -81,7 +81,7 @@ describe('buildTraceTree：工具批次与调用', () => {
   it('★ 一个批次 + 两个结果 ⇒ 一个 span（含成败计数与实测耗时），调用各成子节点', () => {
     const tree = buildTraceTree([
       user(1),
-      assistant(2, { id: 'c1', name: 'grep' }, { id: 'c2', name: 'read_file' }),
+      assistant(2, { id: 'c1', name: 'grep' }, { id: 'c2', name: 'read' }),
       ev(3, { type: 'tool/batch', ignorable: true, toolCallIds: ['c1', 'c2'], startedAt: TS, ok: 1, failed: 1 }),
       ev(4, { type: 'tool/result', toolCallId: 'c1', output: { matches: [] } }),
       ev(5, { type: 'tool/result', toolCallId: 'c2', output: { error: '没这个文件' } }),
@@ -89,14 +89,14 @@ describe('buildTraceTree：工具批次与调用', () => {
     const batch = tree.runs[0]?.children[0]
     expect(batch).toMatchObject({ kind: 'tool-batch', fromSeq: 3, status: 'failed' })
     // 名字来自 assistant 的工具调用块（tool/result 自己不带工具名）
-    expect(batch?.children.map((c) => c.name)).toEqual(['grep', 'read_file'])
+    expect(batch?.children.map((c) => c.name)).toEqual(['grep', 'read'])
     expect(batch?.children.map((c) => c.status)).toEqual(['ok', 'failed'])
   })
 
   it('批次里没失败的调用 ⇒ status ok；结果缺一条 ⇒ 该调用 unfinished（不猜）', () => {
     const tree = buildTraceTree([
       user(1),
-      assistant(2, { id: 'c1', name: 'grep' }, { id: 'c2', name: 'read_file' }),
+      assistant(2, { id: 'c1', name: 'grep' }, { id: 'c2', name: 'read' }),
       ev(3, { type: 'tool/batch', ignorable: true, toolCallIds: ['c1', 'c2'], startedAt: TS, ok: 1, failed: 0 }),
       ev(4, { type: 'tool/result', toolCallId: 'c1', output: { matches: [] } }),
     ])

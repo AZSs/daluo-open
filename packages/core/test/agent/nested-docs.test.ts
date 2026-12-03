@@ -8,12 +8,12 @@ import { READ_FILE } from '../../src/agent/tools/names.ts'
 /**
  * **嵌套项目规范的懒注入**（`M-02`，对齐 CC `nested_memory` / wave `nestedMemory.ts`）。
  *
- * 钉四件事：① **只读触发**（`write_file`/`edit` 不算「读过这块」）；② **由远到近**、同目录 `AGENTS.md`
+ * 钉四件事：① **只读触发**（`write`/`edit` 不算「读过这块」）；② **由远到近**、同目录 `AGENTS.md`
  * 优先于 `CLAUDE.md`；③ 仓根不注入（已常驻）、仓外不注入；④ 没有就一个字都不加（零回归）。
  */
 const 根 = '/repo'
 
-/** 一条成功的 read_file 调用。 */
+/** 一条成功的 read 调用。 */
 const 读 = (path: string, ok = true) => ({
   toolName: READ_FILE,
   input: { path },
@@ -32,8 +32,8 @@ describe('nestedDocsFor：从调用历史推导该注入哪些子目录规范', 
     expect(docs.map((d) => d.path)).toEqual(['/repo/packages/x/AGENTS.md', '/repo/packages/x/CLAUDE.md'])
   })
 
-  it('★ **只读触发**：write_file / edit / bash 都不算「读过这块」', () => {
-    for (const toolName of ['write_file', 'edit', 'multiedit', 'bash', 'grep', 'glob']) {
+  it('★ **只读触发**：write / edit / bash 都不算「读过这块」', () => {
+    for (const toolName of ['write', 'edit', 'multiedit', 'bash', 'grep', 'glob']) {
       const { docs } = nestedDocsFor({
         cwd: 根, calls: [{ toolName, input: { path: '/repo/packages/x/a.ts' }, output: 'ok' }],
         read: reader({ '/repo/packages/x/AGENTS.md': 'x' }),
@@ -141,7 +141,7 @@ describe('预算与稳定性（第一轮审查补）', () => {
     const 块 = buildContextBlock(parts)!
     expect(块.length, '整块不许超过 buildContextBlock 的单块上限').toBeLessThanOrEqual(MAX_CONTEXT_BLOCK_CHARS + 200)
     expect(块, '放不下的要如实说，别静默丢').toContain('没放下')
-    expect(块).toContain('read_file')
+    expect(块).toContain('read')
   })
 
   it('★ 同深度按路径字典序（顺定不靠 Map 插入序）', () => {
@@ -207,7 +207,7 @@ describe('端到端：子包规范真的进了下一轮请求', () => {
         n += 1
         请求体s.push(String(init.body))
         const message = n === 1
-          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
+          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
           : { role: 'assistant', content: '读完了' }
         return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
       }) as unknown as typeof fetch
@@ -253,7 +253,7 @@ describe('DALUO_PROJECT_DOCS=off 也盖住子目录注入', () => {
         n += 1
         请求体s.push(String(init.body))
         const message = n === 1
-          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
+          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
           : { role: 'assistant', content: '读完了' }
         return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
       }) as unknown as typeof fetch
@@ -349,7 +349,7 @@ describe('开关的生效值走 ctx（不靠 process.env）', () => {
         n += 1
         请求体s.push(String(init.body))
         const message = n === 1
-          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
+          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
           : { role: 'assistant', content: '读完了' }
         return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
       }) as unknown as typeof fetch
@@ -393,7 +393,7 @@ describe('跨轮去重：同子树的第二份文件不再追加一遍规范', (
       const fetchMock = (async (_u: string, init: RequestInit) => {
         n += 1
         请求体s.push(String(init.body))
-        const 读某个 = (f: string, id: string) => ({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', f) }) } }] })
+        const 读某个 = (f: string, id: string) => ({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', f) }) } }] })
         const message = n === 1 ? 读某个('a.ts', 'c1') : n === 2 ? 读某个('b.ts', 'c2') : { role: 'assistant', content: '好了' }
         return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n <= 2 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
       }) as unknown as typeof fetch
@@ -451,7 +451,7 @@ describe('块次序：nested-docs 在 memory 之前', () => {
         n += 1
         请求体s.push(String(init.body))
         const message = n === 1
-          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
+          ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'packages', 'x', 'a.ts') }) } }] }
           : { role: 'assistant', content: '好了' }
         return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
       }) as unknown as typeof fetch
