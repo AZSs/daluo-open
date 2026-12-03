@@ -111,6 +111,10 @@ export interface Session {
   projectDocs?: import('@daluo/core/internal').ProjectDocs
   /** `DALUO_PROJECT_DOCS=off` 生效值（与根规范同开同关，透传给 runner）。 */
   projectDocsDisabled: boolean
+  agentPrompt?: string
+  agentToolAllowlist?: readonly string[]
+  agentSkillAllowlist?: readonly string[]
+  agentSubagentRoles?: readonly import('@daluo/core').SubagentRole[]
   /** 运行预算（spec/budget.md「产品入口缺省」）：主会话缺省 maxTurns 200。 */
   budget: import('@daluo/core').RunBudget
   /** 定价表（spec/pricing.md，G7-31）：`budget.maxCost` 的计价依据（没配就没有）。 */
@@ -179,6 +183,7 @@ export async function buildSession(
   命令行关自动召回 = false,
   resolveUnknownOutcome = false,
   permissionModeRaw?: string,
+  agent?: import('@daluo/core').AgentProfile,
 ): Promise<Session> {
   // 会话装配（G4 收口）：policy + guardian + escalation + 工具 + 确认通道一处装配，三入口共用
   //
@@ -195,6 +200,7 @@ export async function buildSession(
      * 每个入口各写一次 `setAsk` 就必然漏一处——TUI 这里此前正是漏的那一处（2026-11-25 独立审查抓到）。
      */
     ...(提问?.可用 ? { cuaAsk: 提问.ask } : {}),
+    ...(agent !== undefined ? { agent } : {}),
     ...(提问 !== undefined
       ? (提问.可用 ? { confirm: 提问.confirm } : {})
       : { confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }) }),
@@ -243,6 +249,10 @@ export async function buildSession(
     skillExec: s.skillExec,
     skillRunContext: s.skillRunContext,
     tools: s.tools as never[], // 内置 + 插件（spec/plugin-tools.md）
+    ...(s.agentPrompt !== undefined ? { agentPrompt: s.agentPrompt } : {}),
+    ...(s.agentToolAllowlist !== undefined ? { agentToolAllowlist: s.agentToolAllowlist } : {}),
+    ...(s.agentSkillAllowlist !== undefined ? { agentSkillAllowlist: s.agentSkillAllowlist } : {}),
+    ...(s.agentSubagentRoles !== undefined ? { agentSubagentRoles: s.agentSubagentRoles } : {}),
     requireGoalCompletion: s.goalMode, // 目标模式（缺省关）
     ...(resolveUnknownOutcome ? { resolveUnknownOutcome: true } : {}),
     ...(s.confirm ? { confirm: s.confirm } : {}),
@@ -299,6 +309,10 @@ export function runOpts(s: Session, memorySession: Session['memorySession']) {
     llm: s.llm,
     decision: s.decision,
     tools: s.tools,
+    ...(s.agentToolAllowlist !== undefined ? { toolAllowlist: s.agentToolAllowlist } : {}),
+    ...(s.agentSkillAllowlist !== undefined ? { skillAllowlist: s.agentSkillAllowlist } : {}),
+    ...(s.agentSubagentRoles !== undefined ? { subagentRoles: s.agentSubagentRoles } : {}),
+    ...(s.agentPrompt !== undefined ? { extraSystem: s.agentPrompt } : {}),
     skills: s.skills, // 技能注册表（spec/skill.md）
     budget: s.budget, // 运行预算（spec/budget.md）：主会话缺省 maxTurns 200
     ...(s.pricing !== undefined ? { pricing: s.pricing } : {}), // 成本预算要用的定价表（spec/pricing.md，G7-31）

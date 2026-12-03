@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentRunner, EventLog, LlmClient, SESSION_COMPACT_BUDGET } from '@daluo/core'
 import { loadSettingsSync, saveSettings, setSetting, SETTING_PERMISSION_RULES, SETTING_PERMISSION_READ_ONLY_PROGRAMS, SETTING_PRICING_MODELS, 解析权限规则, 自证概览, type PermissionRule } from '@daluo/core/internal'
 import { createConfirmChannel, dangerModeFromEnv, pluginLoadDeadlineMsFromEnv, setupSession } from '../src/cli-shared.ts'
+import { loadCliAgentProfile } from '../src/agent-profile.ts'
 
 /**
  * run/tui 会话装配（spec/agent-complete.md G4）：三入口装配曾各自内联而漂移——
@@ -47,6 +48,35 @@ describe('定价表随会话带出（spec/pricing.md，G7-31）', () => {
     expect(s2.pricing).toBeUndefined()
     await s2.assembly.close()
     await s2.decision.fiber.dispose()
+  })
+})
+
+describe('--agent 装配（spec/cli-agent.md）', () => {
+  it('setSession 应用档模型/工具/技能/正文/子代理（给三入口同一份）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await mkdir(join(cwd, '.daluo', 'agents'), { recursive: true })
+    await writeFile(join(cwd, '.daluo', 'agents', 'work.md'), '---\nmodel: pmodel\ntools: [read]\nskills: []\nmcp: []\nsubagents: []\n---\nAGENT_MARK\n')
+    const agent = loadCliAgentProfile('work', { cwd, env: ENV, configHome })
+    const s = await setupSession({ cwd, env: ENV, sessionId: 's1', configHome, agent })
+    try {
+      expect(s.llm.model).toBe('pmodel')
+      expect(s.tools.map((t) => t.name)).toEqual(['read'])
+      expect(s.agentPrompt).toContain('AGENT_MARK')
+      expect(s.agentSkillAllowlist).toEqual([])
+      expect(s.agentSubagentRoles).toEqual([])
+    } finally {
+      await s.assembly.close()
+      await s.decision.fiber.dispose()
+    }
+  })
+
+  it('未知档名 → CliUsageError 且带可用清单', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await mkdir(join(cwd, '.daluo', 'agents'), { recursive: true })
+    await writeFile(join(cwd, '.daluo', 'agents', 'work.md'), '---\n---\nX\n')
+    expect(() => loadCliAgentProfile('ghost', { cwd, env: ENV, configHome })).toThrow(/--agent ghost 加载失败.*可用：work/s)
   })
 })
 

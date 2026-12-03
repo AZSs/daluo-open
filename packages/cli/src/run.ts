@@ -19,6 +19,7 @@ import type { SessionEvent } from '@daluo/core'
 import { EventLog, applyMods, globalSettingsFile, interruptedCallsReport, maybeAutoTitle, projectWorkflowsFile, readWorkflowDefinitions, serializeEvent } from '@daluo/core/internal'
 import { join } from 'node:path'
 import { sessionsDirOf, sessionIndexFileOf, toolResultsDirOf, setupSession, createConfirmChannel, 设置错位出声 } from './cli-shared.ts'
+import { loadCliAgentProfile } from './agent-profile.ts'
 import { userConfigDir } from './user-config.ts'
 import { permissionModeOf } from './permission-mode.ts'
 import { 直跑失败节点 } from './workflow-exit.ts'
@@ -401,6 +402,10 @@ async function main() {
   // 放在 setupSession 之前：缺值不许等到「会话已建好」才报。
   const personaMissing = missingValueError(parsed, 'persona')
   if (personaMissing !== undefined) throw new CliUsageError(personaMissing)
+  const agentMissing = missingValueError(parsed, 'agent')
+  if (agentMissing !== undefined || parsed.repeated.has('agent')) {
+    throw new CliUsageError(agentMissing ?? '--agent 只能给一次')
+  }
   // `--workflow` 缺值 fail loud（与 --persona 同档），且**在 setupSession 之前**先核对名字已注册：
   // 名字写错不该等到「会话已建好、日志已开」才报（`spec/workflow.md` 演进「流程注册表」）。
   const workflowMissing = missingValueError(parsed, 'workflow')
@@ -414,6 +419,8 @@ async function main() {
     }
   }
   const personaFile = parsed.options.get('persona')
+  const agentName = parsed.options.get('agent')
+  const agent = agentName === undefined ? undefined : loadCliAgentProfile(agentName, { cwd: process.cwd(), env: process.env })
   const resumeRaw = parsed.options.get('resume')
   // 跨 worktree / 跨项目寻址（G3-20）：本地优先，别处找到就**直接续**或给 cd 指路（提示走 stderr）。
   const resolved = resumeRaw ? await resolveResumeAcrossWorktrees(resumeRaw, process.cwd()) : undefined
@@ -436,6 +443,7 @@ async function main() {
     // 确认通道：有 tty 才可用（CI/管道 → undefined，保持 fail-safe deny 语义）
     confirm: createConfirmChannel({ isTTY: Boolean(process.stdin.isTTY) }),
     ...(personaFile !== undefined ? { personaFile } : {}),
+    ...(agent !== undefined ? { agent } : {}),
     permissionMode: permissionModeOf(parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode')),
   })
   const { llm, decision, assembly, memory, sessionId } = s
@@ -499,6 +507,10 @@ async function main() {
       // 入口已保证它与 prompt 互斥 —— 这里不做「空 prompt 也照发一次请求」的静默降级。
       prompt: 本轮提示,
       sessionId, logFile, llm, decision, tools: s.tools, // 内置 + 插件（spec/plugin-tools.md）
+      ...(s.agentToolAllowlist !== undefined ? { toolAllowlist: s.agentToolAllowlist } : {}),
+      ...(s.agentSkillAllowlist !== undefined ? { skillAllowlist: s.agentSkillAllowlist } : {}),
+      ...(s.agentSubagentRoles !== undefined ? { subagentRoles: s.agentSubagentRoles } : {}),
+      ...(s.agentPrompt !== undefined ? { extraSystem: s.agentPrompt } : {}),
       requireGoalCompletion: s.goalMode, // 目标模式（缺省关，DALUO_GOAL=1 开）
       skills: s.skills, // 技能注册表（spec/skill.md）
       // 技能运行时（spec/builtin-skills.md）：`allowed-tools` 的授权是 **run 级**——开跑前清空，

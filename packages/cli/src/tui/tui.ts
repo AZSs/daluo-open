@@ -21,6 +21,9 @@ import {
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
 import { setupSession, createConfirmChannel, charsPerTokenOf, makeNewSessionLogFile, sessionIndexFileOf, sessionsDirOf } from '../cli-shared.ts'
+import { loadCliAgentProfile } from '../agent-profile.ts'
+import { CliUsageError } from '../errors.ts'
+import type { AgentProfile } from '@daluo/core'
 import { 收尾后台任务 } from '../background-teardown.ts'
 import { 未识别旋钮提示 } from '../knob-notice.ts'
 import { 时长预警行 } from '../budget-notice.ts'
@@ -60,8 +63,8 @@ import { cliVersion } from '../version.ts'
 
 
 /** 一次性 headless：跑一轮并输出纯行（无 tty 依赖）。 */
-export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召回 = false): Promise<{ reply: string; output: string }> {
-  const s = await buildSession(cwd, undefined, undefined, 命令行关自动召回)
+export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召回 = false, agent?: AgentProfile): Promise<{ reply: string; output: string }> {
+  const s = await buildSession(cwd, undefined, undefined, 命令行关自动召回, false, undefined, agent)
   try {
     let model = emptyTui(`daluo TUI · model ${s.llm.model} · ${s.sessionId}`)
     const 工具 = 带遥测工具(
@@ -105,6 +108,11 @@ export async function tuiOnce(prompt: string, cwd: string, 命令行关自动召
 /** 交互面板（ink）。 */
 export async function tuiChat(argv: string[]): Promise<void> {
   const parsed = parseCliArgs(['tui', ...argv])
+  const agentMissing = parsed.missingValues.has('agent')
+  if (agentMissing) throw new CliUsageError('--agent 缺值（要省略就整个去掉 --agent）')
+  if (parsed.repeated.has('agent')) throw new CliUsageError('--agent 只能给一次')
+  const agentName = parsed.options.get('agent')
+  const agent = agentName === undefined ? undefined : loadCliAgentProfile(agentName, { cwd: process.cwd(), env: process.env })
   const oncePrompt = parsed.positional[0]
   const cwd = process.cwd()
   // 续跑（G5）：--resume <会话文件>（裸文件名补 .daluo/sessions 前缀）
@@ -114,7 +122,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   if (resolved?.note !== undefined) process.stderr.write(`${resolved.note}\n`)
   const resumeLog = resolved?.file
   if (oncePrompt) {
-    const { output } = await tuiOnce(oncePrompt, cwd, parsed.flags.has('no-auto-recall'))
+    const { output } = await tuiOnce(oncePrompt, cwd, parsed.flags.has('no-auto-recall'), agent)
     process.stdout.write(`${output}\n`)
     return
   }
@@ -123,7 +131,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   }
   // 提问/确认那一层的桥（刀58）：**在装配之前造**——`setupSession` 要把 `confirm` 接给 policy 的 ask 与 Guardian 的 `review`（两者都在工具执行时才会调，那时面板早已挂载）。
   const 提问 = createPromptBridge({ 可用: true })
-  const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'), parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode'))
+  const s = await buildSession(cwd, resumeLog, 提问, parsed.flags.has('no-auto-recall'), parsed.flags.has('resolve-unknown'), parsed.missingValues.has('permission-mode') ? '' : parsed.options.get('permission-mode'), agent)
   /**
    * **壳这一侧的会话身份**（刀17b `/new` `/resume`）：`buildSession` 之后它是可变的一份——换会话就是换这三个字符串 + 换一份记忆注入账。
    * **为什么不重建装配**（换会话看起来该「重开一个会话」）：装配是**工作区级**的——`setupSession`

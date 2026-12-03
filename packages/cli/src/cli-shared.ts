@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import { confirmChannelsOf, policyKnobsOf } from './permission-mode.ts'
+import { CliUsageError } from './errors.ts'
 
 import {
   assembleDecisionContext, goalModeFromEnv, mergeTools,
@@ -13,6 +14,7 @@ import {
   // 项目布局约定 + MCP 装配已移入 core：这里 import 供本文件内部使用，并在下方转出
   daluoDirOf, sessionsDirOf, sessionIndexFileOf, resolveSessionIndex, makeNewSessionLogFile,
   projectMemoryFile, globalMemoryFile, toolResultsDirOf, mcpAssemblyFromEnv,
+  agentAllowedNames, agentProfileRoots, applyAgentProfile, narrowSkills, parseMcpServersEnv, resolveAgentSubagentRoles,
   assembleTools, pluginMcpServers, sessionBudgetFromEnv, sessionCompactBudget, smallEditLinesFromEnv, verifyBudgetFromEnv, parsePlanModeEnv,
   loadSettingsForProject, loadSettingsSync, SETTING_AGENT_PERSONA_FILE, SETTING_PERMISSION_READ_ROOTS, SETTING_PERMISSION_RULES,
   SETTING_PERMISSION_READ_ONLY_PROGRAMS, 外部Hook配置, SETTING_PLUGINS_DISABLED,
@@ -190,6 +192,11 @@ export interface SessionSetup {
    * 解析出的身份文本 + 记忆归属 id。缺省 undefined = 缺省编程 agent（入口不再各自读人格文件）。
    */
   persona?: { id: string; text: string }
+  /** `--agent` 应用结果：给 entry 递 runner 的字段。 */
+  agentPrompt?: string
+  agentToolAllowlist?: readonly string[]
+  agentSkillAllowlist?: readonly string[]
+  agentSubagentRoles?: readonly import('@daluo/core').SubagentRole[]
   /** 内核装配 + CUA 扩层（cuaConsent 由 CLI 侧装配补上——core 的 ToolAssembly 已无此字段）。 */
   assembly: ToolAssembly & { cuaConsent?: CuaConsent }
   logFile: string
@@ -420,6 +427,8 @@ export async function setupSession(input: {
    * `MemoryStores.persona`（`spec/a4-memory.md` 人格记忆隔离）。缺省且设置里也没有 ⇒ 缺省编程 agent。
    */
   personaFile?: string
+  /** 已加载的 agent 档（`--agent`；入口负责把加载错误映射成 exit 42）。 */
+  agent?: import('@daluo/core').AgentProfile
   /** 用户配置目录（测试注入；缺省按 XDG 规则推）。 */
   configHome?: string
   permissionMode?: import('./permission-mode.ts').PermissionMode // --permission-mode（缺省 = 按 env：DALUO_PROFILE / DALUO_DANGER）
@@ -468,7 +477,9 @@ export async function setupSession(input: {
     ...input.env,
   }
   const config = loadLlmConfig(env)
-  const llm = new LlmClient(config)
+  const 档 = input.agent
+  const 生效config = 档?.model !== undefined && 档.model !== 'inherit' ? { ...config, model: 档.model } : config
+  const llm = new LlmClient(生效config)
   // 危险模式（`DALUO_DANGER=1`）：不挂 Guardian + 权限档固定 danger-full（见 `dangerModeFromEnv`）。
   // 两者一起放开才叫「危险模式」——只关审查、档位却停在 workspace 的话，副作用动作照样会 ask。
   /**
@@ -694,11 +705,48 @@ export async function setupSession(input: {
   }
   const decision = plugins.ctx
   // 工具面：**已经是内置（含 escalate）+ 插件的合并结果**（R24；`spec/plugin-tools.md` 决策 4'）
-  const tools = [...plugins.tools]
+  const 原始tools = [...plugins.tools]
+  let 档允许: readonly string[] = []
+  let agentToolAllowlist: readonly string[] | undefined
+  let agentSkillAllowlist: readonly string[] | undefined
+  let agentSubagentRoles: readonly import('@daluo/core').SubagentRole[] | undefined
+  let agentPrompt: string | undefined
+  let tools = 原始tools
+  if (档 !== undefined) {
+    const 档用于 = 档.tools?.includes('*') ? { ...档, tools: undefined } : 档
+    const 配置根 = input.configHome ?? userConfigDir()
+    // 与 server 同源：显式 env + 插件声明的实际 server 名
+    const 插件Mcp = pluginMcpServers(配置根, { env, warn: (m) => console.warn(m) })
+    const mcpServerNames = [
+      ...(parseMcpServersEnv(env)?.servers ?? []).map((x) => x.serverName).filter((x): x is string => typeof x === 'string' && x !== ''),
+      ...插件Mcp.servers.map((x) => x.serverName).filter((x): x is string => typeof x === 'string' && x !== ''),
+    ]
+    try {
+      档允许 = agentAllowedNames(档用于, { hasSubagentRoles: (档用于.subagents?.length ?? 0) > 0 })
+      tools = [...applyAgentProfile(档用于, { tools: 原始tools, mcpServerNames, allowNames: 档允许 })]
+      if (档用于.tools !== undefined) agentToolAllowlist = [...档用于.tools, ...档允许]
+      agentSkillAllowlist = 档用于.skills
+      agentPrompt = 档用于.prompt
+      if (档用于.subagents !== undefined) {
+        agentSubagentRoles = resolveAgentSubagentRoles(档用于, agentProfileRoots(cwd, 配置根, env))
+      }
+    } catch (error) {
+      throw new CliUsageError(`--agent ${档.name} 应用失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   const goalMode = goalModeFromEnv(env)
+
   const ts = Date.now()
   // 技能注册表（spec/skill.md §5）：装配整块在 `skill-assembly.ts`（先者胜的根顺序 + `DALUO_SKILL_USER` 门）。
   const skills = 技能注册表(cwd, 技能根, env, input.configHome)
+  // 档的技能名单在这里校验：未知技能要在开跑前 42，不留给 runner 静默过滤
+  if (档?.skills !== undefined) {
+    try {
+      await narrowSkills(档, await skills.list({ cwd }))
+    } catch (error) {
+      throw new CliUsageError(`--agent ${档.name} 应用失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   // 定价表（spec/pricing.md，G7-31）：成本预算要用它。坏配置 ⇒ 出声 + 不带——随后 runner 若发现
   // 「设了 maxCost 却没有可用定价」会明确报错（那才是用户该看到的答案，而不是成本恒 0 的静默失效）。
   let pricing: PricingTable | undefined
@@ -715,7 +763,7 @@ export async function setupSession(input: {
   const 对外confirm = knobs.autoDenyAsks ? undefined : input.confirm
   return {
     llm,
-    llmConfig: config,
+    llmConfig: 生效config,
     decision,
     tools,
     goalMode,
@@ -725,6 +773,10 @@ export async function setupSession(input: {
     permissionModeAutoDeny: knobs.autoDenyAsks,
     memory,
     ...(persona !== undefined ? { persona: { id: persona.id, text: persona.text } } : {}),
+    ...(agentPrompt !== undefined ? { agentPrompt } : {}),
+    ...(agentToolAllowlist !== undefined ? { agentToolAllowlist } : {}),
+    ...(agentSkillAllowlist !== undefined ? { agentSkillAllowlist } : {}),
+    ...(agentSubagentRoles !== undefined ? { agentSubagentRoles } : {}),
     assembly,
     logFile: makeNewSessionLogFile(cwd, ts),
     sessionId: input.sessionId,

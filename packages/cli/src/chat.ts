@@ -22,6 +22,8 @@ import { 技能事实Of } from '@daluo/core'
 import { 改写技能行, 解析技能行 } from '@daluo/core/internal'
 import { applyMods, createIsolatedModManager, interruptedCallsReport, maybeAutoTitle, renameSession, setArchived, 自动召回开着 } from '@daluo/core/internal'
 import { makeNewSessionLogFile, toolResultsDirOf, setupSession, charsPerTokenOf, 设置错位出声 } from './cli-shared.ts'
+import { loadCliAgentProfile } from './agent-profile.ts'
+import { CliUsageError } from './errors.ts'
 import { createSubtaskBoard, 生产子任务依赖 } from './subtask.ts'
 import { permissionModeOf } from './permission-mode.ts'
 import { 收尾后台任务 } from './background-teardown.ts'
@@ -63,6 +65,10 @@ export interface ChatLoopOptions {
   llm: LlmClient
   decision: Context
   tools?: readonly Tool[]
+  agentToolAllowlist?: readonly string[]
+  agentSkillAllowlist?: readonly string[]
+  agentSubagentRoles?: readonly import('@daluo/core').SubagentRole[]
+  agentPrompt?: string
   /** 长会话上下文预算（缺省开启，见 chatMain）：request 发送前按 token 估算自动压缩。 */
   compact?: {
     contextWindowTokens?: number
@@ -245,6 +251,10 @@ export async function chatLoop(opts: ChatLoopOptions): Promise<void> {
         const result = await runner.run({
           prompt: 本轮提示,
           sessionId: opts.sessionId ?? opts.logFile, // 续跑时 runner 用历史 sessionId
+          ...(opts.agentToolAllowlist !== undefined ? { toolAllowlist: opts.agentToolAllowlist } : {}),
+          ...(opts.agentSkillAllowlist !== undefined ? { skillAllowlist: opts.agentSkillAllowlist } : {}),
+          ...(opts.agentSubagentRoles !== undefined ? { subagentRoles: opts.agentSubagentRoles } : {}),
+          ...(opts.agentPrompt !== undefined ? { extraSystem: opts.agentPrompt } : {}),
           ...(opts.skills ? { skills: opts.skills } : {}), // 技能注册表（spec/skill.md）
           // 技能运行时（`spec/builtin-skills.md` §3/§4 + `spec/skill-hooks.md`）：
           // 授权是 run 级（有 grants 就开跑前清空）；钩子事实按本工作区探测（只读 .git，不联网）。
@@ -509,6 +519,11 @@ export async function chatMain(argv: string[]): Promise<void> {
   // 文件读取与「设置里的默认人格」在 setupSession 里解析（那里同时管记忆归属签名，入口不各读一遍）。
   // `--persona` 覆盖设置 `agent.personaFile`。
   const parsedChat = parseCliArgs(['chat', ...argv])
+  const agentMissing = missingValueError(parsedChat, 'agent')
+  if (agentMissing !== undefined) throw new CliUsageError(agentMissing)
+  if (parsedChat.repeated.has('agent')) throw new CliUsageError('--agent 只能给一次')
+  const agentName = parsedChat.options.get('agent')
+  const agent = agentName === undefined ? undefined : loadCliAgentProfile(agentName, { cwd: process.cwd(), env: process.env })
   const personaMissing = missingValueError(parsedChat, 'persona')
   if (personaMissing !== undefined) throw new Error(`daluo chat: ${personaMissing}`)
   const personaFile = parsedChat.options.get('persona')
@@ -529,7 +544,7 @@ export async function chatMain(argv: string[]): Promise<void> {
   设置错位出声((line) => process.stderr.write(`${line}\n`))
   // 未识别的 `DALUO_*` 环境变量也先说一句（issue #45）：写错名字/旧版本旋钮此前一律静默
   未识别旋钮出声((line) => process.stderr.write(`${line}\n`))
-  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, permissionMode: permissionModeOf(parsedChat.missingValues.has('permission-mode') ? '' : parsedChat.options.get('permission-mode')), ...(personaFile !== undefined ? { personaFile } : {}) })
+  const s = await setupSession({ cwd, sessionId, confirm: ask.confirm, cuaAsk: ask.askQuestion, ...(agent !== undefined ? { agent } : {}), permissionMode: permissionModeOf(parsedChat.missingValues.has('permission-mode') ? '' : parsedChat.options.get('permission-mode')), ...(personaFile !== undefined ? { personaFile } : {}) })
   const { llm, decision, memory, assembly } = s
   /**
    * **readline `chat` 的 mod 面**（AC-43）：与 TUI/server 同一份 core 加载器/服务；
@@ -596,6 +611,10 @@ export async function chatMain(argv: string[]): Promise<void> {
       logFile,
       sessionId,
       skills: s.skills,
+      ...(s.agentToolAllowlist !== undefined ? { agentToolAllowlist: s.agentToolAllowlist } : {}),
+      ...(s.agentSkillAllowlist !== undefined ? { agentSkillAllowlist: s.agentSkillAllowlist } : {}),
+      ...(s.agentSubagentRoles !== undefined ? { agentSubagentRoles: s.agentSubagentRoles } : {}),
+      ...(s.agentPrompt !== undefined ? { agentPrompt: s.agentPrompt } : {}),
       skillGrants: s.skillGrants,
       skillExec: s.skillExec,
       skillRunContext: s.skillRunContext,
