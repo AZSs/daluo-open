@@ -80,7 +80,7 @@ describe('插件 agents：发现/命名空间/安全子集（AC-1）', () => {
     const helper = loadAgentProfile('p:helper', 正确)
     expect(helper.description).toBe('通用助手')
     expect(helper.model, 'inherit ⇒ 跟随会话').toBeUndefined()
-    expect(helper.tools).toEqual(['Read', 'Grep'])
+    expect(helper.tools).toEqual(['read_file', 'grep'])
     expect(helper.skills).toEqual(['review'])
     expect(helper.scope).toBe('plugin')
     expect(helper.plugin).toBe('p')
@@ -89,6 +89,16 @@ describe('插件 agents：发现/命名空间/安全子集（AC-1）', () => {
     expect(helper.warnings?.some((w) => w.includes('permissionMode')), '危险键要进 warnings').toBe(true)
     const bug = loadAgentProfile('p:review:bug', 正确)
     expect(bug.model).toBe('fast-model')
+  })
+
+  it('[AC-1] ★ 插件 agent 的 disallowedTools/mcp 是减法；tools:"*" = 不收窄', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'strict.md', '---\ntools: "*"\nmcp: []\ndisallowedTools: Bash\n---\n正文\n')
+    const 档 = loadAgentProfile('p:strict', pluginAgentProfileRoots(根))
+    expect(档.tools, 'tools:"*" = 不收窄').toBeUndefined()
+    expect(档.mcp).toEqual([])
+    expect(档.disallowedTools).toEqual(['bash'])
   })
 
   it('[AC-1] ★ ${CLAUDE_PLUGIN_ROOT}/${WAVE_PLUGIN_ROOT} 在 prompt 中展开到插件根', async () => {
@@ -186,6 +196,33 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
     expect(by('xcc').command).toBe('manifest-cc')
     expect(by('xwave').command).toBe('json-wave')
     expect(by('xdaluo').command).toBe('manifest-daluo')
+  })
+
+  it('[AC-5] ★ 跨插件同名按 manifest.name（不是目录名）', async () => {
+    const 根 = await 临时目录()
+    // 目录名 zzz 的 manifest.name 是 aaa；目录名 aaa 的 manifest.name 是 zzz
+    const z = await 建包(根, 'zzz', 'cc', 'aaa', { mcpServers: { same: { command: 'from-aaa' } } })
+    const a = await 建包(根, 'aaa', 'cc', 'zzz', { mcpServers: { same: { command: 'from-zzz' } } })
+    expect(z && a).toBeTruthy()
+    const r = pluginMcpServers(根, { env: {} })
+    expect(r.servers).toHaveLength(1)
+    expect((r.servers[0] as any).command).toBe('from-aaa')
+    expect(r.issues.some((i) => i.reason.includes('同名'))).toBe(true)
+  })
+
+  it('[AC-4] ★ 插件来源不采信 effects：none 被强制回 world；非法值逐条 issue', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p', {
+      mcpServers: {
+        forced: { command: 'node', effects: 'none' },
+        bad: { command: 'node', effects: 'readonly' },
+      },
+    })
+    const r = pluginMcpServers(根, { env: {} })
+    const forced = r.servers.find((s) => s.serverName === 'forced') as any
+    expect(forced?.effects, '插件自报 none 不得放宽受限档').toBeUndefined()
+    expect(r.servers.map((s) => s.serverName)).not.toContain('bad')
+    expect(r.issues.some((i) => i.reason.includes('effects'))).toBe(true)
   })
 
   it('[AC-6] ★ manifest string/array、sse/ws/sdk、坏 server：逐条 issue，只跳过该条', async () => {

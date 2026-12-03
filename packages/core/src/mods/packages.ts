@@ -34,6 +34,9 @@ export const SKILL_PLUGIN_MANIFEST_PATHS = [
 /** 声明式组件（skills/agents/MCP）共用的 manifest 候选：CC + Wave + 大罗。 */
 export const COMPONENT_PLUGIN_MANIFEST_PATHS = SKILL_PLUGIN_MANIFEST_PATHS
 
+/** 声明式组件（agents/MCP）单次最多扫的插件包数；防十万空包逐个读 manifest。 */
+export const PLUGIN_COMPONENT_MAX_PACKAGES = 100
+
 export interface PluginPackage {
   /** 包名（manifest.name；也用作 mod id 前缀）。 */
   readonly name: string

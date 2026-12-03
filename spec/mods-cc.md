@@ -113,7 +113,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 | 生效方式 | 装插件即进技能面 | 同 | **默认关**，显式 `DALUO_PLUGIN_SKILLS` 开；避免装插件悄悄改系统提示 |
 | 根路径变量 | `${CLAUDE_PLUGIN_ROOT}` | `${WAVE_PLUGIN_ROOT}` | 两个都展开到包根 |
 | 脚本 | 技能可引用并执行 | 同 | 可执行；加载期只替换路径、不执行 |
-| agents / MCP | 插件可带 agents、MCP 声明 | 同 | **本轮未接**；不做正文依赖检测，验收时依赖它们的 skill 显式报缺口 |
+| agents / MCP | 插件可带 agents、MCP 声明 | 同 | **已接**（`spec/plugins-agents-mcp.md`）；依赖它们的 skill 仍按缺口如实说 |
 | 隔离 | 进程内/宿主信任层级 | 宿主信任层级 | 走 daluo 自己的 `SkillRegistry`，**不进 mods 沙箱** |
 
 ### 兼容矩阵（2026-12-02）

@@ -27,6 +27,8 @@ import {
   会话技能授权,
   PluginSkillProvider,
   pluginMcpServers,
+  parseMcpServersEnv,
+  插件Mcp开着,
   内置技能开着,
   插件技能开着,
   外部Hook配置,
@@ -94,7 +96,7 @@ export interface ToolBridgeDeps {
 export interface ToolBridge {
   /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，policy 每次判定现取。 */
   skillGrants: 会话技能授权
-  buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }>
+  buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex; mcpServerNames?: readonly string[] }>
   modelFor(sessionFile: string | undefined): Promise<{ model: string; source: 'session' | 'settings' | 'client' }>
   modelCatalog(
     user: Awaited<ReturnType<typeof loadUserConfig>>,
@@ -153,6 +155,8 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
   const 配置env = deps.opts.env ?? process.env
   // 开关坏值在**构造时** fail loud（不是第一条 /chat 才 500）
   const 插件技能 = 插件技能开着(配置env)
+  // 坏值在构造时 fail loud（与 skills/记忆同一口径），不拖到第一条 /chat
+  const 插件Mcp开 = 插件Mcp开着(配置env)
   /** 内置技能（`spec/builtin-skills.md` §1）：默认开；坏值在这里就抛（启动即响）。 */
   const 内置技能 = 内置技能开着(配置env)
   /**
@@ -164,9 +168,14 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
    * 实际每轮还在为 `remember`/`recall`/`forget` 三个工具的 schema 付钱。
    */
   const enableMemory = deps.opts.enableMemory ?? 记忆面开着(配置env)
-  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex }> {
+  let 插件McpCache: ReturnType<typeof pluginMcpServers> | undefined
+  const 取插件Mcp = (): ReturnType<typeof pluginMcpServers> => {
+    if (!插件Mcp开) return { servers: [], issues: [] }
+    return 插件McpCache ??= pluginMcpServers(deps.configDir(), { env: 配置env, warn: (m) => console.warn(m) })
+  }
+  async function buildTools(): Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; sessionIndex?: SessionIndex; mcpServerNames?: readonly string[] }> {
     if (deps.opts.tools) return { tools: deps.opts.tools } // 宿主显式注入 → 不覆盖
-    const 插件Mcp = pluginMcpServers(deps.configDir(), { env: 配置env, warn: (m) => console.warn(m) })
+    const 插件Mcp = 取插件Mcp()
     toolsAssembly ??= assembleTools({
       cwd: deps.root(),
       env: 配置env, // DALUO_LSP_SERVERS / DALUO_MCP_SERVERS / DALUO_SEARCH_INDEX 与 CLI 同约定
@@ -182,6 +191,10 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
     const memoryPromise = enableMemory ? restoreMemoryStores(deps.root()) : undefined
     const [assembly, cua, memory] = await Promise.all([toolsAssembly, cuaAssembly, memoryPromise])
     // terminal 工具已拆出 core（第 3 刀）：agent 面常驻，这里同 cli 的 setupSession 一样补上。
+    const mcpServerNames = [
+      ...(parseMcpServersEnv(配置env)?.servers ?? []).map((x) => x.serverName).filter((x): x is string => typeof x === 'string' && x !== ''),
+      ...插件Mcp.servers.map((x) => x.serverName).filter((x): x is string => typeof x === 'string' && x !== ''),
+    ]
     return {
       tools: [
         ...assembly.tools,
@@ -189,6 +202,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
         createTerminalTool({ cwd: deps.root() }),
         ...(cua?.tools ?? []),
       ],
+      ...(mcpServerNames.length === 0 ? {} : { mcpServerNames }),
       ...(memory ? { memory } : {}),
       ...(assembly.probe ? { probe: assembly.probe } : {}),
       ...(assembly.sessionIndex ? { sessionIndex: assembly.sessionIndex } : {}),

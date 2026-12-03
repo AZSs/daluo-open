@@ -34,6 +34,20 @@ rl.on('line', (line) => {
   }
 });`
 
+describe('插件 MCP：开关（AC-7）', () => {
+  it('[AC-7] ★ 坏 DALUO_PLUGIN_MCP 在 createToolAssembly 构造时 fail loud', async () => {
+    const 根 = await 临时目录()
+    expect(() => createToolAssembly({
+      opts: { env: { DALUO_PLUGIN_MCP: 'abc' }, configHome: 根 } as never,
+      root: () => 根,
+      configDir: () => 根,
+      llm: () => ({}) as never,
+      profile: () => 'danger-full',
+      singleActiveChannel: () => undefined,
+    })).toThrow(/DALUO_PLUGIN_MCP/)
+  })
+})
+
 describe('插件 MCP：server 接线（AC-8）', () => {
   it('[AC-8] ★ buildTools 用 configDir 发现插件 .mcp.json 并接出工具', async () => {
     const 根 = await 临时目录()
@@ -41,7 +55,8 @@ describe('插件 MCP：server 接线（AC-8）', () => {
     const 包 = join(configHome, 'plugins', 'p')
     await mkdir(join(包, '.claude-plugin'), { recursive: true })
     await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
-    const 脚本 = join(包, 'server.cjs')
+    const 脚本 = join(包, 'scripts', 'server.cjs')
+    await mkdir(join(包, 'scripts'), { recursive: true })
     await writeFile(脚本, DEMO_SERVER, 'utf8')
     await writeFile(join(包, '.mcp.json'), JSON.stringify({
       mcpServers: { demo: { command: process.execPath, args: [脚本] } },

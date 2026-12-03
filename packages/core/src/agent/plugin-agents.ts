@@ -9,7 +9,7 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { COMPONENT_PLUGIN_MANIFEST_PATHS, 读插件包 } from '../mods/packages.ts'
+import { COMPONENT_PLUGIN_MANIFEST_PATHS, PLUGIN_COMPONENT_MAX_PACKAGES, 读插件包 } from '../mods/packages.ts'
 import type { AgentProfileRoot } from './profile-roots.ts'
 
 export interface PluginAgentRootsOptions {
@@ -33,7 +33,12 @@ export function pluginAgentProfileRoots(
   } catch {
     return []
   }
+  if (entries.length > PLUGIN_COMPONENT_MAX_PACKAGES) {
+    warn(`插件包数量超过 ${PLUGIN_COMPONENT_MAX_PACKAGES}，只扫前 ${PLUGIN_COMPONENT_MAX_PACKAGES} 个：${entries[PLUGIN_COMPONENT_MAX_PACKAGES] ?? ''}`)
+    entries = entries.slice(0, PLUGIN_COMPONENT_MAX_PACKAGES)
+  }
   const roots: AgentProfileRoot[] = []
+  const 包名s = new Map<string, string>()
   for (const 目录名 of entries) {
     const 包目录 = join(pluginsDir, 目录名)
     try {
@@ -41,6 +46,9 @@ export function pluginAgentProfileRoots(
       if (!st.isDirectory() || st.isSymbolicLink()) continue
       const pkg = 读插件包(包目录, { manifestPaths: COMPONENT_PLUGIN_MANIFEST_PATHS })
       if (pkg === undefined) continue
+      const 已有 = 包名s.get(pkg.name)
+      if (已有 !== undefined) warn(`插件 manifest.name 重复：${pkg.name}（${已有} 与 ${目录名}）`)
+      else 包名s.set(pkg.name, 目录名)
       for (const w of pkg.warnings) if (w.includes('agent')) warn(`插件 ${pkg.name}：${w}`)
       if (pkg.agents.length === 0) continue
       const agentsRoot = join(pkg.dir, 'agents')
@@ -65,5 +73,7 @@ export function pluginAgentProfileRoots(
       warn(`插件 ${目录名} 的 agents 读不了（跳过）：${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  return roots
+  // 插件之间按 manifest.name 码点序（目录名只做 tie-break）
+  const 码点 = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+  return roots.sort((a, b) => 码点(a.plugin ?? '', b.plugin ?? ''))
 }

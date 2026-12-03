@@ -41,8 +41,8 @@
  * 这里只管「档文件长什么样、从哪来」；**按档收窄工具面/技能面**（`narrowTools` / `narrowMcpTools` /
  * `narrowSkills`）在 `profile-tools.ts`——那是消费档的一步，与解析/加载是两件事。
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
@@ -111,6 +111,8 @@ export interface AgentProfile {
   plugin?: string
   /** 插件 agent 被忽略的 frontmatter 键（只对插件来源；项目/用户档仍 fail loud）。 */
   warnings?: readonly string[]
+  /** 插件 agent 明确不许用的工具（CC `disallowedTools`；只做减法，不扩大面）。 */
+  disallowedTools?: readonly string[]
   /**
    * 这份档来自哪一级目录（只由 `loadAgentProfile` / `loadAgentProfiles` 填，`parseAgentProfile`
    * 不知道目录所以留空）。
@@ -196,10 +198,10 @@ export function parsePluginAgentProfile(
     throw new Error(`agent 档超过 ${MAX_AGENT_PROFILE_BYTES} 字节上限：${source}`)
   }
   const { data, body } = splitFrontmatter(text)
-  const 支持 = new Set(['description', 'model', 'tools', 'skills', 'subagents'])
+  const 支持 = new Set(['description', 'model', 'tools', 'skills', 'subagents', 'disallowedTools', 'disallowed_tools', 'mcp'])
   const 忽略 = new Set([
-    'name', 'permissionMode', 'hooks', 'hook', 'mcpServers', 'mcp', 'disallowedTools',
-    'disallowed_tools', 'color', 'background', 'memory', 'isolation', 'effort', 'maxTurns',
+    'name', 'permissionMode', 'hooks', 'hook', 'mcpServers',
+    'color', 'background', 'memory', 'isolation', 'effort', 'maxTurns',
   ])
   const warnings: string[] = []
   for (const key of Object.keys(data)) {
@@ -215,7 +217,31 @@ export function parsePluginAgentProfile(
     ? undefined
     : modelRaw
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
-  const tools = listOf(name, 'tools', data.tools)
+  const 工具映射: Record<string, string> = {
+    Read: 'read_file', Write: 'write_file', Edit: 'edit', MultiEdit: 'multiedit',
+    Grep: 'grep', Glob: 'glob', Bash: 'bash', WebFetch: 'web_fetch', WebSearch: 'web_search',
+    TodoWrite: 'todo_write', Task: 'subagent', Skill: 'skill', ExitPlanMode: 'exit_plan_mode',
+    EnterPlanMode: 'enter_plan_mode', AskUserQuestion: 'ask_user_question',
+  }
+  const 映射工具 = (n: string): string | undefined =>
+    工具映射[n] ?? (/^[a-z][a-z0-9_]*$/.test(n) || n.startsWith('mcp__') ? n : undefined)
+  const rawTools = listOf(name, 'tools', data.tools)
+  // CC 的 `tools: "*"` = 不收窄；别把它当字面工具名（否则选中时 400）。
+  const tools = rawTools?.includes('*')
+    ? undefined
+    : rawTools?.flatMap((n) => {
+      const 映射 = 映射工具(n)
+      if (映射 === undefined) {
+        warnings.push(`插件 agent ${name} 的 tools 项 ${n} 没有对应的大罗工具，已忽略`)
+        return []
+      }
+      return [映射]
+    })
+  const disallowedTools = listOf(name, 'disallowedTools', data.disallowedTools ?? data.disallowed_tools)?.flatMap((n) => {
+    const 映射 = 映射工具(n)
+    return 映射 === undefined ? [] : [映射]
+  })
+  const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
   const skills = listOf(name, 'skills', data.skills, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
   // 用拼接构造：本仓工具名结构门会把单引号里的 `${大写常量}` 当成常量插值没生效
@@ -228,6 +254,8 @@ export function parsePluginAgentProfile(
     ...(description !== undefined && description !== '' ? { description } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(tools !== undefined ? { tools } : {}),
+    ...(disallowedTools !== undefined && disallowedTools.length > 0 ? { disallowedTools } : {}),
+    ...(mcp !== undefined ? { mcp } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(subagents !== undefined ? { subagents } : {}),
     prompt,
@@ -236,6 +264,20 @@ export function parsePluginAgentProfile(
     plugin,
     ...(warnings.length > 0 ? { warnings } : {}),
   }
+}
+
+/** load 前对插件档再复检一次（scan 与 load 之间可能被换软链/硬链/巨型文件）。 */
+function 读插件档(root: AgentProfileRoot, path: string): string {
+  const 包根 = realpathSync(dirname(root.dir))
+  const real = realpathSync(path)
+  const rel = relative(包根, real)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`插件 agent 越界：${path}`)
+  }
+  const st = statSync(real)
+  if (!st.isFile() || st.nlink > 1) throw new Error(`插件 agent 不是普通文件/硬链接：${path}`)
+  if (st.size > MAX_AGENT_PROFILE_BYTES) throw new Error(`插件 agent 超过 ${MAX_AGENT_PROFILE_BYTES} 字节上限：${path}`)
+  return readFileSync(real, 'utf8')
 }
 
 /**
@@ -264,7 +306,7 @@ export function loadAgentProfiles(roots: readonly AgentProfileRoot[]): Map<strin
     }
     for (const { name, path } of 文件) {
       if (name === '' || out.has(name)) continue
-      const text = readFileSync(path, 'utf8')
+      const text = scope === 'plugin' ? 读插件档(root, path) : readFileSync(path, 'utf8')
       const parsed = scope === 'plugin'
         ? parsePluginAgentProfile(name, text, path, root.plugin ?? '', dirname(dir))
         : parseAgentProfile(name, text, path)
@@ -332,7 +374,7 @@ export function loadAgentProfile(name: string, roots: readonly AgentProfileRoot[
     const path = root.files !== undefined ? root.files.get(name) : join(root.dir, `${name}.md`)
     if (path === undefined) continue
     try {
-      const text = readFileSync(path, 'utf8')
+      const text = root.scope === 'plugin' ? 读插件档(root, path) : readFileSync(path, 'utf8')
       const parsed = root.scope === 'plugin'
         ? parsePluginAgentProfile(name, text, path, root.plugin ?? '', dirname(root.dir))
         : parseAgentProfile(name, text, path)

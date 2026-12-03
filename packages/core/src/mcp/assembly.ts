@@ -71,10 +71,10 @@ export async function mcpAssemblyFromEnv(
 ): Promise<McpAssemblyHandle | undefined> {
   const parsed = parseMcpServersEnv(env)
   const extras = opts?.extraServers ?? []
-  if (!parsed && extras.length === 0) {
-    if (env.DALUO_MCP_SERVERS) console.warn('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），MCP 工具关闭')
-    return undefined
+  if (!parsed && env.DALUO_MCP_SERVERS) {
+    console.warn('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），该来源忽略')
   }
+  if (!parsed && extras.length === 0) return undefined
   if (parsed) {
     for (const issue of parsed.issues) {
       console.warn(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)

@@ -124,7 +124,7 @@ export interface ChatRoutesDeps {
   /** 当前生效档（`effectiveProfile ?? 启动档`）：技能插值执行器只在全权档执行。 */
   readonly currentProfile: () => PolicyProfile
   /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
-  readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn }>
+  readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; mcpServerNames?: readonly string[] }>
   /** 技能注册表：**每 run 建一次**，因为发现根要跟着当前工作区走。 */
   readonly buildSkills: () => SkillRegistry | undefined
   /** 技能授权（`spec/builtin-skills.md` §3）：按 sessionId 分桶，与 policy 的 `rules` 取值函数同一份。 */
@@ -374,8 +374,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
 
           let 档: AgentProfile | undefined
           let 档子代理: ReturnType<typeof profileSubagentRoles> = []
-          const 档目录们 = agentProfileRoots(deps.root(), deps.configDir(), 配置env)
           if (chat.agentProfile !== undefined) {
+            // 只有请求真的点名 agent 时才扫插件/用户/项目目录；没有 agentProfile 的 /chat 零扫描
+            const 档目录们 = agentProfileRoots(deps.root(), deps.configDir(), 配置env)
             try {
               档 = loadAgentProfile(chat.agentProfile, 档目录们)
               // 子代理角色引用的子档也**按名直读**（同样不扫全目录）：只解析这一档真用到的文件
@@ -415,7 +416,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             日志读取失败 = true
             deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
-          const { tools, memory, probe } = await deps.buildTools()
+          const { tools, memory, probe, mcpServerNames } = await deps.buildTools()
           /**
            * **技能（R15）**：每 run 建一次，因为发现根要跟着**当前工作区**（`deps.root()`）走——
            * provider 的根在构造时就定死（`fs-provider.ts` 的构造函数），装配时建一次的话，
@@ -459,7 +460,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           ]
           if (档 !== undefined) {
             try {
-              const 已声明server = (parseMcpServersEnv(配置env)?.servers ?? [])
+              // 插件 MCP 也要进候选：否则 `mcp: []` 会把插件工具当「内置」保留，`mcp:[插件server]` 还会 400
+              const 已声明server = mcpServerNames ?? (parseMcpServersEnv(配置env)?.servers ?? [])
                 .map((s) => s.serverName)
                 .filter((n): n is string => typeof n === 'string' && n !== '')
               本轮工具面 = narrowTools(档, narrowMcpTools(档, allTools, 已声明server), { 允许点名: 档可提名 })
