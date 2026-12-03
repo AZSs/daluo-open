@@ -8,7 +8,7 @@ import { isAbsolute, join } from 'node:path'
 import { sessionsDirOf } from './cli-shared.ts'
 
 /** 需要取值的选项（其余 `--x` 视为布尔 flag）。导出给子命令**增量**注册自己的带值选项（别再抄一份）。 */
-export const VALUE_OPTIONS = new Set(['resume', 'persona', 'permission-mode'])
+export const VALUE_OPTIONS = new Set(['resume', 'persona', 'permission-mode', 'agent'])
 
 export interface CliArgs {
   command?: string
@@ -18,6 +18,8 @@ export interface CliArgs {
   options: Map<string, string>
   /** 布尔 flag（含 `no-` 形式）。 */
   flags: Set<string>
+  /** 重复给的带值选项（第二次及以后；调用方可据此 fail loud）。 */
+  repeated: Set<string>
   /** 带值选项**缺值**（`--resume` 后没跟值）——调用方必须报错，不许静默当布尔用（见 missingValueError）。 */
   missingValues: Set<string>
 }
@@ -39,16 +41,33 @@ export function parseCliArgs(argv: readonly string[], opts: ParseCliArgsOptions 
   const options = new Map<string, string>()
   const flags = new Set<string>()
   const missingValues = new Set<string>()
+  const repeated = new Set<string>()
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i]!
     if (!a.startsWith('--') || a === '--') {
       positional.push(a)
       continue
     }
+    const eq = a.indexOf('=')
+    if (eq > 2) {
+      const name = a.slice(2, eq)
+      if (valueOptions.has(name)) {
+        const v = a.slice(eq + 1)
+        if (v === '') {
+          flags.add(name)
+          missingValues.add(name)
+        } else {
+          if (options.has(name)) repeated.add(name)
+          options.set(name, v)
+        }
+        continue
+      }
+    }
     const name = a.slice(2)
     if (valueOptions.has(name)) {
       const v = rest[i + 1]
       if (v !== undefined && !v.startsWith('--')) {
+        if (options.has(name)) repeated.add(name)
         options.set(name, v)
         i += 1 // 跳过已消费的值
         continue
@@ -61,7 +80,7 @@ export function parseCliArgs(argv: readonly string[], opts: ParseCliArgsOptions 
     }
     flags.add(name)
   }
-  return { command, positional, options, flags, missingValues }
+  return { command, positional, options, flags, missingValues, repeated }
 }
 
 /**

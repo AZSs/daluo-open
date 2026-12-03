@@ -2762,3 +2762,15 @@ mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插�
 **落地**：core 新增 `applyAgentProfile`（MCP 选择 + tools/disallowedTools + allowNames 一次组合）与
 `resolveAgentSubagentRoles`（同插件 root、前缀、scope+plugin 身份校验）；server `/chat` 改用这两个 helper，
 行为不变。CLI `--agent` 接线仍在下一刀。测试：`profile.test.ts` 25 条 + server `chat-agent-profile` 20 条。
+
+### CLI `--agent`（阶段 2，2026-12-03）
+
+**落地**：`run`/`chat`/`tui` 共享 `--agent <档名>`（含 `--agent=name`）；`loadCliAgentProfile` 把未知/坏档
+映射为 exit 42；`setupSession` 应用档 model（`inherit` 跳过）、tools/disallowedTools（`*` 不收窄）、
+MCP（含插件 server）、skills（未知 42）、prompt（extraSystem）、subagents（同插件）；三入口都接
+`toolAllowlist/skillAllowlist/subagentRoles/extraSystem`。TUI `buildSession` 漏拷 agent 字段的 P0 已修。
+**对抗**：Claude Code 首轮发现 TUI P0、校验错误 exit 1、`model:inherit`/`tools:"*"` 不生效、参数面
+（`--agent=`/重复）等问题；修复后 CLI 定向 6 条 + session-setup 2 条全绿。
+**测试**：`cli-agent-e2e.test.ts` AC-1..4（含 TUI 真子进程、`tools:"*"`、inherit、`--agent=`/重复）；
+`session-setup.test.ts` 装配/未知档。全量 `npm run check`：9297 passed / 7 skipped；1 条 SSE 心跳用例
+在 load≈8 下假红，单跑绿（同文件注释已记录该负载抖动）。spec/cli-agent.md 的 AC-5..8 与场景闸绑定仍待补。

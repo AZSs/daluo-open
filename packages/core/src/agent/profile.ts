@@ -54,7 +54,7 @@ import { 诊断单行 } from '../mods/diagnostics.ts'
 export const MAX_AGENT_PROFILE_BYTES = 64 * 1024
 
 /** 认识的 frontmatter 键（其余**抛**，见文件头「未知键」注）。 */
-const 已知键 = ['description', 'model', 'tools', 'mcp', 'skills', 'subagents'] as const
+const 已知键 = ['description', 'model', 'tools', 'mcp', 'skills', 'subagents', 'disallowedTools'] as const
 
 export interface AgentProfile {
   /** 档名 = 文件名去 `.md`（请求里 `agentProfile` 用的就是它）。 */
@@ -166,6 +166,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   // 旧名归一（`T-04`）：档是用户手写配置，`tools: [read_file]` 这类旧写法改名后要照旧可用，
   // 否则 `narrowTools` 会抛「装配目录里没有」→ 服务端每个请求 400。
   const tools = listOf(name, 'tools', data.tools)?.map(规范工具名)
+  const disallowedTools = listOf(name, 'disallowedTools', data.disallowedTools)?.map(规范工具名)
   const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
   const skills = listOf(name, 'skills', data.skills, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })
@@ -174,6 +175,7 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
     ...(description !== undefined && description !== '' ? { description } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(tools !== undefined ? { tools } : {}),
+    ...(disallowedTools !== undefined ? { disallowedTools } : {}),
     ...(mcp !== undefined ? { mcp } : {}),
     ...(skills !== undefined ? { skills } : {}),
     ...(subagents !== undefined ? { subagents } : {}),

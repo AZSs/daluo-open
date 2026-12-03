@@ -10,7 +10,7 @@ export function 用法(): string {
   return (
     '用法: daluo <命令>\n' +
     '      daluo                       进 TUI（交互式；等价于 `daluo tui`）\n' +
-    '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>]\n' +
+    '      daluo run "<prompt>" [--resume <会话文件>] [--stream] [--plan|--no-plan] [--persona <人格文件>] [--agent <档名>]\n' +
     '                                 [--no-auto-recall]  本次不注入项目记忆（正文块与索引块一起关；也可 DALUO_AUTO_RECALL=0）\n' +
     '                                 [--debug]  把模型 / token / 缓存断裂等诊断逐行写 stderr（缺省关）\n' +
     '                                 [--output-format text|json|stream-json]  stdout 编码（缺省 text）\n' +
@@ -18,8 +18,8 @@ export function 用法(): string {
     '                                                 不经过模型、不接收 prompt；与 prompt 互斥）\n' +
     '                                 --plan: 只要计划（只读探索→提交计划即收尾，不改码）\n' +
     '                                 --no-plan: 本次不自动进计划模式（缺省 auto：改动型+大工作区才进）\n' +
-    '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>]\n' +
-    '      daluo tui ["<prompt>"] [--fullscreen]\n' +
+    '      daluo chat [--resume <会话文件>] [--no-stream] [--debug] [--persona <人格文件>] [--agent <档名>]\n' +
+    '      daluo tui ["<prompt>"] [--fullscreen] [--agent <档名>]\n' +
     '                                 --fullscreen: 全屏（alt screen，自管滚动 / Ctrl+F 屏内搜索 / 拖选）；\n' +
     '                                 缺省为内联模式（普通屏，历史进终端 scrollback，内容自上而下）\n' +
     '      daluo ls [--archived]        列历史会话（--archived 连归档的一起列）\n' +
