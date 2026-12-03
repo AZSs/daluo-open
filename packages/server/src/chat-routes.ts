@@ -501,7 +501,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            * 档是产品写死的 agent 属性——若档一律压回，用户刚切的模型下一轮就静默失效（他不会再切一次，
            * 只会以为坏了）。反过来，档压得过设置缺省与客户端自带：那两项不是针对这一轮的决定。
            */
-          const chosenModel = 模型来源 === 'session' ? 会话model : 档?.model ?? 会话model
+          const 档模型 = 档?.model !== undefined && 档.model !== 'inherit' ? 档.model : undefined
+          const chosenModel = 模型来源 === 'session' ? 会话model : 档模型 ?? 会话model
           // 当前连接（`applyActive` 会整条换掉它）：取一次，别在同一个表达式里读三遍（那是两个时刻的快照）
           const 本连接 = deps.llm()
           /**

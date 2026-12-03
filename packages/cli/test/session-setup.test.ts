@@ -71,6 +71,20 @@ describe('--agent 装配（spec/cli-agent.md）', () => {
     }
   })
 
+  it('[AC-7] ★ CLI 能按命名空间选中插件 agent', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    const 包 = join(configHome, 'plugins', 'p')
+    await mkdir(join(包, '.claude-plugin'), { recursive: true })
+    await mkdir(join(包, 'agents'), { recursive: true })
+    await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
+    await writeFile(join(包, 'agents', 'helper.md'), '---\ntools: [read]\n---\nPLUGIN_CLI_MARK\n', 'utf8')
+    const agent = loadCliAgentProfile('p:helper', { cwd, env: ENV, configHome })
+    expect(agent.name).toBe('p:helper')
+    expect(agent.scope).toBe('plugin')
+    expect(agent.prompt).toContain('PLUGIN_CLI_MARK')
+  })
+
   it('未知档名 → CliUsageError 且带可用清单', async () => {
     const cwd = await tempDir()
     const configHome = await tempDir()

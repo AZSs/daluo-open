@@ -39,6 +39,15 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],
   },
   {
+    spec: 'spec/cli-agent.md',
+    测试: [
+      'packages/cli/test/cli-agent-e2e.test.ts',
+      'packages/cli/test/session-setup.test.ts',
+      'packages/core/test/agent/profile.test.ts',
+      'packages/server/test/chat-agent-profile.test.ts',
+    ],
+  },
+  {
     spec: 'spec/plugins-agents-mcp.md',
     测试: [
       'packages/core/test/plugin-agents-mcp.test.ts',

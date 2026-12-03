@@ -218,7 +218,7 @@ describe('narrowTools（工具白名单）', () => {
 })
 
 describe('applyAgentProfile（共享组合：MCP 选择 + 工具白名单/减法）', () => {
-  it('★ 一次调用同时应用 mcp 与 tools；allowNames 只过校验不返回', () => {
+  it('[AC-5] ★ 一次调用同时应用 mcp 与 tools；allowNames 只过校验不返回', () => {
     const 目录 = [工具('read'), 工具('bash'), 工具('mcp__a__q'), 工具('subagent')]
     const 档 = { ...parseAgentProfile('x', 档文本('tools: [read, subagent, mcp__a__q]\nmcp: [a]')), disallowedTools: ['bash'] }
     const out = applyAgentProfile(档, { tools: 目录, mcpServerNames: ['a'], allowNames: ['skill'] })
@@ -245,6 +245,17 @@ describe('applyAgentProfile 的顺序/allowNames', () => {
     const 有 = { ...parseAgentProfile('x', 档文本('subagents: [y]\nskills: [s]')), subagents: ['y'] }
     expect(agentAllowedNames(有)).toEqual(['subagent', 'subagent_send', 'subagent_stop', 'skill'])
     expect(agentAllowedNames(parseAgentProfile('z', 档文本('', 'z')))).toEqual([])
+  })
+})
+
+describe('applyAgentProfile：插件 MCP 的 mcp: [] 选择', () => {
+  it('[AC-5] ★ mcp: [] 连插件 server 一起收掉；mcp: [plugin] 只留它', () => {
+    const 目录 = [工具('read'), 工具('mcp__plugin__echo')]
+    const 全收 = parseAgentProfile('x', 档文本('mcp: []'))
+    expect(applyAgentProfile(全收, { tools: 目录, mcpServerNames: ['plugin'] }).map((t) => t.name)).toEqual(['read'])
+    const 只插件 = parseAgentProfile('y', 档文本('mcp: [plugin]'))
+    expect(applyAgentProfile(只插件, { tools: 目录, mcpServerNames: ['plugin'] }).map((t) => t.name))
+      .toEqual(['read', 'mcp__plugin__echo'])
   })
 })
 
@@ -280,7 +291,7 @@ describe('narrowSkills（技能发现面）', () => {
   const 候选 = (...names: string[]): SkillCandidate[] =>
     names.map((name) => ({ name, description: `${name} 的描述`, provider: 'p', source: 's' }))
 
-  it('★ 三态：省略 ⇒ 原样；`[]` ⇒ 空（这个档没有技能面）；数组 ⇒ 只留名单内（顺序按发现结果，不按档里写的顺序）', () => {
+  it('[AC-6] ★ 三态：省略 ⇒ 原样；`[]` ⇒ 空（这个档没有技能面）；数组 ⇒ 只留名单内（顺序按发现结果，不按档里写的顺序）', () => {
     const 全部 = 候选('a', 'b', 'c')
     expect(narrowSkills(parseAgentProfile('x', 档文本('tools: [read]')), 全部).map((c) => c.name))
       .toEqual(['a', 'b', 'c'])
