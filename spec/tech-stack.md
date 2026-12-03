@@ -158,6 +158,13 @@ workspace 里「能 import」不等于「装出去能 import」。
 
 **发版（2026-10-21：客户要用 SDK，`npm` 可安装）**
 
+> **0.5.0 的发版记录（2026-12-03，真跑输出）**：`npm run release:pack` 全绿——
+> `verify:install`「@daluo/cli@0.5.0 真装真跑（bin: ./dist/run.js）；--version / doctor / 脚本化会话都通过」；
+> `verify:sdk`「@daluo/core@0.5.0：载荷干净 / 普通 node 可 import / 类型可解析；瘦安装导出面 291 个与普通装一致」。
+> 产物：`release/daluo-cli-0.5.0.tgz`（1.26 MB）+ `release/daluo-core-0.5.0.tgz`（0.98 MB）。
+> **未执行 `npm publish`**：当前环境 `npm whoami` 为 `ENEEDAUTH`（未登录），且 registry 指向 npmmirror 镜像。
+
+
 两个发布物**互不依赖**（`@daluo/cli` 把 `@daluo/*` 全 inline 进产物；`@daluo/core` 也 inline 了
 cordis/cosmokit，`@daluo/*` 在 devDependencies），所以**发布顺序无关**。
 
