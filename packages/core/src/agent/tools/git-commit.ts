@@ -89,7 +89,9 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
     const 钩子目录们 = ((): string[] => {
       const 目录 = [`${repo}/.git/hooks`]
       try {
-        const 配置 = execFileSync('git', ['config', '--get', 'core.hooksPath'], { cwd: repo, encoding: 'utf8' }).trim()
+        // **必须脱敏**：本函数会在 git 钩子（`pre-commit`）里被调用，那时 git 把 `GIT_DIR`
+        // 指向外层仓库；不摘掉就会读到**外层**的 `core.hooksPath`，把钩子失败误判成「git 没给原因」。
+        const 配置 = execFileSync('git', ['config', '--get', 'core.hooksPath'], { cwd: repo, encoding: 'utf8', env: gitSpawnEnv() }).trim()
         if (配置 !== '') 目录.push(配置.startsWith('/') ? 配置 : `${repo}/${配置}`)
       } catch {
         // 没配 core.hooksPath（git config 退出 1）—— 正常
