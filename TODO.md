@@ -39,6 +39,7 @@
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
 | `T-04` | 工具名向单字对齐（`read_file`→`read`、`write_file`→`write`） | P2 | 小-中 | ✅ 2026-12-03 |
+| `T-05` | 工具名归一（跨 harness 别名 + 大小写不敏感，留痕 `rawToolName`） | P2 | 小 | ✅ 2026-12-03 |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
 | `K-09` | 斜杠/技能面的入口收口（第六轮审查遗留） | P1 | 小-中 | ✅ 2026-12-02（`/chat` 端到端判据：真的把改写后的提示词发给模型、`/model` 原样透传；ACP 入口接上技能面与运行时，`/code-review` 改写进模型） |
@@ -238,6 +239,26 @@ P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未
 **如实留档未修**：①其余 git 子进程仍未全部走 `gitSpawnEnv()`（钩子环境下的潜在认错仓库，非本次引入）；
 ②`multiedit` 的 `edits[]` 在 `mutationPaths`/turn-changes/compaction 里未被识别（改名之前就有的缺陷）；
 ③完成门 `collectCalls` 的旧名归一仍只有构造性保证、没有直接用例。
+
+### `T-05` 工具名归一 ✅ 已完成（2026-12-03）
+
+**缺口**：模型带别的 harness 的先验写 `Read`/`Bash`/`Task`/`TodoWrite`，本仓按精确名查表 ⇒「未注册工具」。
+`T-04` 把本仓名字对齐了多数派，但**改不了模型的语言习惯**。
+
+**落地**：
+- `ToolRegistry.resolveName`（`agent/tool-registry.ts`）四层：精确名 → 本仓旧名（`规范工具名`）→
+  跨 harness 别名（`agent/tool-aliases.ts`，键小写：`TodoWrite`→`todo_write`、`WebFetch`→`web_fetch`、
+  `Task`/`Agent`→`subagent`、`KillShell`→`task_stop`…）→ 大小写不敏感且**恰好一个**可见工具命中。
+- 归一在 `request-step` 构建 tool-call 块时做**一次**（派发与 policy 之前，单一入口）；规范名进
+  `toolName`（下游按名比对），原始拼写写 `rawToolName`（`schema-assistant.ts` 新增可选字段，
+  `spec/session-event.md` 同步）。同一套规则（`resolveToolName(raw, 可见名清单)`）也用于
+  `subagent({tools})` 这类模型给的子集列表。
+- 三条约束：**歧义不猜**（同层 `read` 与 `Read` 并存 ⇒ 放弃）、**restriction 不放行就不算**、
+  **不做模糊匹配**（编辑距离会静默执行另一把工具）。
+
+**判据**：`tool-registry.test.ts` 7 条（精确/大小写/旧名/别名/歧义/未知/restriction）+
+`tool-loop.test.ts` 端到端 1 条（模型写 `Read` ⇒ 按 `read` 执行，日志 `toolName=read` +
+`rawToolName=Read`，且不是「未注册」）+ `schema.test.ts` 2 条（可带可省 / 空串拒）。`npm run check` 全绿。
 
 ### `D-02` spec 验收场景改成 GWT ✅（2026-11-27）
 

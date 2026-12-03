@@ -810,7 +810,19 @@ if (log.state.planMode) {
               response.finishReason === '' ? undefined : response.finishReason,
             )
           }
-          return { type: 'tool-call' as const, toolCallId: tc.id, toolName: tc.name, input }
+          // **工具名归一（T-04）**：模型可能带着别的 harness 的写法（`Read`/`Bash`/`Task`/`TodoWrite`）。
+          // 精确名 → 旧名 → 跨 harness 别名 → 大小写不敏感且**唯一**命中；歧义/未知一律保留原名，
+          // 让 dispatch 落「未注册工具」并给出可用清单——**不猜**（猜错会静默执行另一把工具）。
+          // 归一后的规范名进日志（下游按名比对的子系统才一致），原始拼写留在 `rawToolName` 供追查。
+          const 规范名 = ctx.tools?.resolveName(tc.name)
+          const 归一 = 规范名 !== undefined && 规范名 !== tc.name
+          return {
+            type: 'tool-call' as const,
+            toolCallId: tc.id,
+            toolName: 规范名 ?? tc.name,
+            ...(归一 ? { rawToolName: tc.name } : {}),
+            input,
+          }
         })
         // 有文本才加块（空串/缺省不塞空 text 块——形状与从前一致）。
         // **思维链排在最前**（spec/llm-transport.md 演进3，2026-09-20 顺序翻面）：阅读顺序=先想后答，
