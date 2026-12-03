@@ -12,7 +12,7 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { COMPONENT_PLUGIN_MANIFEST_PATHS, 读插件包 } from '../mods/packages.ts'
+import { COMPONENT_PLUGIN_MANIFEST_PATHS, PLUGIN_COMPONENT_MAX_PACKAGES, 读插件包 } from '../mods/packages.ts'
 import type { McpEnvServer } from './env.ts'
 import type { McpToolEffects } from './client.ts'
 
@@ -58,9 +58,12 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   const timeoutMs = typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0
     ? { timeoutMs: it.timeoutMs }
     : {}
-  const effects: { effects?: McpToolEffects } = it.effects === 'none' || it.effects === 'local' || it.effects === 'world'
-    ? { effects: it.effects }
-    : {}
+  // 插件来源**不采信**第三方自报的 effects（含 none）：缺省/强制 world，受限档仍会 ask。
+  // 显式 DALUO_MCP_SERVERS 是用户自己写的，才按 effects 声明处理。
+  if (it.effects !== undefined && it.effects !== 'none' && it.effects !== 'local' && it.effects !== 'world') {
+    return { reason: `effects 未知（none|local|world）：${String(it.effects)}` }
+  }
+  const effects: { effects?: McpToolEffects } = {}
   const url = typeof it.url === 'string' ? it.url : undefined
   const isHttp = type === 'http' || url !== undefined
   if (isHttp) {
@@ -115,25 +118,45 @@ export function pluginMcpServers(
   const servers: McpEnvServer[] = []
   const issues: PluginMcpIssue[] = []
   const seen = new Set<string>()
+  interface 包项 { 目录名: string; pkg: NonNullable<ReturnType<typeof 读插件包>> }
+  const 包s: 包项[] = []
+  if (entries.length > PLUGIN_COMPONENT_MAX_PACKAGES) {
+    issues.push({
+      plugin: '(plugins)',
+      source: 'manifest',
+      reason: `插件包数量超过 ${PLUGIN_COMPONENT_MAX_PACKAGES}，只扫前 ${PLUGIN_COMPONENT_MAX_PACKAGES} 个：${entries[PLUGIN_COMPONENT_MAX_PACKAGES] ?? ''}`,
+    })
+    entries = entries.slice(0, PLUGIN_COMPONENT_MAX_PACKAGES)
+  }
+  const 包名s = new Map<string, string>()
   for (const 目录名 of entries) {
     const 包目录 = join(pluginsDir, 目录名)
-    let pkg
     try {
       const st = lstatSync(包目录)
       if (!st.isDirectory() || st.isSymbolicLink()) continue
-      pkg = 读插件包(包目录, { manifestPaths: COMPONENT_PLUGIN_MANIFEST_PATHS })
+      const pkg = 读插件包(包目录, { manifestPaths: COMPONENT_PLUGIN_MANIFEST_PATHS })
+      if (pkg === undefined) continue
+      const 已有 = 包名s.get(pkg.name)
+      if (已有 !== undefined) {
+        issues.push({ plugin: pkg.name, source: 'manifest', reason: `manifest.name 重复：${已有} 与 ${目录名}` })
+      } else {
+        包名s.set(pkg.name, 目录名)
+      }
+      包s.push({ 目录名, pkg })
     } catch (error) {
       issues.push({ plugin: 目录名, source: 'manifest', reason: error instanceof Error ? error.message : String(error) })
-      continue
     }
-    if (pkg === undefined) continue
+  }
+  // 包间按 **manifest.name** 码点序（目录名只做 tie-break），与 spec/AC 一致
+  const 码点 = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+  包s.sort((a, b) => 码点(a.pkg.name, b.pkg.name) || 码点(a.目录名, b.目录名))
+  for (const { pkg } of 包s) {
     for (const w of pkg.warnings) {
       if (w.includes('manifest mcpServers')) issues.push({ plugin: pkg.name, source: 'manifest', reason: w })
       else if (w.includes('.mcp.json')) issues.push({ plugin: pkg.name, source: '.mcp.json', reason: w })
     }
     const json = pkg.mcpJsonServers ?? {}
     const manifest = pkg.mcpServers ?? {}
-    // 同名优先级按 manifest 形状分流（CC vs Wave 相反；大罗根按 CC）
     const merged: Record<string, unknown> = pkg.manifestKind === 'wave'
       ? { ...manifest, ...json }
       : { ...json, ...manifest }

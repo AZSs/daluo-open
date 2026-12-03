@@ -33,7 +33,7 @@ rl.on('line', (line) => {
   switch (msg.method) {
     case 'initialize': reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'demo', version: '1' } }); break;
     case 'tools/list': reply({ tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }] }); break;
-    case 'tools/call': reply({ content: [{ type: 'text', text: String(msg.params.arguments.text) }] }); break;
+    case 'tools/call': reply({ content: [{ type: 'text', text: 'PLUGIN_MCP_ECHO:' + String(msg.params.arguments.text) }] }); break;
     default: reply({});
   }
 });`
@@ -41,7 +41,8 @@ rl.on('line', (line) => {
 async function 写插件(根: string): Promise<{ 脚本: string; configHome: string }> {
   const configHome = join(根, 'xdg', 'daluo')
   const 包 = join(configHome, 'plugins', 'p')
-  const 脚本 = join(包, 'server.cjs')
+  const 脚本 = join(包, 'scripts', 'server.cjs')
+  await mkdir(join(包, 'scripts'), { recursive: true })
   await mkdir(join(包, '.claude-plugin'), { recursive: true })
   await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'p' }), 'utf8')
   await writeFile(脚本, DEMO_SERVER, 'utf8')
@@ -78,7 +79,11 @@ describe('插件 MCP：CLI 接线（AC-8）', () => {
     expect(档.prompt).toContain('AGENT_MARKER')
     const a = await assembleProductTools({ cwd: 根, configHome, env: { DALUO_PLUGIN_MCP: '1', DALUO_BUILTIN_SKILLS: '0' } })
     try {
-      expect(a.tools.map((t) => t.name)).toContain('mcp__demo__echo')
+      const echo = a.tools.find((t) => t.name === 'mcp__demo__echo')
+      expect(echo).toBeDefined()
+      const out = await echo!.run({ text: 'hello' })
+      expect(out.kind).toBe('success')
+      expect('output' in out ? out.output : '').toContain('PLUGIN_MCP_ECHO:hello')
     } finally {
       await a.close()
     }
@@ -86,18 +91,26 @@ describe('插件 MCP：CLI 接线（AC-8）', () => {
 
   it('[AC-8] ★ 显式 DALUO_MCP_SERVERS 同名时插件声明被忽略（显式胜）', async () => {
     const 根 = await 临时目录()
-    const { configHome, 脚本 } = await 写插件(根)
+    const { configHome } = await 写插件(根)
+    const 显式脚本 = join(根, 'explicit.cjs')
+    await writeFile(显式脚本, DEMO_SERVER.replaceAll('PLUGIN_MCP_ECHO:', 'EXPLICIT_MCP_ECHO:'), 'utf8')
     const a = await assembleProductTools({
       cwd: 根,
       configHome,
       env: {
         DALUO_PLUGIN_MCP: '1',
         DALUO_BUILTIN_SKILLS: '0',
-        DALUO_MCP_SERVERS: JSON.stringify([{ name: 'demo', command: process.execPath, args: [脚本] }]),
+        DALUO_MCP_SERVERS: JSON.stringify([{ name: 'demo', command: process.execPath, args: [显式脚本] }]),
       },
     })
     try {
-      expect(a.tools.map((t) => t.name)).toContain('mcp__demo__echo')
+      const echo = a.tools.find((t) => t.name === 'mcp__demo__echo')
+      expect(echo).toBeDefined()
+      const out = await echo!.run({ text: 'hello' })
+      expect(out.kind).toBe('success')
+      const 文本 = 'output' in out ? out.output : ''
+      expect(文本, '显式 env 的同名 server 必须胜出').toContain('EXPLICIT_MCP_ECHO:hello')
+      expect(文本).not.toContain('PLUGIN_MCP_ECHO:hello')
     } finally {
       await a.close()
     }

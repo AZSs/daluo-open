@@ -64,7 +64,11 @@ export function narrowTools(
   catalog: readonly Tool[],
   opts: { 允许点名?: readonly string[] } = {},
 ): readonly Tool[] {
-  if (profile.tools === undefined) return catalog
+  if (profile.tools === undefined) {
+    return profile.disallowedTools === undefined
+      ? catalog
+      : catalog.filter((t) => !profile.disallowedTools!.includes(t.name))
+  }
   const 目录 = new Map(catalog.map((t) => [t.name, t]))
   const 可点名 = new Set(opts.允许点名 ?? [])
   const 缺 = profile.tools.filter((n) => !目录.has(n) && !可点名.has(n))
@@ -74,7 +78,7 @@ export function narrowTools(
     )
   }
   const 白名单 = new Set(profile.tools)
-  return catalog.filter((t) => 白名单.has(t.name))
+  return catalog.filter((t) => 白名单.has(t.name) && !(profile.disallowedTools?.includes(t.name) ?? false))
 }
 
 /** MCP 工具的命名空间前缀（`mcp__<server>__<tool>`，构造点唯一：`mcp/tools.ts` 的 `mcpTool`）。 */

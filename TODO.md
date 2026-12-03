@@ -2662,7 +2662,7 @@ writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会�
   string/array manifest 明确不支持，单条坏 server 只跳过自己。
 - CLI `assembleProductTools({configHome})` 与 server `buildTools()` 都把插件 MCP 传进 `assembleTools`。
 
-**判据**：新增 `spec/plugins-agents-mcp.md`（AC-1..10）；core 13、CLI 3、server 1、server `/chat` 1；
+**判据**：新增 `spec/plugins-agents-mcp.md`（AC-1..10）；core 16、CLI 3、server 2、server `/chat` 新增 2；
 真机 CLI `mcp__demo__echo` 回 `PLUGIN_MCP_ECHO:hello`；server `/chat` 回
 `agentProfile:{name:'demo-agent:helper',scope:'plugin'}`。证据在 `.scratch/plugin-components-evidence/`。
-`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**824 文件通过 / 1 skipped，9238 passed / 7 skipped**（2026-12-03；共享工作树含并发写者的其它改动）。
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**824 文件通过 / 1 skipped，9243 passed / 7 skipped**（2026-12-03；共享工作树含并发写者的其它改动）。

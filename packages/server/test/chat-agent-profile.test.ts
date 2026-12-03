@@ -225,6 +225,49 @@ describe('/chat 的 agentProfile', () => {
     }
   })
 
+  it('[AC-8] ★ 插件 MCP 也受 agent 的 mcp 收窄：mcp: [] 不泄漏，mcp: [demo] 可用', async () => {
+    const h = await 起服务({
+      档文件: [
+        { name: 'no-mcp', text: '---\nmcp: []\n---\nNO_MCP\n' },
+        { name: 'only-demo', text: '---\nmcp: [demo]\n---\nONLY_DEMO\n' },
+      ],
+    })
+    try {
+      const 包 = join(h.dir, 'cfg', 'plugins', 'mcp-p')
+      await mkdir(join(包, '.claude-plugin'), { recursive: true })
+      await writeFile(join(包, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'mcp-p' }), 'utf8')
+      const 脚本 = join(包, 'scripts', 'server.cjs')
+      await mkdir(join(包, 'scripts'), { recursive: true })
+      await writeFile(脚本, String.raw`const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj){ process.stdout.write(JSON.stringify(obj) + '\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  const id = msg.id;
+  const reply = (result) => send({ jsonrpc: '2.0', id, result });
+  if (msg.method === 'initialize') reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'demo', version: '1' } });
+  else if (msg.method === 'tools/list') reply({ tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object' } }] });
+  else if (msg.method === 'tools/call') reply({ content: [{ type: 'text', text: 'echo' }] });
+  else reply({});
+});`, 'utf8')
+      await writeFile(join(包, '.mcp.json'), JSON.stringify({
+        mcpServers: { demo: { command: process.execPath, args: [脚本] } },
+      }), 'utf8')
+
+      const 空 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'no-mcp' })
+      expect(空.status, 'mcp: [] 不应因为插件 server 而 400').toBeLessThan(300)
+      expect(h.工具名(0), 'mcp: [] 必须连插件 MCP 工具一起收掉').not.toContain('mcp__demo__echo')
+
+      const 选 = await 请求(h, '/chat', { prompt: 'b', agentProfile: 'only-demo' })
+      expect(选.status, 'mcp:[插件server] 不应 400').toBeLessThan(300)
+      expect(h.工具名(1)).toContain('mcp__demo__echo')
+    } finally {
+      await h.close()
+    }
+  })
+
   it('[AC-8] ★ 插件 agents 可被 /chat agentProfile 按命名空间选中', async () => {
     const h = await 起服务()
     try {
@@ -234,7 +277,7 @@ describe('/chat 的 agentProfile', () => {
       await mkdir(join(包, 'agents'), { recursive: true })
       await writeFile(
         join(包, 'agents', 'helper.md'),
-        '---\ndescription: 插件助手\ntools: [read_file]\n---\nPLUGIN_AGENT_MARKER\n',
+        '---\ndescription: 插件助手\ntools: [Read]\n---\nPLUGIN_AGENT_MARKER\n',
         'utf8',
       )
       const res = await 请求(h, '/chat', { prompt: '只回一个字：好', agentProfile: 'p:helper' })
