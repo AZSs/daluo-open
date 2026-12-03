@@ -161,8 +161,11 @@ workspace 里「能 import」不等于「装出去能 import」。
 > **0.5.0 的发版记录（2026-12-03，真跑输出）**：`npm run release:pack` 全绿——
 > `verify:install`「@daluo/cli@0.5.0 真装真跑（bin: ./dist/run.js）；--version / doctor / 脚本化会话都通过」；
 > `verify:sdk`「@daluo/core@0.5.0：载荷干净 / 普通 node 可 import / 类型可解析；瘦安装导出面 291 个与普通装一致」。
-> 产物：`release/daluo-cli-0.5.0.tgz`（1.26 MB）+ `release/daluo-core-0.5.0.tgz`（0.98 MB）。
-> **未执行 `npm publish`**：当前环境 `npm whoami` 为 `ENEEDAUTH`（未登录），且 registry 指向 npmmirror 镜像。
+> 产物：`release/daluo-cli-0.5.0.tgz` + `release/daluo-core-0.5.0.tgz`。
+> **已发布到 npmjs**（`--registry=https://registry.npmjs.org`，两包顺序无关）：`@daluo/cli@0.5.0`、`@daluo/core@0.5.0`。
+> 发布时踩到并修掉一条发版级缺陷：`bin` 写成 `./dist/run.js` 会被 **npm 11** 判 invalid 并静默移除（旧版只是 normalize），
+> 修成 `dist/run.js` 后 registry 上的 `bin: { daluo: dist/run.js }` 正确；仓库外真装验证 `daluo --version` → `daluo 0.5.0`，
+> SDK 真装 `import('@daluo/core')` 导出面 296 个。
 
 
 两个发布物**互不依赖**（`@daluo/cli` 把 `@daluo/*` 全 inline 进产物；`@daluo/core` 也 inline 了
