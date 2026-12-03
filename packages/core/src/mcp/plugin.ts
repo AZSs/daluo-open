@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { COMPONENT_PLUGIN_MANIFEST_PATHS, PLUGIN_COMPONENT_MAX_PACKAGES, 读插件包 } from '../mods/packages.ts'
 import type { McpEnvServer } from './env.ts'
 import type { McpToolEffects } from './client.ts'
+import { 解析McpHeaders } from './headers.ts'
 import { 诊断单行 } from '../mods/diagnostics.ts'
 
 export const PLUGIN_MCP_ENV = 'DALUO_PLUGIN_MCP'
@@ -78,13 +79,14 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   if (isSse) {
     if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'sse 缺合法 url（须 http(s)://）' }
     if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'sse url 含控制字符' }
-    const headers = 字符串表(it.headers)
+    const h = 解析McpHeaders(it.headers)
+    if (h.reason !== undefined) return { reason: h.reason }
     return {
       server: {
         transport: 'sse',
         serverName: name,
         url,
-        ...(headers === undefined ? {} : { headers }),
+        ...(h.headers === undefined ? {} : { headers: h.headers }),
         ...timeoutMs,
         ...effects,
       },
@@ -93,13 +95,14 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   if (isHttp) {
     if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'http 缺合法 url（须 http(s)://）' }
     if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'http url 含控制字符' }
-    const headers = 字符串表(it.headers)
+    const h = 解析McpHeaders(it.headers)
+    if (h.reason !== undefined) return { reason: h.reason }
     return {
       server: {
         transport: 'http',
         serverName: name,
         url,
-        ...(headers === undefined ? {} : { headers }),
+        ...(h.headers === undefined ? {} : { headers: h.headers }),
         ...timeoutMs,
         ...effects,
       },

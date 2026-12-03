@@ -47,6 +47,16 @@ describe('parseMcpServersEnv', () => {
     expect((out.servers[1] as { transport: string }).transport).toBe('sse')
   })
 
+  it('[AC-1] ★ headers 在解析期拒绝非字符串/CRLF，不让 fetch 连接期才炸', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
+      { name: 'a', transport: 'sse', url: 'https://x', headers: { X: 'a\r\nInjected: 1' } },
+      { name: 'b', transport: 'http', url: 'https://x', headers: { X: 1 } },
+      { name: 'ok', transport: 'http', url: 'https://x', headers: { 'X-OK': 'a\tb' } },
+    ]) })!
+    expect(out.servers.map((x) => x.serverName)).toEqual(['ok'])
+    expect(out.issues.map((i) => i.reason).join('|')).toMatch(/headers\.X 含控制字符|headers\.X 须为字符串/)
+  })
+
   it('[AC-1] ★ ws：ws(s) url 透传；headers/http url 逐条 issue', () => {
     const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
       { name: 'w', transport: 'ws', url: 'wss://x/ws' },

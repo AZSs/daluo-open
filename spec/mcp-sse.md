@@ -15,7 +15,7 @@
 { "name": "demo", "transport": "sse", "url": "https://host/sse", "headers": { "Authorization": "Bearer …" } }
 ```
 
-- `url` 必填 http(s)；`headers` 可选；`timeoutMs`、`effects`、`serverName` 与 http 同义。
+- `url` 必填 http(s)；`headers` 可选（key 须 HTTP token、value 不得含 CR/LF/C0/C1/DEL，解析期逐条 issue）；`timeoutMs`、`effects`、`serverName` 与 http 同义。
 - 插件 `.mcp.json`：`type: "sse"` 或 `transport: "sse"` 映射为同一配置；`sse-ide` 先按 sse 处理。
 - 不给 `transport` 仍是 stdio；`command+url` 互斥；未知 transport 逐条 issue。
 

@@ -2770,9 +2770,9 @@ mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插�
 in-process 形态，仍逐条 issue（不静默降级）。
 **测试**：`sse.test.ts` AC-3/4/5（本地 http mock：正常、并发/超时、close）；`ws.test.ts` AC-3/4/5（可注入假 socket：正常、并发、server request、close）；`env.test.ts` AC-1；
 `plugin-agents-mcp.test.ts` AC-2/6（插件映射、sdk 仍 issue）。`spec/mcp-sse.md` / `spec/mcp-ws.md` 已绑场景闸。
-**对抗**：SSE 两轮（首轮 P1 endpoint unhandled rejection/open 漏水；复核无 P0/P1）；WS 一轮（首轮 P1 onMessage 回包异常冒到进程；修复后定向绿）。
-全量 `DALUO_TEST_MAX_WORKERS=2 npm run check`：**827 文件通过 / 1 skipped，9318 passed / 7 skipped**；
-1 条 TUI 并行计时用例在负载下假红（负数间隔），单跑绿。
+**P2 收口**：headers 解析期共享校验（key token、value 拒 CR/LF/C0/C1，HTAB 允许；http/sse 共用）；SSE 补 isError/图片落盘；WS 补连接 error/close/超时/initialize 失败 + AC-6。
+**对抗**：SSE 两轮（首轮 P1 endpoint unhandled rejection/open 漏水；复核无 P0/P1）；WS 一轮（首轮 P1 onMessage 回包异常冒到进程）；P2 修复后 Claude Code 只读复核无 P0/P1。
+全量 `DALUO_TEST_MAX_WORKERS=2 npm run check`：**828 文件通过 / 1 skipped，9323 passed / 7 skipped**。
 
 ### 阶段 3：插件 MCP 生命周期决策（2026-12-03）
 

@@ -5,12 +5,16 @@ import { McpWsClient, type WebSocketFactory, type WebSocketLike } from '../../sr
 
 type Listener = (ev: { data?: unknown }) => void
 class FakeSocket implements WebSocketLike {
-  private readonly opts: { ignoreCall?: boolean; serverRequest?: boolean }
+  private readonly opts: { ignoreCall?: boolean; serverRequest?: boolean; mode?: string; initError?: boolean; lateRequest?: boolean }
+  closed = false
   readonly sent: { jsonrpc: string; id?: number | string; method?: string; params?: Record<string, unknown>; error?: unknown }[] = []
   private listeners = new Map<string, Listener[]>()
-  constructor(opts: { ignoreCall?: boolean; serverRequest?: boolean; lateRequest?: boolean } = {}) {
+  constructor(opts: { ignoreCall?: boolean; serverRequest?: boolean; lateRequest?: boolean; mode?: 'ok' | 'error' | 'close' | 'never'; initError?: boolean } = {}) {
     this.opts = opts
-    queueMicrotask(() => this.emit('open', {}))
+    const mode = opts.mode ?? 'ok'
+    if (mode === 'ok') queueMicrotask(() => this.emit('open', {}))
+    else if (mode === 'error') queueMicrotask(() => this.emit('error', {}))
+    else if (mode === 'close') { this.closed = true; queueMicrotask(() => this.emit('close', {})) }
     if (opts.serverRequest === true) setTimeout(() => this.emit('message', { data: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'sampling/createMessage', params: {} }) }), 10)
   }
   addEventListener(type: string, cb: Listener): void {
@@ -25,7 +29,11 @@ class FakeSocket implements WebSocketLike {
     const reply = (result: unknown): void => {
       setTimeout(() => this.emit('message', { data: JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) }), 0)
     }
-    if (msg.method === 'initialize') reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'ws', version: '1' } })
+    if (msg.method === 'initialize') {
+      if ((this.opts as { initError?: boolean }).initError === true) {
+        setTimeout(() => this.emit('message', { data: JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'no init' } }) }), 0)
+      } else reply({ protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'ws', version: '1' } })
+    }
     else if (msg.method === 'tools/list') reply({ tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object' } }] })
     else if (msg.method === 'tools/call' && this.opts.ignoreCall !== true) {
       const args = (msg.params?.arguments ?? {}) as { text?: string }
@@ -33,6 +41,7 @@ class FakeSocket implements WebSocketLike {
     }
   }
   close(): void {
+    this.closed = true
     this.emit('close', {})
     if ((this.opts as { lateRequest?: boolean }).lateRequest === true) {
       setTimeout(() => this.emit('message', { data: JSON.stringify({ jsonrpc: '2.0', id: 100, method: 'late/request' }) }), 5)
@@ -41,7 +50,7 @@ class FakeSocket implements WebSocketLike {
   private emit(type: string, ev: { data?: unknown }): void { for (const cb of this.listeners.get(type) ?? []) cb(ev) }
 }
 
-const factory = (opts: { ignoreCall?: boolean; serverRequest?: boolean; lateRequest?: boolean } = {}): { ws: WebSocketFactory; sockets: FakeSocket[] } => {
+const factory = (opts: { ignoreCall?: boolean; serverRequest?: boolean; lateRequest?: boolean; mode?: 'ok' | 'error' | 'close' | 'never'; initError?: boolean } = {}): { ws: WebSocketFactory; sockets: FakeSocket[] } => {
   const sockets: FakeSocket[] = []
   return { sockets, ws: () => { const s = new FakeSocket(opts); sockets.push(s); return s } }
 }
@@ -100,6 +109,21 @@ describe('McpWsClient（WebSocket JSON-RPC）', () => {
     c.close()
     await new Promise((r) => setTimeout(r, 20))
     expect(c).toBeDefined()
+  })
+
+  it('[AC-6] ★ 连接 error / open 前 close / 连接超时 / initialize 失败都拒绝并 close', async () => {
+    for (const mode of ['error', 'close', 'never'] as const) {
+      const { ws, sockets } = factory({ mode })
+      const c = new McpWsClient({ transport: 'ws', url: 'ws://x', webSocket: ws, timeoutMs: 80 })
+      await expect(c.open()).rejects.toThrow()
+      c.close()
+      expect(sockets.every((s) => s.closed), mode).toBe(true)
+      await expect(c.listTools()).rejects.toThrow(/已关闭/)
+    }
+    const { ws } = factory({ initError: true })
+    const c = new McpWsClient({ transport: 'ws', url: 'ws://x', webSocket: ws, timeoutMs: 200 })
+    await expect(c.open()).rejects.toThrow(/no init|-32600/)
+    await expect(c.listTools()).rejects.toThrow(/已关闭/)
   })
 
   it('[AC-4] 单条超时 reject', async () => {

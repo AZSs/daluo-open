@@ -1,4 +1,7 @@
 import { createServer, type Server, type ServerResponse } from 'node:http'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -12,7 +15,7 @@ interface Mock {
   calls: { method: string; params: Record<string, unknown> }[]
 }
 
-async function mockSse(opts: { ignoreCall?: boolean; crlf?: boolean; noEndpoint?: boolean } = {}): Promise<Mock> {
+async function mockSse(opts: { ignoreCall?: boolean; crlf?: boolean; noEndpoint?: boolean; failCall?: boolean; imageCall?: boolean } = {}): Promise<Mock> {
   let stream: ServerResponse | undefined
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const pending: string[] = []
@@ -43,7 +46,9 @@ async function mockSse(opts: { ignoreCall?: boolean; crlf?: boolean; noEndpoint?
         else if (msg.method === 'tools/list') reply({ tools: [{ name: 'echo', description: '回显', inputSchema: { type: 'object' } }] })
         else if (msg.method === 'tools/call' && opts.ignoreCall !== true) {
           const args = (msg.params?.arguments ?? {}) as { text?: string }
-          reply({ content: [{ type: 'text', text: `SSE:${args.text ?? ''}` }] })
+          if (opts.failCall === true) reply({ isError: true, content: [{ type: 'text', text: 'bad' }] })
+          else if (opts.imageCall === true) reply({ content: [{ type: 'image', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2n1cAAAAASUVORK5CYII=', mimeType: 'image/png' }] })
+          else reply({ content: [{ type: 'text', text: `SSE:${args.text ?? ''}` }] })
         }
       })
       return
@@ -76,6 +81,33 @@ describe('McpSseClient（legacy HTTP+SSE）', () => {
       expect(m.calls.map((x) => x.method)).toContain('initialize')
     } finally {
       await m.close()
+    }
+  })
+
+  it('[AC-3] ★ isError 透传 / image 落盘引用（共享 mcpTextOfResult）', async () => {
+    const bad = await mockSse({ failCall: true })
+    try {
+      const c = new McpSseClient({ transport: 'sse', url: bad.url, timeoutMs: 2000 })
+      clients.push(c)
+      await c.open()
+      const out = await c.callTool('echo', { text: 'x' })
+      expect(out.isError).toBe(true)
+      expect(out.content).toContain('bad')
+    } finally { await bad.close() }
+
+    const img = await mockSse({ imageCall: true })
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-sse-img-'))
+    try {
+      const c = new McpSseClient({ transport: 'sse', url: img.url, timeoutMs: 2000, artifactDir: dir })
+      clients.push(c)
+      await c.open()
+      const out = await c.callTool('echo', { text: 'x' })
+      expect(out.images).toHaveLength(1)
+      expect(out.images[0]!.bytes).toBeGreaterThan(0)
+      await expect(readFile(out.images[0]!.path)).resolves.toBeInstanceOf(Uint8Array)
+    } finally {
+      await img.close()
+      await rm(dir, { recursive: true, force: true })
     }
   })
 

@@ -332,6 +332,17 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
     expect(r.issues).toEqual([])
   })
 
+  it('[AC-2] 插件 headers 含 CRLF ⇒ issue，不映射', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写(join(包, '.mcp.json'), JSON.stringify({
+      mcpServers: { s: { type: 'sse', url: 'https://x', headers: { X: 'a\r\nY: z' } } },
+    }))
+    const r = pluginMcpServers(根, { env: {} })
+    expect(r.servers).toEqual([])
+    expect(r.issues.some((i) => i.reason.includes('控制字符'))).toBe(true)
+  })
+
   it('[AC-2] ★ 插件 .mcp.json 的 ws 映射为 ws；sdk 仍 issue', async () => {
     const 根 = await 临时目录()
     const 包 = await 建包(根, 'p', 'cc', 'p')

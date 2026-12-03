@@ -11,6 +11,7 @@ import type { McpServerConfig } from './client.ts'
 import type { McpHttpConfig } from './http.ts'
 import type { McpSseConfig } from './sse.ts'
 import type { McpWsConfig } from './ws.ts'
+import { 解析McpHeaders } from './headers.ts'
 
 /** env 声明的某条 MCP server（合法项，校验后产物）。 */
 export type McpEnvServer = McpServerConfig | McpHttpConfig | McpSseConfig | McpWsConfig
@@ -97,28 +98,29 @@ export function parseMcpServersEnv(
       const url = it.url as string
       if (!/^https?:\/\//i.test(url)) return pushIssue(`sse url 非法（须 http(s)://）：${url}`)
       if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return pushIssue('sse url 含控制字符')
+      const h = 解析McpHeaders(it.headers)
+      if (h.reason !== undefined) return pushIssue(h.reason)
       reserveName()
       servers.push({
         transport: 'sse',
         url,
         ...common,
-        ...(typeof it.headers === 'object' && it.headers !== null
-          ? { headers: it.headers as Record<string, string> }
-          : {}),
+        ...(h.headers === undefined ? {} : { headers: h.headers }),
       })
       return
     }
     if (transport === 'http') {
       const url = it.url as string
       if (!/^https?:\/\//i.test(url)) return pushIssue(`http url 非法（须 http(s)://）：${url}`)
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return pushIssue('http url 含控制字符')
+      const h = 解析McpHeaders(it.headers)
+      if (h.reason !== undefined) return pushIssue(h.reason)
       reserveName()
       servers.push({
         transport: 'http',
         url,
         ...common,
-        ...(typeof it.headers === 'object' && it.headers !== null
-          ? { headers: it.headers as Record<string, string> }
-          : {}),
+        ...(h.headers === undefined ? {} : { headers: h.headers }),
       })
       return
     }
