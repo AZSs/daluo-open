@@ -56,6 +56,7 @@ export class ToolRegistry {
   registerMany(tools, dispose?) => disposer
   get(name) => Tool | undefined            // nearest-wins + restrict 跨链相交
   has(name) => boolean
+  resolveName(raw) => string | undefined   // 模型写的名字 → 规范名（`T-04`，见下节）
   list() => Tool[]                          // 本层 + 父层未遮蔽，经 restriction 过滤
   schemas() => LlmToolDef[]                 // 模型面白名单：仅 name/description/parameters
   restrict(filter)                          // 本层可见性过滤（跨祖先链相交）
@@ -66,6 +67,29 @@ export class ToolRegistry {
 
 - **模型面白名单**：`schemas()` 只投 name/description/parameters（对齐 dsh `schemaOf`），元数据/run/maxResultSizeChars 一律不过墙。
 - **子代理 scope**：单层防递归当前靠「subagentTools 不含 subagent + 子 run 不 enableSubagent」实现；`child()`/`restrict()` 接口已就位并测试（restrict 跨链相交），**生产未接线**——预留批5 异步 subagent 再上。
+
+### 工具名归一（`T-04`，2026-12-03）
+
+模型带着别的 harness 的先验写名字（`Read`/`Bash`/`Task`/`TodoWrite`）。入口做**一次**归一，
+顺序在 `ToolRegistry.resolveName`：
+
+1. 精确名；
+2. 本仓旧名（`read_file`→`read`，见 `规范工具名`）；
+3. 跨 harness 别名（`agent/tool-aliases.ts`，表中键统一小写：`TodoWrite`→`todo_write`、`WebFetch`→`web_fetch`、`Task`/`Agent`→`subagent`、`KillShell`→`task_stop`…）；
+4. **大小写不敏感，且可见工具里恰好一个命中**（`Read`→`read`）。
+
+三条硬约束：
+
+- **歧义不猜**：同层同时注册了 `read` 与 `Read` 时，第 4 层直接放弃（返回 `undefined`，落「未注册工具」）。
+- **可见性优先**：每一层都过 `get()`/`list()`，`restrict()` 不放行的名字不能因为「能归一」就变得可用。
+- **不做模糊匹配**：没有编辑距离、没有前缀猜测——猜错会静默执行另一把工具，比报错危险。
+
+归一发生在 `request-step` 构建 tool-call 块时（派发与 policy 之前，**单一入口**）：规范名进日志
+（下游按名比对的子系统才一致），原始拼写写 `rawToolName`（见 `spec/session-event.md`）。
+未知/歧义名**不改写**，照旧落「未注册工具」。
+
+同一套规则也用于**模型给的工具子集列表**（`subagent({tools})` 等）：`resolveToolName(raw, 可见名清单)`
+是纯函数版，认不出的名字按旧行为忽略。
 
 ## Testing 判据
 

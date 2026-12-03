@@ -231,6 +231,38 @@ describe('tool 循环', () => {
     await decision.fiber.dispose()
   })
 
+  it('工具名大小写归一（T-04）：模型写 Read ⇒ 按 read 执行，日志留 rawToolName', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'a.txt')
+    await writeFile(target, 'hello', 'utf8')
+
+    const { llm } = sequencedLlm([
+      // 模型带的是 Claude Code 的写法（大写 R）
+      { toolCalls: [{ id: 'call_c1', type: 'function' as const, name: 'Read', arguments: JSON.stringify({ path: target }) }] },
+      { content: '读到了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+
+    const runner = new AgentRunner()
+    const result = await runner.run({
+      prompt: '读 a.txt', sessionId: 's1', logFile, llm, decision, tools: [readFileTool],
+    })
+
+    expect(result.reply).toBe('读到了')
+    const log = await EventLog.restore(logFile)
+    const 事件 = log.snapshot()
+    const 调用 = 事件.find((e) => e.type === 'message/assistant' && JSON.stringify(e).includes('"type":"tool-call"'))
+    // 规范名进日志（下游按名比对），原始拼写留在 rawToolName（追「它老写错哪个」）
+    expect(JSON.stringify(调用)).toContain('"toolName":"read"')
+    expect(JSON.stringify(调用)).toContain('"rawToolName":"Read"')
+    // 且真的执行了（不是「未注册」）
+    const 结果 = 事件.find((e) => e.type === 'tool/result')
+    expect(JSON.stringify(结果)).toContain('hello')
+    expect(JSON.stringify(结果)).not.toContain('未注册')
+    await decision.fiber.dispose()
+  })
+
   it('tools/pre-execute 决策点拦截（listener 改 input）→ 改后的工具被调', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')

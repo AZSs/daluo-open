@@ -83,3 +83,56 @@ describe('ToolRegistry', () => {
     expect(d2).toHaveBeenCalledTimes(1)
   })
 })
+
+/**
+ * `T-04`：模型写的名字 → 规范名。四层顺序：精确 → 旧名 → 跨 harness 别名 → 大小写不敏感且唯一。
+ * 两条硬约束：**歧义不猜**、**restriction 不放行的名字不能借归一变得可用**。
+ */
+describe('resolveName', () => {
+  const regWith = (...names: string[]): ToolRegistry => {
+    const reg = new ToolRegistry()
+    for (const n of names) reg.register(tool(n))
+    return reg
+  }
+
+  it('精确名原样返回', () => {
+    expect(regWith('read', 'bash').resolveName('read')).toBe('read')
+  })
+
+  it('大小写不敏感且唯一命中：Read→read、BASH→bash', () => {
+    const reg = regWith('read', 'bash')
+    expect(reg.resolveName('Read')).toBe('read')
+    expect(reg.resolveName('BASH')).toBe('bash')
+  })
+
+  it('本仓旧名：read_file→read、write_file→write', () => {
+    const reg = regWith('read', 'write')
+    expect(reg.resolveName('read_file')).toBe('read')
+    expect(reg.resolveName('write_file')).toBe('write')
+  })
+
+  it('跨 harness 别名：TodoWrite→todo_write、Task/Agent→subagent、WebFetch→web_fetch', () => {
+    const reg = regWith('todo_write', 'subagent', 'web_fetch')
+    expect(reg.resolveName('TodoWrite')).toBe('todo_write')
+    expect(reg.resolveName('Task')).toBe('subagent')
+    expect(reg.resolveName('Agent')).toBe('subagent')
+    expect(reg.resolveName('WebFetch')).toBe('web_fetch')
+  })
+
+  it('歧义不猜：同层同时有 read 与 Read ⇒ 大小写不敏感那层放弃', () => {
+    const reg = regWith('read', 'Read')
+    expect(reg.resolveName('READ')).toBeUndefined()
+  })
+
+  it('未知名 / 空串 ⇒ undefined（不模糊匹配）', () => {
+    const reg = regWith('read')
+    expect(reg.resolveName('reed')).toBeUndefined()
+    expect(reg.resolveName('')).toBeUndefined()
+  })
+
+  it('restriction 不放行的名字不能借归一变得可用', () => {
+    const reg = regWith('subagent')
+    reg.restrict((t) => t.name !== 'subagent')
+    expect(reg.resolveName('Task')).toBeUndefined()
+  })
+})
