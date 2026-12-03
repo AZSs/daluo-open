@@ -12,7 +12,7 @@ import {
   profileSubagentRoles,
   resolveAgentProfile,
 } from '../../src/agent/profile.ts'
-import { narrowMcpTools, narrowSkills, narrowTools } from '../../src/agent/profile-tools.ts'
+import { agentAllowedNames, applyAgentProfile, narrowMcpTools, narrowSkills, narrowTools } from '../../src/agent/profile-tools.ts'
 import type { SkillCandidate } from '../../src/skill/provider.ts'
 import { agentProfileRoots, 用户级档目录开着, type AgentProfileRoot } from '../../src/agent/profile-roots.ts'
 
@@ -214,6 +214,37 @@ describe('narrowTools（工具白名单）', () => {
     // `disallowedTools` 是插件 agent 的键（用户档 `parseAgentProfile` 不收它），这里直接构造档对象。
     const 档 = { ...parseAgentProfile('x', 档文本('tools: [read, write]')), disallowedTools: ['Write'] }
     expect(narrowTools(档, 目录).map((t) => t.name)).toEqual(['read'])
+  })
+})
+
+describe('applyAgentProfile（共享组合：MCP 选择 + 工具白名单/减法）', () => {
+  it('★ 一次调用同时应用 mcp 与 tools；allowNames 只过校验不返回', () => {
+    const 目录 = [工具('read'), 工具('bash'), 工具('mcp__a__q'), 工具('subagent')]
+    const 档 = { ...parseAgentProfile('x', 档文本('tools: [read, subagent, mcp__a__q]\nmcp: [a]')), disallowedTools: ['bash'] }
+    const out = applyAgentProfile(档, { tools: 目录, mcpServerNames: ['a'], allowNames: ['skill'] })
+    expect(out.map((t) => t.name)).toEqual(['read', 'mcp__a__q', 'subagent'])
+  })
+})
+
+describe('applyAgentProfile 的顺序/allowNames', () => {
+  it('allowNames 只过校验不返回（skill 不在目录也不在白名单也不报错）', () => {
+    const 目录 = [工具('read')]
+    const 档 = parseAgentProfile('x', 档文本('tools: [read, skill]'))
+    expect(applyAgentProfile(档, { tools: 目录, mcpServerNames: [], allowNames: ['skill'] }).map((t) => t.name))
+      .toEqual(['read'])
+  })
+
+  it('★ 先 mcp 后 tools：tools 点名了未选 server 的工具 ⇒ 抛（不许反序静默裁掉）', () => {
+    const 目录 = [工具('mcp__a__t'), 工具('mcp__b__t')]
+    const 档 = parseAgentProfile('x', 档文本('tools: [mcp__b__t]\nmcp: [a]'))
+    expect(() => applyAgentProfile(档, { tools: 目录, mcpServerNames: ['a', 'b'] }))
+      .toThrow(/没有的工具：mcp__b__t/)
+  })
+
+  it('agentAllowedNames：有子档给 subagent 三件、有技能给 skill', () => {
+    const 有 = { ...parseAgentProfile('x', 档文本('subagents: [y]\nskills: [s]')), subagents: ['y'] }
+    expect(agentAllowedNames(有)).toEqual(['subagent', 'subagent_send', 'subagent_stop', 'skill'])
+    expect(agentAllowedNames(parseAgentProfile('z', 档文本('', 'z')))).toEqual([])
   })
 })
 

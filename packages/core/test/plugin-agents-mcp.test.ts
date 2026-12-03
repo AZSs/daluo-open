@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { agentProfileRoots, loadAgentProfile, loadAgentProfiles, listAgentProfileNames, profileSubagentRoles } from '../src/agent/profile.ts'
+import { agentProfileRoots, loadAgentProfile, loadAgentProfiles, listAgentProfileNames, profileSubagentRoles, resolveAgentSubagentRoles } from '../src/agent/profile.ts'
 import { pluginAgentProfileRoots } from '../src/agent/plugin-agents.ts'
 import { 插件Mcp开着, pluginMcpServers } from '../src/mcp/plugin.ts'
 import { 加载mods } from '../src/mods/loader.ts'
@@ -142,6 +142,20 @@ describe('插件 agents：优先级与零变化（AC-2/AC-10）', () => {
     const r = pluginMcpServers(根, { env: {} })
     expect((r.servers.find((s) => s.serverName === 'same') as any)?.command).toBe('from-first')
     expect(r.issues.some((i) => i.reason.includes('后者跳过'))).toBe(true)
+  })
+
+  it('[AC-12] ★ resolveAgentSubagentRoles 只从同插件 root 取，项目同名不 shadow', async () => {
+    const 根 = await 临时目录()
+    const 项目 = join(根, 'proj')
+    await 写(join(项目, '.daluo', 'agents', 'p:reviewer.md'), '---\ntools: [read_file]\n---\nPROJECT_REVIEWER\n')
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写Agent(包, 'helper.md', '---\nsubagents: [p:reviewer]\n---\nHELPER\n')
+    await 写Agent(包, 'reviewer.md', '---\ntools: [read_file]\n---\nPLUGIN_REVIEWER\n')
+    const roots = agentProfileRoots(项目, 根, {})
+    const helper = loadAgentProfile('p:helper', roots)
+    const roles = resolveAgentSubagentRoles(helper, roots)
+    expect(roles).toHaveLength(1)
+    expect(roles[0]?.persona).toContain('PLUGIN_REVIEWER')
   })
 
   it('[AC-12] ★ 子档身份按 scope+plugin 校验，不接受 user/project 里的同名 <plugin>:x', async () => {

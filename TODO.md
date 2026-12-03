@@ -2756,3 +2756,9 @@ writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会�
 mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插件 agent 名、`/chat` 400 全部走它。
 测试：`plugin-agents-mcp.test.ts` 加 loader ESC 目录、小体积 ESC agent 名、MCP ESC server 名、正常文案回归。
 全量 `DALUO_TEST_MAX_WORKERS=3 npm run check`：**824 文件通过 / 1 skipped，9246 passed / 7 skipped**（2026-12-03）。
+
+### CLI --agent 共享装配 helper（阶段 2，2026-12-03）
+
+**落地**：core 新增 `applyAgentProfile`（MCP 选择 + tools/disallowedTools + allowNames 一次组合）与
+`resolveAgentSubagentRoles`（同插件 root、前缀、scope+plugin 身份校验）；server `/chat` 改用这两个 helper，
+行为不变。CLI `--agent` 接线仍在下一刀。测试：`profile.test.ts` 25 条 + server `chat-agent-profile` 20 条。

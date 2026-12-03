@@ -10,6 +10,7 @@
  * 档是对同一份 `Tool[]` 的过滤视图。所以这里两个函数都是**纯函数**（给目录 + 档 ⇒ 返回子集）。
  */
 import type { AgentProfile } from './profile.ts'
+import { SKILL, SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP } from './tools/names.ts'
 import type { Tool } from './tool.ts'
 import { resolveToolName } from './tool-aliases.ts'
 import { 别名表Of } from '../skill/provider.ts'
@@ -84,6 +85,41 @@ export function narrowTools(
   const 白名单 = new Set(名单)
   const 禁 = new Set((profile.disallowedTools ?? []).map((n) => resolveToolName(n, [...目录.keys()]) ?? n))
   return catalog.filter((t) => 白名单.has(t.name) && !禁.has(t.name))
+}
+
+/**
+ * **共享 agent 档应用**（CLI 与 server 同一份）：先按 `mcp` 选 server，再按 `tools`/`disallowedTools`
+ * 收窄；`allowNames` 是装配目录外、由 runner 内部注册的工厂工具（subagent/skill 等）。
+ *
+ * 两个入口各自拼 `narrowTools(..., narrowMcpTools(...))` 迟早漂（尤其在“插件 MCP 是否算已声明”这类细节上），
+ * 所以把组合收在一处。
+ */
+/**
+ * 档能点名、但不在装配目录里的工厂工具名：有子档才给三个子代理工具，有技能才给 `skill`。
+ * 与 `applyAgentProfile` 的 `allowNames` 配对，server / CLI 不再各自推一遍。
+ */
+export function agentAllowedNames(
+  profile: AgentProfile,
+  opts: { hasSubagentRoles?: boolean } = {},
+): readonly string[] {
+  const 有角色 = opts.hasSubagentRoles ?? (profile.subagents?.length ?? 0) > 0
+  return [
+    ...(有角色 ? [SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP] : []),
+    ...((profile.skills?.length ?? 0) > 0 ? [SKILL] : []),
+  ]
+}
+
+export function applyAgentProfile(
+  profile: AgentProfile,
+  input: {
+    tools: readonly Tool[]
+    mcpServerNames: readonly string[]
+    allowNames?: readonly string[]
+  },
+): readonly Tool[] {
+  return narrowTools(profile, narrowMcpTools(profile, input.tools, input.mcpServerNames), {
+    ...(input.allowNames === undefined ? {} : { 允许点名: input.allowNames }),
+  })
 }
 
 /** MCP 工具的命名空间前缀（`mcp__<server>__<tool>`，构造点唯一：`mcp/tools.ts` 的 `mcpTool`）。 */
