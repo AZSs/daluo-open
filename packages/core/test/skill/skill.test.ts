@@ -371,11 +371,11 @@ describe('frontmatter 声明面（K-01）', () => {
   it('★ 解析：别名/禁用工具/hooks 三种键都认（含下划线与连字符写法、逗号串、去重、去空）', () => {
     const d = 声明({
       aliases: ['a', 'b', 'a', ' x ', ''],
-      'disallowed-tools': 'Bash, write_file',
+      'disallowed-tools': 'Bash, write',
       hooks: ['pre-commit'],
     }, 'other') // 技能名是 other，所以别名 `x` 该留着（去空格后）
     expect(d.aliases).toEqual(['a', 'b', 'x'])
-    expect(d.disallowedTools).toEqual(['Bash', 'write_file'])
+    expect(d.disallowedTools).toEqual(['Bash', 'write'])
     expect(d.hooks).toEqual(['pre-commit'])
     // 下划线写法也认（CC 用连字符，别让人因为一个字符白写）
     expect(声明({ disallowed_tools: ['rm'] }).disallowedTools).toEqual(['rm'])

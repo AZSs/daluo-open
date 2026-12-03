@@ -144,7 +144,7 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
   it('★ 判据 3a（端到端，确定性）：**开跑前**入队的项，会在本轮第一次 request 前被投递进对话', async () => {
     const root = await tempRoot()
     const llm = slowLlm([
-      { toolCalls: [{ id: 'call_ls', name: 'read_file', args: { path: 'seed.txt' } }] },
+      { toolCalls: [{ id: 'call_ls', name: 'read', args: { path: 'seed.txt' } }] },
       { content: '收到了。' },
     ], 50)
     const h = await startServer(root, llm)
@@ -193,7 +193,7 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
         armed = false
         已进第一轮 = true
         await gate // **卡住**：此刻 run 在跑、但下一轮 request 还没开始
-        return rsp({ tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'seed.txt' }) } }] })
+        return rsp({ tool_calls: [{ id: 'call_read', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'seed.txt' }) } }] })
       }
       return rsp({ content: '看到了。' })
     }) as unknown as typeof fetch

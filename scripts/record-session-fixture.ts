@@ -28,8 +28,8 @@ function scriptedLlm(target: string): LlmClient {
   const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
     ({ id, type: 'function', name, arguments: JSON.stringify(args) })
   const responses = [
-    { toolCalls: [call('r1', 'read_file', { path: target })] },
-    { toolCalls: [call('w1', 'write_file', { path: target, content: 'v2\n' })] },
+    { toolCalls: [call('r1', 'read', { path: target })] },
+    { toolCalls: [call('w1', 'write', { path: target, content: 'v2\n' })] },
     { content: '改好了：a.txt 现在是 v2。' },
   ]
   let n = 0

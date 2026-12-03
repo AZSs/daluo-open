@@ -704,7 +704,7 @@ UI 同步（`packages/web/src/components/Composer.tsx`）：切「完全放开�
 
 **做法**（`permission-rules.ts` 的 `过宽放行原因` + `policy.ts` 的 `问()` 放行分支）：
 - **判过宽**（只判 `allow`；`deny` 越宽越安全，不判）：
-  ① shell / 交互式终端 / 写工具（`write_file`/`edit`/`multiedit`）**不写 `prefix`** ⇒ 整个工具免问；
+  ① shell / 交互式终端 / 写工具（`write`/`edit`/`multiedit`）**不写 `prefix`** ⇒ 整个工具免问；
   ② shell 的 `prefix` **只有程序名一个 token** 且该程序在 `过宽放行程序`（解释器 / shell / 包管理器 /
      提权包装 / 构建工具）⇒ 放的是这个程序的一切用法；
   ③ `<包管理器> run/exec/dlx`（npm/pnpm/yarn/bun/cargo/uv/poetry…）⇒ 任意脚本；
@@ -777,7 +777,7 @@ P1-09 此前「半落」：三态 parse 与 review→confirm 都在，但**高�
 
 1. **声明驱动**：`Tool.guardianReview?: boolean`（`agent/tool.ts`）——工具可以声明「我也要过审」；
    dispatch 的 `toolMetaOf` 把它放进 `ToolExecution.meta`，`isHighRiskTool(name, meta)` 认声明。
-   **内置四个永远在**（bash/edit/write_file/multiedit）：声明只能**加**不能摘——用一条声明关掉
+   **内置四个永远在**（bash/edit/write/multiedit）：声明只能**加**不能摘——用一条声明关掉
    安全门是这条设计的反面。老调用点只传名字时行为逐字不变（只看内置四个）。
 2. **指纹复用**：同一工具 + 同一入参（**对象键排序后的稳定序列化**，`{a,b}` 与 `{b,a}` 同一指纹）
    只审一次，缓存 `approve`/`deny`（LRU 上限 64）；**`review` 不缓存**——它要问人，同调用两次

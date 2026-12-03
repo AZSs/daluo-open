@@ -41,7 +41,7 @@ daluo 一直是 MCP **client**（消费别人的 MCP server，`spec/mcp-client.m
 
 ### 暴露边界（刻意）
 
-**只暴露 `assembleTools()` 的产物**，即「这台机器上的工具面」（read_file/grep/glob/…）。
+**只暴露 `assembleTools()` 的产物**，即「这台机器上的工具面」（read/grep/glob/…）。
 
 **不外露 runner 注册的循环内建**：`todo_write` / `goal` / `plan` / `verify_work` / `declare_unverifiable`——它们是**agent 循环的脚手架**（进度清单、目标契约、完成核验），外部 agent 有自己那套；把 daluo 的循环纪律强加给别的 harness 没有意义。
 
@@ -53,7 +53,7 @@ daluo 一直是 MCP **client**（消费别人的 MCP server，`spec/mcp-client.m
 
 - **单元**（`packages/core/test/mcp/server.test.ts` 13 例）：`exposedTools` 收窄；`initialize` 回 protocolVersion/capabilities/serverInfo；通知不回包；`tools/list` 形状；`tools/call` 成功/`isError`/白名单拒绝（**且执行器不被调用**）/放开后可调；`-32601/-32602/-32603/-32600`；stdio 逐行处理 + 坏行 `-32700` + **每行都是合法 JSON**；**在飞长任务能被 `notifications/cancelled` 中止**（且中途有进度通知、取消有中继通知、请求仍有响应）；单条请求抛错不阻断后续。
 - **单元**（`packages/cli/test/mcp-agent.test.ts` 5 例）：`readOnly: false`（默认收窄必须挡住它）；`prompt` 必填/过长；`session_file` 越界（项目外 / 路径穿越 / 项目内但不在 sessions）一律拒**且先于凭证检查**；合法 `session_file` → 走到「缺 LLM 凭证」；无 `session_file` → 同样惰性报错。
-- **E2E**（`packages/cli/test/mcp-server.test.ts` 8 例，**用本仓 `McpStdioClient` 打自己的 server**）：只读收窄（write_file/edit/multiedit/bash/web_fetch 均不出现）；`read_file` 真读到文件；未暴露工具被拒（`bash` / `write_file`）；`--all-tools` 后 `bash` 真跑；握手 + 列工具成功；`run_agent` 默认不在暴露面且调用被拒；**`--all-tools` 下 `run_agent` 真跑一次会话**（本地 mock LLM HTTP server）→ 回回复、给会话文件线索、会话日志落盘在本项目 `.daluo/sessions/`；缺凭证回可读错误。
+- **E2E**（`packages/cli/test/mcp-server.test.ts` 8 例，**用本仓 `McpStdioClient` 打自己的 server**）：只读收窄（write/edit/multiedit/bash/web_fetch 均不出现）；`read` 真读到文件；未暴露工具被拒（`bash` / `write`）；`--all-tools` 后 `bash` 真跑；握手 + 列工具成功；`run_agent` 默认不在暴露面且调用被拒；**`--all-tools` 下 `run_agent` 真跑一次会话**（本地 mock LLM HTTP server）→ 回回复、给会话文件线索、会话日志落盘在本项目 `.daluo/sessions/`；缺凭证回可读错误。
 - 真实进程：E2E 里 `process.execPath packages/cli/src/run.ts mcp --trust`（子进程 + 真 stdio），不是内存 mock；`run_agent` 那条连 LLM 都是真 HTTP（只是服务端是本地 mock），不是桩。
 
 ### 变异验证（取消链路）

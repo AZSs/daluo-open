@@ -23,6 +23,8 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { gitSpawnEnv } from '../packages/core/src/git/spawn-env.ts'
+
 /**
  * 至少跑成多少条才算「闸真的验了东西」（防止前置条件不足时在空集上通过）。
  *
@@ -84,7 +86,7 @@ export const 检查们: readonly 检查[] = [
   {
     id: 'read-file-roundtrip',
     可重试: true,
-    名: 'read_file 续读拼接逐字节还原',
+    名: 'read 续读拼接逐字节还原',
     跑: async (仓根) => {
       const { readFileTool } = await import('../packages/core/src/agent/tools/read-file.ts')
       const 目标 = join(仓根, 'packages/core/src/agent/tools/grep-glob.ts')
@@ -219,7 +221,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-dangling-symlink',
-    名: 'write_file 悬空软链 ⇒ 拒绝且链接还在',
+    名: 'write 悬空软链 ⇒ 拒绝且链接还在',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')
@@ -232,7 +234,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-readonly',
-    名: 'write_file 444 只读 ⇒ 拒绝且内容不变',
+    名: 'write 444 只读 ⇒ 拒绝且内容不变',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const f = join(临时目录('daluo-v-'), 'ro.txt')
@@ -246,7 +248,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-umask',
-    名: 'write_file 覆盖后权限不受 umask 影响',
+    名: 'write 覆盖后权限不受 umask 影响',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')
@@ -346,7 +348,10 @@ export const 检查们: readonly 检查[] = [
     跑: async () => {
       const { createGitCommitTool } = await import('../packages/core/src/agent/tools/git-commit.ts')
       const d = 临时目录('daluo-v-')
-      const g = (...a: string[]): string => execFileSync('git', a, { cwd: d, encoding: 'utf8' })
+      // **必须摘掉 `GIT_DIR`/`GIT_INDEX_FILE` 等定位变量**：本闸在 pre-commit 钩子里跑时，
+      // git 会把它们注入子进程；带着它们去「另一个仓库」做 init/add/commit，会**改到外层那个仓**
+      // （实测：往调用者的分支上塞了一个临时目录的假提交，并把 GIT_DIR 指过去）。
+      const g = (...a: string[]): string => execFileSync('git', a, { cwd: d, encoding: 'utf8', env: gitSpawnEnv() })
       g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't')
       writeFileSync(join(d, 'a.txt'), 'a'); g('add', '.'); g('commit', '-qm', 'i')
       // ① husky 式钩子（core.hooksPath）+ 静默失败 ⇒ 必须归咎并点名

@@ -89,20 +89,20 @@ describe('shell 前缀：token 前缀命中，判不准就不命中', () => {
 })
 
 describe('路径前缀：整个路径落在前缀里才算', () => {
-  const rule: PermissionRule = { action: 'allow', tool: 'read_file', prefix: '/home/user/work/docs' }
+  const rule: PermissionRule = { action: 'allow', tool: 'read', prefix: '/home/user/work/docs' }
 
   it('★ 目录前缀命中；**同名前缀的兄弟目录**不命中（`/docs2` 不是 `/docs` 里面）', () => {
-    expect(放行([rule], 'read_file', { path: '/home/user/work/docs/a.md' }, readTool)).toBe(true)
-    expect(放行([rule], 'read_file', { path: '/home/user/work/docs2/a.md' }, readTool)).toBe(false)
+    expect(放行([rule], 'read', { path: '/home/user/work/docs/a.md' }, readTool)).toBe(true)
+    expect(放行([rule], 'read', { path: '/home/user/work/docs2/a.md' }, readTool)).toBe(false)
   })
 
   it('相对路径按**执行基点**解析（不是按前缀解析）', () => {
-    expect(放行([rule], 'read_file', { path: 'docs/a.md' }, readTool)).toBe(true)
-    expect(放行([rule], 'read_file', { path: 'src/a.md' }, readTool)).toBe(false)
+    expect(放行([rule], 'read', { path: 'docs/a.md' }, readTool)).toBe(true)
+    expect(放行([rule], 'read', { path: 'src/a.md' }, readTool)).toBe(false)
   })
 
   it('规则里的相对前缀按执行基点解析', () => {
-    expect(放行([{ action: 'allow', tool: 'read_file', prefix: 'docs' }], 'read_file', { path: `${cwd}/docs/x` }, readTool)).toBe(true)
+    expect(放行([{ action: 'allow', tool: 'read', prefix: 'docs' }], 'read', { path: `${cwd}/docs/x` }, readTool)).toBe(true)
   })
 
   it('★ 多路径（multiedit）：有一个不在前缀里就不命中（批一半比不批更糟）', () => {
@@ -124,12 +124,12 @@ describe('匹配维度不成立时：判不了就不命中，绝不悄悄放大'
   it('不写 prefix ⇒ 该工具的所有调用都命中（大锤是有意为之，deny 侧主要用它）', () => {
     const r: PermissionRule = { action: 'deny', tool: 'web_fetch' }
     expect(命中([r], 'web_fetch', { url: 'https://x' }, 其他)?.action).toBe('deny')
-    expect(命中([r], 'read_file', { path: '/x' }, readTool), '工具名不同 ⇒ 不命中').toBeUndefined()
+    expect(命中([r], 'read', { path: '/x' }, readTool), '工具名不同 ⇒ 不命中').toBeUndefined()
   })
 
   it('工具名 `*` 对任意工具生效（只对 deny 有意义——allow 侧不写工具名就是全放行）', () => {
     const r: PermissionRule = { action: 'deny', tool: '*' }
-    expect(命中([r], 'read_file', { path: '/x' }, readTool)?.action).toBe('deny')
+    expect(命中([r], 'read', { path: '/x' }, readTool)?.action).toBe('deny')
     expect(命中([r], 'bash', { command: 'ls' }, shell)?.action).toBe('deny')
   })
 })
@@ -161,14 +161,14 @@ afterEach(() => {})
 describe('空表：任何调用都不命中', () => {
   it('allow 与 deny 两侧都不命中', () => {
     expect(命中([], 'bash', { command: 'npm test' }, shell)).toBeUndefined()
-    expect(放行([], 'read_file', { path: '/home/user/work/docs/a.md' }, readTool)).toBe(false)
+    expect(放行([], 'read', { path: '/home/user/work/docs/a.md' }, readTool)).toBe(false)
   })
 })
 
 describe('规则自证（P1-04）：样例真跑一遍匹配器，判不了就说判不了', () => {
   /** 装配层交给自证的「工具名 → 声明」查表（本仓的真实维度只有 shell / 路径两类）。 */
   const metaOf = (name: string): ToolMetadata | undefined =>
-    name === 'bash' ? shell : name === 'read_file' ? readTool : name === 'web_fetch' ? 其他 : undefined
+    name === 'bash' ? shell : name === 'read' ? readTool : name === 'web_fetch' ? 其他 : undefined
 
   it('★ 正例都中、反例都不中 ⇒ 自证通过，且样例数如实记下', () => {
     const rule: PermissionRule = {
@@ -226,7 +226,7 @@ describe('规则自证（P1-04）：样例真跑一遍匹配器，判不了就�
   it('路径类规则按路径维度解释样例（维度由工具声明决定，不由样例猜）', () => {
     const rule: PermissionRule = {
       action: 'allow',
-      tool: 'read_file',
+      tool: 'read',
       prefix: '/home/user/work/docs',
       examples: { match: ['/home/user/work/docs/a.md'], notMatch: ['/home/user/work/src/a.ts', '/home/user/work/docsX/a'] },
     }
@@ -291,12 +291,46 @@ describe('过宽 allow 规则识别（P1-i）', () => {
   })
 
   it('★ 写工具不写 prefix ⇒ 过宽；只读工具不写 prefix ⇒ 不算（放行只读没有放大风险）', () => {
-    expect(过宽放行原因({ action: 'allow', tool: 'write_file' }, 事实('write_file', {}, readTool))).toContain('写工具免问')
+    expect(过宽放行原因({ action: 'allow', tool: 'write' }, 事实('write', {}, readTool))).toContain('写工具免问')
+    expect(过宽放行原因({ action: 'allow', tool: 'write_file' }, 事实('write', {}, { readOnly: false, pathScoped: true })), '旧名也要判出过宽（T-04）').toContain('写工具免问')
     expect(过宽放行原因({ action: 'allow', tool: 'edit' }, 事实('edit', {}, { readOnly: false, pathScoped: true }))).toContain('写工具免问')
-    expect(过宽放行原因({ action: 'allow', tool: 'read_file' }, 事实('read_file', {}, readTool))).toBeUndefined()
+    expect(过宽放行原因({ action: 'allow', tool: 'read' }, 事实('read', {}, readTool))).toBeUndefined()
   })
 
   it('deny 规则不判宽度（越宽越安全）', () => {
     expect(过宽放行原因({ action: 'deny', tool: 'bash' }, 事实('bash', {}, shell))).toBeUndefined()
+  })
+})
+
+/**
+ * `T-04`（2026-12-03）：`read_file`/`write_file` 改名为 `read`/`write`。
+ *
+ * 用户手写的旧规则必须继续生效——**这是安全面**：旧规则认不出新名 = `deny write_file` 静默失效。
+ */
+describe('旧名兼容（T-04）', () => {
+  it('deny write_file 的旧规则仍拦得住新的 write 调用', () => {
+    const rules = 解析权限规则([{ action: 'deny', tool: 'write_file' }])
+    expect(命中(rules, 'write', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+  })
+
+  it('新名规则也拦得住旧日志里的 write_file 调用', () => {
+    const rules = 解析权限规则([{ action: 'deny', tool: 'write' }])
+    expect(命中(rules, 'write_file', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+  })
+
+  it('大小写也视为同一把工具（T-05）：deny read 同样拦得住 Read 调用', () => {
+    const rules = 解析权限规则([{ action: 'deny', tool: 'read' }])
+    expect(命中(rules, 'Read', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+    // 但「看起来像」的名字不会命中（不做模糊匹配）：Reed ≠ read。
+    expect(命中(rules, 'Reed', { path: '/home/user/work/a.txt' }, readTool)).toBeUndefined()
+  })
+
+  it('CC 习惯拼写的 deny 规则也生效（T-05）：Write/Task/KillShell', () => {
+    const write = 解析权限规则([{ action: 'deny', tool: 'Write' }])
+    expect(命中(write, 'write', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+    const task = 解析权限规则([{ action: 'deny', tool: 'Task' }])
+    expect(命中(task, 'subagent', { task: 'x' }, undefined)).toBeDefined()
+    const kill = 解析权限规则([{ action: 'deny', tool: 'KillShell' }])
+    expect(命中(kill, 'task_stop', { task_id: 'x' }, undefined)).toBeDefined()
   })
 })

@@ -51,7 +51,7 @@ daluo 有「对话时间线」（事件日志可重放、可续跑），**没有
 （第二、三片见下。**三片齐 = 本条完成**。）
 
 **第二片已落（2026-09-21）**：**变更前自动打点**——dispatch step 在 `executeCall` **之前**调
-`checkpointBeforeMutation`（`workspace/mutation-checkpoint.ts`），这批要跑 `write_file`/`edit`/`multiedit`
+`checkpointBeforeMutation`（`workspace/mutation-checkpoint.ts`），这批要跑 `write`/`edit`/`multiedit`
 就先把当前状态快照下来；`DALUO_SNAPSHOT=off` 可关；无 cwd / 关了 / 非文件类工具 → 静默 no-op。
 顺带补齐 `env.cwd` 到 `tui.ts` / `server.ts`（此前不传 ⇒ 那两处会**静默不打点**）。
 

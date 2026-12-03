@@ -34,6 +34,12 @@ const ToolCallPartSchema = z.object({
   type: z.literal('tool-call'),
   toolCallId: z.string().min(1, 'toolCallId 不能为空——tool/result 与请求的 tool 消息只按它配对'),
   toolName: z.string().min(1, 'toolName 不能为空——空名字的调用派不出去，回放也认不出是哪把工具'),
+  /**
+   * **归一前的原始拼写**（`T-05`）：只有模型写的名字被归一时才写（`Read`→`read`、
+   * `Task`→`subagent`）。留着它才能回答「它老写错哪一个」——否则日志里全是规范名，
+   * 看起来像模型从来没写错过。
+   */
+  rawToolName: z.string().min(1).optional(),
   input: z.unknown(),
 })
 /**

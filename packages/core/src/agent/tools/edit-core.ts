@@ -29,7 +29,7 @@ export function applyEdits(content: string, edits: readonly EditOp[]): EditResul
     /**
      * **空 `old_string` 直接拒**（`P2`，2026-11-27 真机探针）：`''.split` 语义下空串是个「处处命中」，
      * 配 `replace_all` 会把文件变成 `a-b-c-`（每个字符之间插一段），还报「已替换 3 处」。
-     * 空串在「精确替换」里没有任何合法含义 ⇒ fail loud（要整份替换请用 write_file）。
+     * 空串在「精确替换」里没有任何合法含义 ⇒ fail loud（要整份替换请用 write）。
      */
     if (op.old_string === '') {
       return { ok: false, message: `old_string 不能为空（要整体重写请用 ${WRITE_FILE}；要追加请给出锚点上下文）` }

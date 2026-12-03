@@ -325,7 +325,7 @@ _Avoid_: 把 sandbox 规则硬编码进 policy（policy 是 plugin 可插拔的�
 **问题**：`readOnlyRoots`（技能目录）参与了 policy 的**可及根判定**，却从没进过**沙箱输入**——
 `tools/bash.ts` 会读 `input.sandbox.readOnlyRoots`，但全仓没有生产代码写这个字段。而 bwrap 是白名单式
 （只绑 workspace），技能目录在命名空间里**根本不存在** ⇒ 策略说「可读」、grep/glob 报「没有这个文件」。
-这是「策略允许、执行读不到」的第二种形态（第一种是 readOnlyRoots 之前的 read_file/read_roots 不对称）。
+这是「策略允许、执行读不到」的第二种形态（第一种是 readOnlyRoots 之前的 read/read_roots 不对称）。
 
 **做法**：
 - 新增 `agent/sandbox-input.ts` 的 `沙箱规格(workspace, readOnlyRoots, { readOnly })` 作**单一构造点**：

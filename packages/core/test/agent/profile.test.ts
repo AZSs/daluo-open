@@ -55,6 +55,9 @@ describe('parseAgentProfile（纯函数）', () => {
     expect(c.tools).toEqual(['read', 'grep'])
     expect('model' in c, '没声明就不该有这个键').toBe(false)
     expect('mcp' in c).toBe(false)
+
+    // 旧名归一（T-04）：用户手写的 `read_file` 不能因为改名变成「装配目录里没有的工具」（服务端会 400）。
+    expect(parseAgentProfile('z', 档文本('tools: read_file, write_file')).tools).toEqual(['read', 'write'])
   })
 
   it('★ 不认识的键一律抛（把 tools 拼成 tool 会静默「不收窄」——那是安全面失效）', () => {
@@ -198,6 +201,19 @@ describe('narrowTools（工具白名单）', () => {
     const 目录 = [工具('read')]
     expect(() => narrowTools(parseAgentProfile('x', 档文本('tools: [read, web_search]')), 目录))
       .toThrow(/没有的工具：web_search（可用：read）/)
+  })
+
+  it('白名单里的别名/大小写按装配目录归一（T-05）', () => {
+    const 目录 = [工具('read'), 工具('subagent'), 工具('bash')]
+    expect(narrowTools(parseAgentProfile('x', 档文本('tools: [Read, Task]')), 目录).map((t) => t.name))
+      .toEqual(['read', 'subagent'])
+  })
+
+  it('disallowedTools 也按装配目录归一（T-05）：写 Write 能禁掉 write', () => {
+    const 目录 = [工具('read'), 工具('write')]
+    // `disallowedTools` 是插件 agent 的键（用户档 `parseAgentProfile` 不收它），这里直接构造档对象。
+    const 档 = { ...parseAgentProfile('x', 档文本('tools: [read, write]')), disallowedTools: ['Write'] }
+    expect(narrowTools(档, 目录).map((t) => t.name)).toEqual(['read'])
   })
 })
 

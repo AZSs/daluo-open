@@ -76,6 +76,25 @@ describe('SessionEvent.message/assistant（ContentPart）', () => {
     expect(result.success).toBe(true)
   })
 
+  it('归一前的原始拼写（rawToolName）可带、可省；空串拒（T-04）', () => {
+    const 带 = SessionEvent.safeParse({
+      sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', rawToolName: 'Read', input: {} }],
+    })
+    expect(带.success).toBe(true)
+    // 「可省」也要显式钉住：不带这个键的老形状照样合法（不然向后兼容只是口头承诺）。
+    const 省 = SessionEvent.safeParse({
+      sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: {} }],
+    })
+    expect(省.success).toBe(true)
+    const 空 = SessionEvent.safeParse({
+      sessionId: 's1', seq: 3, ts: '2026-09-07T00:00:02.000Z', type: 'message/assistant',
+      content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', rawToolName: '', input: {} }],
+    })
+    expect(空.success).toBe(false)
+  })
+
   it('assistant 内容拒绝 tool-result 块（结果不是 ContentPart 成员）', () => {
     const result = SessionEvent.safeParse({
       sessionId: 's1',
@@ -464,7 +483,7 @@ describe('SessionEvent.workflow（演进加入）', () => {
   it('workflow/start 合法 parse（nodes + dependsOn）', () => {
     expect(SessionEvent.safeParse({
       sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',
-      workflowId: 'wf-1', nodes: [{ id: 'a', task: '探索', tools: ['read_file'] }], dependsOn: {},
+      workflowId: 'wf-1', nodes: [{ id: 'a', task: '探索', tools: ['read'] }], dependsOn: {},
     }).success).toBe(true)
     expect(SessionEvent.safeParse({
       sessionId: 's1', seq: 13, ts: '2026-09-07T00:00:00.000Z', type: 'workflow/start',

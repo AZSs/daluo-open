@@ -11,6 +11,7 @@
  */
 import type { AgentProfile } from './profile.ts'
 import type { Tool } from './tool.ts'
+import { resolveToolName } from './tool-aliases.ts'
 import { 别名表Of } from '../skill/provider.ts'
 import type { SkillCandidate } from '../skill/provider.ts'
 
@@ -71,14 +72,18 @@ export function narrowTools(
   }
   const 目录 = new Map(catalog.map((t) => [t.name, t]))
   const 可点名 = new Set(opts.允许点名 ?? [])
-  const 缺 = profile.tools.filter((n) => !目录.has(n) && !可点名.has(n))
+  // 名字归一（T-05）：`Read`/`Task` 这类跨 harness 拼写先按装配目录归一，再校验/收窄。
+  const 名单 = profile.tools.map((n) => resolveToolName(n, [...目录.keys()]) ?? n)
+  const 缺 = 名单.filter((n) => !目录.has(n) && !可点名.has(n))
   if (缺.length > 0) {
     throw new Error(
       `agent 档 ${profile.name} 的 tools 白名单里有装配目录里没有的工具：${缺.join('、')}（可用：${[...目录.keys()].sort().join('、')}${可点名.size > 0 ? `；另可点名：${[...可点名].sort().join('、')}` : ''}）`,
     )
   }
-  const 白名单 = new Set(profile.tools)
-  return catalog.filter((t) => 白名单.has(t.name) && !(profile.disallowedTools?.includes(t.name) ?? false))
+  // 归一后的白名单；`disallowedTools` 也按装配目录归一（`T-05`）——否则 `Write`/`write_file` 禁不掉 `write`。
+  const 白名单 = new Set(名单)
+  const 禁 = new Set((profile.disallowedTools ?? []).map((n) => resolveToolName(n, [...目录.keys()]) ?? n))
+  return catalog.filter((t) => 白名单.has(t.name) && !禁.has(t.name))
 }
 
 /** MCP 工具的命名空间前缀（`mcp__<server>__<tool>`，构造点唯一：`mcp/tools.ts` 的 `mcpTool`）。 */

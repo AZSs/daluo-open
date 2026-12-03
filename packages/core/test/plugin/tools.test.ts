@@ -92,6 +92,18 @@ describe('mergeTools（载体用的那一份判定）', () => {
     expect(() => mergeTools(builtin, plugin)).toThrow(/与内置工具冲突：bash/)
   })
 
+  it('★ 等价类撞名也抛（T-05）：Read/read、read_file/read、Task/subagent 视为同名', () => {
+    const builtin = [tool({ name: 'read' }), tool({ name: 'subagent' })]
+    // 大小写：插件叫 Read，模型按 cc 习惯写的 Read 会**精确命中它**，绕过精确撞名守卫。
+    expect(() => mergeTools(builtin, [tool({ name: 'Read' })])).toThrow(/与内置工具冲突：Read/)
+    // 旧名：read_file 已不注册，精确守卫无冲突可报；但模型回放旧历史时会命中插件。
+    expect(() => mergeTools(builtin, [tool({ name: 'read_file' })])).toThrow(/视为同名/)
+    // 别名：插件叫 Task，模型写 Task 会被精确命中而不是归一到 subagent。
+    expect(() => mergeTools(builtin, [tool({ name: 'Task' })])).toThrow(/与内置工具冲突：Task/)
+    // 不撞的照常合并
+    expect(mergeTools(builtin, [tool({ name: 'grep' })]).map((t) => t.name)).toEqual(['read', 'subagent', 'grep'])
+  })
+
   it('插件之间重名也被注册表挡住（第二道门，别指望 mergeTools 兜）', async () => {
     const reg = await registry()
     reg.register(tool({ name: 'dup' }))

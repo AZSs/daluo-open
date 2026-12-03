@@ -171,13 +171,13 @@ bwrap 改可写绑定 / seatbelt deny 顺序反了。
 | 探测 | 结果 |
 |---|---|
 | `[R17]` 多行 description | `"下载并解包 wave 沙箱日志。 触发场景：(1) … (2) …"`（`>-` 折叠成一行） |
-| `[R17]` 列表 | `metadata.tags=["evidence","sandbox"]`、`metadata.allowed-tools=["bash","read_file"]` |
+| `[R17]` 列表 | `metadata.tags=["evidence","sandbox"]`、`metadata.allowed-tools=["bash","read"]` |
 | `[R15]` 发现 | `name=wave-fetch source=product`，`resourceBase` 指向技能目录（= R16 要进白名单的那个目录） |
 | `[R16]` `cd <技能目录> && sh fetch.sh` | 配白名单 **allow** / 不配 **deny** ← 改造前的行为就是 deny |
 | `[R16]` 脚本当程序跑（绝对路径） | 配白名单 **allow** / 不配 **deny** |
-| `[R16]` `read_file` 技能脚本 | **allow**（改造前 deny） |
-| `[R16]` **`write_file` 技能脚本** | **deny**（只加读、不加写） |
-| `[R16]` `read_file /etc/passwd` | deny（白名单只覆盖它自己） |
+| `[R16]` `read` 技能脚本 | **allow**（改造前 deny） |
+| `[R16]` **`write` 技能脚本** | **deny**（只加读、不加写） |
+| `[R16]` `read /etc/passwd` | deny（白名单只覆盖它自己） |
 | `[真跑]` 真的执行那支脚本 | 输出 `"取证脚本跑了：--date 2026-09-19\ncwd=…/live-skills-ws-…"` |
 | `[R15]` `DALUO_SKILL_ROOTS` | 解析出绝对那条，相对那条丢掉 |
 

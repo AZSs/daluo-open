@@ -29,7 +29,7 @@ import type { Goal, SessionEvent } from '../../../src/session/event/schema.ts'
  */
 
 const TS = '2026-09-13T00:00:00.000Z'
-const TOOLS: VerificationTools = { mutationTools: ['write_file', 'edit', 'multiedit'], writeTools: ['write_file'], bashTool: 'bash' }
+const TOOLS: VerificationTools = { mutationTools: ['write', 'edit', 'multiedit'], writeTools: ['write'], bashTool: 'bash' }
 
 const dirs: string[] = []
 async function tempFile(): Promise<string> {
@@ -191,7 +191,7 @@ describe('inspectVerification（本轮证据核验）', () => {
   it('★ 改动发生在验证之后 → 旧验证失效（必须覆盖最新状态）', async () => {
     const { log, a } = await makeLog()
     await a.bash('c1', 'npm test')
-    await a.mutation('c2', 'write_file', { path: '/p/src/a.ts', content: 'x' })
+    await a.mutation('c2', 'write', { path: '/p/src/a.ts', content: 'x' })
     expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
   })
 
@@ -217,7 +217,7 @@ describe('inspectVerification（本轮证据核验）', () => {
 
   it('纯文档改动 → 不要求可执行验证（缺口的对象是代码改动）', async () => {
     const { log, a } = await makeLog()
-    await a.mutation('c1', 'write_file', { path: '/p/README.md', content: '# hi' })
+    await a.mutation('c1', 'write', { path: '/p/README.md', content: '# hi' })
     await a.mutation('c2', 'edit', { path: '/p/spec/a2.md' })
     expect(inspectVerification(log.snapshot(), TOOLS).mutated).toBe(false)
   })
@@ -230,13 +230,13 @@ describe('inspectVerification（本轮证据核验）', () => {
     //    那条用例当场红 —— 完成门要求再来一轮验证，而脚本里没有第四条命令（`脚本用完`）。
     // ⇒ 靠扩展名要一条可执行验证只会误伤散文；数据产物的核验挂到验证者那条腿上（下一条）。
     const { log, a } = await makeLog()
-    await a.mutation('c1', 'write_file', { path: '/app/avg_temp.txt', content: '11.43' })
+    await a.mutation('c1', 'write', { path: '/app/avg_temp.txt', content: '11.43' })
     expect(inspectVerification(log.snapshot(), TOOLS).mutated).toBe(false)
   })
 
   it('★ 写出来的 `.txt` 要过**独立验证者**（数据产物的值对不对，命令形态帮不上忙）', async () => {
     const { log, a } = await makeLog()
-    await a.mutation('c1', 'write_file', { path: '/app/avg_temp.txt', content: '11.43' })
+    await a.mutation('c1', 'write', { path: '/app/avg_temp.txt', content: '11.43' })
     const INDEP: VerificationTools = { ...TOOLS, verifyTool: 'verify_work', requireIndependent: true }
     const v = inspectVerification(log.snapshot(), INDEP)
     expect(v.mutated).toBe(false) // 命令那条腿不要求
@@ -247,7 +247,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     expect(independentVerificationPassed(log.snapshot(), INDEP)).toBe(true)
     // 对照：散文文档两条腿都不上（`.md`）
     const doc = await makeLog()
-    await doc.a.mutation('c1', 'write_file', { path: '/app/NOTES.md', content: '# 笔记' })
+    await doc.a.mutation('c1', 'write', { path: '/app/NOTES.md', content: '# 笔记' })
     expect(inspectVerification(doc.log.snapshot(), TOOLS).verifierNeeded).toBe(false)
   })
 
@@ -261,7 +261,7 @@ describe('inspectVerification（本轮证据核验）', () => {
     // 但**没注入 `writeTools`** 时按最严：`.txt` 一律算产出（宁可多验一次，也别让产物免检）
     const 最严 = await makeLog()
     await 最严.a.mutation('c1', 'edit', { path: '/p/a.txt' })
-    expect(inspectVerification(最严.log.snapshot(), { mutationTools: ['write_file', 'edit', 'multiedit'], bashTool: 'bash' }).verifierNeeded).toBe(true)
+    expect(inspectVerification(最严.log.snapshot(), { mutationTools: ['write', 'edit', 'multiedit'], bashTool: 'bash' }).verifierNeeded).toBe(true)
   })
 
   it('multiedit 按 edits[].path 逐条判定（任一非文档即需验证）', async () => {
@@ -293,7 +293,7 @@ describe('inspectVerification（本轮证据核验）', () => {
 describe('★ 显式标记 verify: true（无测试框架任务的验证证据）', () => {
   it('★ 标记 `node -e` 成功 ⇒ 算验证证据（此前只能干等一个命中模式的命令）', async () => {
     const { log, a } = await makeLog()
-    await a.mutation('c1', 'write_file', { path: '/app/data.parquet', content: 'PAR1' })
+    await a.mutation('c1', 'write', { path: '/app/data.parquet', content: 'PAR1' })
     await a.toolCall('c2', 'bash', { command: "node -e 'console.log(1)'", verify: true })
     await a.toolResult('c2', 'ok')
     expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBe("node -e 'console.log(1)'")
@@ -301,7 +301,7 @@ describe('★ 显式标记 verify: true（无测试框架任务的验证证据�
 
   it('对照：不标记的同一条命令仍不算（只放宽被显式声明的那一次）', async () => {
     const { log, a } = await makeLog()
-    await a.mutation('c1', 'write_file', { path: '/app/data.parquet', content: 'PAR1' })
+    await a.mutation('c1', 'write', { path: '/app/data.parquet', content: 'PAR1' })
     await a.toolCall('c2', 'bash', { command: "node -e 'console.log(1)'" })
     await a.toolResult('c2', 'ok')
     expect(inspectVerification(log.snapshot(), TOOLS).verifiedBy).toBeUndefined()
@@ -429,7 +429,7 @@ describe('completion-guard step', () => {
     const { log, a } = await makeLog()
     await a.mutation('c1', 'edit', { path: '/p/src/a.ts' }) // 上一轮
     const fromSeq = log.snapshot().length // 本轮开始
-    await a.toolCall('c2', 'read_file', { path: '/p/src/a.ts' })
+    await a.toolCall('c2', 'read', { path: '/p/src/a.ts' })
     expect(await createCompletionGuardStep({ verification: TOOLS, fromSeq }).run({}, log))
       .toEqual({ next: 'end', reason: 'no-goal' })
   })
@@ -450,7 +450,7 @@ describe('completion-guard step', () => {
 })
 
 describe('目标模式（**用户显式开启**，缺省关）：只在有活跃目标时要求表态', () => {
-  const ACTIONS = ['edit', 'write_file', 'multiedit', 'bash', 'spawn_teammate']
+  const ACTIONS = ['edit', 'write', 'multiedit', 'bash', 'spawn_teammate']
 
   it('actionsPerformed：按动作判定（非只读工具调用即算「动过手」）', async () => {
     const { log, a } = await makeLog()
@@ -458,9 +458,9 @@ describe('目标模式（**用户显式开启**，缺省关）：只在有活跃
     expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(true)
   })
 
-  it('只读动作不算（read_file/grep 不触发声明要求）', async () => {
+  it('只读动作不算（read/grep 不触发声明要求）', async () => {
     const { log, a } = await makeLog()
-    await a.toolCall('c1', 'read_file', { path: '/p/src/a.ts' })
+    await a.toolCall('c1', 'read', { path: '/p/src/a.ts' })
     expect(actionsPerformed(log.snapshot(), ACTIONS)).toBe(false)
   })
 
@@ -515,7 +515,7 @@ describe('目标模式（**用户显式开启**，缺省关）：只在有活跃
   it('只读轮次不要求声明（问答/查看文件是正常回复）', async () => {
     const { log, a } = await makeLog()
     await a.user('看下 a.ts')
-    await a.toolCall('c1', 'read_file', { path: '/p/src/a.ts' })
+    await a.toolCall('c1', 'read', { path: '/p/src/a.ts' })
     expect(await createCompletionGuardStep({ actionTools: ACTIONS }).run({}, log))
       .toEqual({ next: 'end', reason: 'no-goal' })
   })
@@ -859,7 +859,7 @@ describe('结构化豁免通道（A2b-4 补充：不可验证 → 登记声明�
 describe('拒绝熔断（denial-loop guard）', () => {
   /** 一次「工具被策略拒绝」：EventLog 拒收孤儿 result，故先落 tool-call。 */
   const deny = async (a: ReturnType<typeof appenderFor>, id: string, reason = '路径在允许的工作目录之外'): Promise<void> => {
-    await a.toolCall(id, 'write_file', { path: '/outside/x.txt' })
+    await a.toolCall(id, 'write', { path: '/outside/x.txt' })
     await a.toolResult(id, { error: `${POLICY_DENY_PREFIX}${reason}` })
   }
 
@@ -891,7 +891,7 @@ describe('拒绝熔断（denial-loop guard）', () => {
     await a.user('干活')
     await deny(a, 'c1')
     await deny(a, 'c2')
-    await a.toolCall('c3', 'write_file', { path: '/ws/a.txt' })
+    await a.toolCall('c3', 'write', { path: '/ws/a.txt' })
     await a.toolResult('c3', '已写入')
     await deny(a, 'c4')
     const conditions = inspectCompletion({ events: log.snapshot(), goal: undefined, planMode: false })
@@ -921,13 +921,13 @@ describe('拒绝熔断（denial-loop guard）', () => {
  * 现场：同题对比里 `verify_work` 的独立验证者会话占 **113.8s / 152s（75%）**，而 claudecode 同题
  * 总共 17.7s —— 慢的不是工具，是「改两行也要起一次完整验证者会话」这条口径。
  *
- * 豁免的两个前提**缺一不可**：①改动 ≤1 文件且行数 ≤ 阈值（规模未知的 `write_file` 不算小）；
+ * 豁免的两个前提**缺一不可**：①改动 ≤1 文件且行数 ≤ 阈值（规模未知的 `write` 不算小）；
  * ②**跑过一条成功通过的验证命令**（否则那不是「自证够了」，而是「压根没验」——该走另一条腿）。
  */
 describe('小改动豁免独立验证（2026-11-27）', () => {
   const 工具: VerificationTools = {
-    mutationTools: ['write_file', 'edit', 'multiedit'],
-    writeTools: ['write_file'],
+    mutationTools: ['write', 'edit', 'multiedit'],
+    writeTools: ['write'],
     bashTool: 'bash',
     verifyTool: 'verify_work',
     requireIndependent: true,
@@ -990,11 +990,11 @@ describe('小改动豁免独立验证（2026-11-27）', () => {
     expect(inspectCompletion({ events: e, goal: undefined, planMode: undefined, verification: 工具 }).independentMissing).toBe(true)
   })
 
-  it('★ `write_file` 规模未知 ⇒ 一律不算小改动（整体重写可能是 3000 行）', () => {
+  it('★ `write` 规模未知 ⇒ 一律不算小改动（整体重写可能是 3000 行）', () => {
     // **内容必须足够小**（3 行）：否则「行数超阈值」这条会替 `unknown` 挡掉，
-    // 于是「write_file 也算小改动」这个变异**不红**（第一版就踩了，判据没钉住它）
+    // 于是「write 也算小改动」这个变异**不红**（第一版就踩了，判据没钉住它）
     const e = 事件(
-      调用('c1', 'write_file', { path: '/w/a.ts', content: 'a\nb\nc' }, 1),
+      调用('c1', 'write', { path: '/w/a.ts', content: 'a\nb\nc' }, 1),
       结果('c1', 2),
       ...跑过('c2', 'npm test', 3),
     )
@@ -1030,7 +1030,7 @@ describe('小改动豁免独立验证（2026-11-27）', () => {
  * `npm test | tail -3` 里测试失败也会报 0 —— 把它当通过就是**把失败当成功**。
  */
 describe('[AC-7] 管道式验证不算通过（U-10 二轮）', () => {
-  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write'], bashTool: 'bash' }
   const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
   const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
     ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
@@ -1076,7 +1076,7 @@ describe('[AC-7] 管道式验证不算通过（U-10 二轮）', () => {
 
 /** **接线判据**（第三轮审查 P1-C）：`pipedRuns` 要真的从核验传到条件、再传到提醒文案。 */
 describe('[AC-11] 管道读数的接线（U-10 三轮）', () => {
-  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write'], bashTool: 'bash' }
   const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
   const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
     ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent
@@ -1116,7 +1116,7 @@ describe('[AC-11] 管道读数的接线（U-10 三轮）', () => {
  * 命令**没跑完**，测试完全可能最后失败 —— 必须让判定层看得见（结构化 `handedOff`）。
  */
 describe('[AC-14] 超时交接不算验证（U-10 四轮）', () => {
-  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write_file'], bashTool: 'bash' }
+  const 工具: VerificationTools = { mutationTools: ['edit'], writeTools: ['write'], bashTool: 'bash' }
   const 事件 = (...xs: SessionEvent[]): SessionEvent[] => xs as SessionEvent[]
   const 调用 = (id: string, toolName: string, input: unknown, seq: number): SessionEvent =>
     ({ seq, ts: '', type: 'message/assistant', role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName, input }] }) as unknown as SessionEvent

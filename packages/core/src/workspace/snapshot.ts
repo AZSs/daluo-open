@@ -270,7 +270,7 @@ async function createCheckpointLocked(input: {
   const excludes = [...oversize.map((p) => `:(exclude)${p}`)]
   // `.daluo` 由影子仓库的 `info/exclude` 挡住（见 ensureShadowRepo）：不在这里用 exclude magic——
   // 点目录 + exclude + 无 HEAD 的组合会让 add 静默失败（真机复现）。
-  // `paths` 里可能有**还不存在**的文件（`write_file` 新建文件时，打点发生在写之前）：
+  // `paths` 里可能有**还不存在**的文件（`write` 新建文件时，打点发生在写之前）：
   // `git add -A -- <不存在且未跟踪的路径>` 会整体失败（pathspec did not match），于是这一轮
   // 连 before 快照都没有。做法：这类路径根本不进 add 范围（也没内容可快照）；
   // 已跟踪但工作区已删的路径**保留**（要如实记录删除）。
@@ -278,7 +278,7 @@ async function createCheckpointLocked(input: {
   if (input.paths !== undefined && input.paths.length > 0) {
     const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...scope]), { cwd, ...(env ? { env } : {}) })
     const 已跟踪 = new Set(tracked.ok ? tracked.stdout.split('\0').filter((p) => p !== '') : [])
-    // 归一路径后「一个都不剩」= 这些路径**还不存在**（`write_file` 新建文件时打点在写之前）：
+    // 归一路径后「一个都不剩」= 这些路径**还不存在**（`write` 新建文件时打点在写之前）：
     // 没有 before 内容可快照，这是正常的 `unchanged`（界外路径已在上面单独出声，不混进这里）。
     范围 = scope.filter((rel) => 已跟踪.has(rel) || existsSync(join(cwd, rel)))
     if (范围.length === 0) return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }

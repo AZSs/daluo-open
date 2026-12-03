@@ -12,14 +12,14 @@
  *    **但目录集增长时新块不是旧块的前缀** ⇒ 会整块重发一次（如实记，别读成「同一条只发一次」）；
  * ③ 历史压缩掉旧调用后，那些目录自然不再注入（**已经读过的内容仍在消息里**，不会凭空消失）。
  *
- * 三条纪律（与 CC 一致）：**只读触发**（`write_file`/`edit` 不算「读过这块」）、
+ * 三条纪律（与 CC 一致）：**只读触发**（`write`/`edit` 不算「读过这块」）、
  * **由远到近**（越深越具体，排在后面）、**同目录 `AGENTS.md` 优先于 `CLAUDE.md`**。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { MAX_CONTEXT_BLOCK_CHARS, type ContextPart } from './context-block.ts'
-import { READ_FILE } from './tools/names.ts'
+import { READ_FILE, 规范工具名 } from './tools/names.ts'
 
 /**
  * 单份嵌套规范**读盘**的上限（与根规范同口径：按份限，不按累计）。
@@ -73,7 +73,7 @@ function 成功(output: unknown): boolean {
  * 从调用历史推导「该注入哪些子目录规范」。纯函数（读盘经 `read` 注入），返回**由远到近**去重后的清单
  * 与**被上限砍掉的那些**（后者由渲染层点名——静默丢会让模型以为那个子树没规矩）。
  *
- * 为什么 `read_file` 是唯一触发器：它是「我读过这个文件」的确定信号，且 input 里就有绝对路径。
+ * 为什么 `read` 是唯一触发器：它是「我读过这个文件」的确定信号，且 input 里就有绝对路径。
  * `grep`/`glob` 的入参是范围而不是「读过某文件」，拿它们的目录当触发器会把整棵树都当「读过」。
  */
 export function nestedDocsFor(input: {
@@ -98,7 +98,7 @@ export function nestedDocsFor(input: {
   /** 目录 → 深度（用于「由远到近」排序；同深度按路径字典序，保证块文本稳定）。 */
   const 目录s = new Map<string, number>()
   for (const call of input.calls.slice(-NESTED_DOC_CALL_WINDOW)) {
-    if (call.toolName !== READ_FILE || !成功(call.output)) continue
+    if (规范工具名(call.toolName) !== READ_FILE || !成功(call.output)) continue
     const p = (call.input as { path?: unknown } | null)?.path
     if (typeof p !== 'string' || p.trim() === '') continue
     // 相对路径：只有「没切过目录」时才敢按根解析；切过就跳过（见 `工作目录` 的注释——宁可少注入）
@@ -152,7 +152,7 @@ export function nestedDocsFor(input: {
  * 渲染成本轮的 context 块正文。**空 ⇒ undefined**（没读到子目录就一个字都不加，零回归）。
  *
  * **预算按 `MAX_CONTEXT_BLOCK_CHARS`（4000）分**，因为整块还要塞进 `buildContextBlock` 的每块上限：
- * 按份均分（保底 600 字），放不下的份**如实说「还有哪几份没放下 + 用 read_file 读它们」**——
+ * 按份均分（保底 600 字），放不下的份**如实说「还有哪几份没放下 + 用 read 读它们」**——
  * 静默丢份会让模型以为「这个子树没有规矩」。超长单份同样如实标「已截断」并给原文大小。
  */
 export function renderNestedDocsBlock(结果: { docs: readonly NestedDoc[]; 超上限未放下?: readonly NestedDoc[] }): string | undefined {

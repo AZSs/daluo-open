@@ -19,7 +19,7 @@ describe('会话授予：缺省拒 / 幂等 / 可撤销', () => {
   it('★ 新建的授予对任何工具都是「没授过」（has = false）', () => {
     const g = createSessionGrants()
     expect(g.has('bash')).toBe(false)
-    expect(g.has('write_file')).toBe(false)
+    expect(g.has('write')).toBe(false)
     expect(g.snapshot()).toEqual({})
   })
 
@@ -39,8 +39,8 @@ describe('会话授予：缺省拒 / 幂等 / 可撤销', () => {
     expect(g.revoke('bash', { at: 时刻(3) })).toBe(true)
     expect(g.revoke('bash', { at: 时刻(4) })).toBe(false) // 已经是清除
     // 撤销**没授过**的也不行（不留痕——否则总览会被空撤销灌满）
-    expect(g.revoke('write_file', { at: 时刻(5) })).toBe(false)
-    expect(g.snapshot()[authorizationKey({ kind: 'tool', name: 'write_file' })]).toBeUndefined()
+    expect(g.revoke('write', { at: 时刻(5) })).toBe(false)
+    expect(g.snapshot()[authorizationKey({ kind: 'tool', name: 'write' })]).toBeUndefined()
   })
 
   it('★ 撤销写的是 `null` 显式清除（不是 deny）：条目在、决定是 null、仍可枚举', () => {

@@ -15,7 +15,7 @@ import { EventLog } from '../../src/session/event-log.ts'
  * 子执行体的工具事件**归属**（刀73）。
  *
  * 现场（实测，不是推测）：主代理派了子代理之后，父通道收到的 `onToolCall` 里混着子代理自己的
- * `read_file` —— 屏上于是出现「主代理莫名其妙调了一堆工具」。更糟的是**后台**子代理：父 run 已经
+ * `read` —— 屏上于是出现「主代理莫名其妙调了一堆工具」。更糟的是**后台**子代理：父 run 已经
  * 返回（回合结束、状态栏回到空闲）之后，它的事件还在往父通道推，而那些 `toolCallId` 在父会话日志里
  * 根本不存在（它们在子会话的 jsonl 里）⇒ 屏上有行、日志里没有，重开会话就消失。
  *
@@ -72,14 +72,14 @@ function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall
   return { llm }
 }
 
-const 角色 = [{ name: 'log-forensics', persona: '你是日志取证者', tools: ['read_file'] }]
+const 角色 = [{ name: 'log-forensics', persona: '你是日志取证者', tools: ['read'] }]
 
 describe('刀73：子执行体的工具事件带归属，后台的不混进父通道', () => {
   it('★ 前台子代理：父通道**收得到**它的工具事件，且带 `agent`（kind/id/label）；主代理自己的不带', async () => {
     const dir = await tempDir()
     const { llm } = 捕获Llm([
       { toolCalls: [{ id: 'c1', type: 'function', name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
-      { toolCalls: [{ id: 'c2', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: '/tmp/x.txt' }) }] },
+      { toolCalls: [{ id: 'c2', type: 'function', name: 'read', arguments: JSON.stringify({ path: '/tmp/x.txt' }) }] },
       { content: '读完了' },
       { content: '汇总完成' },
     ])
@@ -87,7 +87,7 @@ describe('刀73：子执行体的工具事件带归属，后台的不混进父�
     const 事件: { toolName: string; agent?: ToolEventAgent }[] = []
     const result = await new AgentRunner().run({
       prompt: '派子代理', sessionId: 'main_tag_1', logFile, llm, decision: new Context(),
-      tools: [假工具('read_file')], enableSubagent: true, subagentRoles: 角色,
+      tools: [假工具('read')], enableSubagent: true, subagentRoles: 角色,
       onToolCall: (e) => 事件.push({ toolName: e.toolName, ...(e.agent !== undefined ? { agent: e.agent } : {}) }),
       onToolResult: (e) => 事件.push({ toolName: e.toolName, ...(e.agent !== undefined ? { agent: e.agent } : {}) }),
     })
@@ -97,8 +97,8 @@ describe('刀73：子执行体的工具事件带归属，后台的不混进父�
     expect(派活, '主代理派活那次调用照旧在通道里').toBeDefined()
     expect(派活?.agent, '主代理自己的事件**不带** agent（缺省 = 是我）').toBeUndefined()
 
-    const 子的 = 事件.filter((e) => e.toolName === 'read_file')
-    expect(子的.length, '子代理的 read_file call + result 都到通道里').toBeGreaterThanOrEqual(2)
+    const 子的 = 事件.filter((e) => e.toolName === 'read')
+    expect(子的.length, '子代理的 read call + result 都到通道里').toBeGreaterThanOrEqual(2)
     // 归属三件套：`id` 是子会话 id（父日志的 subagent/start 有它），`label` 是角色名
     const log = await EventLog.restore(logFile)
     const start = log.snapshot().find((e) => e.type === 'subagent/start')
@@ -120,20 +120,20 @@ describe('刀73：子执行体的工具事件带归属，后台的不混进父�
         }],
       },
       { content: '已启动后台子代理' },
-      { toolCalls: [{ id: 'bg1', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: '/tmp/bg.txt' }) }] },
+      { toolCalls: [{ id: 'bg1', type: 'function', name: 'read', arguments: JSON.stringify({ path: '/tmp/bg.txt' }) }] },
       { content: '后台读完了' },
     ], 120)
     const 事件: string[] = []
     const result = await new AgentRunner().run({
       prompt: '起后台子代理', sessionId: 'main_tag_2', logFile: join(dir, 'main.jsonl'), llm,
-      decision: new Context(), tools: [假工具('read_file')], enableSubagent: true, subagentRoles: 角色,
+      decision: new Context(), tools: [假工具('read')], enableSubagent: true, subagentRoles: 角色,
       onToolCall: (e) => 事件.push(e.toolName),
       onToolResult: (e) => 事件.push(e.toolName),
     })
     expect(result.reply).toContain('已启动')
-    // 主 run 已返回 = 回合结束。给后台子代理足够时间把它的 read_file 跑完（mock 延迟 120ms）。
+    // 主 run 已返回 = 回合结束。给后台子代理足够时间把它的 read 跑完（mock 延迟 120ms）。
     await new Promise((r) => setTimeout(r, 900))
-    expect(事件.filter((n) => n === 'read_file'), '后台子代理的事件一条都不该进父通道').toEqual([])
+    expect(事件.filter((n) => n === 'read'), '后台子代理的事件一条都不该进父通道').toEqual([])
     expect(事件, '主代理自己那次 subagent 调用照旧在').toContain('subagent')
 
     /**
@@ -167,7 +167,7 @@ describe('活动面板：子执行体带回 parentCallId 与 usage', () => {
     const dir = await tempDir()
     const { llm } = 捕获Llm([
       { toolCalls: [{ id: 'c-parent', type: 'function', name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
-      { toolCalls: [{ id: 'c2', type: 'function', name: 'read_file', arguments: JSON.stringify({ path: '/tmp/x.txt' }) }], usage: { prompt_tokens: 20_000, completion_tokens: 300, cached_tokens: 12_000 } },
+      { toolCalls: [{ id: 'c2', type: 'function', name: 'read', arguments: JSON.stringify({ path: '/tmp/x.txt' }) }], usage: { prompt_tokens: 20_000, completion_tokens: 300, cached_tokens: 12_000 } },
       { content: '读完了', usage: { prompt_tokens: 21_000, completion_tokens: 150 } },
       { content: '汇总完成', usage: { prompt_tokens: 40_000, completion_tokens: 200 } },
     ])
@@ -176,7 +176,7 @@ describe('活动面板：子执行体带回 parentCallId 与 usage', () => {
     const 子用量: { agent: ToolEventAgent; promptTokens: number; completionTokens: number }[] = []
     const result = await new AgentRunner().run({
       prompt: '派子代理', sessionId: 'main_usage_1', logFile, llm, decision: new Context(),
-      tools: [假工具('read_file')], enableSubagent: true, subagentRoles: 角色,
+      tools: [假工具('read')], enableSubagent: true, subagentRoles: 角色,
       onToolCall: (e) => { if (e.agent !== undefined) 子事件.push({ toolName: e.toolName, agent: e.agent }) },
       onAgentUsage: (e) => 子用量.push({ agent: e.agent, promptTokens: e.promptTokens, completionTokens: e.completionTokens }),
     })

@@ -269,7 +269,7 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 ## 演进：保留窗口里的超长 tool result 也裁（`P1-e`，2026-11-19）
 
 **缺陷对象**：`P0-4` 的裁剪**保护「最近一条 assistant 消息里的调用」**（当前这一步要完整）——于是压缩后的
-**保留窗口**里常常正躺着一条 40k 的 `read_file`/构建日志：摘要压完，投影仍然巨大（`保留条数` 的
+**保留窗口**里常常正躺着一条 40k 的 `read`/构建日志：摘要压完，投影仍然巨大（`保留条数` 的
 「单条就超预算时保留的就是它」会把它原样留下）。`keepTokens` 只能把它挡在**窗口外**（进摘要，丢细节），
 挡不住「它就是窗口」。
 
@@ -294,7 +294,7 @@ src/ruocun/agent/context_runtime.py` 的 `_summarize`），规则截断只作降
 
 **问题**：压缩时把「最近碰过的文件」正文重新注入摘要——但这条链路 ①从日志里的 assistant `tool-call`
 取路径、**不与 `tool/result` 对账**（被 policy 拒绝的调用同样被收集），②直接 `readFile` **不经过
-policy/file-gate**。后果：一次被拒绝的 `read_file ~/.ssh/id_rsa`、或工作区外文件，会在下一次压缩时被读进
+policy/file-gate**。后果：一次被拒绝的 `read ~/.ssh/id_rsa`、或工作区外文件，会在下一次压缩时被读进
 摘要并进入上下文——**读权限在压缩路径上被降级成无**，且用户看不到那次读。
 
 **做法**（两层都收紧）：
@@ -308,7 +308,7 @@ policy/file-gate**。后果：一次被拒绝的 `read_file ~/.ssh/id_rsa`、或
 （收紧方向），真需要时再把根清单注入 `CompactOptions`；`ctx.workspace.cwd` 是**会话起点根**（权限边界），
 不是会话内切换后的当前目录——与 policy 的边界口径一致，不随切目录放宽。
 
-**测试**：`compaction.test.ts`（被 policy 拒绝的 read_file 不进清单；`{error}` 结果不进清单；
+**测试**：`compaction.test.ts`（被 policy 拒绝的 read 不进清单；`{error}` 结果不进清单；
 工作区外路径不进 attachments 且如实记「未重注」；对照：工作区内成功读过的文件仍照旧重注）。
 
 ## 演进：折叠边界给出**被折叠事件的 seq 区间**（`V-01`，2026-11-29）

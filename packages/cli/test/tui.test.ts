@@ -882,9 +882,9 @@ describe('TUI 工具卡正文（spec/tui.md 刀13）', () => {
   })
 
   it('缺省 preview（旧调用点/不解正文的宿主）：卡上只有工具行，不冒空正文行', () => {
-    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: 'a.txt' })
+    let m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read', summary: 'a.txt' })
     m = resolveTool(m, 'c1', true)
-    expect(bodyLines(m)).toEqual(['✓ read_file a.txt'])
+    expect(bodyLines(m)).toEqual(['✓ read a.txt'])
   })
 
   it('没有可展开的卡时，Ctrl+O 是**空操作**（模型引用不变，不产生一行空条目）', () => {

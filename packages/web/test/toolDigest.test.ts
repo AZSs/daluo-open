@@ -16,7 +16,7 @@ import { 摘要文案 } from '../src/toolDigest.ts'
 
 const 调用 = (extra: Partial<ThreadToolCallData>): ThreadToolCallData => ({
   toolCallId: 't1',
-  toolName: 'read_file',
+  toolName: 'read',
   input: { path: 'a.ts' },
   output: { ok: true },
   state: 'done',

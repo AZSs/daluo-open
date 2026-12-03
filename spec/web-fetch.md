@@ -156,7 +156,7 @@ daluo 无搜索 provider/key。一个没有真实 provider 可验的搜索工具
 **② 服务端不给 `Content-Type` ⇒ 直接当文本。**
 第一版 `if (ct && !isTextContentType(ct))` 里那个 `ct &&` 意味着「没声明就放行」——
 实测一段 PNG 字节（含 NUL）被原样当「文本」返回给模型。**修法**：没声明时按内容嗅探，
-判据与 `read_file` 同款（含 NUL 就当二进制），并给下载出口。
+判据与 `read` 同款（含 NUL 就当二进制），并给下载出口。
 
 **判据**：`web-fetch.test.ts` 新增 `[AC-33]` 5 条（404 要带正文 · 错误正文有上限 ·
 无声明的二进制要判出来 · 无声明的正常文本放行 · **声明了 text/plain 时不做 NUL 嗅探**）。

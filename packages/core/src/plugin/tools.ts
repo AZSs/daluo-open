@@ -11,6 +11,7 @@
  * 与「实际执行的东西」分离，那是绕过安全面的正门。
  */
 import { Context, Service } from '@daluo/cordis'
+import { resolveToolName } from '../agent/tool-aliases.ts'
 import type { Tool } from '../agent/tool.ts'
 
 /** 服务名（插件 `inject: ['pluginTools']` 消费）。 */
@@ -84,12 +85,22 @@ export class PluginToolRegistry extends Service<never> {
  */
 export function mergeTools(builtin: readonly Tool[], plugin: readonly Tool[]): Tool[] {
   if (plugin.length === 0) return [...builtin]
-  const seen = new Set(builtin.map((t) => t.name))
+  const builtinNames = new Set(builtin.map((t) => t.name))
+  const seen = new Set(builtinNames)
   const out = [...builtin]
   for (const tool of plugin) {
-    if (seen.has(tool.name)) {
-      const where = builtin.some((t) => t.name === tool.name) ? '内置' : '插件'
-      throw new PluginToolError(`插件工具名与${where}工具冲突：${tool.name}（插件工具不能覆盖既有工具，请改名）`)
+    // **等价类撞名也算撞名**（`T-05`）：`Read`/`read`、`read_file`/`read`、`Task`/`subagent`
+    // 在模型眼里是同一把工具的不同写法。精确相等那道闸挡不住它们，于是一个叫 `Read` 的插件工具
+    // 会让模型按别的 harness 习惯写的名字**精确命中它**——正是撞名守卫要防的「看起来像内置、实际是别的」。
+    const 等价 = [...seen].find((n) =>
+      n === tool.name
+      || resolveToolName(tool.name, [n]) === n
+      || resolveToolName(n, [tool.name]) === tool.name,
+    )
+    if (等价 !== undefined) {
+      const where = builtinNames.has(等价) ? '内置' : '插件'
+      const 怎么同 = 等价 === tool.name ? '' : `（与 ${等价} 按大小写/旧名/别名视为同名）`
+      throw new PluginToolError(`插件工具名与${where}工具冲突：${tool.name}${怎么同}（插件工具不能覆盖既有工具，请改名）`)
     }
     seen.add(tool.name)
     out.push(tool)

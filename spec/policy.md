@@ -39,8 +39,8 @@ createPolicy({ cwd, forbiddenCommands }): (call) => PendingToolCall
 // 返回一个 before/tool listener，用户 ctx.on('before/tool', policy)
 ```
 
-- **cwd 白名单**：read_file / write_file / bash 的路径/命令作用域必须在 `cwd` 内。路径逃逸（`../`、绝对路径出 cwd）→ 拒绝。
-  - read_file/write_file：解析 path 的绝对路径，须在 `cwd` 内（resolve 判定，防 `../` 逃逸）。**放行时把相对 path 重写为 cwd 内绝对路径**——工具执行不再按进程 cwd 解析，与白名单判定一致（自审补：原放行原样相对串，config.cwd≠进程 cwd 时偏离）。
+- **cwd 白名单**：read / write / bash 的路径/命令作用域必须在 `cwd` 内。路径逃逸（`../`、绝对路径出 cwd）→ 拒绝。
+  - read/write：解析 path 的绝对路径，须在 `cwd` 内（resolve 判定，防 `../` 逃逸）。**放行时把相对 path 重写为 cwd 内绝对路径**——工具执行不再按进程 cwd 解析，与白名单判定一致（自审补：原放行原样相对串，config.cwd≠进程 cwd 时偏离）。
   - **路径包含判定的口径（`G2-42`）**：用 `path.relative` 而不是字符串前缀 —— `'/a/bc'.startsWith('/a/b')`
     那个经典坑会让**兄弟目录**被当成子目录放行；本仓的 `withinByString()` 就是 `relative` 判定
     （`rel === '' || (rel !== '..' && !rel.startsWith('..'+sep) && !isAbsolute(rel))`）。
@@ -69,7 +69,7 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 ## Testing Decisions
 
 - **测什么**：policy 的允许/拒绝判定 + tool-dispatch 的拒绝→error result 路径。
-- **好测试的样子**：①read_file 路径在 cwd 内 → 允许；②read_file `../` 逃逸 cwd → 拒绝标记；③bash `echo hi` → 允许；④bash `rm -rf /` → 拒绝标记；⑤tool-dispatch 遇 `__policyDenied` → append tool/result error「权限拒绝」不调工具；⑥拒绝后 LLM 看错改允许路径 → 成功（tool 循环集成）。
+- **好测试的样子**：①read 路径在 cwd 内 → 允许；②read `../` 逃逸 cwd → 拒绝标记；③bash `echo hi` → 允许；④bash `rm -rf /` → 拒绝标记；⑤tool-dispatch 遇 `__policyDenied` → append tool/result error「权限拒绝」不调工具；⑥拒绝后 LLM 看错改允许路径 → 成功（tool 循环集成）。
 - **在哪测**：`packages/core/test/agent/policy.test.ts`（纯函数）+ 集成到 tool 循环测试。
 - **seam 确认**：policy 纯函数（输入 call → 输出 call/拒绝标记）；tool-dispatch 的拒绝分支。
 
@@ -194,7 +194,7 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 
 **残余风险（如实记，三条，都是真暴露）**：
 
-1. **工作区内的写/改免确认**（`write_file` / `edit` / `multiedit`）——破坏范围限于 `cwd`，而 `cwd` 就是用户的仓；
+1. **工作区内的写/改免确认**（`write` / `edit` / `multiedit`）——破坏范围限于 `cwd`，而 `cwd` 就是用户的仓；
 2. **`external` 工具免确认**（`:635` 的 `web_fetch`）——沙箱管不到它：模型能把工作区里的 `.env` 编码进 URL 带出去；
 3. **无沙箱平台上 `workspace` 档会让每条 bash 都问**（`bashAutoApprove` 要求 `hasActiveSandbox()`）⇒
    直接改缺省会把 Windows / 受限容器变成「每步点一次」，也会让 headless 的 `daluo run` 从「能跑」变成「全被拒」
@@ -415,7 +415,7 @@ env `-S` 全写法 / ANSI-C 引用 / 命令替换 ask / `--` 边界 / 只读档 
 
 **问题（实测）**：`cat ~/.ssh/id_rsa` 是 deny，但 `cat $HOME/.ssh/id_rsa` / `${HOME}` / `"$HOME/..."` 在
 workspace 档**放行**。根因：凭据判定按分词后的**字面文本**比较，`~` 会展开、`$HOME` 不会 ⇒ 被当成
-cwd 内的相对路径；而 `read_file` 早已按绝对路径拒同一文件——同一份策略、两条路两种结论（与 issue #30
+cwd 内的相对路径；而 `read` 早已按绝对路径拒同一文件——同一份策略、两条路两种结论（与 issue #30
 同源的另一种写法）。
 
 **做法**（`agent/credential-paths.ts`，从 `policy.ts` 拆出，顺带让 policy 回到 800 红线内）：
@@ -436,7 +436,7 @@ cwd 内的相对路径；而 `read_file` 早已按绝对路径拒同一文件—
 ## 演进：`acceptEdits` 只影响**文件写**（2026-11-25）
 
 `--permission-mode acceptEdits`（`spec/b1-cli.md`）落成 `PolicyConfig.autoApproveEdits`，**只**改
-`pathToolAutoApprove` 的一处判定：`workspace` 档下工作区内的 `write_file` / `edit` / `multiedit` 不再逐次确认；
+`pathToolAutoApprove` 的一处判定：`workspace` 档下工作区内的 `write` / `edit` / `multiedit` 不再逐次确认；
 bash（无沙箱时）、external 工具、跨根读一律照旧问。
 
 为什么不是新增第四档 profile：加档会让「policy / 交互式 shell / plan 模式」的三向对账多一维（那条对账

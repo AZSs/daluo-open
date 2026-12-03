@@ -12,7 +12,7 @@
 ## 演进：`timeoutMs` 接线（2026-09-14）
 
 
-**动机（有复现，非推演）**：`read_file` 走 `fs/promises.readFile`，**不接受 AbortSignal、链上无任何超时**，
+**动机（有复现，非推演）**：`read` 走 `fs/promises.readFile`，**不接受 AbortSignal、链上无任何超时**，
 读到 FIFO / `/dev/stdin` 这类特殊文件即**永久挂住整个 run**：
 
 ```bash
@@ -34,7 +34,7 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
   不响应信号的工具会留一个悬空 promise（进程内运行态，进程死即灭——**诚实标注**：杀不掉它，只是不再阻塞 run）。
 - **只对**声明了 `timeoutMs` 的工具生效；未声明 = 行为与接线前完全一致（零回归）。
 - **不设全局兜底默认值**：`bash` 的 120–600s 由工具自己按用户参数控制，外层再套一个统一值会把它切断。
-- **谁声明**（含理由）：fs 类（`read_file`/`write_file`/`edit`/`multiedit`）与 `session_search`（sqlite）——
+- **谁声明**（含理由）：fs 类（`read`/`write`/`edit`/`multiedit`）与 `session_search`（sqlite）——
   这些是当前**唯一没有内部超时**的一类；**不声明**：`bash`/`grep`/`glob`/`web_fetch`/LSP/MCP（各自内部有超时，
   重复声明只会在两处阈值打架）、`subagent`/`workflow`/`task_list`（本来就要跑很久）。
 - 输出是**普通 error result**（回 LLM 让它换方法），不是抛错——与工具执行失败同一条路径。
@@ -55,9 +55,9 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
 
 **规则**：源码里引用工具名一律走 `agent/tools/names.ts` 的常量，**不得写字面量**
 （该文件开头本就写着「消费方（policy / tool-dispatch / request-step / runner 装配）不再手写字面量——
-谁硬编码 `'read_file'` 谁就在 toolName 变更时悄悄失效」；实际长期无人守，本次裁定为硬约束）。
+谁硬编码 `'read'` 谁就在 toolName 变更时悄悄失效」；实际长期无人守，本次裁定为硬约束）。
 
-**为什么这次动全仓**：起因是新加的「计划已提交 → 实现指令」文案里硬编码了 `write_file`/`edit`/`verify_work`
+**为什么这次动全仓**：起因是新加的「计划已提交 → 实现指令」文案里硬编码了 `write`/`edit`/`verify_work`
 （用户指出「不允许硬编码」）。顺手一查，全仓有 **97 处**（12 处「按名比较」逻辑 + 85 处字符串文案），
 其中 `guardian.ts` 的 `toolName === 'edit' || ...` 是最危险的一类：工具改名后**静默失效**（高风险工具不再被审查）。
 
@@ -69,7 +69,7 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
 **判据 2 为什么只覆盖「无歧义」子集（诚实标注）**：`bash`（也是 shell 路径 / `TaskKind`）、`edit`（也是
 fileAccess op / team action）、`grep`/`glob`（也是命令行与 rg flag）、`goal`/`subagent`/`workflow`/`skill`
 （也是 capability 值与事件类型前缀）、`lsp`（也是协议名）——字面量闸对这些**必然误报**，故只对
-`read_file`/`write_file`/`multiedit`/`verify_work`/`declare_unverifiable`/`session_search`/`web_fetch`/
+`read`/`write`/`multiedit`/`verify_work`/`declare_unverifiable`/`session_search`/`web_fetch`/
 `ask_user_question`/`task_list`/`task_stop`/`remember`/`recall`/`enter_plan_mode`/`exit_plan_mode`/
 `subagent_stop`/`subagent_send`/`todo_write`/`escalate` 生效；歧义名的**位置**仍由判据 1 覆盖，
 歧义名在散文里的引用本次**手工统一**（`plan.ts`/`system-prompt.ts`/`request-step.ts`/`multiedit.ts`），
@@ -100,7 +100,7 @@ fileAccess op / team action）、`grep`/`glob`（也是命令行与 rg flag）�
 1 个是下列**唯一一处实质文案变化**）。
 
 **唯一一处实质文案变化（主动记档，非纯机械替换）**：三处面向模型的文案里 `read/grep/glob/lsp` 变成
-`read_file/grep/glob/lsp`（`request-step.ts` 计划动态块、`plan.ts` 的 enter_plan_mode 描述、
+`read/grep/glob/lsp`（`request-step.ts` 计划动态块、`plan.ts` 的 enter_plan_mode 描述、
 `system-prompt.ts` 的 PLAN_PROMPT 硬约束）。原因：我把 `read` 当作 `READ_FILE` 的引用替换了——
 列表里 `grep`/`glob`/`lsp` 都是真工具名而 `read` 不是，改后更准确，故**保留**，但显式记档。
 
@@ -120,7 +120,7 @@ present?: (input: Record<string, unknown>) => { title: string; kind?: string } |
 
 - **纯函数**（只看 input）：dispatch 会把结果写进 `tool/result.present` 落日志——不纯就没法重放对齐。
 - **执行旋钮，不喂 LLM**（同 `maxResultSizeChars`）：不进 `parameters`/`description`，不花 token、不改模型行为。
-- **首例**：bash（`运行命令：<首行>`）、read_file（`读文件：<path>`）、write_file（`写文件：<path>`）、
+- **首例**：bash（`运行命令：<首行>`）、read（`读文件：<path>`）、write（`写文件：<path>`）、
   edit（`改文件：<path>`）、grep（`搜内容：<pattern>`）、glob（`找文件：<pattern>`）。
 - **呈现层怎么用**：工具卡的一行标题**优先用 present.title**，没给才回退到从参数猜；
   `kind` 作为 `data-kind` 挂上去（将来要按类别换视图时有落点，现在不铺）。判据见 `ui.test.ts` 判据 21。
@@ -153,7 +153,7 @@ subagent / workflow / remember / verify 这些**编排与记忆**工具都不跨
 
 - 只给**白名单**加（`要耗时头`）：shell（`bash`）/ 交互式终端 / `external`（网络类，含 `web_fetch`）/
   `mcp__*`（外部进程）/ 编排三件（`subagent` / `workflow` / `team` —— 派活是分钟级）；
-- **廉价本地读不加**（`read_file` / `grep` / `glob` / `write_file` / `edit`：耗时不构成策略输入，加了只是刷屏）；
+- **廉价本地读不加**（`read` / `grep` / `glob` / `write` / `edit`：耗时不构成策略输入，加了只是刷屏）；
 - 形态 = 正文**最前面一行** `[耗时 1.2s]`（一位小数）；**只对字符串正文**加（对象结果是结构化载荷，
   硬塞一行会破坏它的形状）；
 - 量的是**执行那一段**（不含权限判定 / 文件门 / 后置诊断）；**只给成功路径**加 —— 被拒 / 报错 / 后置拦截
@@ -163,7 +163,7 @@ subagent / workflow / remember / verify 这些**编排与记忆**工具都不跨
 ①「这个报了、那个没报」；②工具容易把「用户等待」（含审批）与「执行」混成一段时间。
 
 **判据**（`core/test/agent/wall-time-header.test.ts` 4 条）：白名单口径（纯函数，含反例）／对象结果与缺省毫秒不加／
-**真跑 `sleep 0.4`**（头里的数 ≥ 0.3s，且正文仍在）／`read_file` 与被拒的调用都不带。另有既有两个 MCP 端到端
+**真跑 `sleep 0.4`**（头里的数 ≥ 0.3s，且正文仍在）／`read` 与被拒的调用都不带。另有既有两个 MCP 端到端
 判据跟着改成「含」（MCP 在白名单里 —— 那两条原本断言逐字相等，正是本片带来的行为变化）。
 
 **如实记**：`outcome.kind === 'success' && post.kind !== 'block'` 这层守卫今天**不可观测** ——
@@ -254,7 +254,7 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 | 修复前（工具 `timeoutMs: 3000`，外层第 50ms 取消） | **3007ms** | `执行超时（3000ms）` |
 | 修复后（同条件） | **52ms** | `被中断（外层取消：…不是工具自己超时）` |
 
-后果两条：界面在按下停止后还要吊住一整个工具超时（`read_file`/`edit` 30s、`multiedit`/`session_search` 60s）；
+后果两条：界面在按下停止后还要吊住一整个工具超时（`read`/`edit` 30s、`multiedit`/`session_search` 60s）；
 **归因错**让模型去调超时而不会换策略（`G2-44` 在 bash 那条路早把三态分开了，dispatch 这层当时还混着）。
 
 **修法**（`runToolWithDeadline`）：外层取消**立刻**结算为「被中断」；进入时 signal 已取消 ⇒ 工具一次都不跑

@@ -17,7 +17,7 @@ import { EventLog } from '../../src/session/event-log.ts'
  * 插件装配顺序（policy → guardian → after-edit-diag）、`tools/execute` 决策点的接线、
  * 「deny 之后工具**确实没执行**」这三件事都在真循环之外。
  *
- * 本片用**真 `assembleDecisionContext`（真插件装配）+ 真 `AgentRunner` + 真 `write_file` 工具**跑三段：
+ * 本片用**真 `assembleDecisionContext`（真插件装配）+ 真 `AgentRunner` + 真 `write` 工具**跑三段：
  * 审查 `approve` ⇒ 文件真的被写；`deny` ⇒ **一个字节都没写**且工具结果是 error；
  * 审查结论**形状不对**（模型答了但看不懂）⇒ `review` 也**不放行**（fail-closed 的红线）。
  */
@@ -55,7 +55,7 @@ function twoRoleLlm(verdict: string): { llm: LlmClient; 审查次数: () => numb
       message = 会话轮 === 1
         ? {
             role: 'assistant', content: null, reasoning_content: '写吧',
-            tool_calls: [call('w1', 'write_file', { path: TARGET, content: 'v2\n' })].map((tc) => ({
+            tool_calls: [call('w1', 'write', { path: TARGET, content: 'v2\n' })].map((tc) => ({
               id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.arguments },
             })),
           }
@@ -78,7 +78,7 @@ async function 跑一轮(
   /** 本会话是否还在审查（刀62）：不给 = 一直审查。 */
   enabled?: () => boolean,
 ): Promise<{ 内容: string | undefined; log: EventLog; 审查次数: number; 被问: string[] }> {
-  // 写一个**不存在**的新文件：若写已存在的文件，write_file 自己的 read-first 门会先拦下，
+  // 写一个**不存在**的新文件：若写已存在的文件，write 自己的 read-first 门会先拦下，
   // guardian 那条 `tools/execute` 钩子根本轮不到（这条 fixture 修正就是被第一版判据当场抓出来的）
   TARGET = join(dir, 'b.txt')
   const { llm, 审查次数 } = twoRoleLlm(verdict)
@@ -155,7 +155,7 @@ describe('Guardian review → 人工确认（刀58）', () => {
 
     expect(r.被问, 'review 必须落到人身上（不是回一条 error 就完）').toHaveLength(1)
     // **问句的主体是对象，不是审查模型那句话**（刀61）：`要写文件：<那个路径>` 必须在第一行——
-    // 改前这里断言的是工具名 `write_file`，可工具名对用户不是对象（他要批的是**这个文件**）。
+    // 改前这里断言的是工具名 `write`，可工具名对用户不是对象（他要批的是**这个文件**）。
     expect(r.被问[0]?.split('\n')[0], '第一行就得是要批的那个动作（写到哪个文件）').toBe(`要写文件：${TARGET}`)
     expect(r.被问[0], '审查模型那句疑虑排在后面（是补充，不是主体）').toContain('Guardian 的疑虑：会读 .env 的元数据')
     expect(r.内容, '用户允许 ⇒ 工具真的执行了').toBe('v2\n')

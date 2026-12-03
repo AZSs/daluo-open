@@ -9,7 +9,7 @@
  * 计数与证据才是最新的（序号会因日志新增而错位；快照里的证据会过期）。
  * 每条候选在面板上是这样摆的（`label` 一列 + `describe` 折行）：
  * ```
- * 序 要 edit 一个没读过的文件  先 `read_file` 它再 edit… · 2 次 / 2 会话 · 证据：s-1.jsonl#3 s-2.jsonl#3
+ * 序 要 edit 一个没读过的文件  先 `read` 它再 edit… · 2 次 / 2 会话 · 证据：s-1.jsonl#3 s-2.jsonl#3
  * ```
  * **证据必须落在 `describe` 里**（`value` 留给采纳用的签名，见上）：面板的渲染（`dialog.ts` 的 `dialogRows`）
  * 只画 `label` 与 `describe`——`value` 是给 `select` 面板采纳时用的，`info` 面板一个字都不画。

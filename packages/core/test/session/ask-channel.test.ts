@@ -286,7 +286,7 @@ describe('fold：ask 违规拒应用（防绕过通道的写入）', () => {
 describe('★ askChannel：中止（AbortSignal）即收口 —— 不靠 5 分钟超时兜底', () => {
   const 请求 = (signal?: AbortSignal) => ({
     question: '要写 .env，放行吗？',
-    toolName: 'write_file',
+    toolName: 'write',
     input: { path: '.env', content: 'X=1' },
     options: permissionOptionsFor({ 可会话记忆: false, 允许改写: false }),
     ...(signal !== undefined ? { signal } : {}),

@@ -6,7 +6,7 @@ import { bodyLines, emptyTui, pushToolCall, resolveTool } from '../src/tui/scree
 /**
  * **子执行体（子代理 / 验证者 / 成员）的工具事件不进主面板**（2026-11-25 用户裁定；取代 `spec/tui.md` 刀73）。
  *
- * 现场（用户截图）：一次并行分析里，子代理的 `bash` / `read_file` 被画成一张张带文件正文预览的工具卡，
+ * 现场（用户截图）：一次并行分析里，子代理的 `bash` / `read` 被画成一张张带文件正文预览的工具卡，
  * 十几张铺满主面板——真正要看的父级回复被挤到屏外，读起来是「主代理莫名其妙在调一堆工具」。
  *
  * 新口径：主面板只留**父级那一张卡**（`subagent` / `verify_work` 的调用与结果，它们是主代理自己的工具调用）；
@@ -21,10 +21,10 @@ const 子 = (kind: 'subagent' | 'verify' | 'teammate' | 'workflow-node' = 'subag
 
 describe('子执行体的工具事件不进主面板（2026-11-25）', () => {
   it('★ 子代理的调用不产生任何条目 / 任何屏上行', () => {
-    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: '/tmp/x.txt', agent: 子('subagent', 'log-forensics') })
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read', summary: '/tmp/x.txt', agent: 子('subagent', 'log-forensics') })
     expect(m.entries, '不追加条目').toHaveLength(0)
     const 屏 = bodyLines(m, DARK, 80).join('\n')
-    expect(屏, '不画工具卡').not.toContain('read_file')
+    expect(屏, '不画工具卡').not.toContain('read')
     expect(屏, '也不画来源标签').not.toContain('子代理')
   })
 
@@ -41,9 +41,9 @@ describe('子执行体的工具事件不进主面板（2026-11-25）', () => {
   })
 
   it('★ 主代理自己的工具行**一个字都不变**（老形态不退化）', () => {
-    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read_file', summary: '/tmp/x.txt' })
+    const m = pushToolCall(emptyTui(), { toolCallId: 'c1', toolName: 'read', summary: '/tmp/x.txt' })
     expect(m.entries).toHaveLength(1)
-    const 头 = bodyLines(m, DARK, 80).find((l) => l.includes('read_file'))!
+    const 头 = bodyLines(m, DARK, 80).find((l) => l.includes('read'))!
     expect(头, '还是「运行中」那个字形').toContain('◌')
     expect(头, '没有来源前缀').not.toContain('子代理')
   })
@@ -72,14 +72,14 @@ describe('子执行体的工具事件不进主面板（2026-11-25）', () => {
 import { agentLines, clearAgents, 记代理活动, 记代理用量 } from '../src/tui/screen.ts'
 import { formatTokens } from '../src/tui/status-bar.ts'
 
-const 记 = (m = emptyTui(), tool = 'read_file') => 记代理活动(m, { kind: 'subagent', id: 'sub-1', label: 'log-forensics', parentCallId: 'c-parent' }, tool, 1_000)
+const 记 = (m = emptyTui(), tool = 'read') => 记代理活动(m, { kind: 'subagent', id: 'sub-1', label: 'log-forensics', parentCallId: 'c-parent' }, tool, 1_000)
 
 describe('子执行体活动面板（2026-11-25）', () => {
   it('★ 第一次事件开一行，第二次只更新计数与最新工具（不刷屏）', () => {
     const a = 记()
     expect(a.entries, '转写里仍然一条都不加').toHaveLength(0)
     expect(a.agents).toHaveLength(1)
-    expect(a.agents[0]).toMatchObject({ id: 'sub-1', kind: 'subagent', label: 'log-forensics', count: 1, latest: 'read_file', parentCallId: 'c-parent' })
+    expect(a.agents[0]).toMatchObject({ id: 'sub-1', kind: 'subagent', label: 'log-forensics', count: 1, latest: 'read', parentCallId: 'c-parent' })
     const b = 记代理活动(a, { kind: 'subagent', id: 'sub-1', label: 'log-forensics' }, 'bash', 2_000)
     expect(b.agents).toHaveLength(1)
     expect(b.agents[0]).toMatchObject({ count: 2, latest: 'bash', startedAt: 1_000 })
@@ -88,7 +88,7 @@ describe('子执行体活动面板（2026-11-25）', () => {
   it('★ 一行说清谁 / 在干什么 / 多久 / 几次；有 usage 才印 ↓tokens', () => {
     const m = 记代理用量(记(), 'sub-1', { promptTokens: 20_000, completionTokens: 1_500 })
     expect(agentLines(m.agents, 4_000, formatTokens)).toEqual([
-      `↳ 子代理 log-forensics · read_file · 3s · 1 次 · ↓22k`,
+      `↳ 子代理 log-forensics · read · 3s · 1 次 · ↓22k`,
     ])
   })
 

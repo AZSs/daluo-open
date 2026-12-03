@@ -4,6 +4,7 @@
  * 模型面投影 schemas() 只白名单 name/description/parameters（对齐 dsh schemaOf——元数据/run 一律不喂 LLM）。
  * 生命周期 per-run 新建（非 cordis Service——见 spec/tool-registry.md 裁决：注册表是状态非 DI 分发器）。
  */
+import { resolveToolName } from './tool-aliases.ts'
 import type { LlmToolDef } from '../llm/client.ts'
 import type { Tool } from './tool.ts'
 
@@ -62,6 +63,26 @@ export class ToolRegistry {
 
   has(name: string): boolean {
     return this.get(name) !== undefined
+  }
+
+  /**
+   * **把模型写的名字归一到本表里的规范名**（`T-05`）：找不到返回 `undefined`。
+   *
+   * 顺序（每一步都先过可见性——restriction 不放行的名字不该因为「能归一」就变得可用）：
+   * 1. 精确名；
+   * 2. 本仓旧名（`read_file`→`read`，见 `规范工具名`）；
+   * 3. 跨 harness 别名（`TodoWrite`→`todo_write`；表键小写，见 `tool-aliases.ts`）；
+   * 4. 大小写不敏感，且**恰好一个**可见工具命中（`Read`→`read`）。
+   *    两个或更多（同层同时注册了 `read` 与 `Read`）⇒ 放弃，**不猜**。
+   *
+   * 为什么不做通用模糊匹配：编辑距离会把名字猜成另一把真实工具，静默执行错工具，比报错危险。
+   */
+  resolveName(raw: string): string | undefined {
+    // 候选名要**逐个过一遍 `get()`**：`list()` 对「子层注册、父层 restriction 不放行」的工具会给出
+    // 可见的错觉（父层 restriction 只作用于父层自己的工具），而派发用的是 `get()`。两边必须同一口径，
+    // 否则会出现「归一到 foo、dispatch 却拒绝」。
+    const 可见 = this.list().filter((t) => this.get(t.name) !== undefined).map((t) => t.name)
+    return resolveToolName(raw, 可见)
   }
 
   /** 可见工具（本层 + 父层未遮蔽，再经本层 restriction 过滤；父层 restriction 已在 parent.list() 内应用）。 */

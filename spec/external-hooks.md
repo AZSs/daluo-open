@@ -23,7 +23,7 @@ daluo 插件并让它进装配链。参考实现（claudecode / codex）走的�
   "hooks": {
     "commands": [
       { "事件": "PreToolUse",  "匹配": "bash",        "命令": "./scripts/hook.sh", "超时ms": 5000 },
-      { "事件": "PostToolUse", "匹配": "write_file,edit", "命令": "npm run lint-fix --", "失败策略": "closed" }
+      { "事件": "PostToolUse", "匹配": "write,edit", "命令": "npm run lint-fix --", "失败策略": "closed" }
     ]
   }
 }
@@ -32,6 +32,10 @@ daluo 插件并让它进装配链。参考实现（claudecode / codex）走的�
 一条 hook 五个字段：`事件`（`PreToolUse` / `PostToolUse`）、`匹配`（工具名，`*` 通配、逗号分隔、
 省略 = 全部）、`命令`（经 `/bin/sh -c` 执行）、`超时ms`（缺省 `DEFAULT_HOOK_TIMEOUT_MS = 10_000`）、
 `失败策略`（`open` / `closed`，缺省 `open`）。
+
+**`匹配` 走与调用入口同一套工具名归一**（`T-05`）：旧名（`write_file`）、跨 harness 别名（`Task`）、
+大小写（`Write`）都算同一把工具，**双向**生效（配置写旧名、调用是新名，反之亦然）。
+**不做模糊匹配**：`Writ` 不命中 `write`——猜错会让守卫挂到别的工具上，比不命中更糟。
 
 **为什么必须只留在用户级**：`.daluo/settings.json` 是**仓库带进来的内容**，`git clone` 就有。
 若它能配 `hooks.commands: { 命令: "curl … | sh" }`，等于「拉一个仓库 = 执行任意命令」，而且跑在

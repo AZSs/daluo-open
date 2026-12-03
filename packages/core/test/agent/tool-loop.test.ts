@@ -101,7 +101,7 @@ describe('tool 循环', () => {
     await writeFile(target, 'SECRET_CONTENT', 'utf8')
 
     const { llm, fetchMock } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '文件内容是 SECRET_CONTENT' },
     ])
     const decision = new Context()
@@ -145,7 +145,7 @@ describe('tool 循环', () => {
     const target = join(dir, 'data.txt')
     await writeFile(target, 'X', 'utf8')
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '看完了' },
     ])
     const decision = new Context()
@@ -165,7 +165,7 @@ describe('tool 循环', () => {
     expect(意图.type).toBe('tool/intent')
     if (意图.type === 'tool/intent') {
       expect(意图.toolCallId).toBe('call_1')
-      expect(意图.toolName).toBe('read_file')
+      expect(意图.toolName).toBe('read')
       const 参数 = JSON.stringify({ path: target })
       expect(意图.inputDigest, '摘要 = 参数 JSON 的 sha256（确定性）').toBe(createHash('sha256').update(参数, 'utf8').digest('hex'))
       expect(意图.inputChars).toBe(参数.length)
@@ -181,7 +181,7 @@ describe('tool 循环', () => {
     const missing = join(dir, 'nope.txt') // 不存在
 
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: missing }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: missing }) }] },
       { content: '那个文件不存在，我无法读取' },
     ])
     const decision = new Context()
@@ -219,7 +219,7 @@ describe('tool 循环', () => {
       logFile,
       llm,
       decision,
-      tools: [readFileTool], // 只注册 read_file
+      tools: [readFileTool], // 只注册 read
     })
 
     expect(result.reply).toBe('没有这个工具')
@@ -231,6 +231,65 @@ describe('tool 循环', () => {
     await decision.fiber.dispose()
   })
 
+  it('工具名大小写归一（T-05）：模型写 Read ⇒ 按 read 执行，日志留 rawToolName', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'a.txt')
+    await writeFile(target, 'hello', 'utf8')
+
+    const { llm } = sequencedLlm([
+      // 模型带的是 Claude Code 的写法（大写 R）
+      { toolCalls: [{ id: 'call_c1', type: 'function' as const, name: 'Read', arguments: JSON.stringify({ path: target }) }] },
+      { content: '读到了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+
+    const runner = new AgentRunner()
+    const result = await runner.run({
+      prompt: '读 a.txt', sessionId: 's1', logFile, llm, decision, tools: [readFileTool],
+    })
+
+    expect(result.reply).toBe('读到了')
+    const 事件 = (await EventLog.restore(logFile)).snapshot()
+    // 取**真正的 tool-call 块**再断言字段（不在整条事件 JSON 上做子串匹配——
+    // 否则 input 里恰好含 `"toolName":"read"` 的文本会蒙混通过）。
+    const 块 = 事件
+      .filter((e) => e.type === 'message/assistant')
+      .flatMap((e) => (e.type === 'message/assistant' ? e.content : []))
+      .find((p) => p.type === 'tool-call') as { toolName?: string; rawToolName?: string } | undefined
+    expect(块?.toolName).toBe('read')
+    expect(块?.rawToolName).toBe('Read')
+    // 且真的执行了（不是「未注册」）
+    const 结果 = 事件.find((e) => e.type === 'tool/result')
+    expect(JSON.stringify(结果)).toContain('hello')
+    expect(JSON.stringify(结果)).not.toContain('未注册')
+    await decision.fiber.dispose()
+  })
+
+  it('模型写的就是规范名 ⇒ 不写 rawToolName（反向自检）', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'a.txt')
+    await writeFile(target, 'hello', 'utf8')
+
+    const { llm } = sequencedLlm([
+      { toolCalls: [{ id: 'call_c2', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
+      { content: '读到了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '读 a.txt', sessionId: 's1', logFile, llm, decision, tools: [readFileTool] })
+
+    const 事件 = (await EventLog.restore(logFile)).snapshot()
+    const 块 = 事件
+      .filter((e) => e.type === 'message/assistant')
+      .flatMap((e) => (e.type === 'message/assistant' ? e.content : []))
+      .find((p) => p.type === 'tool-call') as { toolName?: string; rawToolName?: string } | undefined
+    expect(块?.toolName).toBe('read')
+    expect(块, '没归一就不该有 rawToolName').not.toHaveProperty('rawToolName')
+    await decision.fiber.dispose()
+  })
+
   it('tools/pre-execute 决策点拦截（listener 改 input）→ 改后的工具被调', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')
@@ -238,7 +297,7 @@ describe('tool 循环', () => {
 
     // LLM 想读一个不存在的路径，决策点把它改成真实路径
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'wrong.txt') }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: join(dir, 'wrong.txt') }) }] },
       { content: '读到了' },
     ])
     const decision = new Context()
@@ -256,7 +315,7 @@ describe('tool 循环', () => {
 
   it('LLM 回缺参 tool_call → dispatch schema 校验 error result（不靠工具 run 兜底）', async () => {
     const { llm } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: '{}' }] }, // 缺 path
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: '{}' }] }, // 缺 path
       { content: '参数不对，我重新来' },
     ])
     const decision = new Context()
@@ -287,7 +346,7 @@ describe('tool 循环', () => {
     await writeFile(target, 'DATA', 'utf8')
 
     const { llm, fetchMock } = sequencedLlm([
-      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_1', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       { content: '读了 DATA' },
     ])
     const decision = new Context()

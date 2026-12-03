@@ -38,6 +38,8 @@
 | `P-02` | 链式命令**按段授权**（`&&` / `\|` 逐段判） | P1 | 中 | ✅ 2026-11-26 |
 | `T-02` | SendUserFile（交付文件工具） | P2 | 小-中 | ✅ 2026-11-26 |
 | `T-03` | PowerShell 工具（Windows 无 Git Bash） | P2 | 中 | ✅ 2026-11-26（判据注入平台；真机未验） |
+| `T-04` | 工具名向单字对齐（`read_file`→`read`、`write_file`→`write`） | P2 | 小-中 | ✅ 2026-12-03 |
+| `T-05` | 工具名归一（跨 harness 别名 + 大小写不敏感，留痕 `rawToolName`） | P2 | 小 | ✅ 2026-12-03 |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
 | `K-09` | 斜杠/技能面的入口收口（第六轮审查遗留） | P1 | 小-中 | ✅ 2026-12-02（`/chat` 端到端判据：真的把改写后的提示词发给模型、`/model` 原样透传；ACP 入口接上技能面与运行时，`/code-review` 改写进模型） |
@@ -65,8 +67,8 @@
 | `U-08` | 沙箱放行出网（`npm install` 可用） | P1 | 小 | ✅ 2026-11-27（`DALUO_SANDBOX_NETWORK=1`；缺省仍禁网，文件边界不松） |
 | `U-09` | 工具能力对照台（`npm run bench:tools`） | P1 | 中 | ✅ 2026-11-27（5 道真题 × daluo/claude，锚点判定；首次读数两边 5/5、28.8s） |
 | `U-31` | `U-30` 留下的 4 条遗留 + `fsync` 开关 + 顺带挖出 2 条（清账非原子、闸的 `--fault` 依赖 git） | P0 | 中 | ✅ 2026-11-27（**6 条全修**；`DALUO_FSYNC` 旋钮已登记；**两轮对抗**：第二轮推翻了我「变异 5/5 全红」的结论，补强后 **8/8 红**） |
-| `U-30` | 其余 14 工具**跨工具契约**核查（glob→read_file、grep 行号→offset、git_commit 归属…） | P0 | 中 | ✅ 2026-11-27（2 P0：**基准各说各的**——`glob` 输出 / `git_commit` 归属；新增共享 `解析路径` + 5 个工具 `cwdScoped`；变异 4/4 红） |
-| `U-29` | 四核心工具（`read_file`/`write_file`/`edit`/`bash`）**全量回归型**对抗 | P0 | 中 | ✅ 2026-11-27（回归 **27/27 无退步**；新面：**跨工具契约 5 条冲突，含 P0 `write_file` 无编码概念**） |
+| `U-30` | 其余 14 工具**跨工具契约**核查（glob→read、grep 行号→offset、git_commit 归属…） | P0 | 中 | ✅ 2026-11-27（2 P0：**基准各说各的**——`glob` 输出 / `git_commit` 归属；新增共享 `解析路径` + 5 个工具 `cwdScoped`；变异 4/4 红） |
+| `U-29` | 四核心工具（`read`/`write`/`edit`/`bash`）**全量回归型**对抗 | P0 | 中 | ✅ 2026-11-27（回归 **27/27 无退步**；新面：**跨工具契约 5 条冲突，含 P0 `write` 无编码概念**） |
 | `U-28` | **对抗审查台账闸**：改了大模块就必须请敌对视角（不再靠我记得） | P0 | 中 | ✅ 2026-11-27（`check:adversarial-log` 进 `check` 链 + `adversarial:prompt`；14 条判据、变异 6/6 红、棘轮 24→25） |
 | `U-27` | U-26 那批修复的**对抗性复审**（用户问「修完有跑对抗吗」⇒ 没有，补跑） | P0 | 小 | ✅ 2026-11-27（抓到 **1 条我自己引入的回归** + 2 条 P1；补 5 处「改坏不红」判据） |
 | `U-26` | 清「已知未修」清单：便宜的真缺陷补修 + 过期记录改正 + 重的写明理由 | P1 | 小 | ✅ 2026-11-27（修 6 条·变异 6/6 红；改正 1 条**已成假话**的记录；重活 4 条给了不修理由） |
@@ -79,8 +81,8 @@
 | `U-17` | `web_fetch` 对抗性测试（网络面） | P1 | 小 | ✅ 2026-11-27（安全面扎实；2 条：错误正文被丢 · 无声明的二进制被当文本） |
 | `U-16` | `git_commit` 对抗性测试（**唯一写 git 历史的工具**） | P1 | 小 | ✅ 2026-11-27（授权面稳定；挖到 1 类：错误消息带裸 argv、钩子静默失败只说 exit code） |
 | `U-15` | `glob` 对抗性测试（错误归因 + 默认排除说破） | P1 | 小 | ✅ 2026-11-27（2 条：裸 rg argv 端给模型 · 默认排除静默清空结果） |
-| `U-13` | `write_file` 对抗性测试（**整份覆盖，写坏一次就少一份文件**） | P1 | 小 | ✅ 2026-11-27（3 条 P1：悬空软链被换掉 · 444 只读被静默覆盖 · 权限位被 umask 掩） |
-| `U-12` | `read_file` 对抗性测试（**重内容不一致最难发现**） | P1 | 中 | ✅ 2026-11-27（两轮：挖出续读拼接**每段丢一个换行**；契约改成逐字节切片） |
+| `U-13` | `write` 对抗性测试（**整份覆盖，写坏一次就少一份文件**） | P1 | 小 | ✅ 2026-11-27（3 条 P1：悬空软链被换掉 · 444 只读被静默覆盖 · 权限位被 umask 掩） |
+| `U-12` | `read` 对抗性测试（**重内容不一致最难发现**） | P1 | 中 | ✅ 2026-11-27（两轮：挖出续读拼接**每段丢一个换行**；契约改成逐字节切片） |
 | `U-11` | `edit` / `multiedit` 对抗性测试（**写错文件比读错更伤**） | P0 | 大 | ✅ 2026-11-27（两轮挖出 **3 P0 + 5 P1 + 1 P2 = 9 条**；含「静默删行」「`$&` 被展开」「GBK 变乱码」） |
 | `U-10` | `bash` 工具对抗性测试（18 工具里用得最多的那个） | P0 | 大 | ✅ 2026-11-27（**四轮 Claude Code 真跑对抗，共 20+ 条缺陷**；已修 18 条、每条判据能红；余 6 条入册） |
 | `D-02` | 桌面端壳（Electron，无端口载体） | P0 | 中 | ✅ 2026-11-27（`app://daluo` 重写成 loopback 交给 `createDaluoFetch`；真窗口冒烟 + unsigned `.app`） |
@@ -206,6 +208,76 @@ P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未
 **边界（如实记）**：①**开发机是 macOS，没在真 Windows 上跑过**（平台/可执行文件/编码靠注入判据钉）；
 ②不支持 `run_in_background`（那是 bash 那条路的属性）；③控制台编码（GBK）未处理。
 
+### `T-04` 工具名单字对齐 ✅ 已完成（2026-12-03）
+
+**缺口**：参考 5 家（claudecode / codex / dsh / pi / opencode，**不含 Tianshu**）里，读/写用单字的有 4 家
+（`Read`/`Write`、`read`/`write`），codex 没有独立读写工具（`exec_command` + `apply_patch`）；只有本仓是
+`read_file`/`write_file`。跨 harness 的模型先验落在本仓就是「未注册工具」。
+
+**落地**：
+- `names.ts`：`READ_FILE = 'read'`、`WRITE_FILE = 'write'`——常量名不动，值与全部引用仍由单一来源驱动。
+- 旧名兼容（**只读侧**，旧名不再注册）：`LEGACY_READ_FILE`/`LEGACY_WRITE_FILE` + `规范工具名()`，接进
+  `permission.rules` 匹配、技能 `allowed-tools`、`DALUO_TOOL_GROUPS`、压缩「最近写过的文件」、完成门
+  `collectCalls`、`session-files` 所有权、turn-changes、嵌套 `AGENTS.md` 注入。
+  **为什么必须**：`write_file` 是会改文件的工具名——旧日志认不出它 ⇒ 完成门的独立验证静默失效；
+  用户写的 `deny write_file` 旧规则认不出新名 ⇒ 直接绕过权限。
+- 顺带修掉一处死映射：`mods/manager.ts` 的 `CC_TOOL_ALIASES` 早就键在小写 `read`/`write` 上，
+  与实际工具名不符，这两条一直没命中；改名后 CC 兼容 mod 才真拿到 `Read`/`Write`。
+- `Thread.tsx` 的显示表保留 `read_file`/`write_file` 旧键，历史会话仍显示「读取/写入」。
+
+**判据**：`npm run typecheck` 0 错误；`npm run check:tools-table`（22 个工具与 `assembleTools` 逐行一致）；
+`packages/core/test/agent/tools/tool-names.test.ts` 等改名相关用例全绿；旧名用例见下（权限规则/所有权/完成门）。
+
+**对抗审查（2026-12-03，两路 claude-code 只读审查 + 逐条复核）**：抓到 **P0 一处**——外挂钩子
+`matchesTool` 按裸名精确比，旧配置 `write_file` 的 PreToolUse 守卫改名后**静默失效**（安全面），已归一
+（`hooks/external.ts`，带旧名用例）；**P1 一处**——agent 档 `tools` 写旧名会让 `narrowTools` 抛错、
+服务端每个请求 400（`profile.ts` 解析期归一）。另修：4 处硬编码名集合改走 `names.ts` 常量
+（`mutation-checkpoint`/`permission-rules`/`compaction`/`turn-changes`）、结构门与目录断言的字串边界
+（`read` 是 `read_file` 的子串，旧断言会空转）、负向数组断言补旧名、`auth stats`/Web 汇总/`disallowed-tools`/
+`subagent({tools})` 的旧名归一，并新增 `session-files` 旧名用例。
+**经复核为误报**：`lessons.ts` 的 `需先 read` 正则本来就同时命中 `需先 read_file`（子串）。
+**如实留档未修**：①其余 git 子进程仍未全部走 `gitSpawnEnv()`（钩子环境下的潜在认错仓库，非本次引入）；
+②`multiedit` 的 `edits[]` 在 `mutationPaths`/turn-changes/compaction 里未被识别（改名之前就有的缺陷）；
+③完成门 `collectCalls` 的旧名归一仍只有构造性保证、没有直接用例。
+
+### `T-05` 工具名归一 ✅ 已完成（2026-12-03）
+
+**缺口**：模型带别的 harness 的先验写 `Read`/`Bash`/`Task`/`TodoWrite`，本仓按精确名查表 ⇒「未注册工具」。
+`T-04` 把本仓名字对齐了多数派，但**改不了模型的语言习惯**。
+
+**落地**：
+- `ToolRegistry.resolveName`（`agent/tool-registry.ts`）四层：精确名 → 本仓旧名（`规范工具名`）→
+  跨 harness 别名（`agent/tool-aliases.ts`，键小写：`TodoWrite`→`todo_write`、`WebFetch`→`web_fetch`、
+  `Task`/`Agent`→`subagent`、`KillShell`→`task_stop`…）→ 大小写不敏感且**恰好一个**可见工具命中。
+- 归一在 `request-step` 构建 tool-call 块时做**一次**（派发与 policy 之前，单一入口）；规范名进
+  `toolName`（下游按名比对），原始拼写写 `rawToolName`（`schema-assistant.ts` 新增可选字段，
+  `spec/session-event.md` 同步）。同一套规则（`resolveToolName(raw, 可见名清单)`）也用于
+  `subagent({tools})`、`workflow` 节点 `tools`、REPL 脚本 `tools.<name>`。
+- 三条约束：**歧义不猜**（同层 `read` 与 `Read` 并存 ⇒ 放弃）、**restriction 不放行就不算**、
+  **不做模糊匹配**（编辑距离会静默执行另一把工具）。**显式工具名单不回退全量**（全认不出 = 零工具）。
+
+**对抗审查（2026-12-03，两路 claude-code + 逐条复核）**：
+
+- **P1**：`permission.rules` 只做旧名映射 ⇒ 用户写的 `deny Write`/`deny Task`/`deny KillShell`
+  在归一后的调用上**静默不命中**（deny 是自动放行前最后一道）。修：规则名与调用名**双向**归一
+  （`同一个工具`）；外挂钩子 `matchesTool` 同步双向。
+- **P1**：插件撞名守卫只比精确名 ⇒ 插件叫 `Read`/`read_file` 会被模型写的兼容拼写**精确命中**，
+  正是守卫要防的「看起来像内置、实际是别的」。修：`mergeTools` 按**等价类**判冲突。
+- **P2**：归一用 `list()`、派发用 `get()`；父层 restriction 对子层注册的工具两种口径。修：候选名逐个过 `get()`。
+- **P2**：`subagent({tools})` 全认不出时回退成全量（最小权限反了）。修：显式名单不回退。
+- **P2**：REPL / workflow 节点未接归一。修：接上。
+- **P2**：`DALUO_TOOL_GROUPS` 与 agent 档 `tools` 也按同一套归一（原为响亮失败，但不该和别处不一致）。
+- **边界（如实记）**：只归**名字**，不翻译**参数名**（cc 的 `file_path` vs 本仓 `path` 仍会参数校验失败，响亮）；
+  MCP server 与 external-import **有意不归一**（对外协议面按 `tools/list` 精确匹配；历史导入按原样保留）。
+
+**判据**：`tool-registry.test.ts` 9 条（精确优先于别名/大小写/旧名/别名/歧义/未知/restriction/与派发同口径）+
+`tool-loop.test.ts` 2 条（正向：写 `Read` ⇒ 按 `read` 执行且 `rawToolName=Read`；反向：写规范名 ⇒
+不带 `rawToolName`，均按 tool-call 块字段断言）+ `schema.test.ts` 1 条（可带 / 可省 / 空串拒）+
+`subagent.test.ts` 3 条（`Read` 命中 / 全认不出 = 零 / 显式空名单 = 零）+
+`workflow.test.ts` 1 条（节点 `tools` 写 `Read` 能解析）+ `repl-tool.test.ts` 2 条 +
+`permission-rules.test.ts` 2 条（大小写 / CC 拼写 deny）+ `external-hooks.test.ts` 1 条（双向/不模糊）+
+`plugin/tools.test.ts` 1 条（等价类撞名）。`npm run check` 全绿。
+
 ### `D-02` spec 验收场景改成 GWT ✅（2026-11-27）
 
 参考 **wave-agent** 的 spec 体例（126 份里 **125 份**用「假设/当/则」，共 5312 条）。对比后决定**合并而不照搬**：
@@ -216,9 +288,9 @@ P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未
 
 | 缺陷 | 它的前提 |
 |---|---|
-| `write_file` 把 GBK 写成 UTF-8（P0） | **文件是 GBK** |
+| `write` 把 GBK 写成 UTF-8（P0） | **文件是 GBK** |
 | `edit` 在 CRLF 文件上产出混合行尾 | **文件是 CRLF** |
-| `read_file` 在 cap 边界丢换行 | **那一行恰好等于上限** |
+| `read` 在 cap 边界丢换行 | **那一行恰好等于上限** |
 | `task_stop` 留孙进程 | **孙进程忽略 SIGTERM** |
 | 钩子归因假阴性 | **钩子放在 `core.hooksPath`** |
 
@@ -438,14 +510,14 @@ spec 说「加载结果写 policy 不拦」与实现相反 · 「先列者胜」
 - 契约：`tool/result.data?: unknown`（**可选**、**不喂 LLM**、**与 `output` 分开**——output 过结果预算，
   结构化事实不该被字数改写，与 `exitSemantics`/`falseGreen`/`unchanged` 同一条理由）；
   `ToolOutcome.success.data` → `ToolCallResult.data` → 事件（**被后置钩子拦成 error 时丢掉**，与另三条同纪律）。
-- 工具：`bash`（`{code, lines}`）· `read_file`（`{path, bytes, lines, partial?}`）·
+- 工具：`bash`（`{code, lines}`）· `read`（`{path, bytes, lines, partial?}`）·
   `grep`（`{pattern, hits, files, truncated?}`）；其余工具**不给**（不为了统一而编造结构）。
 - 渲染：`cli/src/tui/tool-data.ts` 的 `数据摘要(data)`（纯函数，**认不出就 `undefined`** ⇒ 回落文本）；
   工具卡有摘要就先铺 `· exit 0 · 42 行输出` 一行，正文折行行为**不变**。
 
-**第一轮审查 5 个 P1**（已全修）：①`read_file.data.bytes` 用重编码长度 ≠ 磁盘字节数（**带 BOM / 非 UTF-8
+**第一轮审查 5 个 P1**（已全修）：①`read.data.bytes` 用重编码长度 ≠ 磁盘字节数（**带 BOM / 非 UTF-8
 全报错**）→ 改用 `字节.length`；②`partial` 任何窗口读都恒标「片段」、`lines` 是全文行数却与「片段」并排、
-**截断信封路径完全没有 data** → 只有「真片段」才标、截断信封也带 data；③spec 与实现分叉（`read_file` 该是
+**截断信封路径完全没有 data** → 只有「真片段」才标、截断信封也带 data；③spec 与实现分叉（`read` 该是
 `partial` 不是 `truncated`，`bash` 从未产出 `truncated`）→ spec 按实现改；④「后置钩子拦成 error 时 data 丢掉」
 **无判据**（形参是死的）→ 补一条真 `postExecute` block 用例；⑤AC-2 判据只搜 `"bytes"`（bash/grep 泄漏会假绿）
 → 同时搜 `"data"` / `"lines"`。
@@ -808,25 +880,25 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 ### `U-30` 其余 14 工具的跨工具契约 ✅（2026-11-27）
 
 对剩余的 14 个工具做与四核心同样的「**工具 A 的输出能不能原样喂给工具 B**」核查
-（`glob` 路径 → `read_file`/`edit`、`grep` 的 `lineNumber` → `read_file.offset`、
+（`glob` 路径 → `read`/`edit`、`grep` 的 `lineNumber` → `read.offset`、
 `session_search` 的 `#seq` → `session_read`、`worktree` → `bash cwd`、`git_commit.paths` → 归属…）。
 
-**通的**：`grep` 行号 → `read_file` offset（同一语义）· `session_search#seq` → `session_read` ·
-`repo_graph` → `read_file`（工作目录未切时）· `task_list` → `task_stop`/`task_wait`。
+**通的**：`grep` 行号 → `read` offset（同一语义）· `session_search#seq` → `session_read` ·
+`repo_graph` → `read`（工作目录未切时）· `task_list` → `task_stop`/`task_wait`。
 
 **断的两条 P0，根因都不是「某工具算错」，而是「基准各说各的」**：
 
 | P0 | 现场 |
 |---|---|
-| `glob` 的输出基准随 `path` 形态而变 | `path` 给绝对目录 ⇒ 返回 `sub/x.ts`（相对 searchPath），`read_file` 按 cwd 解 ⇒ `ENOENT`；而 `path` 给相对目录时碰巧能用 —— **同一个工具两种基准** |
+| `glob` 的输出基准随 `path` 形态而变 | `path` 给绝对目录 ⇒ 返回 `sub/x.ts`（相对 searchPath），`read` 按 cwd 解 ⇒ `ENOENT`；而 `path` 给相对目录时碰巧能用 —— **同一个工具两种基准** |
 | `git_commit` 的归属基准 | 它**没声明 `cwdScoped`**（拿不到会话工作目录）⇒ 退回 `config.cwd`（仓库根）⇒ 会话改 `ws/x.ts`、提交 `paths:['x.ts']` 时：**会话的劳动成果没被提交**，用户看到「没有可提交的改动」；根下同名文件若被别人改过就被**静默提交错的那一份** |
 
 **修法**：新增 `agent-path.ts` 共享解析器（`会话工作目录` / `解析路径`），
-`read_file`/`edit`/`write_file`/`multiedit`/`git_commit` 全部声明 **`cwdScoped: true`** 并走它
+`read`/`edit`/`write`/`multiedit`/`git_commit` 全部声明 **`cwdScoped: true`** 并走它
 ——**这是它们此前根本没有的「会话工作目录」概念**；`grep`/`glob` 的搜索根与输出统一到同一基点
 （落在基点外返回绝对路径）；`glob` 把**解析后的绝对 `searchPath`** 传给 rg。
 
-**附带修掉**：`write_file` 的「读编码→编码→原子写」整段挪进串行锁（否则并发下终态不等于最后提交的那份，
+**附带修掉**：`write` 的「读编码→编码→原子写」整段挪进串行锁（否则并发下终态不等于最后提交的那份，
 `atomic-write.test.ts` 当场抓到第 9 版 vs 第 11 版）；`check:verify-tools` 判 `ps` 残留改成**轮询**
 （`check:gates` 并发 25 闸时固定 1.6 秒不够，正控会拿到 exit 1 —— **固定睡眠是拿常数赌机器**）。
 
@@ -839,7 +911,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 ### `U-29` 四核心工具全量回归型对抗 ✅（2026-11-27）
 
-用户要求「对 read_file / write_file / edit / bash 跑一轮**全量回归型**对抗」。两件事分开说：
+用户要求「对 read / write / edit / bash 跑一轮**全量回归型**对抗」。两件事分开说：
 
 **① 回归：27 条已修缺陷没有一条退步**（审查者逐条真机复核，129 tests 全绿）——
 这点值得留着：它证明多轮修复之间**没有互相踩**。
@@ -850,15 +922,15 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 | 级别 | 冲突 | 现场 |
 |---|---|---|
-| **P0** | `read_file` 认编码 / `edit` 保编码 / **`write_file` 没有编码概念** | GBK 的 HTML 读成正确中文 → 原样写回 ⇒ 磁盘变 UTF-8、`<meta>` 还说 gbk ⇒ **自相矛盾文件**，再读 `涓枃` |
-| P1 | `read_file(分段)` 给 LF 归一化正文，`edit` 照抄 ⇒ `splice` 用 LF 拼 | CRLF 文件变**混合行尾** `"a\r\nBETA\nz\r\n"`（`.bat`/Windows 源码真实破坏） |
+| **P0** | `read` 认编码 / `edit` 保编码 / **`write` 没有编码概念** | GBK 的 HTML 读成正确中文 → 原样写回 ⇒ 磁盘变 UTF-8、`<meta>` 还说 gbk ⇒ **自相矛盾文件**，再读 `涓枃` |
+| P1 | `read(分段)` 给 LF 归一化正文，`edit` 照抄 ⇒ `splice` 用 LF 拼 | CRLF 文件变**混合行尾** `"a\r\nBETA\nz\r\n"`（`.bat`/Windows 源码真实破坏） |
 | P1 | `bash cat` 用 `stdout.trim()` | 吃掉**前导空白** ⇒ `"  lead\nmid\n\n"` → `"lead\nmid"`，模型照抄 `old_string` 失配 |
-| P2 | `write_file` 能写 NUL，`read_file` 读不回来 | 往返不可逆 |
+| P2 | `write` 能写 NUL，`read` 读不回来 | 往返不可逆 |
 | P2 | 空文件整读返回哨兵串、分段读返回 `""` | **未修**（改哨兵会动既有口径），如实记为已知边界 |
 
-**修法**：`write_file` 与 `edit` 同款（原编码 + 原 BOM；认不出 ⇒ fail loud 一字节不动）·
+**修法**：`write` 与 `edit` 同款（原编码 + 原 BOM；认不出 ⇒ fail loud 一字节不动）·
 `edit` 先判**主导行尾**并把替换内容（含内层换行）统一转成它 · `bash` 只剥尾部换行不剥前导空白 ·
-`write_file` 拦 NUL · `read_file` 描述改成把两种读法的差异摆在明面（原来「逐字节切片」与
+`write` 拦 NUL · `read` 描述改成把两种读法的差异摆在明面（原来「逐字节切片」与
 「行尾归一化为 `\n`」两句互斥）。
 
 **判据**：`[AC-48]` 5 条 + `[AC-49]` 1 条。**变异 6/6 全红**，
@@ -909,12 +981,12 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 | 级别 | 缺陷 | 现场 |
 |---|---|---|
-| **P1（我的回归）** | `read_file` 在 cap 边界**丢一个换行** | U-26 为守 cap 选择「不补段末换行」⇒ 照 `nextOffset` 拼回去**少 1 个字符**（原文 100006 / 拼回 100005），正是 `U-24` 修好的逐字节往返。**修一个坏一个** |
+| **P1（我的回归）** | `read` 在 cap 边界**丢一个换行** | U-26 为守 cap 选择「不补段末换行」⇒ 照 `nextOffset` 拼回去**少 1 个字符**（原文 100006 / 拼回 100005），正是 `U-24` 修好的逐字节往返。**修一个坏一个** |
 | **P1（我在 U-23 引入）** | `worktree remove` **拒绝自己 add 回显的路径** | `add` 回显 realpath（`/private/var/…`），而 `remove` 的边界按 `resolve()` 的 `/var/…` 比 ⇒ 照着回显调 `remove(path=…)` 被自己的工具拒掉（按 branch 却成功） |
 | **P1（spec 假话）** | `spec/code-graph.md` 仍写「`max_nodes` 上限没设」 | 代码已设 500。**这与我刚批评 `spec/web-git.md` 是同一条红线** |
 
 **修法**：
-- `read_file`：**收行时就把那一行的段末换行算进预算**（`keptChars + add + 1`）⇒ 成功返回的信封必然「有换行且 ≤ cap」，
+- `read`：**收行时就把那一行的段末换行算进预算**（`keptChars + add + 1`）⇒ 成功返回的信封必然「有换行且 ≤ cap」，
   往返成立。**宁可少收一行，也不要整块拒绝**。剩下唯一死角「单行恰好 = cap 且后面还有行」——那一行连自己的换行
   都装不下，按本文件既有纪律（超宽单行不假装截断）**明确报错 + 给出口**。
 - `worktree`：合法根也取真身，两种形态都认；界外仍拒。
@@ -922,7 +994,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 **判据**：`[AC-46]`（cap 边界往返 3 条）+ `[AC-47]`（worktree 回显路径能喂回 remove 2 条），
 另补审查者点名的 **5 处「改坏不红」**：`repo_graph` 边界 500/501 · `session_search` 加 `NaN`/`Infinity` ·
-`open_file` 纯空白 · `read_file` 累计恰好撞 cap · worktree 认真身。**变异 7 处逐个实跑变红**。
+`open_file` 纯空白 · `read` 累计恰好撞 cap · worktree 认真身。**变异 7 处逐个实跑变红**。
 
 **一条判据自身的漏洞也修了**：`[AC-45]` 原来写 `if (typeof out.output === 'string') return` —— 信封一旦不是对象
 就**静默变绿**（审查者点名「真空通过」）。现在先断言 `typeof === 'object'`。
@@ -942,10 +1014,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 |---|---|
 | `open_file` 非字符串 path **抛 TypeError** | 工具契约是「任何输入都返回 ToolOutcome」，抛异常等于崩溃 |
 | `worktree` 的 `add`/`remove` 回显**两个路径形态** | `add` 是 `/private/var/…`、`remove` 是 `/var/…`（同一棵树） |
-| `write_file` 写目录**泄漏内部 tmp 名** | `EISDIR: … rename '/…/adir.3f2a9b1c.tmp'` —— 既报内部名、又没说「你给的是目录」 |
+| `write` 写目录**泄漏内部 tmp 名** | `EISDIR: … rename '/…/adir.3f2a9b1c.tmp'` —— 既报内部名、又没说「你给的是目录」 |
 | `session_search` 非法 `limit` **静默回落 20** | `limit: 0` 被当成「没传」⇒ 模型以为只拿 0 条 |
 | `repo_graph` 的 `max_nodes` **无上限** | 传 100000 就真往 10 万节点走，一次调用灌满上下文 |
-| `read_file` 截断信封**超自定 cap 一个字符** | cap 是给调用方的预算承诺，能超一次就不是承诺 |
+| `read` 截断信封**超自定 cap 一个字符** | cap 是给调用方的预算承诺，能超一次就不是承诺 |
 
 **③ 剩下的是决策或重活，逐条写了「为什么不修」（不是「没时间」）**
 - **无 `fsync`**：每次写都付磁盘同步代价，写文件是高频操作 ⇒ 要加得做成可配，**该产品拍板不是我做主**
@@ -984,10 +1056,10 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 | 工具 | 实测证据 |
 |---|---|
-| `read_file` | 真源文件 `grep-glob.ts` 原文 43731 / 续读拼回 **43731**（逐字节） |
+| `read` | 真源文件 `grep-glob.ts` 原文 43731 / 续读拼回 **43731**（逐字节） |
 | `bash` | `grep … 2>&1` 仍判「不是失败」· cwd 不存在说「没能启动」· 超时交接带 `handedOff` · **孙进程 `ps` 残留 0** |
 | `web_fetch` | **真网络**拒 `169.254.169.254`（元数据）与 `127.0.0.1` |
-| `write_file` | **umask 022 与 077 下权限都保住 755** · 悬空软链拒绝且链接还在 · 444 只读拒绝且内容不变 |
+| `write` | **umask 022 与 077 下权限都保住 755** · 悬空软链拒绝且链接还在 · 444 只读拒绝且内容不变 |
 | `edit` | `$&` 按字面量 · 降级+尾换行不吞行 · GBK 拒绝且**一字节不动** |
 | `repo_graph` | 裸/`./`/绝对/尾斜杠**四种形态都查得到** · `stats` 披露 636 条未解析 |
 | `git_commit` | 认 husky 钩子（`core.hooksPath`）并点名 · 非钩子原因不归咎钩子 |
@@ -1099,7 +1171,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 | 非 2xx 只回 `HTTP 404`，**正文被丢** | 而 API 的 `{"error":"invalid token"}` 恰恰在那里 ⇒ 模型只能换 URL 瞎试 |
 | 服务端**不给 Content-Type** ⇒ 直接当文本 | 实测一段 PNG 字节（含 NUL）被原样当「文本」返回给模型 |
 
-**修法**：错误正文带上（**上限 800 字符**，不被一页错误 HTML 灌爆）· 没声明时按内容嗅探（判据与 `read_file` 同款：含 NUL 即二进制）。
+**修法**：错误正文带上（**上限 800 字符**，不被一页错误 HTML 灌爆）· 没声明时按内容嗅探（判据与 `read` 同款：含 NUL 即二进制）。
 
 **判据**：`[AC-33]` 5 条，**变异 3 处实跑变红**。
 
@@ -1143,7 +1215,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 
 **未修**：符号链接**不可见**（rg 缺省不跟随，而 `edit` 会 `realpath` 跟随 —— 两边口径不一致）。
 
-### `U-13` `write_file` 对抗性测试 ✅（2026-11-27）
+### `U-13` `write` 对抗性测试 ✅（2026-11-27）
 
 **为什么挑它**：只有 30 行（全委托 `原子写文件`），但它是**整份覆盖**的工具 —— 写坏一次就少一份文件。
 
@@ -1166,7 +1238,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 **余 6 条 P2/P3 入册**：FIFO/目录报错带内部 tmp 路径 · 硬链接拆链 · 属主/xattr 不保留 ·
 无 `fsync` · 跨进程无锁 · `清老tmp` 会扫到用户同形文件。
 
-### `U-12` `read_file` 对抗性测试 ✅（2026-11-27，两轮）
+### `U-12` `read` 对抗性测试 ✅（2026-11-27，两轮）
 
 **为什么挑它**：用得最多的一批工具（37 次真调用），而它的错**最难发现**——工具不报错，
 但**模型看到的内容与磁盘不一致**，模型据此往下推理。
@@ -1210,7 +1282,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 | P1 | 精确路 `old` 带尾换行、`new` 不带 | 下一行被粘上来 |
 | P2 | 空 `old_string` + `replace_all` | `abc` → `a-b-c-` |
 
-**修法要点**：两侧对称剥尾换行 · `替换首处()` 按字面量插入 · 与 `read_file` 同一套字符集
+**修法要点**：两侧对称剥尾换行 · `替换首处()` 按字面量插入 · 与 `read` 同一套字符集
 （`解码可写回` 认不出就 **fail loud 且一个字节不动**、按原编码写回、**BOM 补回**）· 降级路补回左侧缩进 ·
 `multiedit` 读-改-写整段进同一把锁（多文件按规范路径排序取锁防死锁）· `realpath` 后写 ·
 空串 fail loud。
@@ -1220,7 +1292,7 @@ abort 后仍记完成 · 不显示停止原因 · stop 前缀误判 · 提示不
 `Promise.all` 真并发）。**变异 12 处逐个实跑变红**，其中 **5 处第一版不红**（修复当时完全不可证）。
 
 **余 4 条如实入册**：多文件 multiedit 混编码整体拒（保守）· Latin-1 的 `0x80–0x9F` ·
-降级路 `replace_all` 重叠窗口（既有问题）· 悬空软链（`edit` 到不了、`write_file` 到得了）。
+降级路 `replace_all` 重叠窗口（既有问题）· 悬空软链（`edit` 到不了、`write` 到得了）。
 
 ### `U-10` `bash` 工具对抗性测试 ✅（2026-11-27，四轮，已修 18 条）
 
@@ -1299,13 +1371,13 @@ seatbelt 不写 `(deny network*)`、bwrap 不写 `--unshare-net`、unshare 去�
    不是「自证就算过」）。
 
 **规模怎么算**（保守，宁大勿小）：`edit` 取 `old/new` 行数的较大者；`multiedit` 逐个求和；
-`write_file` **一律标「规模未知 ⇒ 不算小改动」**（它可能整体重写更大的既有文件，入参只有新内容）。
+`write` **一律标「规模未知 ⇒ 不算小改动」**（它可能整体重写更大的既有文件，入参只有新内容）。
 
 **效果（同一夹具实测）**：T6 152.3s → **60.7s**，且 `verify_work` 调用数 0、改动仍然正确。
 
 **判据**：`completion-guard.test.ts` +7（小改动+已验证 ⇒ 不另起 / 小改动没验证 ⇒ 仍报 / 超阈值 ⇒ 仍要 /
-`write_file` 规模未知 ⇒ 不算小 / 跨文件 ⇒ 不算小 / **恰好 20 行仍算小** / `0` = 关闭分级）。
-**变异全红 5 处**（第一版有 2 处不红 —— `write_file` 用例的内容太小被「行数>0」兜住了，已补强）。
+`write` 规模未知 ⇒ 不算小 / 跨文件 ⇒ 不算小 / **恰好 20 行仍算小** / `0` = 关闭分级）。
+**变异全红 5 处**（第一版有 2 处不红 —— `write` 用例的内容太小被「行数>0」兜住了，已补强）。
 
 **如实记**：豁免之后验证者不再复核小改动 ⇒ 质量上比原来松，这是**用墙钟换独立性**的显式取舍。
 
@@ -1344,7 +1416,7 @@ npm 不加 offline。
 
 **参考项目的真实水平**：`codex` **故意只有** `shell` + `apply_patch` 等少数工具（没有 grep/glob/read/edit）；
 `deepseek-harness` 的 `grep` 只有 `pattern`/`path`/`include`（**比我们窄**）；`claudecode` 最宽
-（`output_mode` 三态 + `-A/-B/-C` + `multiline` + `offset` + `type`）。我们的 `read_file`/`edit`/`glob`
+（`output_mode` 三态 + `-A/-B/-C` + `multiline` + `offset` + `type`）。我们的 `read`/`edit`/`glob`
 还带了 CC 没有的（编辑降级匹配 + `instruction`、`exclude`、`respect_git_ignore`、`max_matches_per_file`、
 `rg` 缺席时的**非 UTF-8 补扫**）。
 
@@ -1529,7 +1601,7 @@ y=5 复制到的是屏上第 24 行那一段，y=12 起什么都不选。
 **判据（方向）**：① 脚本里连调 3 个只读工具 ⇒ **LLM 往返只有 1 次**（真 mock LLM 计数）；
 ② 脚本内变量跨**同一会话的两次调用**存活；③ `while(true)` 被步数计数器在 N 步内停住并给可读错误；
 ④ 脚本内越权调用（越界写 / 凭据读）仍被 policy 拒；⑤ 未在声明集合里的工具名 ⇒ 不执行且回 error 结果；
-⑥ 结果超限 ⇒ 落盘 + 给可 `read_file` 的路径（不是静默截断）。
+⑥ 结果超限 ⇒ 落盘 + 给可 `read` 的路径（不是静默截断）。
 
 **成本**：大（估 1–2 周）。**先出一份 spec**（含「不做」清单：不做 worker/子进程隔离、不做跨会话持久上下文、
 不做 mods 那种二次模块加载）。
@@ -1794,7 +1866,7 @@ restore + focus。所以这一项不是重做，而是**确认**（且现在有 
 
 ### `D-14` 交付物行 ✅（2026-11-27）
 
-**先查再写，砍掉一半**：原计划「每轮产出文件从工具调用派生」——`write_file`/`edit` 那一半
+**先查再写，砍掉一半**：原计划「每轮产出文件从工具调用派生」——`write`/`edit` 那一半
 **已经由回合末尾的 `TurnChangesCard` 覆盖**（服务端真快照 diff，是磁盘真相，比工具调用推更准，
 连 `bash` 里造的文件都算得上）。所以**不重复统计**，否则同一屏两份口径必然漂。
 
@@ -2316,7 +2388,7 @@ progress 的触发条件 = TUI/Web 真需要长调用进度条时，先给 `Tool
 **为什么**：`code-graph` 只覆盖代码符号；文档/知识库检索没有（`spec/embedding-sdk.md` 是「会话当库嵌入」，
 不是向量检索，名字容易误导）。IM/云端问答要「问文档」时这是整层缺失。
 
-**做法**：最小闭环 = 目录索引（先 FTS，向量后置且可选）+ 检索工具 + 引用（路径 + 行号，可 `read_file` 打开）
+**做法**：最小闭环 = 目录索引（先 FTS，向量后置且可选）+ 检索工具 + 引用（路径 + 行号，可 `read` 打开）
 + 增量更新（文件 mtime/hash）；索引是**派生物**（删了可重建，不进日志、不当真相）。
 
 **判据**：① 建/增量/删除各一条；② 检索命中带引用可打开；③ 索引删掉重建后结果一致；④ 大目录有预算（不扫爆）；

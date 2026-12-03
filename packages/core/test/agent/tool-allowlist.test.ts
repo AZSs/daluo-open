@@ -79,10 +79,10 @@ describe('toolAllowlist（档的白名单）', () => {
       logFile,
       llm,
       decision,
-      tools: [假工具('read_file'), 假工具('grep')],
-      toolAllowlist: ['read_file', 'grep'],
+      tools: [假工具('read'), 假工具('grep')],
+      toolAllowlist: ['read', 'grep'],
     })
-    expect(工具名(请求[0]!), '模型面只剩白名单里的').toEqual(['grep', 'read_file'])
+    expect(工具名(请求[0]!), '模型面只剩白名单里的').toEqual(['grep', 'read'])
     // 派发面：第二次请求的消息里带着「未注册工具」的工具结果——说明它真的没被执行
     const 全文 = JSON.stringify(请求[1]!.messages ?? [])
     expect(全文, '被挡的工具调用落到"未注册"而不是执行').toContain('未注册工具')
@@ -98,7 +98,7 @@ describe('toolAllowlist（档的白名单）', () => {
     const decision = new Context()
     const logFile = join(dir, 's.jsonl')
     const { llm, 请求 } = 捕获Llm([{ text: '好' }])
-    await new AgentRunner().run({ prompt: '随便问', sessionId: 's1', logFile, llm, decision, tools: [假工具('read_file')] })
+    await new AgentRunner().run({ prompt: '随便问', sessionId: 's1', logFile, llm, decision, tools: [假工具('read')] })
     expect(工具名(请求[0]!)).toContain('todo_write')
     await decision.fiber.dispose()
   }, 60_000)
@@ -126,7 +126,7 @@ describe('toolAllowlist（档的白名单）', () => {
       llm,
       decision,
       requireGoalCompletion: true,
-      toolAllowlist: ['read_file'],
+      toolAllowlist: ['read'],
     })
     expect(工具名(请求[0]!), '模型已经拿不到 goal').not.toContain('goal')
     expect(结果.stopReason, '拿不到表态手段就不该要求表态').not.toBe('goal-incomplete')
@@ -137,7 +137,7 @@ describe('toolAllowlist（档的白名单）', () => {
     const dir = await tempDir()
     const decision = new Context()
     const 写文件: Tool = {
-      name: 'write_file',
+      name: 'write',
       description: '写文件',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
       readOnly: false,
@@ -145,7 +145,7 @@ describe('toolAllowlist（档的白名单）', () => {
     }
     const 跑一轮 = async (extra: { toolAllowlist?: readonly string[] }) => {
       const logFile = join(dir, `s-${extra.toolAllowlist === undefined ? 'all' : 'narrow'}.jsonl`)
-      const { llm } = 捕获Llm([{ toolName: 'write_file', args: { path: join(dir, 'a.ts') } }, { text: '改好了' }])
+      const { llm } = 捕获Llm([{ toolName: 'write', args: { path: join(dir, 'a.ts') } }, { text: '改好了' }])
       return new AgentRunner().run({
         prompt: '改一下', sessionId: 's1', logFile, llm, decision, tools: [写文件], enableSubagent: true, ...extra,
       })
@@ -153,7 +153,7 @@ describe('toolAllowlist（档的白名单）', () => {
     // 对照：工具面完整时，改过文件却没有独立验证 ⇒ 该提「独立验证」
     const 对照 = await 跑一轮({})
     expect(对照.reply, '工具在就该要').toContain('独立验证')
-    const 收窄 = await 跑一轮({ toolAllowlist: ['write_file'] })
+    const 收窄 = await 跑一轮({ toolAllowlist: ['write'] })
     expect(收窄.reply, '拿不到 verify_work 就不该要独立验证').not.toContain('独立验证')
     expect(收窄.reply, '命令级的验证门照旧要（不是整道门失效）').toContain('未检测到')
     await decision.fiber.dispose()

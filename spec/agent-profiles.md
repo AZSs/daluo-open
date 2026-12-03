@@ -14,7 +14,7 @@
 演进节）与 `model`（会话级）。**装配面一个都改不了**：
 
 1. **工具面是进程级一份**：`deps.buildTools()` + 决策点装配产出 `plugins.tools`，每个请求拿到的是
-   同一份 31 个工具。想给「只看日志的取证 agent」只给 `bash/read_file/grep`，产品侧只能自己起第二个
+   同一份 31 个工具。想给「只看日志的取证 agent」只给 `bash/read/grep`，产品侧只能自己起第二个
    服务进程。
 2. **模型只能是会话级**：`/session-model` 改的是整条会话的下一个请求，不是「这一次」。分类用便宜
    模型、深挖用强模型这种**同一会话内按 agent 类型切换**做不到。
@@ -28,7 +28,7 @@
 ---
 description: 从缺陷单到根因（只读）
 model: cheap-classifier
-tools: [read_file, grep, bash]
+tools: [read, grep, bash]
 mcp: [jira]
 skills: [analyse-codegen-bug]
 subagents: [log-digger]
@@ -132,7 +132,7 @@ subagents: [log-digger]
 （`runner` 传 `skillCandidates.map(c => c.name)`），不是各自去 `registry.names()`。
 
 **`skills` 非空 ⇒ 自动放行 `skill` 工具**：它是 runner 内部注册的工厂工具，而 `tools` 白名单会挡掉
-一切不在里面的工具。档写 `tools: [read_file]` + `skills: [a]`（最常见的形态：只读 + 只认一个技能）
+一切不在里面的工具。档写 `tools: [read]` + `skills: [a]`（最常见的形态：只读 + 只认一个技能）
 时若不放行，结果是**技能工具被挡、`skills` 白名单静默作废**。与 `subagent` 那一组同一条纪律：
 按档真实声明的内容放行，`skills: []` 与省略都不放行。
 
@@ -208,14 +208,14 @@ subagents: [log-digger]
 - `packages/server/test/chat-agent-profile.test.ts`（端到端，17 例，★ = 安全面 / 架构约束）：
   ①四样生效 ②不带档逐字不变 ③未知档名 400 且零调用（消息带可用档名）④档里工具点不着 400 且零调用
   ⑤会话内切过的模型压过档 ⑥**档每 run 读**（改文件下一轮立刻生效）⑦`subagents` 三态
-  **★ ⑧权限逃逸面**（`tools: [read_file, subagent]` + `subagents: []` ⇒ 400，独立一条）
+  **★ ⑧权限逃逸面**（`tools: [read, subagent]` + `subagents: []` ⇒ 400，独立一条）
   **★ ⑨`mcp: []`**（⇒ 200、这一轮零 `mcp__*` 工具、内置工具照常在）
   **★ ⑩档不放大资源**：两个不同档并发跑，`ps` 里 MCP 子进程**只有 1 个**
   ⑪切根后读**新根**的档（B 根没有同名档 ⇒ 400，切回 A 又读到 A 的）
   **★ ⑫别的档写坏了不影响本档**  **⑬响应说清用了哪一份档**（`agentProfile.scope` = `project` / `user`）
   **★ ⑭400 不回绝对路径**（空档与超限档两类，断言不含 `root` / `configDir` 子串，**但含档名**）
   **★ ⑮`skills` 收技能面**：`[context:skill]` 条数与 `skill` 工具的 `可用技能：` 集合**都精确等于**
-  名单（不是 ≤）；同一例里带工具白名单 `[read_file]` ⇒ 工具面是 `read_file + skill`（钉住「技能面
+  名单（不是 ≤）；同一例里带工具白名单 `[read]` ⇒ 工具面是 `read + skill`（钉住「技能面
   非空时放行 `skill` 工具」，否则 `skills` 白名单静默作废）
   **★ ⑯`skills: []`** ⇒ 这一轮**没有 `skill` 工具**、listing 不注入（带阳性前提：不声明时有）
   **★ ⑰`skills` 点名发现不到的技能 ⇒ 400 且零调用**（消息含「发现到：…」与 `DALUO_SKILL_USER=0` 提示）。

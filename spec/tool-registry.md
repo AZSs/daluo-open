@@ -56,6 +56,7 @@ export class ToolRegistry {
   registerMany(tools, dispose?) => disposer
   get(name) => Tool | undefined            // nearest-wins + restrict 跨链相交
   has(name) => boolean
+  resolveName(raw) => string | undefined   // 模型写的名字 → 规范名（`T-05`，见下节）
   list() => Tool[]                          // 本层 + 父层未遮蔽，经 restriction 过滤
   schemas() => LlmToolDef[]                 // 模型面白名单：仅 name/description/parameters
   restrict(filter)                          // 本层可见性过滤（跨祖先链相交）
@@ -67,9 +68,52 @@ export class ToolRegistry {
 - **模型面白名单**：`schemas()` 只投 name/description/parameters（对齐 dsh `schemaOf`），元数据/run/maxResultSizeChars 一律不过墙。
 - **子代理 scope**：单层防递归当前靠「subagentTools 不含 subagent + 子 run 不 enableSubagent」实现；`child()`/`restrict()` 接口已就位并测试（restrict 跨链相交），**生产未接线**——预留批5 异步 subagent 再上。
 
+### 工具名归一（`T-05`，2026-12-03）
+
+模型带着别的 harness 的先验写名字（`Read`/`Bash`/`Task`/`TodoWrite`）。入口做**一次**归一，
+顺序在 `ToolRegistry.resolveName`：
+
+1. 精确名；
+2. 本仓旧名（`read_file`→`read`，见 `规范工具名`）；
+3. **大小写不敏感，且可见工具里恰好一个命中**（`Read`→`read`）；
+4. 跨 harness 别名（`agent/tool-aliases.ts`，表中键统一小写：`TodoWrite`→`todo_write`、`WebFetch`→`web_fetch`、`Task`/`Agent`→`subagent`、`KillShell`→`task_stop`…）。
+
+**为什么第 3 层在第 4 层之前**：若某天真的注册了 `task` 工具，模型写 `Task` 应指向 `task`（名字字面如此），
+不能因为别名表里有 `task`→`subagent` 就把它抢走——那是「猜错另一把真实工具」。
+
+三条硬约束：
+
+- **歧义不猜**：同层同时注册了 `read` 与 `Read` 时，第 3 层直接放弃（返回 `undefined`，落「未注册工具」），
+  不再用别名兜底。
+- **可见性优先**：统一按 `list()` 的可见集合判定，`restrict()` 不放行的名字不能因为「能归一」就变得可用。
+- **不做模糊匹配**：没有编辑距离、没有前缀猜测——猜错会静默执行另一把工具，比报错危险。
+
+归一发生在 `request-step` 构建 tool-call 块时（派发与 policy 之前，**单一入口**）：能归一的调用，
+规范名进日志（下游按名比对的子系统才一致），原始拼写写 `rawToolName`（见 `spec/session-event.md`）；
+**认不出的名字不改写**，照旧落「未注册工具」。
+
+同一套规则（`resolveToolName(raw, 可见名清单)` 纯函数版）也用于**模型给的工具子集列表**：
+`subagent({tools})`、`workflow` 的节点 `tools`、REPL 脚本里的 `tools.<name>`。认不出的名字按各自旧行为处理
+（子代理：显式名单里不认识的就给零个，**不回退全量**；workflow：报错点名；REPL：可读错误）。
+
+**同一套归一也必须用在「按名字决策」的规则侧**（`T-05`）：
+
+- `permission.rules` 的匹配（`permission-rules.ts` 的 `同一个工具`）：规则名与调用名**双向**归一，
+  否则用户写的 `deny Write` / `deny Task` 会在归一后的调用上静默不命中——deny 是自动放行之前的最后一道。
+- 外挂钩子的 `匹配`（`hooks/external.ts` 的 `matchesTool`）：同样双向归一，不模糊匹配。
+- 插件撞名守卫（`plugin/tools.ts` 的 `mergeTools`）：按**等价类**判冲突（大小写/旧名/别名任一方向能归一即冲突），
+  否则一个叫 `Read` 的插件工具会让模型按 cc 习惯写的名字精确命中它。
+- 用户配置里的工具名单（`DALUO_TOOL_GROUPS`、agent 档的 `tools`）：按装配目录归一（旧名/别名/大小写），
+  否则配置会因拼写差异被误判成「不存在的工具名」。
+
+**边界**：这里只归**名字**，不翻译**参数名**——Claude Code 的 `Read({file_path})` 归一到 `read` 后仍会因
+本仓 schema 只认 `path` 而参数校验失败（**响亮**失败，不是静默错执行）。
+
 ## Testing 判据
 
-`tool-registry.test.ts` 5 用例：register/get/has/list/unregister；schemas 投影只含三字段（元数据/run 不过墙）；scope 链 nearest-wins；restrict 过滤继承面（子层排除父层 subagent）+ 跨链相交；disposeAll 调全部 disposer。
+`tool-registry.test.ts`：register/get/has/list/unregister；schemas 投影只含三字段（元数据/run 不过墙）；
+scope 链 nearest-wins；restrict 过滤继承面（子层排除父层 subagent）+ 跨链相交；disposeAll 调全部 disposer；
+**`resolveName` 8 条**（精确优先于别名 / 大小写 / 旧名 / 别名 / 歧义 / 未知 / restriction）。
 
 ## Out of Scope
 
@@ -188,7 +232,7 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 
 第一版写的是判据（不是闸）：装配两次，逐工具比较 `JSON.stringify({description, parameters})`。
 它一开始全绿——但**它是结构上恒绿的**：`daluoTools` 是**模块级单例**（`agent/tools/index.ts`），
-两次装配拿到的是**同一批对象**，指纹必然相同。实测证据：把 `read_file` 的描述改成
+两次装配拿到的是**同一批对象**，指纹必然相同。实测证据：把 `read` 的描述改成
 `process.cwd() + '…'`，判据照过（同一进程里 cwd 不变，而且是同一个对象的同一个字符串）。
 
 动态量只可能来自**模块加载期读环境**，而那正是静态扫描能看出来的东西。所以改成闸
@@ -217,7 +261,7 @@ server 的装配**懒建一次、进程级复用**（保留「跨请求不重建
 `process.cwd()` 只报一条 / 参数级也认 / 五类环境量矩阵 / 字符串与注释里提到不算 / 模块常量插值合法 /
 目录不存在交给下限 / 两种键写法 / 禁用表不加宽（`TASK_LIST` 这类常量必须留活路）。
 
-**变异 3/3 真红**：① 真仓往 `read_file` 描述里插 `process.cwd()` ⇒ 闸 `exit 1` 并点名
+**变异 3/3 真红**：① 真仓往 `read` 描述里插 `process.cwd()` ⇒ 闸 `exit 1` 并点名
 `read-file.ts:87 process.cwd`；② 只认成员访问、不认裸调用 ⇒ 矩阵那条红；③ 不再下钻子节点
 （模板里的量逃掉）⇒ 3 条红。闸本身的三向穷尽由 `check:gates` 覆盖（第 14 条登记，注册表下限 13 → 14）。
 

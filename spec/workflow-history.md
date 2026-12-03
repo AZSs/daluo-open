@@ -333,7 +333,7 @@
    `callTool(...)`）。而本仓的沙箱是 **OS 级**（seatbelt / bwrap，`spec/sandbox.md`）——模型写的代码
    要碰世界，就必须**过那道围栏**；进程内的工具 API 恰恰是**绕过它**的那条路。这与「不再有第二条
    执行缝隙」这条结构门（`interactiveShell` 那片刚钉过：沙箱只有一处缝隙）直接冲突。
-3. **「写一段程序替你干 N 件事」这件事在 OS 围栏里已经能做**：`write_file` + `bash`（`node script.js`）
+3. **「写一段程序替你干 N 件事」这件事在 OS 围栏里已经能做**：`write` + `bash`（`node script.js`）
    就是同一个需求，而且它**如实受档位与沙箱约束**（`read-only`/`workspace`/`danger-full` + seatbelt/bwrap）。
    缺的只是「进程内直接调工具 API」那一层 —— 见第 2 条。
 4. **声明式等价物已经在，而且更可审计**：`workflow`（`spec/workflow.md`）就是「一次声明多条操作」的形态 ——
@@ -363,7 +363,7 @@
 | `workflow` 工具调用 | **0 次**（`workflow/start` 事件 0 条、`workflow/end` 事件 0 条） |
 | `subagent` 工具调用 | 1 次（`subagent/start` 事件 33 条 —— 异步路径每次调用会多发几条） |
 | `verify_work` 工具调用 | **32 次**（`verify/verdict` 事件 32 条） |
-| 主力工具 | `bash` 562 / `read_file` 292 / `grep` 62 / `multiedit` 50 |
+| 主力工具 | `bash` 562 / `read` 292 / `grep` 62 / `multiedit` 50 |
 
 **注意这不是「工具没装配」**：`enableWorkflow: true` 在 run / chat / tui / server / mcp 五个入口**全都开着**
 （`run.ts:401`、`chat.ts:178`、`tui/session.ts:220`、`server.ts:1347`、`mcp-agent.ts:149`），

@@ -20,6 +20,7 @@ import { createWorktree, removeWorktree } from '../../workspace/worktree.ts'
 import { createStallWatchdog, deriveStallThreshold, DEFAULT_STALL_LIMITS, type StallLimits, type StallThresholdConfig } from '../stall-watchdog.ts'
 import { LLM_FIRST_BYTE_TIMEOUT_MS, LLM_STREAM_IDLE_MS } from '../../llm/client.ts'
 import { BASH_DEFAULT_TIMEOUT_MS } from './bash.ts'
+import { resolveToolName } from '../tool-aliases.ts'
 import { SUBAGENT, SUBAGENT_SEND, SUBAGENT_STOP, TASK_LIST } from './names.ts'
 
 /** 分发 Omit：SessionEvent 是 discriminated union，须逐成员 Omit 才保各 variant（普通 Omit 塌成公共键，subagentId 会丢）。 */
@@ -80,11 +81,13 @@ export function resolveSubagentRoles(input: {
     if (r.persona.trim() === '') throw new Error(`subagentRoles：角色 ${r.name} 的 persona 不得为空（那等于没有角色）`)
     if (r.tools.length === 0) throw new Error(`subagentRoles：角色 ${r.name} 的 tools 不得为空（不给工具的角色等于不可用）`)
     if (r.model !== undefined && r.model.trim() === '') throw new Error(`subagentRoles：角色 ${r.name} 的 model 不得为空串`)
-    const 缺 = r.tools.filter((n) => !目录名.has(n))
+    // 名字归一（T-05）：角色白名单是用户/插件手写的，`read_file`/`Read`/`Task` 这类旧拼写先按装配目录归一。
+    const 白名单名 = r.tools.map((n) => resolveToolName(n, [...目录名]) ?? n)
+    const 缺 = 白名单名.filter((n) => !目录名.has(n))
     if (缺.length > 0) {
       throw new Error(`subagentRoles：角色 ${r.name} 白名单里的工具不在装配目录里：${缺.join('、')}（可用：${可用}）`)
     }
-    const 白名单 = new Set(r.tools)
+    const 白名单 = new Set(白名单名)
     const 层 = input.registry.child()
     // 收窄的两条来源：①在装配目录里（决策 5，挡住工厂工具）②在角色白名单里（R9 的本体）
     // 用**对象身份**判目录成员，不是按名——名字撞车时也不会把工厂工具放进来。
@@ -277,9 +280,22 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         model = 角色.model
         agentType = 角色.name // 来源里的「是什么角色」（R9）——没选角色就不带
       } else {
-        // input.tools 子集（名字过滤 subagentTools；缺省全 subagentTools）——LLM 自主限定子代理工具面
-        const named = Array.isArray(input.tools) ? input.tools.filter((n): n is string => typeof n === 'string') : []
-        tools = named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
+        // input.tools 子集（名字过滤 subagentTools；**没给**才用全部）——LLM 自主限定子代理工具面。
+        // 名字归一（T-05）：模型可能写 `Read`/`read_file`/`Task`——先按可见子集归一，再过滤。
+        // **显式给了名单就必须按名单来**：哪怕全部名字都认不出，也只能给零个工具，
+        // 不许回退成「全部」——那是把「猜不中就放宽权限」，与本仓的最小权限方向相反。
+        const 可见 = deps.subagentTools?.map((t) => t.name) ?? []
+        const 声明了 = Array.isArray(input.tools)
+        const 名单: readonly unknown[] = 声明了 ? (input.tools as readonly unknown[]) : []
+        const named = 声明了
+          ? 名单
+            .filter((n): n is string => typeof n === 'string')
+            .map((n) => resolveToolName(n, 可见))
+            .filter((n): n is string => n !== undefined)
+          : []
+        tools = 声明了 && deps.subagentTools
+          ? deps.subagentTools.filter((t) => named.includes(t.name))
+          : deps.subagentTools
       }
 
       const subagentId = `sub-${randomUUID().slice(0, 8)}`

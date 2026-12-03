@@ -42,7 +42,7 @@ async function seedSource(dir: string): Promise<string> {
   const push = (e: Record<string, unknown>): Promise<void> => log.append(e as never)
   await push({ sessionId: 's-src', seq: 1, ts: ISO, type: 'session/created' })
   await push({ sessionId: 's-src', seq: 2, ts: ISO, type: 'message/user', content: '把 a.txt 改成 v2' })
-  await push({ sessionId: 's-src', seq: 3, ts: ISO, type: 'message/assistant', content: [{ type: 'text', text: '先读一下' }, { type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.txt' } }] })
+  await push({ sessionId: 's-src', seq: 3, ts: ISO, type: 'message/assistant', content: [{ type: 'text', text: '先读一下' }, { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.txt' } }] })
   await push({ sessionId: 's-src', seq: 4, ts: ISO, type: 'tool/result', toolCallId: 'c1', output: 'v1' })
   await push({ sessionId: 's-src', seq: 5, ts: ISO, type: 'message/assistant', content: [{ type: 'text', text: '改好了' }] })
   await push({ sessionId: 's-src', seq: 6, ts: ISO, type: 'message/user', content: '再跑一下测试' })
@@ -87,7 +87,7 @@ describe('摘要到此（G3-15 最后一格）', () => {
     const text = headSummaryText(events, 5)
     expect(text).toContain('用户：把 a.txt 改成 v2')
     expect(text).toContain('助手：改好了')
-    expect(text).toContain('调用工具：read_file')
+    expect(text).toContain('调用工具：read')
     expect(text).not.toContain('再跑一下测试') // tail 不属于这段
     expect(headSummaryText(events, 5)).toBe(text) // 纯函数（同输入同输出）
   })

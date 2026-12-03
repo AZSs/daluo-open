@@ -212,13 +212,13 @@ const 档 = (frontmatter: string, body: string, name = 'bug-fix'): { name: strin
 
 describe('/chat 的 agentProfile', () => {
   it('★ 档的四样都生效：模型/工具白名单/正文指令（正文进这一轮提示词）', async () => {
-    const h = await 起服务({ 档文件: [档('model: m-profile\ntools: [read_file, grep]', '你是根因分析 agent，标记 ROLE_MARKER。')] })
+    const h = await 起服务({ 档文件: [档('model: m-profile\ntools: [read, grep]', '你是根因分析 agent，标记 ROLE_MARKER。')] })
     try {
       const res = await 请求(h, '/chat', { prompt: '只回一个字：好', agentProfile: 'bug-fix' })
       expect(res.status).toBeLessThan(300)
       expect(h.请求体.length, '至少跑了一次').toBeGreaterThan(0)
       expect(h.请求体[0]?.model, '档声明的模型压过宿主/设置缺省').toBe('m-profile')
-      expect(h.工具名(0), '工具面被白名单收窄（只减不增）').toEqual(['grep', 'read_file'])
+      expect(h.工具名(0), '工具面被白名单收窄（只减不增）').toEqual(['grep', 'read'])
       expect(全文(0, h), '档正文进了这一轮的指令').toContain('ROLE_MARKER')
     } finally {
       await h.close()
@@ -325,7 +325,7 @@ rl.on('line', (line) => {
   })
 
   it('不带 agentProfile ⇒ 逐字同改动前（宿主模型、完整工具面、没有档文本）', async () => {
-    const h = await 起服务({ 档文件: [档('model: m-profile\ntools: [read_file]', '标记 ROLE_MARKER')] })
+    const h = await 起服务({ 档文件: [档('model: m-profile\ntools: [read]', '标记 ROLE_MARKER')] })
     try {
       await 请求(h, '/chat', { prompt: '只回一个字：好' })
       expect(h.请求体[0]?.model).toBe('m-host')
@@ -337,7 +337,7 @@ rl.on('line', (line) => {
   })
 
   it('★ 未知档名 ⇒ 400 且**一次 LLM 调用都没发生**（拒在装配之前），消息带可用档名', async () => {
-    const h = await 起服务({ 档文件: [档('tools: [read_file]', 'x')] })
+    const h = await 起服务({ 档文件: [档('tools: [read]', 'x')] })
     try {
       const res = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'nope' })
       expect(res.status).toBe(400)
@@ -349,7 +349,7 @@ rl.on('line', (line) => {
   })
 
   it('档里的工具名点不着 ⇒ 400（不静默少给工具），且没发请求', async () => {
-    const h = await 起服务({ 档文件: [档('tools: [read_file, 不存在的工具]', 'x')] })
+    const h = await 起服务({ 档文件: [档('tools: [read, 不存在的工具]', 'x')] })
     try {
       const res = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
       expect(res.status).toBe(400)
@@ -378,12 +378,12 @@ rl.on('line', (line) => {
   })
 
   it('★ 档每 run 读：改档文件后**下一轮立刻生效**（调试 prompt 不用重启）', async () => {
-    const h = await 起服务({ 档文件: [档('tools: [read_file]', '第一版标记 MARK_V1')] })
+    const h = await 起服务({ 档文件: [档('tools: [read]', '第一版标记 MARK_V1')] })
     try {
       await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
       expect(全文(0, h)).toContain('MARK_V1')
       const 第一轮止 = h.请求体.length
-      await writeFile(join(h.dir, '.daluo', 'agents', 'bug-fix.md'), `---\ntools: [read_file]\n---\n第二版标记 MARK_V2\n`)
+      await writeFile(join(h.dir, '.daluo', 'agents', 'bug-fix.md'), `---\ntools: [read]\n---\n第二版标记 MARK_V2\n`)
       await 请求(h, '/chat', { prompt: 'b', agentProfile: 'bug-fix' })
       // 一轮里可能有不止一次 LLM 调用（自动抽取也会打），所以看**这一轮里的每一条**
       // 都不得再出现第一版的正文，且至少有一条带第二版
@@ -397,10 +397,10 @@ rl.on('line', (line) => {
   })
 
   it('★ subagents 三态：省略=继承进程级 / []=显式清空 / 数组=覆盖', async () => {
-    const 进程级: SubagentRole[] = [{ name: 'proc-role', persona: '进程级角色', tools: ['read_file'] }]
-    const 角色档 = 档('tools: [read_file]', '子角色', 'digger')
+    const 进程级: SubagentRole[] = [{ name: 'proc-role', persona: '进程级角色', tools: ['read'] }]
+    const 角色档 = 档('tools: [read]', '子角色', 'digger')
     const 主档 = (sub: string): { name: string; text: string } =>
-      档(`tools: [read_file, subagent]${sub === '' ? '' : `\nsubagents: ${sub}`}`, '主档')
+      档(`tools: [read, subagent]${sub === '' ? '' : `\nsubagents: ${sub}`}`, '主档')
     /** 请求体里 `subagent` 工具的 role enum（这就是「模型能选哪些角色」的观测面）。 */
     const 可选角色 = (i: number, h: Handle): string[] | undefined => {
       const t = (h.请求体[i]?.tools ?? []).find((x) => x.function?.name === 'subagent')
@@ -419,7 +419,7 @@ rl.on('line', (line) => {
     }
 
     // ② [] ⇒ 显式清空：不继承进程级角色，也不给派活入口（档没点名 subagent）
-    const b = await 起服务({ 档文件: [档('tools: [read_file]\nsubagents: []', '主档')], subagentRoles: 进程级 })
+    const b = await 起服务({ 档文件: [档('tools: [read]\nsubagents: []', '主档')], subagentRoles: 进程级 })
     try {
       const res = await 请求(b, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
       // 状态码**必须**断：`[]` 若在前端解析就被判成「写错」，请求会 400、请求体为空，
@@ -453,9 +453,9 @@ rl.on('line', (line) => {
      * 判据必须单独一条：埋在「三态」里时，实现坏了可能是「可选角色不存在」那条先红，
      * 定性就糊成「三态没实现」，而不是「越权面破了」。
      */
-    const 进程级: SubagentRole[] = [{ name: 'proc-role', persona: '进程级角色', tools: ['read_file'] }]
+    const 进程级: SubagentRole[] = [{ name: 'proc-role', persona: '进程级角色', tools: ['read'] }]
     const h = await 起服务({
-      档文件: [档('tools: [read_file, subagent]\nsubagents: []', '只读档')],
+      档文件: [档('tools: [read, subagent]\nsubagents: []', '只读档')],
       subagentRoles: 进程级,
     })
     try {
@@ -475,7 +475,7 @@ rl.on('line', (line) => {
     await writeFile(夹具, DEMO_STDIO, 'utf8')
     const h = await 起服务({
       // 对照在下一次请求里：同样的服务，不声明 mcp 的档能看见 MCP 工具
-      档文件: [档('tools: [read_file]\nmcp: []', '不挂 MCP'), 档('tools: [read_file, mcp__demo__echo]', '挂 MCP', 'reader')],
+      档文件: [档('tools: [read]\nmcp: []', '不挂 MCP'), 档('tools: [read, mcp__demo__echo]', '挂 MCP', 'reader')],
       env: { ...process.env, DALUO_MCP_SERVERS: JSON.stringify([{ name: 'demo', command: process.execPath, args: [夹具] }]) },
     })
     try {
@@ -485,7 +485,7 @@ rl.on('line', (line) => {
       expect(正.status, 正.text).toBeLessThan(300)
       const 首轮 = 本轮工具(0)
       expect(首轮.filter((n) => n.startsWith('mcp__')), 'mcp: [] ⇒ 零个 MCP 工具').toEqual([])
-      expect(首轮, '内置工具照常（`[]` 不等于空工具面）').toContain('read_file')
+      expect(首轮, '内置工具照常（`[]` 不等于空工具面）').toContain('read')
       // 对照：同一台服务上，另一档照旧能看见 MCP 工具（否则「零个」可能只是 MCP 没连上）
       const 第二轮起 = h.请求体.length
       await 请求(h, '/chat', { prompt: 'b', agentProfile: 'reader' })
@@ -497,7 +497,7 @@ rl.on('line', (line) => {
 
   it('★ 别的档写坏了，这一档照旧能跑（9 个 agent 是独立工作流，不许互相拒绝服务）', async () => {
     const h = await 起服务({
-      档文件: [档('tools: [read_file]', '能用的档'), 档('tool: [read_file]', '拼错键的档', 'broken')],
+      档文件: [档('tools: [read]', '能用的档'), 档('tool: [read]', '拼错键的档', 'broken')],
     })
     try {
       const 好 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'bug-fix' })
@@ -512,7 +512,7 @@ rl.on('line', (line) => {
   })
 
   it('★ 响应说清「用了哪一份档」：用户级同名档先者胜 ⇒ scope=user；关掉用户级 ⇒ project', async () => {
-    const 同名 = (正文: string): { name: string; text: string } => 档('tools: [read_file]', 正文)
+    const 同名 = (正文: string): { name: string; text: string } => 档('tools: [read]', 正文)
     const 都放 = { 档文件: [同名('项目级 ROLE_PROJECT')], 用户级档文件: [同名('用户级 ROLE_USER')] }
 
     const a = await 起服务(都放)
@@ -538,7 +538,7 @@ rl.on('line', (line) => {
     }
 
     // 只存在于用户级的档 + 关掉用户级 ⇒ 400（不是静默退回缺省装配）
-    const c = await 起服务({ 用户级档文件: [档('tools: [read_file]', '只在用户级', 'user-only')], env: { ...process.env, DALUO_AGENT_PROFILE_USER: '0' } })
+    const c = await 起服务({ 用户级档文件: [档('tools: [read]', '只在用户级', 'user-only')], env: { ...process.env, DALUO_AGENT_PROFILE_USER: '0' } })
     try {
       const res = await 请求(c, '/chat', { prompt: 'a', agentProfile: 'user-only' })
       expect(res.status, '关掉用户级后这个档不存在了').toBe(400)
@@ -556,7 +556,7 @@ rl.on('line', (line) => {
     // 装配资源是进程级的（MCP 子进程 / sqlite 句柄）：若「每个档一份装配」，9 个档就是 9 组子进程，
     // 把 worker 槽位的三层闸门架空。所以这里**真数进程**——装配实例数、日志、返回值都看不到这件事。
     const h = await 起服务({
-      档文件: [档('tools: [mcp__demo__echo]\nmcp: [demo]', '取证档'), 档('tools: [read_file]', '读文件档', 'reader')],
+      档文件: [档('tools: [mcp__demo__echo]\nmcp: [demo]', '取证档'), 档('tools: [read]', '读文件档', 'reader')],
       env: { ...process.env, DALUO_MCP_SERVERS: JSON.stringify([{ name: 'demo', command: process.execPath, args: [夹具] }]) },
     })
     try {
@@ -570,7 +570,7 @@ rl.on('line', (line) => {
       const 见到 = (名字: string): boolean =>
         h.请求体.some((r) => (r.tools ?? []).some((t) => t.function?.name === 名字))
       expect(见到('mcp__demo__echo'), 'demo server 的工具真的挂上了').toBe(true)
-      expect(见到('read_file')).toBe(true)
+      expect(见到('read')).toBe(true)
       expect(数进程(夹具), 'MCP 子进程确实起来了').toBeGreaterThan(0)
       expect(数进程(夹具), '两个不同档共享同一份进程级装配（只有 1 个 MCP 子进程）').toBe(1)
     } finally {
@@ -582,7 +582,7 @@ rl.on('line', (line) => {
     // 两类错误的消息里带 `source`（真实路径）：超字节上限、空档。其余 throw 点只带档名 ——
     // 「只有两种错误漏」最容易在自查时被漏掉，所以两类都测。
     const h = await 起服务({
-      档文件: [{ name: 'empty-one', text: '' }, 档('tools: [read_file]', 'x'.repeat(70 * 1024), 'huge-one')],
+      档文件: [{ name: 'empty-one', text: '' }, 档('tools: [read]', 'x'.repeat(70 * 1024), 'huge-one')],
     })
     try {
       const 空 = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'empty-one' })
@@ -618,7 +618,7 @@ rl.on('line', (line) => {
       档文件: [
         // 同时收窄工具面与技能面——这是真实形态（「只读 + 只认一个技能」），也钉住 `skill` 是
         // 工厂工具这件事：`tools` 白名单会挡掉它，除非按档声明的技能面放行。
-        档('tools: [read_file]\nskills: [sk-a]', '只认一个', 'narrow'),
+        档('tools: [read]\nskills: [sk-a]', '只认一个', 'narrow'),
         档('', '全量', 'wide'),
       ],
     })
@@ -630,8 +630,8 @@ rl.on('line', (line) => {
 
       const 收窄前 = h.请求体.length
       await 请求(h, '/chat', { prompt: 'b', agentProfile: 'narrow' })
-      expect(h.工具名(收窄前), '工具面收窄到 read_file，但 skill 仍要在（否则 skills 白名单静默作废）')
-        .toEqual(['read_file', 'skill'])
+      expect(h.工具名(收窄前), '工具面收窄到 read，但 skill 仍要在（否则 skills 白名单静默作废）')
+        .toEqual(['read', 'skill'])
       expect(技能清单(收窄前, h), 'listing 只列名单内，**精确等于**（不是"最多一个"）').toEqual(['sk-a'])
       expect(技能描述名(收窄前, h), '工具 description 也收（只收 listing 会是假绿）').toEqual(['sk-a'])
     } finally {
@@ -643,7 +643,7 @@ rl.on('line', (line) => {
     const h = await 起服务({
       技能名: ['sk-a', 'sk-b'],
       档文件: [
-        档('tools: [read_file]\nskills: []', '不要技能面', 'none'),
+        档('tools: [read]\nskills: []', '不要技能面', 'none'),
         档('', '全量', 'wide'),
       ],
     })
@@ -663,7 +663,7 @@ rl.on('line', (line) => {
   it('★ 档里 skills 点了发现不到的技能 ⇒ 400 且**零 LLM 调用**（消息说清两种成因）', async () => {
     const h = await 起服务({
       技能名: ['sk-a'],
-      档文件: [档('tools: [read_file]\nskills: [sk-a, sk-ghost]', 'x', 'typo')],
+      档文件: [档('tools: [read]\nskills: [sk-a, sk-ghost]', 'x', 'typo')],
     })
     try {
       const res = await 请求(h, '/chat', { prompt: 'a', agentProfile: 'typo' })
@@ -684,7 +684,7 @@ rl.on('line', (line) => {
     const a = await realpath(await mkdtemp(join(家, 'proj-a-')))
     const b = await realpath(await mkdtemp(join(家, 'proj-b-')))
     await mkdir(join(a, '.daluo', 'agents'), { recursive: true })
-    await writeFile(join(a, '.daluo', 'agents', 'bug-fix.md'), 档('tools: [read_file]', 'ROLE_A').text)
+    await writeFile(join(a, '.daluo', 'agents', 'bug-fix.md'), 档('tools: [read]', 'ROLE_A').text)
     // 工作根落在 tmpdir 下 ⇒ 会被 `tempRoots()` 挡在注册表外，切根根本走不到 —— 把 `$TMPDIR`
     // 指到不存在的路径（`realpathOrUndefined` 会直接跳过），同 `workspace-lifecycle.test.ts`，
     // 不改产品代码。**必须在上面的 mkdtemp 之后设**，否则临时目录建不出来。

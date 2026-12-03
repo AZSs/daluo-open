@@ -48,7 +48,7 @@
 
 ### A3 子代理/多 agent（并行探索执行）✅ 已完成
 
-> 完成：`96118db`（subagent 工具 + 契约事件 + 单层防线，`spec/a3-subagent.md`）。机制链全真跑——子代理=真实 AgentRunner/EventLog/read_file 工具，仅 LLM mock；**真 LLM 冒烟验收通过（2026-09-09：主代理自主调 subagent 派子代理读文件，`subagent.smoke.test.ts` 5.5s）**。
+> 完成：`96118db`（subagent 工具 + 契约事件 + 单层防线，`spec/a3-subagent.md`）。机制链全真跑——子代理=真实 AgentRunner/EventLog/read 工具，仅 LLM mock；**真 LLM 冒烟验收通过（2026-09-09：主代理自主调 subagent 派子代理读文件，`subagent.smoke.test.ts` 5.5s）**。
 
 - **深度锚点**：sirius 的 subagent/fork——大任务拆给并行子代理（各自独立 session + 报告回主）。锚点 = 主 agent 能派子代理并行探索不同文件/方案。
 - **子能力**：

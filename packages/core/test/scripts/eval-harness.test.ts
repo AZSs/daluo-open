@@ -37,12 +37,12 @@ function 基用例(over: Partial<用例> = {}): 用例 {
     name: '基用例',
     工作目录文件: { 'a.txt': 'AAA\n' },
     提示: '读 a.txt',
-    工具: ['read_file'],
+    工具: ['read'],
     脚本: [
-      { 工具调用: [{ 名称: 'read_file', 参数: { path: 'a.txt' } }], usage: { prompt_tokens: 100, completion_tokens: 10 } },
+      { 工具调用: [{ 名称: 'read', 参数: { path: 'a.txt' } }], usage: { prompt_tokens: 100, completion_tokens: 10 } },
       { 文本: 'a 是 AAA。', usage: { prompt_tokens: 120, completion_tokens: 8 } },
     ],
-    断言: { 工具调用序列: ['read_file'], 工具结果数: 1, 末条文本含: ['AAA'] },
+    断言: { 工具调用序列: ['read'], 工具结果数: 1, 末条文本含: ['AAA'] },
     ...over,
   } as 用例
 }
@@ -67,7 +67,7 @@ describe('内置评测用例集（真跑会话）', () => {
 
 describe('harness 自己：断言必须真会红', () => {
   it('★ 工具调用序列写错 ⇒ 失败（有序子序列语义：漏一个/次序颠倒都算错）', async () => {
-    const r = await 跑用例(基用例({ 断言: { 工具调用序列: ['read_file', 'write_file'] } }))
+    const r = await 跑用例(基用例({ 断言: { 工具调用序列: ['read', 'write'] } }))
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('工具调用序列')
   })
@@ -87,7 +87,7 @@ describe('harness 自己：断言必须真会红', () => {
 
   it('★ 脚本不够用（模型多跑一轮）⇒ 失败并出声', async () => {
     const r = await 跑用例(基用例({
-      脚本: [{ 工具调用: [{ 名称: 'read_file', 参数: { path: 'a.txt' } }] }],
+      脚本: [{ 工具调用: [{ 名称: 'read', 参数: { path: 'a.txt' } }] }],
       断言: { 工具结果数: 1 },
     }))
     expect(r.ok).toBe(false)
@@ -107,7 +107,7 @@ describe('harness 自己：断言必须真会红', () => {
   })
 
   it('★ 「全文不含」断言指一个日志里真有的东西 ⇒ 失败（没留下的痕迹要真没留下）', async () => {
-    const r = await 跑用例(基用例({ 断言: { 全文不含: ['read_file'] } }))
+    const r = await 跑用例(基用例({ 断言: { 全文不含: ['read'] } }))
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('全文不含')
   })
@@ -234,7 +234,7 @@ describe('harness 自己：装载与接缝', () => {
   })
 
   it('★ 点名不存在的工具 ⇒ 失败（名字打错不能静默变成「没调用」）', async () => {
-    const r = await 跑用例(基用例({ 工具: ['read_file', 'no_such_tool'] }))
+    const r = await 跑用例(基用例({ 工具: ['read', 'no_such_tool'] }))
     expect(r.ok).toBe(false)
     expect(r.失败.join('；')).toContain('no_such_tool')
   })

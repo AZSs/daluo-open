@@ -29,7 +29,7 @@ claudecode 把它放在"重复三轮相同工具调用"的启发式里。
 | 允许 | **记住该指纹**，本次连续重复里不再问 | 否则第 4、5、6 次各问一遍——它自己变成新的骚扰源 |
 | 拒绝 | 记住拒绝，后续同指纹**直接回 error**（不再弹同一张条） | 同一件事问第三遍是骚扰；模型收到"换个思路"这句本身就是解药 |
 | 无通道（`run`/`server`/headless） | **fail-closed 回 error** | 同 Guardian `review` 的口径：不问就放行 = 把死循环留给账单 |
-| 挂载位置 | `tools/execute`，**排在 guardian 外层**（先注册） | 循环与风险无关：重复的 `read_file` 走不到 guardian（它只审高风险工具），排里层就永远拦不住 |
+| 挂载位置 | `tools/execute`，**排在 guardian 外层**（先注册） | 循环与风险无关：重复的 `read` 走不到 guardian（它只审高风险工具），排里层就永远拦不住 |
 
 **为什么另开一个 listener 而不是复用 `RepeatCallTracker`**：那个 tracker 的观测点在 scheduler 的
 `repeat-reminder` step，且它的语义是"链长 → 提醒/熔断"（一条单向的阈值阶梯），而这里要的是

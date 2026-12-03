@@ -279,13 +279,13 @@ describe('验证核验（A2b-2/A2b-5：改过文件要有证据；**与目标模
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
-      { toolCalls: [call('c1', 'write_file', { path: '/p/README.md', content: '# hi' })] },
+      { toolCalls: [call('c1', 'write', { path: '/p/README.md', content: '# hi' })] },
       { content: '文档写好了' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
       prompt: '补个 README', sessionId: 's1', logFile, llm, decision,
-      tools: [fakeTool('write_file', '已写入'), fakeTool('bash', 'ok')],
+      tools: [fakeTool('write', '已写入'), fakeTool('bash', 'ok')],
     })
 
     expect(fetchMock).toHaveBeenCalledTimes(2) // 改动 + 一句收尾，**零纠正**
@@ -392,17 +392,17 @@ describe('目标模式缺省关（用户显式开启才有「目标」这一步�
     await decision.fiber.dispose()
   })
 
-  it('只读轮次（read_file）不需要声明（正常问答，零打扰）', async () => {
+  it('只读轮次（read）不需要声明（正常问答，零打扰）', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
     const { llm, fetchMock } = llmWith([
-      { toolCalls: [call('c1', 'read_file', { path: '/p/src/a.ts' })] },
+      { toolCalls: [call('c1', 'read', { path: '/p/src/a.ts' })] },
       { content: '这个文件里是 a' },
     ])
     const decision = new Context()
     const result = await new AgentRunner().run({
       prompt: '看下 a.ts', sessionId: 's1', logFile, llm, decision,
-      tools: [{ ...fakeTool('read_file', 'const a = 1'), readOnly: true, fileAccess: { op: 'read' } }],
+      tools: [{ ...fakeTool('read', 'const a = 1'), readOnly: true, fileAccess: { op: 'read' } }],
     })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)

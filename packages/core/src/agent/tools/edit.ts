@@ -53,8 +53,8 @@ export const editTool: Tool = {
       结果 = await 串行写(path, async () => {
         /**
          * **按文件自己声明的字符集读写**（`P0`，2026-11-27 真机探针）：原先裸 `readFile(path,'utf8')`
-         * + 写回 utf8 ⇒ **GBK / UTF-16 文件被静默改成 UTF-8 乱码**（`read_file` 明明能解码，
-         * 两个工具对同一份文件用两套口径）。修法：与 `read_file` 同一个解码器，且**按原编码写回**。
+         * + 写回 utf8 ⇒ **GBK / UTF-16 文件被静默改成 UTF-8 乱码**（`read` 明明能解码，
+         * 两个工具对同一份文件用两套口径）。修法：与 `read` 同一个解码器，且**按原编码写回**。
          */
         const 字节 = await readFile(path)
         // S1-B2：锁内复核期望指纹（拿锁后、基于最新底稿写之前）

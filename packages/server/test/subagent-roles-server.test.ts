@@ -65,7 +65,7 @@ describe('G5-57：子运行换模型 ⇒ 压缩预算按子模型窗口解', () 
 
 describe('R9：`subagentRoles` 经 HTTP 真的到了 runner（服务端接缝）', () => {
   it('★ 好声明跑得通（缺省不声明也不变）', async () => {
-    const h = await 起服务({ subagentRoles: [{ name: 'reader', persona: '只读', tools: ['read_file'] }] })
+    const h = await 起服务({ subagentRoles: [{ name: 'reader', persona: '只读', tools: ['read'] }] })
     try {
       const res = await h.聊天({ prompt: 'Reply with exactly: OK' })
       expect(res.status).toBe(200)
@@ -76,7 +76,7 @@ describe('R9：`subagentRoles` 经 HTTP 真的到了 runner（服务端接缝）
   })
 
   it('★ 坏声明（白名单里有工具集里没有的名字）⇒ 该轮装配就炸（fail loud 经 HTTP 可见）', async () => {
-    const h = await 起服务({ subagentRoles: [{ name: 'reader', persona: '只读', tools: ['read_file', '这个工具不存在'] }] })
+    const h = await 起服务({ subagentRoles: [{ name: 'reader', persona: '只读', tools: ['read', '这个工具不存在'] }] })
     try {
       const res = await h.聊天({ prompt: 'Reply with exactly: OK' })
       expect(res.status, '装配期抛 ⇒ 派发层收成 500（不是静默放过）').toBe(500)

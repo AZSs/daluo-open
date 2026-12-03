@@ -36,10 +36,10 @@ export interface FileStamp {
   /** 完整读时的 UTF-8 内容快照（≤ `内容基线上限`；用于变动片段 diff；大文件/非 UTF-8 只有 hash）。 */
   content?: string
   /**
-   * 这一戳来自**shell 查看**（`cat <文件>`，`G2-10`），不是 `read_file`。
+   * 这一戳来自**shell 查看**（`cat <文件>`，`G2-10`），不是 `read`。
    * 用途：① 满足 write/edit 的 read-first（模型确实看过内容）；② 防陈旧照旧（mtime 比得上）；
-   * ③ **不参与 read 去重** —— 一次 `read_file` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
-   *    （那是把 shell 输出当成 read_file 的窗口，会让模型以为读过、其实手里没有结构化结果）。
+   * ③ **不参与 read 去重** —— 一次 `read` 不该因为「之前 cat 过」而被换成「内容未变」的 stub
+   *    （那是把 shell 输出当成 read 的窗口，会让模型以为读过、其实手里没有结构化结果）。
    */
   viaShell?: boolean
 }
@@ -50,10 +50,10 @@ export type FileState = Map<string, FileStamp>
 /**
  * 一个**会话**的文件门状态（2026-10-22 改：跨 run 存活，不再按 run 新建）。
  *
- * **改判的依据在真实会话日志里**（79 份本仓会话，`daluo/.daluo/sessions`）：`edit 需先 read_file`
+ * **改判的依据在真实会话日志里**（79 份本仓会话，`daluo/.daluo/sessions`）：`edit 需先 read`
  * 一共出现 10 次，其中 **8 次是同路径之前确实读过**——只是那次 read 在**上一轮**（上一个 run），
- * 而 readSet 随 run 重建 ⇒ 拒。同一份日志里 `read_file` 调用 154 次，`cua-driver.ts` 被整份读了 36 次。
- * 模型的应对就是再读一遍：白烧 token、白等多一个来回，而文案还写着「需先 read_file」（它读过了）。
+ * 而 readSet 随 run 重建 ⇒ 拒。同一份日志里 `read` 调用 154 次，`cua-driver.ts` 被整份读了 36 次。
+ * 模型的应对就是再读一遍：白烧 token、白等多一个来回，而文案还写着「需先 read」（它读过了）。
  *
  * **原裁定「跨 run 重新 read 更安全」（`spec/edit-tool.md:87`）不成立**：防陈旧靠的是下面这条
  * mtime/size/内容指纹比对（不一致 ⇒ 拒并要求重读），它**跟着 `fileState` 一起跨 run**，
@@ -62,7 +62,7 @@ export type FileState = Map<string, FileStamp>
  * **仍然进程内、可丢弃**（`CLAUDE.md:34`）：进程死即灭，重启后模型手里也没有旧内容，重读是对的。
  */
 export interface 会话文件态 {
-  /** 读过、且内容仍在上下文里的路径 —— `write_file` 覆盖 / `edit` 的前置。 */
+  /** 读过、且内容仍在上下文里的路径 —— `write` 覆盖 / `edit` 的前置。 */
   readSet: Set<string>
   /** read 窗口 / mtime / dirty —— read 去重 + **防陈旧**（跨 run 仍逐次比对）。 */
   fileState: FileState
@@ -211,7 +211,7 @@ export interface FileGateOpts {
 /**
  * dispatch 执行前的文件门：
  * - read：同窗口 + 文件未变 + 非 dirty → dedupe stub（跳过工具真读）；
- * - write_file（已存在）须 readSet 有该文件；edit 由 readSet 外门保证——两者共用防陈旧。
+ * - write（已存在）须 readSet 有该文件；edit 由 readSet 外门保证——两者共用防陈旧。
  * 新文件 write 无需先 read。返回 run / deny（拒，回 LLM error）/ dedupe（跳过执行直接产出 stub）。
  */
 export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecision> {
@@ -242,12 +242,12 @@ export async function gateFileAccess(opts: FileGateOpts): Promise<FileGateDecisi
     return { action: 'run' }
   }
 
-  // write_file（存在）/ edit 共用 read-first + 防陈旧
+  // write（存在）/ edit 共用 read-first + 防陈旧
   if (opts.op === 'write' && cur === null) return { action: 'run' } // 新文件，无需先 read
   if (!opts.readSet.has(opts.path)) {
     const label = opts.op === 'edit' ? 'edit' : '覆盖已存在文件'
     // 后半句是 2026-10-22 加的：真实日志里这条拒绝有 8/10 是「明明上一轮读过」（见 `会话文件态`），
-    // 只写「需先 read_file」会让人以为模型没读——把「另两种同样要重读的情形」一并说清，它才知道重读不是白费。
+    // 只写「需先 read」会让人以为模型没读——把「另两种同样要重读的情形」一并说清，它才知道重读不是白费。
     return { action: 'deny', message: `${label} 需先 ${READ_FILE}：${opts.path}（本会话没读过它，或读过的内容已被压缩出上下文）` }
   }
   const stamp = opts.state.get(opts.path)
@@ -305,7 +305,7 @@ export async function recordFileState(
   const prev = opts.state.get(opts.path)
   if (opts.op === 'read') {
     // 完整读才留内容基线（局部读的窗口内容不等于文件内容；issue #90）。
-    // 截断的整读（read_file 的 TruncatedReadEnvelope）不算「完整读过」：模型只看到前一段，
+    // 截断的整读（read 的 TruncatedReadEnvelope）不算「完整读过」：模型只看到前一段，
     // 拿全文做基线会在它没看过的区域上比对 ⇒ 不建基线（它重读补全后自然会建）。
     const 基线 = opts.slice === undefined && opts.truncated !== true ? await 读内容基线(opts.path) : undefined
     opts.state.set(opts.path, {

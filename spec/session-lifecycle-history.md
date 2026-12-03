@@ -154,7 +154,7 @@ sirius-base `packages/sdk/src/event/interrupted-turn.ts` 的 `interruptedTurnClo
   单一来源 = fold 的 `toolCalls`（不从日志文本再抽一遍）。
 - **提示与人话共用一处**：`interruptedTurnNotice` 逐条摊出 `· <id> <工具名> <参数>`；
   参数走**有界**摘要（`INTERRUPTED_CALL_INPUT_MAX_CHARS = 240`，超限**如实标「已截断，共 N 字符」**）——
-  一次 `write_file` 的参数可能是几十 KB，整段灌进提示会把上下文吃掉一块，而提示的用途只是「认出是哪一次」。
+  一次 `write` 的参数可能是几十 KB，整段灌进提示会把上下文吃掉一块，而提示的用途只是「认出是哪一次」。
   `calls[].input` 永远**原样**（要重跑/改参数靠它）。人类面报告 `interruptedCallsReport` 与
   `callDigestLine` 复用同一份摘要实现。
 - **`RunInput.onInterruptedTurn`**：**只在真闭合过时**回调（幂等 no-op 不吵），五入口同源接线

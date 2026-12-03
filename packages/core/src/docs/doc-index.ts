@@ -256,7 +256,7 @@ export function 打分命中(
     const score = scoreText(row.text, terms, query)
     if (score <= 0) continue
     const line = Number(row.docKey)
-    // 行号必须 ≥1（`read_file` 的 offset 最小为 1）；坏 docKey 宁可丢，也不给一条打不开的引用
+    // 行号必须 ≥1（`read` 的 offset 最小为 1）；坏 docKey 宁可丢，也不给一条打不开的引用
     if (!Number.isInteger(line) || line < 1) continue
     hits.push({ path: row.source, line, snippet: snippetOf(row.text, terms, query), score })
   }

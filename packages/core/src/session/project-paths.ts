@@ -194,7 +194,7 @@ export function projectSettingsFile(cwd: string): string {
 
 /**
  * 工具结果溢出产物根（spec/result-budget.md）：cwd/.daluo/tool-results。
- * 须在 policy cwd 内（read_file 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
+ * 须在 policy cwd 内（read 放行 → agent 可续读超限结果的完整内容）；确保目录存在。
  */
 export function toolResultsDirOf(cwd: string, opts: PathOpts = {}): string {
   const dir = join(cwd, '.daluo', 'tool-results')

@@ -2,12 +2,12 @@
   "name": "一轮两个只读调用：批内并行、结果两条",
   "工作目录文件": { "a.txt": "AAA\n", "b.txt": "BBB\n" },
   "提示": "把 a.txt 与 b.txt 的内容都读出来告诉我",
-  "工具": ["read_file"],
+  "工具": ["read"],
   "脚本": [
     {
       "工具调用": [
-        { "名称": "read_file", "参数": { "path": "a.txt" } },
-        { "名称": "read_file", "参数": { "path": "b.txt" } }
+        { "名称": "read", "参数": { "path": "a.txt" } },
+        { "名称": "read", "参数": { "path": "b.txt" } }
       ],
       "usage": { "prompt_tokens": 110, "completion_tokens": 20 }
     },
@@ -17,7 +17,7 @@
     }
   ],
   "断言": {
-    "工具调用序列": ["read_file", "read_file"],
+    "工具调用序列": ["read", "read"],
     "工具结果数": 2,
     "末条文本含": ["AAA", "BBB"],
     "全文不含": ["ENOENT", "policy-denied"],

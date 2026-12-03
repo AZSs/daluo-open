@@ -180,7 +180,7 @@ function nameOf(t: unknown): string | undefined {
  * 与上一次请求比，这次有没有把暖前缀弄断、断在哪。
  *
  * 逐条列全（不合并成一句「变了」）——归因的价值就在于**点名**：
- * 「工具 `read_file` 的 schema 变了」比「工具有变化」可行动得多。
+ * 「工具 `read` 的 schema 变了」比「工具有变化」可行动得多。
  */
 export function diffPromptFingerprints(prev: PromptFingerprint, next: PromptFingerprint): CacheBreakReport {
   const findings: CacheBreakFinding[] = []

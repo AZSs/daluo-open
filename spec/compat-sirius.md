@@ -99,11 +99,11 @@
 | 工具调用 | 次数 | 占比 |
 |---|---|---|
 | bash | 130 | 43% |
-| read_file | 56 | 19% |
+| read | 56 | 19% |
 | glob | 45 | 15% |
 | grep | 34 | 11% |
 | task_output | 10 | 3% |
-| goal / todo_write / web_fetch / workflow / write_file / multiedit / recall / edit / remember | 25 | 9% |
+| goal / todo_write / web_fetch / workflow / write / multiedit / recall / edit / remember | 25 | 9% |
 
 **审计六项逐条对账**：
 

@@ -15,8 +15,8 @@ import { EventLog } from '../../src/session/event-log.ts'
 /**
  * `cat` 看过也算「读过」（`G2-10`，spec/tools.md 演进节）。
  *
- * 缺口：read-first 门只认 `read_file` —— 模型用 `bash cat` 看过内容后，`write_file` 仍被拒
- * （「需先 read_file」），于是它只好再 read 一遍（同一份内容进上下文两次）。
+ * 缺口：read-first 门只认 `read` —— 模型用 `bash cat` 看过内容后，`write` 仍被拒
+ * （「需先 read」），于是它只好再 read 一遍（同一份内容进上下文两次）。
  *
  * 三条判据一起钉住「**只有整份、完整到达**才算」：纯 `cat <一个文件>` 且输出没被预算截断 ⇒ 算；
  * 被换 stub / 带管道 / 多参数 / 用 head ⇒ **不算**（保守方向 —— 局部视图当整份会让门形同虚设）。
@@ -36,12 +36,12 @@ afterEach(async () => {
 const call = (id: string, name: string, args: Record<string, unknown>): LlmToolCall =>
   ({ id, type: 'function', name, arguments: JSON.stringify(args) })
 
-/** 跑一轮：bash 命令 → write_file（同一文件）。返回两个 tool/result 的 output。 */
+/** 跑一轮：bash 命令 → write（同一文件）。返回两个 tool/result 的 output。 */
 async function 跑(cwd: string, 命令: string, 文件: string): Promise<Map<string, unknown>> {
   let i = 0
   const responses: { content?: string; toolCalls?: LlmToolCall[] }[] = [
     { toolCalls: [call('b1', 'bash', { command: 命令 })] },
-    { toolCalls: [call('w1', 'write_file', { path: 文件, content: '改过了\n' })] },
+    { toolCalls: [call('w1', 'write', { path: 文件, content: '改过了\n' })] },
     { content: '好' },
   ]
   const fetchMock = (async () => {
@@ -84,8 +84,8 @@ describe('整份查看的识别（纯函数）', () => {
   })
 })
 
-describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write_file 放行（G2-10）', () => {
-  it('★ `cat <文件>`（输出完整）⇒ 之后 write 该文件**不再要求 read_file**，且内容真写进去了', async () => {
+describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write 放行（G2-10）', () => {
+  it('★ `cat <文件>`（输出完整）⇒ 之后 write 该文件**不再要求 read**，且内容真写进去了', async () => {
     const cwd = await tempDir()
     const 文件 = join(cwd, 'a.txt')
     await writeFile(文件, '原文\n', 'utf8')
@@ -100,7 +100,7 @@ describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write_file 放行（
     await writeFile(文件, `${'x'.repeat(120_000)}\n`, 'utf8')
     const 结果 = await 跑(cwd, `cat ${文件}`, 文件)
     const 写结果 = JSON.stringify(结果.get('w1'))
-    expect(写结果, '截断的查看不当「读过整份」').toContain('需先 read_file')
+    expect(写结果, '截断的查看不当「读过整份」').toContain('需先 read')
   }, 30_000)
 
   it('★ 管道 / 局部视图 **不算读过**（`cat f | head` ⇒ write 仍被拒）', async () => {
@@ -108,18 +108,18 @@ describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write_file 放行（
     const 文件 = join(cwd, 'a.txt')
     await writeFile(文件, '原文\n', 'utf8')
     const 结果 = await 跑(cwd, `cat ${文件} | head -1`, 文件)
-    expect(JSON.stringify(结果.get('w1'))).toContain('需先 read_file')
+    expect(JSON.stringify(结果.get('w1'))).toContain('需先 read')
   }, 30_000)
 
-  it('★ shell 的戳**不参与 read 去重**：之后 `read_file` 仍返回正文（不是「内容未变」的 stub）', async () => {
+  it('★ shell 的戳**不参与 read 去重**：之后 `read` 仍返回正文（不是「内容未变」的 stub）', async () => {
     const cwd = await tempDir()
     const 文件 = join(cwd, 'a.txt')
     await writeFile(文件, '原文\n', 'utf8')
-    // 一轮里：bash cat → read_file（整读）→ 收尾
+    // 一轮里：bash cat → read（整读）→ 收尾
     let i = 0
     const responses: { content?: string; toolCalls?: LlmToolCall[] }[] = [
       { toolCalls: [call('b1', 'bash', { command: `cat ${文件}` })] },
-      { toolCalls: [call('r1', 'read_file', { path: 文件 })] },
+      { toolCalls: [call('r1', 'read', { path: 文件 })] },
       { content: '好' },
     ]
     const fetchMock = (async () => {
@@ -148,6 +148,6 @@ describe.skipIf(!有可用POSIX壳()) ('整份 `cat` 之后 write_file 放行（
     const log = await EventLog.restore(logFile)
     const 读 = log.snapshot().find((e) => e.type === 'tool/result' && e.toolCallId === 'r1')
     const 正文 = String(读?.type === 'tool/result' ? 读.output : '')
-    expect(正文, 'shell 的戳不该让 read_file 变成「内容未变」stub').toContain('原文')
+    expect(正文, 'shell 的戳不该让 read 变成「内容未变」stub').toContain('原文')
   }, 30_000)
 })

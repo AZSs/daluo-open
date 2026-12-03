@@ -62,7 +62,7 @@ export interface PruneVerdict {
  * 「已经用过、只需要认出上下文」的那类。
  *
  * **`protectLatest: false` = 保留窗口里的超长结果也裁**（`P1-e`）：摘要压缩的保留窗口往往正是
- * 「最近这一步」——一条 40k 的 `read_file` 留在窗口里，摘要压完投影仍然巨大（`keepTokens` 那句
+ * 「最近这一步」——一条 40k 的 `read` 留在窗口里，摘要压完投影仍然巨大（`keepTokens` 那句
  * 「单条就超预算时保留的就是它」直接把问题留在窗口里）。此时允许裁它：**头 + 尾 + 可回查标记**，
  * tool-call / tool/result 的配对不变（协议自证照过），细节仍可按 seq 回查（`session_read`）。
  */

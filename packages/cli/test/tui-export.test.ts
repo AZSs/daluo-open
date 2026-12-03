@@ -138,13 +138,13 @@ describe('转写（spec/tui.md 刀26）', () => {
       {
         ...骨架(3),
         type: 'message/assistant',
-        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }],
+        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.ts' } }],
       },
       { ...骨架(4), type: 'tool/result', toolCallId: 'c1', output: 输出 },
       { ...骨架(5), type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
     ])
     const 全文 = 转写会话(await 素材(file, dir), 时刻)
-    expect(全文).toContain('### ⚙ 工具 `read_file`')
+    expect(全文).toContain('### ⚙ 工具 `read`')
     expect(全文).toContain('参数：')
     expect(全文, '参数按 JSON 摆（它是结构化输入）').toContain('"path": "a.ts"')
     expect(全文).toContain('结果：')
@@ -160,7 +160,7 @@ describe('转写（spec/tui.md 刀26）', () => {
       {
         ...骨架(2),
         type: 'message/assistant',
-        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: 'a.ts' }],
+        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: 'a.ts' }],
       },
     ])
     const 全文 = 转写会话(await 素材(file, dir), 时刻)

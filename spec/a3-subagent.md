@@ -87,7 +87,7 @@ if (input.enableSubagent) {
     ② 单元 error：runSubagent 抛错 → 仍落 report（错误摘要，成对可审计）+ error result；
     ③ input.tools 子集只把命中工具传子代理；
     ④ makeAnnotator 串行：并发 annotate 同 log → seq 单调连续不抛（EventLog.append 校验 seq——落成即证未撞车）；
-    ⑤ E2E（AgentRunner enableSubagent + mock LLM 四段主/子）：主调 subagent → 子真实 AgentRunner 跑 read_file → 主 log 事件序列
+    ⑤ E2E（AgentRunner enableSubagent + mock LLM 四段主/子）：主调 subagent → 子真实 AgentRunner 跑 read → 主 log 事件序列
        `created/user/assistant(subagent 调用)/subagent/start/subagent/report/tool/result/assistant`，subagentId 成对一致，子任务文本只进子 log（独立 session 隔离）；
     ⑥ E2E 单层：子代理调 subagent → error「未注册」（enableSubagent 不继承）。
   - `packages/core/test/session/event/schema.test.ts`：subagent/start + report parse + 缺 subagentId fail loud。

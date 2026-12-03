@@ -163,7 +163,7 @@ describe('compactSession summarize 回调', () => {
 describe('压缩预算：窗口由**客户声明的 provider 值**决定（2026-09-15 用户裁定）', () => {
   it('★ 回归：45k tokens 的历史在旧默认（64k 窗口 → 31k 阈值）下必压、在未声明兜底（128k）下不压', () => {
     // 事故现场：daluo 自审跑（200 轮 / 22 分钟 / 0 次写文件）里 compaction/summary 触发 215 次，
-    // 91% 的 read_file 是重复读（check-docs-site.ts 被读 27 次）。根因是旧默认窗口太小：
+    // 91% 的 read 是重复读（check-docs-site.ts 被读 27 次）。根因是旧默认窗口太小：
     //   64k − 预留 20k − buffer 13k = 31k 阈值，而任务工作集（任务书 + 源码）一开始就超过它。
     const oldThreshold = contextThresholdTokens({ contextWindowTokens: 64_000 })
     const newThreshold = contextThresholdTokens(sessionCompactBudget(undefined))

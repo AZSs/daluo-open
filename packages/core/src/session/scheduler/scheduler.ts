@@ -27,7 +27,7 @@ export interface StepContext {
   decision?: import('@daluo/cordis').Context
   /** 注册工具集（ToolRegistry——含 scope 分层；tool-dispatch step 用 get/list，request step 用 schemas）。 */
   tools?: import('../../agent/tool-registry.ts').ToolRegistry
-  /** 已 read_file 路径集合（read-first 门，spec/edit-tool.md——进程内运行态跨轮保留）。 */
+  /** 已 read 路径集合（read-first 门，spec/edit-tool.md——进程内运行态跨轮保留）。 */
   readSet?: Set<string>
   /** 文件状态表（read 窗口/mtime/dirty，spec/file-gate.ts——read 去重 + write/edit 防陈旧）。 */
   fileState?: import('../../agent/file-gate.ts').FileState

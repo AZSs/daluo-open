@@ -6,6 +6,7 @@ import type { EventLog } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { isDeniedToolResult } from '../agent/denial.ts'
+import { EDIT, MULTIEDIT, READ_FILE, WRITE_FILE, 规范工具名 } from '../agent/tools/names.ts'
 import { isWithinDir } from '../agent/bash-escape.ts'
 import { foldEvent, type FoldedSession } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
@@ -31,7 +32,7 @@ import type { WarnSink } from './storage/side-channel.ts'
 //   由 fold 自有字段跨压缩存活，动态 context 块有逐字去重自愈（`request-step.ts` 的去重注释 + 判据），
 //   两者**本就不需要重注**（重注它们等于造第二份真相）。
 // ②**数值不照抄**：上游是 token 口径且面向「把正文基本塞回去」；本仓无 tokenizer，且重注的目的是
-//   **让模型认出这些文件、不必立刻重读**（要看全文它自己有 read_file）⇒ 按本仓字符口径收紧。
+//   **让模型认出这些文件、不必立刻重读**（要看全文它自己有 read）⇒ 按本仓字符口径收紧。
 // ③**失败/超限如实记账**（`attachmentsSkipped`），绝不静默丢——模型看不到就得知道为什么。
 // ---------------------------------------------------------------------------
 
@@ -45,8 +46,8 @@ export const REINJECT_MAX_PER_FILE_CHARS = 8_000
 /** 重注总量上限（字符）。40k ≈ 10k token，仍低于本仓单条工具结果的 50k 字符预算（不喧宾夺主）。 */
 export const REINJECT_MAX_TOTAL_CHARS = 40_000
 
-/** 会「读过/改过文件」的工具（重注候选来源）。 */
-const FILE_TOOL_NAMES = new Set(['read_file', 'write_file', 'edit', 'multiedit'])
+/** 会「读过/改过文件」的工具（重注候选来源）。名字走 `names.ts` 单一来源。 */
+const FILE_TOOL_NAMES = new Set([READ_FILE, WRITE_FILE, EDIT, MULTIEDIT])
 
 export interface CompactionAttachment {
   path: string
@@ -104,7 +105,8 @@ export function recentTouchedPaths(log: EventLog, limit = REINJECT_MAX_FILES): s
     for (let j = parts.length - 1; j >= 0; j--) {
       const p = parts[j] as { type?: unknown; toolName?: unknown; input?: unknown } | null
       if (p === null || typeof p !== 'object' || p.type !== 'tool-call') continue
-      if (typeof p.toolName !== 'string' || !FILE_TOOL_NAMES.has(p.toolName)) continue
+      // 旧名归一：旧会话里的 `read_file`/`write_file` 要照旧算进「最近写过的文件」。
+      if (typeof p.toolName !== 'string' || !FILE_TOOL_NAMES.has(规范工具名(p.toolName))) continue
       const 调用id = (p as { toolCallId?: unknown }).toolCallId
       if (typeof 调用id !== 'string' || !成功.has(调用id)) continue
       for (const path of pathsOfInput(p.input)) {
@@ -376,7 +378,7 @@ export function ruleSummary(
  * **保留窗口的长度**（`G1-53`）：条数上限与 token 预算**两者取小**。
  *
  * 为什么要有 token 这一维：`keepMessages = 40` 是**条数**口径，而 40 条里可能塞着一条巨大的
- * tool result（`read_file` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用付了钱、
+ * tool result（`read` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用付了钱、
  * 历史头被重写（暖前缀炸了），问题却没解决。从最新往旧累加到预算为止，正好把这种「一条顶一屏」的
  * 尾巴挡在保留窗口之外（它仍在**摘要**里，不是无声丢失）。
  *
@@ -463,7 +465,7 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   if (裁剪.committed) return { committed: true, reason: 裁剪.reason, estimate: 裁剪.estimate }
   /**
    * **保留窗口里的超长结果也裁**（`P1-e`，spec/compaction.md 演进）。第一轮保护了最近一条 assistant
-   * 的调用（当前这一步要完整），可压缩后的保留窗口往往正是这一步——一条 40k 的 `read_file` 留在窗口里，
+   * 的调用（当前这一步要完整），可压缩后的保留窗口往往正是这一步——一条 40k 的 `read` 留在窗口里，
    * 摘要压完投影仍然巨大（`保留条数` 的「单条就超预算时保留的就是它」会把它原样留下）。
    * 第二轮允许裁最近一步的长结果（头 + 尾 + 可回查标记，tool-call / result 配对不变 ⇒ 协议自证仍过）；
    * 够用就不发摘要（与第一轮同一条纪律）。零 LLM 成本，没裁成也一个事件都不写。

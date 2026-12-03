@@ -10,13 +10,13 @@ import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 
 /**
- * 外部文件改动提醒的**接线**（GitHub issue #90）：真 `AgentRunner` + 真 `read_file`/`edit`。
+ * 外部文件改动提醒的**接线**（GitHub issue #90）：真 `AgentRunner` + 真 `read`/`edit`。
  *
  * 场景（一轮对话内构造出「读后被外部改」）：
  * ① 读 `a.txt`（基线建立）；
  * ② 下一次请求前（fetch mock 里）把 `a.txt` 改成新内容，顺便读 `b.txt` 让工具循环继续；
  * ③ 再下一次请求前 ⇒ 应注入一条 `context/injected` 提醒；
- * ④ 模型据此 `edit a.txt` ⇒ **必须放行**（提醒已刷新基线；否则会拿到「文件已变化，请先重新 read_file」）。
+ * ④ 模型据此 `edit a.txt` ⇒ **必须放行**（提醒已刷新基线；否则会拿到「文件已变化，请先重新 read」）。
  */
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -63,11 +63,11 @@ describe('外部文件改动提醒的接线（issue #90）', () => {
             },
           }],
         }), { status: 200 })
-      if (次 === 1) return 响应([call('r1', 'read_file', { path: 文件 })])
+      if (次 === 1) return 响应([call('r1', 'read', { path: 文件 })])
       if (次 === 2) {
         // **外部改动**发生在第 2 次请求的发送过程中（request-step 已经扫过）⇒ 下一次请求前才可见。
         await writeFile(文件, 'v2 外部改的\n第二行\n', 'utf8')
-        return 响应([call('r2', 'read_file', { path: 其它 })])
+        return 响应([call('r2', 'read', { path: 其它 })])
       }
       if (次 === 3) return 响应([call('e1', 'edit', { path: 文件, old_string: 'v2 外部改的', new_string: 'v2 已编辑' })])
       return 响应(null, '完成')

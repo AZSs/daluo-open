@@ -26,10 +26,13 @@ export type 工具类别 = '读' | '改' | '命令' | '搜' | '其它'
 
 /** 工具名 → 类别。**新工具忘了登记 ⇒ 落到「其它」，不会静默消失**（判据钉着）。 */
 const 类别表: Readonly<Record<string, 工具类别>> = {
+  read: '读',
+  // 旧名（T-04：`read_file`→`read`）——历史会话的投影里仍是旧名，别让它掉进「其它」。
   read_file: '读',
   open_file: '读',
   send_file: '读',
   // 改动类：写/编辑（multiedit 一次改多处也只算一次调用，按"次数"不按"文件数"）
+  write: '改',
   write_file: '改',
   edit: '改',
   multiedit: '改',

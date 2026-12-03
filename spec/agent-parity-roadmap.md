@@ -321,7 +321,7 @@
 | P1-14 工具两级预算 | `agent/tool-result-budget.ts` 的 `applyBatchAggregate`（A 级 50K / B 级 200K，取 `rawLen` 最大者先落盘） |
 | P1-15 续读坐标 | `tools/read-file.ts` 的 `nextOffset`/`totalLines`/`totalTokens` + 接力 hint |
 | P1-16 持久 PTY 作为工具面 | `agent/tools/terminal.ts`（open/send/signal/read/close/list）+ `terminal/pty.ts` |
-| P1-17 结构化编辑/视图工具 | `str-replace-editor` 的三条命令由 `read_file`（view）/`write_file`（create）/`edit`+`multiedit`（str_replace）分别覆盖，`insert`（按行号）与 `undo_edit` **不做**（行号会漂；改回去就是一条 edit，用户面另有 `daluo rewind`/`session revert`）；`codesearch` 由 `grep`+`glob`+`repo_graph`+`session_search` 覆盖；`notebook-edit` **不做**（`.ipynb` 就是 JSON，`edit` 今天改得动 —— 实测 A/A2/B/C 四形态见 `spec/edit-tool.md` 的 2026-10-23 节），重估条件写在该节 |
+| P1-17 结构化编辑/视图工具 | `str-replace-editor` 的三条命令由 `read`（view）/`write`（create）/`edit`+`multiedit`（str_replace）分别覆盖，`insert`（按行号）与 `undo_edit` **不做**（行号会漂；改回去就是一条 edit，用户面另有 `daluo rewind`/`session revert`）；`codesearch` 由 `grep`+`glob`+`repo_graph`+`session_search` 覆盖；`notebook-edit` **不做**（`.ipynb` 就是 JSON，`edit` 今天改得动 —— 实测 A/A2/B/C 四形态见 `spec/edit-tool.md` 的 2026-10-23 节），重估条件写在该节 |
 | P1-19 重复调用告警 | `agent/repeat-reminder.ts` 的 `DEFAULT_THRESHOLDS [3,5,8]` + 参数预览限长 |
 | P1-20 工具 schema 目录 + 完整度闸 | `cli/src/tools.ts` 的 `目录自工具们` + `tools-catalog.test.ts`（导出面 ≡ 装配面） |
 | P1-21 溢出多形态识别 | `llm/error-classify.ts`（19 条措辞表 + `EMPTY_BODY_RE` + `OVERFLOW_STATUS`） |

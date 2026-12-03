@@ -30,13 +30,13 @@ function 装配(roles: readonly SubagentRole[], catalog: readonly Tool[]) {
 describe('resolveSubagentRoles：装配期解析（R9）', () => {
   it('★ 白名单解析成工具集（经 child()+restrict()），只含目录里的那些', () => {
     const resolved = 装配(
-      [{ name: 'log-forensics', persona: '只看日志', tools: ['bash', 'read_file', 'grep'] }],
-      目录('bash', 'read_file', 'grep', 'glob', 'write_file'),
+      [{ name: 'log-forensics', persona: '只看日志', tools: ['bash', 'read', 'grep'] }],
+      目录('bash', 'read', 'grep', 'glob', 'write'),
     )
     expect(resolved).toHaveLength(1)
     expect(resolved[0]!.name).toBe('log-forensics')
-    expect(resolved[0]!.tools.map((t) => t.name).sort(), '白名单之外的一个都不给（write_file/glob 被挡）').toEqual([
-      'bash', 'grep', 'read_file',
+    expect(resolved[0]!.tools.map((t) => t.name).sort(), '白名单之外的一个都不给（write/glob 被挡）').toEqual([
+      'bash', 'grep', 'read',
     ])
   })
 
@@ -87,19 +87,19 @@ describe('createSubagentTool：角色路径（R9）', () => {
 
   it('★ 按名选角色：子代理拿到的工具面 = **角色白名单**（模型自己传的 tools 不算数）', async () => {
     const s = 桩()
-    const roles = 装配([{ name: 'log-forensics', persona: '你只做日志取证', tools: ['bash', 'read_file'] }], 目录('bash', 'read_file', 'write_file'))
-    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('bash', 'read_file', 'write_file') as never, roles } as never)
+    const roles = 装配([{ name: 'log-forensics', persona: '你只做日志取证', tools: ['bash', 'read'] }], 目录('bash', 'read', 'write'))
+    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('bash', 'read', 'write') as never, roles } as never)
     const r = await tool.run({ task: '看看日志', role: 'log-forensics' })
     expect(r.kind).toBe('success')
-    expect(s.收到[0]!.tools?.map((t) => t.name).sort(), '**角色说了算**（write_file 不在白名单里）').toEqual(['bash', 'read_file'])
+    expect(s.收到[0]!.tools?.map((t) => t.name).sort(), '**角色说了算**（write 不在白名单里）').toEqual(['bash', 'read'])
     expect(s.收到[0]!.extraSystem, 'persona 进了子 run 的附加系统指令').toContain('你只做日志取证')
   })
 
   it('★ 声明了角色 ⇒ 模型再传 `tools` 就 **fail loud**（不静默忽略，否则它永远学不会）', async () => {
     const s = 桩()
-    const roles = 装配([{ name: 'reader', persona: 'p', tools: ['read_file'] }], 目录('read_file', 'write_file'))
-    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('read_file', 'write_file') as never, roles } as never)
-    const r = await tool.run({ task: 't', role: 'reader', tools: ['write_file'] })
+    const roles = 装配([{ name: 'reader', persona: 'p', tools: ['read'] }], 目录('read', 'write'))
+    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('read', 'write') as never, roles } as never)
+    const r = await tool.run({ task: 't', role: 'reader', tools: ['write'] })
     expect(r.kind).toBe('error')
     if (r.kind !== 'error') throw new Error('不可达：上面刚断言过 error')
     expect(r.message).toMatch(/role/)
@@ -109,8 +109,8 @@ describe('createSubagentTool：角色路径（R9）', () => {
 
   it('★ 模型自造角色名 ⇒ error（列出可用的那些），不跑子代理', async () => {
     const s = 桩()
-    const roles = 装配([{ name: 'reader', persona: 'p', tools: ['read_file'] }], 目录('read_file'))
-    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('read_file') as never, roles } as never)
+    const roles = 装配([{ name: 'reader', persona: 'p', tools: ['read'] }], 目录('read'))
+    const tool = createSubagentTool({ ...s.deps, subagentTools: 目录('read') as never, roles } as never)
     const r = await tool.run({ task: 't', role: '我自己编的角色' })
     expect(r.kind).toBe('error')
     if (r.kind !== 'error') throw new Error('不可达：上面刚断言过 error')
@@ -128,12 +128,12 @@ describe('createSubagentTool：角色路径（R9）', () => {
 
   it('★ 决策 7：**没声明角色**时旧行为逐字不变（模型传的 tools 子集仍生效）', async () => {
     const s = 桩()
-    const all = 目录('bash', 'read_file', 'write_file')
+    const all = 目录('bash', 'read', 'write')
     const tool = createSubagentTool({ ...s.deps, subagentTools: all })
     await tool.run({ task: 't', tools: ['bash'] })
     expect(s.收到[0]!.tools?.map((t) => t.name), '按名过滤（老路）').toEqual(['bash'])
     await tool.run({ task: 't2' })
-    expect(s.收到[1]!.tools?.map((t) => t.name), '不给 tools ⇒ 全集').toEqual(['bash', 'read_file', 'write_file'])
+    expect(s.收到[1]!.tools?.map((t) => t.name), '不给 tools ⇒ 全集').toEqual(['bash', 'read', 'write'])
   })
 
   it('★ 参数的 schema 反映了角色（role 的 enum = 声明名；声明了角色就不给 `tools` 旋钮）', () => {

@@ -29,7 +29,7 @@ const mkTool = (name: string): Tool => ({
 })
 
 const OPTS: McpToolServerOptions = {
-  tools: [mkTool('read_file')],
+  tools: [mkTool('read')],
   callTool: async (name) => ({ content: `ran:${name}`, isError: false }),
   serverInfo: { name: 'daluo', version: '9.9.9' },
 }

@@ -47,7 +47,7 @@ describe('bash-rules 匹配（token 前缀 first-match）', () => {
 
 describe('Policy Profile 三档 + DSL 接入', () => {
   const metaOf = (n: string): ToolMetadata | undefined =>
-    n === 'bash' ? { readOnly: false, shell: true } : n === 'read_file' ? { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } } : n === 'write_file' ? { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } } : undefined
+    n === 'bash' ? { readOnly: false, shell: true } : n === 'read' ? { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } } : n === 'write' ? { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } } : undefined
   const callFor = (toolName: string, input: Record<string, unknown>) => ({ toolCallId: 'c1', toolName, input, meta: metaOf(toolName) }) as import('../../src/hooks/decision-points.ts').ToolPreExecution
 
   it('danger-full（缺省）：普通 bash 自动放行注入 cwd，无哨兵', () => {
@@ -58,10 +58,10 @@ describe('Policy Profile 三档 + DSL 接入', () => {
     expect(((out.kind === 'allow' ? out.input : {}) as Record<string, unknown>).cwd).toBe(resolve('/ws'))
   })
 
-  it('read-only：read_file 自动；write_file/非只读 bash 降 ask', () => {
+  it('read-only：read 自动；write/非只读 bash 降 ask', () => {
     const p = createPolicy({ cwd: resolve('/ws'), profile: 'read-only' })
-    expect(p(callFor('read_file', { path: '/ws/a.ts' })).kind).toBe('allow')
-    expect(p(callFor('write_file', { path: '/ws/b.ts', content: 'x' })).kind).toBe('ask')
+    expect(p(callFor('read', { path: '/ws/a.ts' })).kind).toBe('allow')
+    expect(p(callFor('write', { path: '/ws/b.ts', content: 'x' })).kind).toBe('ask')
     expect(p(callFor('bash', { command: 'cat /ws/x' })).kind).toBe('allow') // 只读安全命令自动
     expect(p(callFor('bash', { command: 'touch /ws/x' })).kind).toBe('ask') // 副作用 → ask
   })

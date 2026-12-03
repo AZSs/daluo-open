@@ -66,7 +66,7 @@ export class CircuitBreaker {
 
 /**
  * 高风险工具（P1-09「声明驱动高风险集合」）：
- * - **内置四个永远在**（bash / edit / write_file / multiedit）——声明只能**加**不能摘（摘掉等于用一条
+ * - **内置四个永远在**（bash / edit / write / multiedit）——声明只能**加**不能摘（摘掉等于用一条
  *   声明关掉安全门）；
  * - 工具可以在自己的 `Tool.guardianReview = true` 里**声明**「我也要审」，dispatch 会把它放进
  *   `ToolExecution.meta.guardianReview`；这里同时认 name 与 meta。

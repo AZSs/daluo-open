@@ -82,21 +82,21 @@ describe('REPL 接进 dispatch（R-01）', () => {
     type 判定 = import('../../src/hooks/decision-points.ts').PreExecuteOutcome
     decision.on('tools/pre-execute', (exec: { toolName: string; toolCallId: string }, next: () => 判定): 判定 => {
       见过.push({ toolName: exec.toolName, toolCallId: exec.toolCallId })
-      // 对**内层**的 read_file 直接拒（生产里这由路径/凭据/规则等条件决定；这里只验接线）
-      if (exec.toolName === 'read_file') return { kind: 'deny', reason: 'MUTATION-内层被 policy 拒' }
+      // 对**内层**的 read 直接拒（生产里这由路径/凭据/规则等条件决定；这里只验接线）
+      if (exec.toolName === 'read') return { kind: 'deny', reason: 'MUTATION-内层被 policy 拒' }
       return next() // waterfall：不表态就交回下游（默认 allow）
     })
     void createPolicy
     await new AgentRunner().run({
       prompt: '读一下', sessionId: 's-repl-policy', logFile: join(cwd, 's.jsonl'),
       llm: sequencedLlm([
-        { toolCalls: [call('c1', 'repl', { script: 'return await tools.read_file({ path: "a.txt" })' })] },
+        { toolCalls: [call('c1', 'repl', { script: 'return await tools.read({ path: "a.txt" })' })] },
         { content: '好' },
       ]),
       tools: [readFileTool], env: { cwd }, decision,
     })
-    // ① 内层 read_file **确实走了 pre-execute**（同一套 listener）
-    expect(见过.map((x) => x.toolName)).toEqual(['repl', 'read_file'])
+    // ① 内层 read **确实走了 pre-execute**（同一套 listener）
+    expect(见过.map((x) => x.toolName)).toEqual(['repl', 'read'])
     // ② 内层的合成 toolCallId 带父调用前缀（排障时能把内层与父调用对上）
     expect(见过[1]!.toolCallId).toMatch(/^c1#repl\d+$/)
     // ③ 拒绝真的传回脚本与结果（不是被吞掉）
