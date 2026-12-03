@@ -44,6 +44,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { 规范工具名 } from './tools/names.ts'
 import type { AgentProfileRoot } from './profile-roots.ts'
 import type { SubagentRole } from './tools/subagent.ts'
 import { splitFrontmatter, type FrontmatterValue } from '../skill/fs-provider.ts'
@@ -155,7 +156,9 @@ export function parseAgentProfile(name: string, text: string, source = `<${name}
   const model = typeof data.model === 'string' ? data.model.trim() : undefined
   if (model !== undefined && model === '') throw new Error(`agent 档 ${name}：model 不得为空串（不要就整行删掉）`)
   const description = typeof data.description === 'string' ? data.description.trim() : undefined
-  const tools = listOf(name, 'tools', data.tools)
+  // 旧名归一（`T-04`）：档是用户手写配置，`tools: [read_file]` 这类旧写法改名后要照旧可用，
+  // 否则 `narrowTools` 会抛「装配目录里没有」→ 服务端每个请求 400。
+  const tools = listOf(name, 'tools', data.tools)?.map(规范工具名)
   const mcp = listOf(name, 'mcp', data.mcp, { 允许空: true })
   const skills = listOf(name, 'skills', data.skills, { 允许空: true })
   const subagents = listOf(name, 'subagents', data.subagents, { 允许空: true })

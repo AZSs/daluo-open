@@ -199,8 +199,10 @@ describe('结构门：工具名单一来源（names.ts）', () => {
     ].join('\n')
     const unevaluated = [...rendered.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0])
     expect(unevaluated, `渲染后残留插值：${[...new Set(unevaluated)].join(', ')}`).toEqual([])
-    // 反向自检：渲染文本里应真出现工具名（否则「没有插值」可能只是因为整段没渲染）
-    expect(rendered).toContain('read')
+    // 反向自检：渲染文本里应真出现工具名（否则「没有插值」可能只是因为整段没渲染）。
+    // **用词边界而不是子串**：`'read_file'` 也包含 `'read'`，子串断言会让「改回旧名」照样绿。
+    expect(rendered).toMatch(/(?<![\w-])read(?![\w-])/)
+    expect(rendered, '渲染文本里不该再出现旧名').not.toMatch(/read_file/)
   }, 30_000)
 })
 

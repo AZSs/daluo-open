@@ -25,11 +25,14 @@ import {
   restoreCheckpoint,
   type ThreadTurn,
   type ThreadView,
+  EDIT,
+  MULTIEDIT,
+  WRITE_FILE,
   规范工具名,
 } from '@daluo/core/internal'
 
 /** 会改文件的工具（与 `workspace/mutation-checkpoint.ts` 的 `FILE_MUTATING` 同一组）。 */
-const 文件工具: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit'])
+const 文件工具: ReadonlySet<string> = new Set([WRITE_FILE, EDIT, MULTIEDIT])
 
 /** 一「轮」在文件统计里的定位（从 thread 投影算；不携带内容，只带位置与路径）。 */
 export interface 回合定位 {

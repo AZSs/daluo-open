@@ -78,8 +78,11 @@ describe('工具目录（G2-26）', () => {
     expect(首行条数).toBeDefined()
     const 列出的 = 行s.slice(1).filter((l) => l.startsWith('  '))
     expect(列出的.length).toBe(Number(首行条数))
-    // 抽样：几个必在场的工具
-    for (const n of ['bash', 'read', 'write', 'edit']) expect(正文).toContain(n)
+    // 抽样：几个必在场的工具。**按词边界判**——`'read_file'` 也含 `'read'`，子串断言抓不住回退。
+    for (const n of ['bash', 'read', 'write', 'edit']) {
+      expect(正文).toMatch(new RegExp(`(?<![\\w-])${n}(?![\\w-])`))
+    }
+    expect(正文, '人读目录里不该再出现旧名').not.toMatch(/read_file|write_file/)
   }, 30_000)
 })
 

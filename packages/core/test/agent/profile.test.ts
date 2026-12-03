@@ -55,6 +55,9 @@ describe('parseAgentProfile（纯函数）', () => {
     expect(c.tools).toEqual(['read', 'grep'])
     expect('model' in c, '没声明就不该有这个键').toBe(false)
     expect('mcp' in c).toBe(false)
+
+    // 旧名归一（T-04）：用户手写的 `read_file` 不能因为改名变成「装配目录里没有的工具」（服务端会 400）。
+    expect(parseAgentProfile('z', 档文本('tools: read_file, write_file')).tools).toEqual(['read', 'write'])
   })
 
   it('★ 不认识的键一律抛（把 tools 拼成 tool 会静默「不收窄」——那是安全面失效）', () => {

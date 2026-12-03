@@ -19,7 +19,7 @@ import { DEFAULT_SKILL_FACTS, 应用技能钩子, 替换参数占位 } from '../
 import type { SkillRuntime } from '../../skill/runtime.ts'
 import { skillDeclarationsOf } from '../../skill/provider.ts'
 import type { SkillCandidate } from '../../skill/provider.ts'
-import { SKILL } from './names.ts'
+import { SKILL, 规范工具名 } from './names.ts'
 
 export const SKILL_TOOL_NAME = SKILL
 
@@ -222,8 +222,9 @@ export function createSkillTool(opts: SkillToolOptions): Tool {
        * 教模型「那你可以用」。所以只给**禁令本身**，把「不强制」这条事实留给**配置者**（注册表的 warn），
        * 不进模型上下文。
        */
+      // 旧名归一（T-04）：旧技能写 `write_file` 时，别让模型被告知一个不存在的名字。
       const 约束 = 声明.disallowedTools.length > 0
-        ? `本技能要求：加载后不要使用这些工具——${声明.disallowedTools.join('、')}\n`
+        ? `本技能要求：加载后不要使用这些工具——${声明.disallowedTools.map(规范工具名).join('、')}\n`
         : ''
       const 钩子 = 声明.hooks.length > 0
         ? `本技能声明了 hooks（${声明.hooks.join('、')}）——本版**不执行**它们（只做解析与告知）\n`
