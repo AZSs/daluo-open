@@ -7,6 +7,7 @@
  * 生命周期是**本次 run**：这里是进程内运行态，不落日志、不参与 fold。run 结束（或技能卸载）就清掉，
  * 所以它**不是**「这条命令永久免问」——那要写 `permission.rules`（设置里的持久规则）。
  */
+import { 规范工具名 } from '../agent/tools/names.ts'
 import type { PermissionRule } from '../agent/permission-rules.ts'
 
 /**
@@ -23,7 +24,8 @@ export function 解析允许工具(声明: readonly string[]): PermissionRule[] 
     if (项 === '') continue
     const m = /^([A-Za-z0-9_-]+)(?:\((.*)\))?$/.exec(项)
     if (m === null) continue // 坏形状：丢掉这一项
-    const tool = m[1]!
+    // 旧技能可能还写着 `read_file`/`write_file`（改名前的 CC 生态写法）：按规范名收进授权表。
+    const tool = 规范工具名(m[1]!)
     const 前缀原文 = m[2]?.trim()
     const prefix = 前缀原文 === undefined || 前缀原文 === '' ? undefined : 前缀原文.replace(/\*+$/, '').trim()
     出.push({ action: 'allow', tool, ...(prefix === undefined || prefix === '' ? {} : { prefix }) })

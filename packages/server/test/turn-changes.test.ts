@@ -62,7 +62,7 @@ describe('定位回合', () => {
     const view = 视图([
       { seq: 1, role: 'user' },
       { seq: 10, role: 'assistant', toolCalls: [工具调用('edit', { path: '/tmp/w/a.txt' })] },
-      { seq: 20, role: 'assistant', toolCalls: [工具调用('read_file', { path: '/tmp/w/a.txt' }), 工具调用('write_file', { path: '/tmp/w/b.md' }, 'error')] },
+      { seq: 20, role: 'assistant', toolCalls: [工具调用('read', { path: '/tmp/w/a.txt' }), 工具调用('write', { path: '/tmp/w/b.md' }, 'error')] },
       { seq: 30, role: 'user' },
       { seq: 40, role: 'assistant', toolCalls: [工具调用('multiedit', { paths: ['/tmp/w/c.ts'] })] },
     ])
@@ -85,7 +85,7 @@ describe('computeTurnChanges（真快照 diff）', () => {
       { seq: 1, role: 'user' },
       { seq: 10, role: 'assistant', toolCalls: [工具调用('edit', { path: join(cwd, 'a.txt') })] },
       { seq: 20, role: 'user' },
-      { seq: 30, role: 'assistant', toolCalls: [工具调用('write_file', { path: 'b.md' })] },
+      { seq: 30, role: 'assistant', toolCalls: [工具调用('write', { path: 'b.md' })] },
     ])
     const result = await computeTurnChanges({ cwd, view })
     expect(result.ok).toBe(true)
@@ -101,7 +101,7 @@ describe('computeTurnChanges（真快照 diff）', () => {
     await writeFile(join(cwd, 'a.txt'), 'a\n')
     const view = 视图([
       { seq: 1, role: 'user' },
-      { seq: 10, role: 'assistant', toolCalls: [工具调用('write_file', { path: join(cwd, 'a.txt') }, 'error')] },
+      { seq: 10, role: 'assistant', toolCalls: [工具调用('write', { path: join(cwd, 'a.txt') }, 'error')] },
     ])
     const result = await computeTurnChanges({ cwd, view })
     // 没有快照 ⇒ 如实 ok:false + 原因（不编 0 改动卡片）
@@ -116,7 +116,7 @@ describe('computeTurnChanges（真快照 diff）', () => {
     await 打点(cwd, 'before', 10)
     const view = 视图([
       { seq: 1, role: 'user' },
-      { seq: 10, role: 'assistant', toolCalls: [工具调用('write_file', { path: '/etc/hosts' })] },
+      { seq: 10, role: 'assistant', toolCalls: [工具调用('write', { path: '/etc/hosts' })] },
     ])
     expect((await computeTurnChanges({ cwd, view })).turns).toEqual([])
   })
@@ -134,7 +134,7 @@ describe('undoLastTurn（只允许最后一轮）', () => {
       { seq: 1, role: 'user' },
       { seq: 10, role: 'assistant', toolCalls: [工具调用('edit', { path: join(cwd, 'a.txt') })] },
       { seq: 20, role: 'user' },
-      { seq: 30, role: 'assistant', toolCalls: [工具调用('write_file', { path: 'b.md' })] },
+      { seq: 30, role: 'assistant', toolCalls: [工具调用('write', { path: 'b.md' })] },
     ])
 
     const 先撤早的 = await undoLastTurn({ cwd, view, key: 1 })

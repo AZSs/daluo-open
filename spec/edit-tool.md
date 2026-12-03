@@ -5,30 +5,30 @@
 
 ## Problem Statement
 
-现有 read_file（读）/write_file（整写）无**局部修改**能力——agent 改大文件只能整写覆盖（重、易错、无 diff）。需要 edit：old_string→new_string 精确局部替换，改动小、可控、可验证。
+现有 read（读）/write（整写）无**局部修改**能力——agent 改大文件只能整写覆盖（重、易错、无 diff）。需要 edit：old_string→new_string 精确局部替换，改动小、可控、可验证。
 
 ## Solution
 
-`edit(path, old_string, new_string, replace_all?)`：简单精确替换——old_string 必须唯一（0 次 not found / >1 次 ambiguous 提示 / replace_all 全换）。**read-first**（改前须 read_file 过该文件）经 dispatch 只读门强制。edit 只管改（view 归 read_file）。
+`edit(path, old_string, new_string, replace_all?)`：简单精确替换——old_string 必须唯一（0 次 not found / >1 次 ambiguous 提示 / replace_all 全换）。**read-first**（改前须 read 过该文件）经 dispatch 只读门强制。edit 只管改（view 归 read）。
 
 ### 决策记录（wayfinder ticket 01 + 02 实现决策）
 
 - edit = 简单精确替换（对齐 sirius edit.ts / Claude Code）。**这句话里的「不引入 multiedit」已经被本仓自己的实践推翻**：`multiedit` 后来落了（批3 `73d783c`，多文件多条、按序应用、先全量校验再写）—— 保留这句是为了留痕，不要再拿它当依据（`apply_patch` 仍然不做，见文末演进节）。
-- **edit 只管改**：无 view（read_file 读 / edit 改 / write_file 整写，职责清晰）。
-- **read-first 只读门**：dispatch 层维护「已 read_file 集合」——read_file 成功记 path；edit 检查 path ∈ readSet，否则 error「需先 read_file」。不跟踪 write 覆盖（过期靠 old_string 唯一匹配天然防——write 后 old_string 不在→not found、在→内容匹配安全）。
+- **edit 只管改**：无 view（read 读 / edit 改 / write 整写，职责清晰）。
+- **read-first 只读门**：dispatch 层维护「已 read 集合」——read 成功记 path；edit 检查 path ∈ readSet，否则 error「需先 read」。不跟踪 write 覆盖（过期靠 old_string 唯一匹配天然防——write 后 old_string 不在→not found、在→内容匹配安全）。
 
 ### 领域语言
 
-**read-first**：edit 前须已 read_file 过该文件（防 agent 盲改猜串）。
-**readSet**：dispatch 层进程内运行态（豁免进日志），记录本轮已 read_file 的文件路径。
+**read-first**：edit 前须已 read 过该文件（防 agent 盲改猜串）。
+**readSet**：dispatch 层进程内运行态（豁免进日志），记录本轮已 read 的文件路径。
 _Avoid_: 严格脏跟踪（dispatch 硬编码感知写工具，违背工具可替换）。
 
 ## User Stories
 
 1. 作为 agent，我想 edit(path, old_string, new_string) 精确替换一段代码，以便小改动不整写。
 2. 作为 agent，我想 old_string 唯一时安全替换、>1 次时被提示（用 replace_all 或加上下文），以便不误改多处。
-3. 作为核心，我想 edit 前须已 read_file（read-first），以便 agent 不盲改猜串。
-4. 作为 agent，我想 edit 后靠 read_file + bash test 验证改动，以便确认改对了。
+3. 作为核心，我想 edit 前须已 read（read-first），以便 agent 不盲改猜串。
+4. 作为 agent，我想 edit 后靠 read + bash test 验证改动，以便确认改对了。
 
 ## Implementation Decisions
 
@@ -52,7 +52,7 @@ export const editTool: Tool = {
 }
 ```
 
-- 出现 0 次 → error「not found（old_string 不存在，可能文件已变——先 read_file）」。
+- 出现 0 次 → error「not found（old_string 不存在，可能文件已变——先 read）」。
 - 出现 >1 次且非 replace_all → error「ambiguous（出现 N 次，用 replace_all 或加更多上下文）」。
 - 唯一 或 replace_all → 替换，返回成功（含改后行数等确认）。
 - 失败（fs 错误）→ error result（工具错误是结果）。
@@ -60,8 +60,8 @@ export const editTool: Tool = {
 ### 2. read-first 只读门（dispatch 层）
 
 - dispatch 维护 `readSet: Set<string>`（进程内运行态，豁免进日志）。
-- `read_file` 工具 run 成功 → dispatch 记 path 进 readSet。
-- `edit` 工具 dispatch 前检查：`path ∈ readSet`？否则 error「edit 需先 read_file：<path>」（拦截，不调工具 run）。
+- `read` 工具 run 成功 → dispatch 记 path 进 readSet。
+- `edit` 工具 dispatch 前检查：`path ∈ readSet`？否则 error「edit 需先 read：<path>」（拦截，不调工具 run）。
 - readSet 放哪：dispatch 是 scheduler step（run 内 ctx）——进程内运行态。**跨 run 保留**（2026-10-22 定案，见文末演进节「凭据按会话存活」）。
 
 ### 3. daluoTools 注册
@@ -71,19 +71,19 @@ edit 进 daluoTools（tools/index.ts）；policy（cwd 内）+ sandbox 兼容—
 ## Testing Decisions
 
 - **测什么**：edit 替换行为 + read-first 门。
-- **好测试的样子**：①edit 唯一 old_string 替换成功（文件内容更新）；②old_string 出现 0 次 → error not found；③出现 2 次非 replace_all → error ambiguous；④replace_all 全换；⑤未 read_file 就 edit → error 需先 read；⑥read_file 后 edit 放行；⑦policy cwd 内 edit、cwd 外拒。
+- **好测试的样子**：①edit 唯一 old_string 替换成功（文件内容更新）；②old_string 出现 0 次 → error not found；③出现 2 次非 replace_all → error ambiguous；④replace_all 全换；⑤未 read 就 edit → error 需先 read；⑥read 后 edit 放行；⑦policy cwd 内 edit、cwd 外拒。
 - **在哪测**：`packages/core/test/agent/tools/edit.test.ts`（真实临时文件）+ read-first 门集成（tool 循环）。
 - **seam 确认**：测 editTool.run（替换行为）+ dispatch 只读门（read-first）。
 
 ## Out of Scope
 
 - diff patch / apply_patch / multiedit（复杂批量——后续按需）。
-- view 能力（read_file 已有）。
+- view 能力（read 已有）。
 - 严格脏跟踪（dispatch 感知写工具——侵入，规避）。
 
 ## Further Notes
 
-- **write 覆盖过期**：不跟踪 write（只读门）——write_file 后 edit 若 old_string 还在（未改那处）安全；改了则 not found 提示先 read。natural protection。
+- **write 覆盖过期**：不跟踪 write（只读门）——write 后 edit 若 old_string 还在（未改那处）安全；改了则 not found 提示先 read。natural protection。
 - **readSet 生命周期（2026-10-22 改判）**：**按会话**存活，跨 run 不重置（`file-gate.ts` 的 `会话文件态`）。原裁定「跨 run 重新 read 更安全」不成立——防陈旧本来靠 mtime 比对，而那条比对跟着 `fileState` 一起跨 run 才不会被跳过。证据与判据见文末演进节。
 - edit 是 A1a，grep/glob（A1b）是定位工具——edit 补"改"，read 补"看"，完整闭环在 ticket 04。
 
@@ -116,7 +116,7 @@ edit 进 daluoTools（tools/index.ts）；policy（cwd 内）+ sandbox 兼容—
 全都对不上时，找最像的等长窗口（相似度 ≥ **0.65**，与上游同一个阈值），在错误里点名：
 
 ```
-old_string not found（文件可能已变，先 read_file）。**最像的是第 2-4 行**（相似度 0.97）。
+old_string not found（文件可能已变，先 read）。**最像的是第 2-4 行**（相似度 0.97）。
 差在第 3 行：期望 `return a + 2;`，实际 `return a + 1;`。相似度再高也不替你改（差一个字符
 可能是另一个分支）——照着上面那行把 old_string 抄准。
 ```
@@ -199,8 +199,8 @@ old_string 出现 3 次（ambiguous）——位置：第 1 行、第 3 行、第
 
 | 上游命令 | 本仓对应物（证据） |
 |---|---|
-| `view` | `read_file`（+ 大文件 offset/limit 分段、结果预算、二进制/编码如实标注） |
-| `create` | `write_file`（+ read-first 门、原子写、同路径串行） |
+| `view` | `read`（+ 大文件 offset/limit 分段、结果预算、二进制/编码如实标注） |
+| `create` | `write`（+ read-first 门、原子写、同路径串行） |
 | `str_replace` | `edit`（唯一匹配 + **五级降级寻址** `G2-07` + 相似度指路 `G2-08`）、`multiedit`（多文件多条） |
 | `insert`（按**行号**插入） | **不做**：行号会漂（前面插一行，后面全挪），而本仓用**锚点**（`old_string` 唯一命中）定位 —— 同一件事更稳的写法；真需要「在某行前插」就把它写成一条 edit（锚点 = 那一行本身） |
 | `undo_edit` | **不做**（工具面）：模型自己知道刚写了什么，改回去就是一条 edit；**用户面**另有两条真路径 —— `daluo rewind`（快照回退）与 `daluo session revert`（对话 + 文件一起回到某条消息） |
@@ -209,7 +209,7 @@ old_string 出现 3 次（ambiguous）——位置：第 1 行、第 3 行、第
 
 **不做**（与 `apply_patch` 同一条既有裁定：`spec/compat-sirius.md` 的对账表明写「apply_patch/notebook 不做」）：
 
-- `.ipynb` **就是 JSON 文本** —— `read_file` 读得到、`edit`/`multiedit` 改得了（`G2-23` 那片核过）；
+- `.ipynb` **就是 JSON 文本** —— `read` 读得到、`edit`/`multiedit` 改得了（`G2-23` 那片核过）；
 - 按 cell 的结构化编辑=**又一套格式**（cell 数组、`source` 是字符串数组、执行计数、输出块），多一套就多一类「模型写得像但跑不通」的错误；
 - **触发条件**：真出现「模型反复把 `.ipynb` 改坏（JSON 语法错 / source 数组形状错）」的现场 → 第一步是**写前校验**（改完立刻 `JSON.parse` 验一次并在失败时如实报），不是新工具。
 
@@ -234,10 +234,10 @@ old_string 出现 3 次（ambiguous）——位置：第 1 行、第 3 行、第
 # 演进（2026-10-22）：read-first 凭据**按会话**存活（改自「跨 run 重新 read」）
 
 **改判的起因是一条被反复触发的拒绝**。真实会话日志（本仓 `.daluo/sessions` 79 份）里
-`edit 需先 read_file` 出现 10 次，逐条回溯**事件序**后发现：**8 次是同一路径之前确实读过**——
-只不过那次 `read_file` 在**上一轮**（上一个 `run`），而 `readSet` 随 run 重建 ⇒ 拒。
-同一份日志里 `read_file` 调用 154 次，其中 `cua-driver.ts` 被**整份读了 36 次**（去重 stub 也随 run 失效）。
-模型的应对只有一个：再读一遍。代价是白烧 token、白等一个来回，而文案还在说「需先 read_file」——
+`edit 需先 read` 出现 10 次，逐条回溯**事件序**后发现：**8 次是同一路径之前确实读过**——
+只不过那次 `read` 在**上一轮**（上一个 `run`），而 `readSet` 随 run 重建 ⇒ 拒。
+同一份日志里 `read` 调用 154 次，其中 `cua-driver.ts` 被**整份读了 36 次**（去重 stub 也随 run 失效）。
+模型的应对只有一个：再读一遍。代价是白烧 token、白等一个来回，而文案还在说「需先 read」——
 它读过了，这句话对它就是假话（本仓一以贯之的那条：**文案必须对得上事实**）。
 
 **原裁定为什么不成立**：`spec` 里写着「跨 run 重新 read——防过期，比跨 run 保留更安全」。但**防陈旧不是靠重建
@@ -250,7 +250,7 @@ readSet**，而是靠 `fileState` 里的 mtime 比对（`cur > stamp.mtimeMs` �
    `createAgentSession` 是**每轮 new 一个**，状态挂 runner 上那些入口等于没改。
 2. `runner.ts` 的两行 `new Set()`/`new Map()` 换成 `取会话文件态(sessionId)`（净增 0 行——本文件在 1302 行的
    ceiling 上，动它先算行数）。
-3. 拒绝文案补全**另两种同样要重读的情形**：`edit 需先 read_file：<path>（本会话没读过它，或读过的内容已被压缩出上下文）`。
+3. 拒绝文案补全**另两种同样要重读的情形**：`edit 需先 read：<path>（本会话没读过它，或读过的内容已被压缩出上下文）`。
 
 **判据（4 条）**：①跨 run（真 `AgentRunner`：第一轮 read、第二轮 edit）⇒ 放行且文件真改；②同一 runner 的
 **另一个会话**（另一份日志）⇒ 照拒（凭据不串）；③`取会话文件态` 同键同份 / 异键互不可见；④上限 64 个会话，
@@ -258,10 +258,10 @@ readSet**，而是靠 `fileState` 里的 mtime 比对（`cur > stamp.mtimeMs` �
 **变异 3/3 真红**：退回「每 run 新建」⇒ ①红；忽略会话键（全共用一份）⇒ ②红；去掉上限 ⇒ ④红。
 
 **如实记两条边界**：
-- **压缩后凭据仍成立**：压缩把早先的 `read_file` 结果挤出上下文后，`readSet` 里的凭据不会自动撤销 ⇒ 模型可能
+- **压缩后凭据仍成立**：压缩把早先的 `read` 结果挤出上下文后，`readSet` 里的凭据不会自动撤销 ⇒ 模型可能
   「读过但现在手里没有」地编辑。这不是本刀引入的（同一 run 内压缩与 readSet 从来就并存），但跨 run 存活让它
   更容易出现。**重估条件**：出现「压缩后 edit 到它没看过的现状」的现场（日志里能对上：`compaction` 事件之后
-  紧跟一条 `edit`，而那次 `read_file` 在压缩前且被遮蔽）。
+  紧跟一条 `edit`，而那次 `read` 在压缩前且被遮蔽）。
 - **路径按模型给的字符串原样记**（`tool-dispatch.ts` 的 `filePaths`，不归一化）：同一个文件 `src/a.ts` 与
   `/abs/src/a.ts` 是两个键 ⇒ 仍会拒。真日志里这种形态目前只见到 1 次（`cua-driver.ts` 那回），先不动——
   归一化要连 policy 的越界判定一起想（那是另一层），不在本条里。
@@ -297,12 +297,12 @@ Jupyter 自己写出来的形状（1 空格缩进、`source` 是「一行一项�
 实测先撞到的是另一头：A 形态**必然**找不到，而报错是
 
 ```
-old_string not found（文件可能已变，先 read_file）
+old_string not found（文件可能已变，先 read）
 ```
 
 **「文件可能已变」是假话**——一个字节都没变，变的是**存法**（换行被转义、多行被拆项、代码被引号包着）。
-模型照这句话的指引只会去 `read_file` 再用**同一个形状**重试。这与本文件 2026-10-22 那节同一条病
-（「文案还在说『需先 read_file』——它读过了，这句话对它就是假话」）：**文案必须对得上事实**。
+模型照这句话的指引只会去 `read` 再用**同一个形状**重试。这与本文件 2026-10-22 那节同一条病
+（「文案还在说『需先 read』——它读过了，这句话对它就是假话」）：**文案必须对得上事实**。
 
 **修法**（`edit-core.ts` 的 `找不到的话`）：未命中且 ①`old_string` 含换行 ②文件本身是一份 JSON
 （`{`/`[` 开头且 `JSON.parse` 成功、≤2MB）⇒ 换成说清形状的话，并给两条能走通的路：
@@ -345,8 +345,8 @@ old_string not found（文件可能已变，先 read_file）
 **修法**：`替换首处()` 按字面量插入，两条路统一。
 
 **③ 认不出的编码被静默按 UTF-8 写回**
-原先裸 `readFile(path,'utf8')` + 写回 utf8 ⇒ **GBK 文件整份变乱码**（`read_file` 明明能解码）。
-**修法**：与 `read_file` 同一个解码器（`解码文本` + `文件字符集声明`），并用 `解码可写回()` 判定：
+原先裸 `readFile(path,'utf8')` + 写回 utf8 ⇒ **GBK 文件整份变乱码**（`read` 明明能解码）。
+**修法**：与 `read` 同一个解码器（`解码文本` + `文件字符集声明`），并用 `解码可写回()` 判定：
 - `如实` 非空（**没认出来**是什么编码）⇒ **fail loud、一个字节都不动**；
 - 认出来但不支持写回（GBK 等 Node 没有编码器）⇒ **fail loud** 并指路（`iconv` 转 UTF-8 再改）；
 - 支持（UTF-8 / UTF-16LE / Latin-1）⇒ 按**原编码**写回，**BOM 一并补回**（`TextDecoder` 会吃掉它）。
@@ -370,7 +370,7 @@ old_string not found（文件可能已变，先 read_file）
 符号链接用 `lstatSync().isSymbolicLink()`、并发用 `Promise.all` 真并发。
 
 **变异 12 处逐个实跑变红**。其中**5 处第一版不红**（判据太弱，已补钉）：
-`write_file` 规模未知 · 阈值边界 · `可写回` 恒 true · `realpath` · multiedit 锁 ·
+`write` 规模未知 · 阈值边界 · `可写回` 恒 true · `realpath` · multiedit 锁 ·
 精确路尾换行 · 缩进两个遗漏级别 —— 这些修复当时**完全不可证**，等于没修。
 
 ### 仍然没做的（如实记）
@@ -380,4 +380,4 @@ old_string not found（文件可能已变，先 read_file）
 - **Latin-1 的 `0x80–0x9F`**：WHATWG label 别名下这几个码位改坏（罕见）。
 - **降级路 `replace_all` 的重叠窗口**：`'  a\n  a\n  a\n'` + `old='a\na'` 全换会消费相邻匹配
   （既有问题，非本次引入）。
-- **悬空软链**：`realpath` 失败回退到链接路径 ⇒ 会把软链换成普通文件（`edit` 到不了，`write_file` 到得了）。
+- **悬空软链**：`realpath` 失败回退到链接路径 ⇒ 会把软链换成普通文件（`edit` 到不了，`write` 到得了）。

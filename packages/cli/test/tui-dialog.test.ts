@@ -133,7 +133,7 @@ describe('dialogRows（面板长什么样）', () => {
 
   it('★ 教训候选（intent=lesson）：说明列**折行**不裁——裁掉尾巴正好切掉证据', () => {
     // 真形状：label = `序 cue`，说明 = 该怎么做 + 次数 + 证据。宽 40 下裁的话证据一定没了
-    const 说明 = '先 `read_file` 它再 edit——工具拒绝对没读过的文件动手 · 2 次 / 2 会话 · 证据：s-a.jsonl#3 s-b.jsonl#3'
+    const 说明 = '先 `read` 它再 edit——工具拒绝对没读过的文件动手 · 2 次 / 2 会话 · 证据：s-a.jsonl#3 s-b.jsonl#3'
     const rows = dialogRows(openDialog('select', '教训候选', [项('序 要 edit 一个没读过的文件', 说明)], 'note', 'lesson'), 40)
     const 全文 = rows.map((r) => r.text).join('\n')
     expect(全文, '★ 证据被裁掉了（那是唯一能回去核对的信息）').toContain('s-a.jsonl#3')

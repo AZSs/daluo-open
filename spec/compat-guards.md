@@ -179,7 +179,7 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
 # 4s 后仍未返回 → RESULT: STILL BLOCKED 4000ms 后仍未返回
 ```
 
-`read_file` 走 `fs/promises.readFile`，**不接受 AbortSignal、链上无任何超时** → 读到 FIFO / `/dev/stdin`
+`read` 走 `fs/promises.readFile`，**不接受 AbortSignal、链上无任何超时** → 读到 FIFO / `/dev/stdin`
 这类特殊文件即**永久挂住整个 run**。这就是「per-tool 超时必须接线」的真实依据
 （**修正**：本表初稿曾把理由写成「MCP/LSP 可能挂死」，实读后不成立——它们各自都有 15s 内部超时）。
 

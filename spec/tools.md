@@ -20,8 +20,8 @@ _Avoid_: 把工具参数校验放执行器里（用 schema 声明，LLM 按 sche
 
 ## User Stories
 
-1. 作为 agent，我想调 `read_file(path)` 读文件内容，以便看到代码再决策。
-2. 作为 agent，我想调 `write_file(path, content)` 写文件，以便产出代码/文本。
+1. 作为 agent，我想调 `read(path)` 读文件内容，以便看到代码再决策。
+2. 作为 agent，我想调 `write(path, content)` 写文件，以便产出代码/文本。
 3. 作为 agent，我想调 `bash(command)` 跑命令（读 stdout/stderr/exit code），以便执行/验证。
 4. 作为核心，我想每个工具带 JSON schema 参数声明，以便喂给 LLM 的 tools 参数。
 5. 作为核心，我想工具失败返回结构化结果而非 throw，以便 LLM 能看错误继续（工具错误是输入不是崩溃）。
@@ -49,7 +49,7 @@ export type ToolOutcome =
 - Tool 接口在 core（tool-dispatch step 要调用/注册工具）——**核心定义抽象，不反向依赖实现**。
 - **文件状态门（演进，spec/refactor-plan 回炉2 地基 + `agent/file-gate.ts`）**：dispatch 层统一文件门（readSet + fileState run 态）——
   **read 去重**（同 offset/limit + 文件未变 + 非 dirty → 返回「内容未变」stub 引用上文，对齐上游 file_unchanged）；
-  **write_file 覆盖已存在文件须先 read_file**（新文件直接写）；**edit/write 防陈旧**（读后 mtime 变 → 拒，对齐上游 code3/7）。
+  **write 覆盖已存在文件须先 read**（新文件直接写）；**edit/write 防陈旧**（读后 mtime 变 → 拒，对齐上游 code3/7）。
   我方 write/edit 成功更新 stamp + dirty（去重失效、链式 edit 可续）。工具 run 不再自判 read-first（门在 dispatch）。
 - **「必须是普通文件」判据（2026-09-14 加，有实测复现）**：门里对**已存在**的路径要求 `stat().isFile()`，
   目录 / **FIFO** / 设备等特殊文件一律 `deny`（read/write/edit 三态都拒）。
@@ -65,9 +65,9 @@ export type ToolOutcome =
 ### 2. 三工具（`core/src/agent/tools/`）
 
 - `open_file(path, line?)`：**只发一条界面请求**（右栏预览 / TUI 预览面），不读文件内容；路径须在工作区内且是
-  普通文件，没有 UI 订阅者（SDK/headless）时返回可读错误。看内容仍用 `read_file`（见 `spec/open-file-request.md`）。
-- `read_file(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
-- `write_file(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
+  普通文件，没有 UI 订阅者（SDK/headless）时返回可读错误。看内容仍用 `read`（见 `spec/open-file-request.md`）。
+- `read(path)`：fs.readFile utf8。EACCES/ENOENT → error result。
+- `write(path, content)`：fs.writeFile（mkdir 父目录 recursive）。
 - `bash(command, { cwd?, sandbox? })`：child_process.execFile('/bin/bash', ['-c', command])，capture stdout/stderr/exit。超时（默认 120s，上限 600s）kill。**sandbox 可选**：给定 workspace（+ macOS）→ sandbox-exec 黑名单隔离（见 spec/sandbox.md）。
 
 ### 3. 执行方式
@@ -90,7 +90,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 ## Testing Decisions
 
 - **测什么**：三工具的真实行为（真实临时文件/子进程），不 mock。
-- **好测试的样子**：①read_file 读存在的文件返回内容；②read_file 读不存在文件 → error result（不 throw）；③write_file 写文件后可读到；④write_file 自动建父目录；⑤bash echo 返回 stdout；⑥bash 非零 exit → error result 带 code；⑦bash 超时 → error；⑧bash `grep` 无匹配（exit 1）→ **成功**结果 + `exitSemantics`（G2-20）。
+- **好测试的样子**：①read 读存在的文件返回内容；②read 读不存在文件 → error result（不 throw）；③write 写文件后可读到；④write 自动建父目录；⑤bash echo 返回 stdout；⑥bash 非零 exit → error result 带 code；⑦bash 超时 → error；⑧bash `grep` 无匹配（exit 1）→ **成功**结果 + `exitSemantics`（G2-20）。
 - **在哪测**：`packages/core/test/agent/tools/*.test.ts`（mkdtemp 临时目录，真实 fs/exec）。
 - **seam 确认**：只测 Tool.run 公共接口 + schema 声明存在。
 
@@ -115,10 +115,10 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 
 | 工具 | readOnly | 说明 |
 |---|---|---|
-| `read_file` | true | 读文件（含去重/防陈旧门，见 file-gate 节） |
+| `read` | true | 读文件（含去重/防陈旧门，见 file-gate 节） |
 | `open_file` | true | 请求界面打开文件/行号（不读内容；见 `spec/open-file-request.md`） |
 | `send_file` | true | 把产物**交付**给用户（预览/下载；不读内容、不渲染；见本节「交付文件」） |
-| `write_file` | false | 写/建文件（新文件可直接写；覆盖须先读） |
+| `write` | false | 写/建文件（新文件可直接写；覆盖须先读） |
 | `bash` | false | 跑命令（沙箱/权限在装配层；后台分支 `run_in_background`） |
 | `edit` | false | 精确替换（须先读） |
 | `multiedit` | false | 批量替换 |
@@ -159,7 +159,7 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 
 **边界（如实记）**：①**定时任务（schedule）未做**——它需要"到点自动开启一轮"的宿主唤醒面（与
 `waiting` 的 v1 不自动续跑同一边界），工具层只能假装有；先把「不假装」写进边界。②`monitor` 只看文件
-元数据，不读内容、不 tail 日志（内容差异用 `read_file`）。③编排工具不进 runner 运行态的那张表
+元数据，不读内容、不 tail 日志（内容差异用 `read`）。③编排工具不进 runner 运行态的那张表
 （子代理/工作流/任务查询/待办/目标/计划/工作目录仍由 runner 装配，口径见本节表格前说明）。
 
 ## Further Notes
@@ -208,9 +208,9 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 
 ## 一、图片：不是「不支持」，而是**交给视觉那条管道**（`G2-23`）
 
-`read_file` 现在按扩展名认四种图（`.png` / `.jpg` / `.jpeg` / `.gif` / `.webp`）并把它们登记进
+`read` 现在按扩展名认四种图（`.png` / `.jpg` / `.jpeg` / `.gif` / `.webp`）并把它们登记进
 **`tool/result.images`** —— 这条路本来就是为这件事存在的（MCP 截图工具走的就是它），
-`read_file` 只是补上了「本机文件」这个源头：
+`read` 只是补上了「本机文件」这个源头：
 
 - 登记的是**引用**（`path` 就是那份文件本身，不复制、不 base64），真正读盘攒 data URL 的是
   `planToolImages`（按「模型声明不声明视觉」决定发不发，判据早已钉住那条管道）；
@@ -222,11 +222,11 @@ packages/core/src/agent/tools/index.ts    # 导出 daluoTools 数组
 ## 二、PDF：**不解析**，但**指路**（`G2-04`）
 
 PDF 是二进制 + 压缩流 + 排版指令，硬解出来的是「一堆碎片化的行」—— 喂给模型**比不给更坏**
-（它会拿碎片当正文推理）。所以 `read_file` 对 `.pdf` 明确报「不解析 PDF」并给出可执行出口
+（它会拿碎片当正文推理）。所以 `read` 对 `.pdf` 明确报「不解析 PDF」并给出可执行出口
 （`pdftotext <file.pdf> - | head -200` / `mutool draw -F txt`），转出来的文本再读。
 
 同一口径铺到 **`web_fetch` 的非文本响应**：以前只有一句「仅文本类」，现在按**是什么**给各自的出口
-—— PDF ⇒ 先下载再转文本；图片 ⇒ 下载到磁盘再 `read_file`（那条路会把它当图像附件）；
+—— PDF ⇒ 先下载再转文本；图片 ⇒ 下载到磁盘再 `read`（那条路会把它当图像附件）；
 别的 ⇒ 看文本形态或下载后用能处理它的工具转。
 
 **判据**（`packages/core/test/agent/tools/read-attachments.test.ts` 7 条）：图片带附件且 `path` 是本体 /
@@ -234,7 +234,7 @@ PDF 是二进制 + 压缩流 + 排版指令，硬解出来的是「一堆碎片�
 `.pdf` 点名不解析并给转文本出口 / web_fetch 的三类响应各给各自的出口。
 **变异 5/5 真红**（不认图片 / 认了不给附件 / 过大照给 / 去掉 PDF 分支 / web_fetch 回到一句「仅文本类」）。
 
-**notebook 那半（如实记）**：`.ipynb` 本来就是 **JSON 文本** —— `read_file` 现在就能读；
+**notebook 那半（如实记）**：`.ipynb` 本来就是 **JSON 文本** —— `read` 现在就能读；
 「按 cell 编辑」是**结构化编辑**的事，归 `G2-30`（那条还开着），本片不越过它。
 
 
@@ -603,13 +603,13 @@ taskId 是顺序号（`task-1`/`task-2`…），不是猜不到的随机串，�
 
 | 工具 | 复验内容 | 实测证据 |
 |---|---|---|
-| `read_file` | 续读拼接逐字节还原 | `grep-glob.ts` 原文 43731 / 拼回 **43731** |
+| `read` | 续读拼接逐字节还原 | `grep-glob.ts` 原文 43731 / 拼回 **43731** |
 | `glob` | 非法模式 ⇒ 可行动错误（不带 `Command failed`）· 路径不存在 ⇒ 点出路径 | 「glob 模式写错了：`[`（rg 说：…）」 |
 | `glob` 兜底 | 无 rg 时路径不存在也报错 · 点名排除目录要说破 | 「兜底**不进入** node_modules / .git…」 |
 | `session_read` | 省 `to_seq` 不只读一条 | 真会话 `s-popo-…jsonl` 返回 2 条 |
 | `task_stop` | 拒停别的会话 · 空 ID 报错 · 接受 `bash:` 前缀 | 「是**别的会话**的后台任务…不替你停别人的」 |
 | `edit` | 降级+尾换行不吞行 · `$&` 字面量 · 认不出编码拒绝且**一字节不动** | `"X\nNEXT_LINE\ntail\n"` / `"A = $&0\n"` |
-| `write_file` | 悬空软链拒绝且链接还在 · 444 只读拒绝且内容不变 · **umask 022/077 下权限都保住 755** | 全过 |
+| `write` | 悬空软链拒绝且链接还在 · 444 只读拒绝且内容不变 · **umask 022/077 下权限都保住 755** | 全过 |
 | `bash` | `grep … 2>&1` 仍判「不是失败」· cwd 不存在说「没能启动」· 超时交接带 `handedOff` 且点名超时 · **忽略 SIGTERM 的孙进程收干净（`ps` 残留 0）** | 全过 |
 | `git_commit` | 认 husky 钩子（`core.hooksPath`）并点名 · 非钩子原因的失败不归咎钩子 | 「被仓库钩子拦下了（pre-commit）」/ 「git add 失败：fatal: Unable to create …lock」 |
 | `web_fetch` | **真网络**拒 `169.254.169.254` 与 `127.0.0.1` · 非 2xx 带响应正文 | 「SSRF 拦截：IP 169.254.169.254 为私网/保留地址」 |
@@ -671,7 +671,7 @@ claudecode 5/5，22.6s / 10 次。
 
 ## 演进：四核心工具的**跨工具契约**（2026-11-27，`U-29`）
 
-对 `read_file` / `write_file` / `edit` / `bash` 跑了一轮**全量回归型**对抗审查。两件事分开说：
+对 `read` / `write` / `edit` / `bash` 跑了一轮**全量回归型**对抗审查。两件事分开说：
 
 ### 一、回归：27 条已修缺陷**没有一条退步**
 
@@ -685,13 +685,13 @@ claudecode 5/5，22.6s / 10 次。
 
 | # | 级别 | 冲突 | 现场 | 修法 |
 |---|---|---|---|---|
-| ① | **P0** | `read_file` 认编码 / `edit` 保编码 / **`write_file` 没有编码概念** | GBK 的 HTML（`<meta charset="gbk">`）读成正确中文 → 原样 `write_file` 写回 ⇒ 磁盘变 **UTF-8**、meta 还说 gbk ⇒ **自相矛盾文件**，再读是 `涓枃`。UTF-16 被静默转 UTF-8、UTF-8 BOM 被丢 | `write_file` 与 `edit` 同款：读得出来且支持写回 ⇒ **原编码 + 原 BOM**；认不出（GBK 等）⇒ **fail loud、一字节不动**；新建 ⇒ UTF-8 无 BOM |
-| ② | P1 | `read_file(分段)` + `edit` 对 CRLF 的分歧 | 分段读给 LF 归一化正文；模型照抄做 `old_string` ⇒ 落行级降级 ⇒ `splice` 用 LF 拼 ⇒ `"a\r\nBETA\nz\r\n"` **混合行尾**（对 `.bat`/Windows 源码是真实破坏） | `edit` 先判文件**主导行尾**，替换内容（含 `new_string` 内层换行）统一转成它；LF 文件不受影响 |
-| ③ | P1 | `bash cat` 与 `read_file` 看到的**不是同一份** | `renderOutput` 用 `stdout.trim()` ⇒ 吃掉**前导空白**：`"  lead\nmid\n\n"` → `"lead\nmid"`，模型照抄 `old_string` 失配 | 改成**只剥尾部换行**（shell 惯例），保住前导空白与缩进。**已知边界**：尾部空行与 BOM 仍会丢 —— 要字节原文就用 `read_file` |
-| ④ | P2 | `write_file` 能写、`read_file` 读不回来 | 写含 NUL 的内容 ⇒ 再读时被判「二进制」拒绝 ⇒ **往返不可逆** | `write_file` 拦 NUL 并说清「要写二进制请用 bash」 |
+| ① | **P0** | `read` 认编码 / `edit` 保编码 / **`write` 没有编码概念** | GBK 的 HTML（`<meta charset="gbk">`）读成正确中文 → 原样 `write` 写回 ⇒ 磁盘变 **UTF-8**、meta 还说 gbk ⇒ **自相矛盾文件**，再读是 `涓枃`。UTF-16 被静默转 UTF-8、UTF-8 BOM 被丢 | `write` 与 `edit` 同款：读得出来且支持写回 ⇒ **原编码 + 原 BOM**；认不出（GBK 等）⇒ **fail loud、一字节不动**；新建 ⇒ UTF-8 无 BOM |
+| ② | P1 | `read(分段)` + `edit` 对 CRLF 的分歧 | 分段读给 LF 归一化正文；模型照抄做 `old_string` ⇒ 落行级降级 ⇒ `splice` 用 LF 拼 ⇒ `"a\r\nBETA\nz\r\n"` **混合行尾**（对 `.bat`/Windows 源码是真实破坏） | `edit` 先判文件**主导行尾**，替换内容（含 `new_string` 内层换行）统一转成它；LF 文件不受影响 |
+| ③ | P1 | `bash cat` 与 `read` 看到的**不是同一份** | `renderOutput` 用 `stdout.trim()` ⇒ 吃掉**前导空白**：`"  lead\nmid\n\n"` → `"lead\nmid"`，模型照抄 `old_string` 失配 | 改成**只剥尾部换行**（shell 惯例），保住前导空白与缩进。**已知边界**：尾部空行与 BOM 仍会丢 —— 要字节原文就用 `read` |
+| ④ | P2 | `write` 能写、`read` 读不回来 | 写含 NUL 的内容 ⇒ 再读时被判「二进制」拒绝 ⇒ **往返不可逆** | `write` 拦 NUL 并说清「要写二进制请用 bash」 |
 | ⑤ | P2 | 空文件的两种读法不一致 | 整读返回哨兵串 `(空文件——无内容可读)`、分段读返回 `""` | **未修**（模型把哨兵写回去是模型错；改哨兵会动既有文档口径）。**如实记为已知边界** |
 
-另外一条**描述自相矛盾**：`read_file` 的 description 同时写着「逐字节切片」和「行尾归一化为 `\n`」
+另外一条**描述自相矛盾**：`read` 的 description 同时写着「逐字节切片」和「行尾归一化为 `\n`」
 ——两句互斥，对 CRLF 只有后半句成立。已改成把两种读法的差异摆在明面：
 **分段/截断读 = 按行切片 + 行尾统一 `\n`；整读 = 原文（CRLF/BOM 保真）**。
 
@@ -702,7 +702,7 @@ claudecode 5/5，22.6s / 10 次。
 不会因为单工具审得再细而暴露。所以 `spec/adversarial-review.md` 的提问模板里
 已加入「跨工具契约」这一类：改任何一个写读工具，都要问一句**其它工具看到的还是同一份吗**。
 
-**判据**：`[AC-48]`（编码与行尾 5 条）+ `[AC-49]`（`cat` 与 read_file 同源）。**变异 6/6 全红**，
+**判据**：`[AC-48]`（编码与行尾 5 条）+ `[AC-49]`（`cat` 与 read 同源）。**变异 6/6 全红**，
 其中「edit 精确路不规整行尾」第一版**不红**（形态 B 靠「补尾换行」就过了）⇒ 补了「`new_string`
 内含多行 LF」那条才红 —— 又一个「判据看着严、其实没钉住」的例子。
 
@@ -715,9 +715,9 @@ claudecode 5/5，22.6s / 10 次。
 
 | 环节 | 用什么基准 | 后果 |
 |---|---|---|
-| `glob` 的输出 | **`searchPath`**（随 `path` 形态而变） | `path` 给绝对目录时返回 `sub/x.ts` ⇒ `read_file` 按 cwd 解 ⇒ `ENOENT` |
+| `glob` 的输出 | **`searchPath`**（随 `path` 形态而变） | `path` 给绝对目录时返回 `sub/x.ts` ⇒ `read` 按 cwd 解 ⇒ `ENOENT` |
 | `grep` / `glob` 的搜索根 | `process.cwd()`（**忽略 poliy 注入的 `cwd`**） | 会话在别处时会列出**工作目录之外**的文件 |
-| `read_file` / `edit` / `write_file` / `multiedit` 的输入 | **`process.cwd()`**（根本没有「会话工作目录」概念） | HTTP server 的 `opts.cwd` ≠ 进程 cwd 时，它们在错的目录里干活**且不报错** |
+| `read` / `edit` / `write` / `multiedit` 的输入 | **`process.cwd()`**（根本没有「会话工作目录」概念） | HTTP server 的 `opts.cwd` ≠ 进程 cwd 时，它们在错的目录里干活**且不报错** |
 | `git_commit` 的归属比对 | `injected.cwd ?? config.cwd`，而它**没声明 `cwdScoped`**（拿不到会话工作目录）⇒ 退回 `config.cwd` | 会话改 `ws/x.ts`、提交 `paths:['x.ts']` ⇒ **会话的劳动成果没被提交**，用户看到「没有可提交的改动」；根下同名文件若被别人改过就会被**静默提交错的那一份** |
 
 ### 修法：一个共享解析器 + 一个标志
@@ -726,7 +726,7 @@ claudecode 5/5，22.6s / 10 次。
 `会话工作目录(input)` 取 dispatch 注入的 `cwd`（取自 fold，**与 policy 的执行基点是同一个值**），
 `解析路径(path, input)` 绝对路径原样、相对路径以它为基点。
 
-- `read_file` / `edit` / `write_file` / `multiedit` / `git_commit` 全部声明 **`cwdScoped: true`**，
+- `read` / `edit` / `write` / `multiedit` / `git_commit` 全部声明 **`cwdScoped: true`**，
   并走 `解析路径`——**这是它们此前缺的那个概念**；
 - `grep` / `glob` 的搜索根与**输出**统一到同一个基点：落在基点外面就返回**绝对路径**
   （宁可变长，也不能给一个下游会解错的相对路径）；
@@ -734,7 +734,7 @@ claudecode 5/5，22.6s / 10 次。
 
 ### 附带修掉的两处
 
-- `write_file` 的「读编码 → 编码 → 原子写」**必须整段在串行锁内**：第一版把读编码放在锁外，
+- `write` 的「读编码 → 编码 → 原子写」**必须整段在串行锁内**：第一版把读编码放在锁外，
   并发的多份写各自先读、再依次拿锁 ⇒ 终态不再等于「最后提交的那份」
   （`atomic-write.test.ts` 的并发整份写当场抓到：第 9 版 vs 第 11 版）。
 - `check:verify-tools` 里判 `ps` 残留的那条**改成轮询**（原来是「等 1.6 秒」）：`check:gates` 并发跑 25 个闸时
@@ -742,7 +742,7 @@ claudecode 5/5，22.6s / 10 次。
 
 ### 判据
 
-`[AC-50]`（glob 三种 `path` 形态的输出逐条喂 `read_file` · 工作目录外必须给绝对路径）+
+`[AC-50]`（glob 三种 `path` 形态的输出逐条喂 `read` · 工作目录外必须给绝对路径）+
 `[AC-51]`（`git_commit` 提交的是会话工作目录那份 · **结构门：声明了 `cwdScoped`**）。
 **变异 4/4 全红**。
 
@@ -752,7 +752,7 @@ claudecode 5/5，22.6s / 10 次。
 ### 未修（如实记，下一轮）
 
 - `monitor` 的 `path` 仍按自己的 `{cwd}` 解，未走同一个解析器；
-- `repo_graph` 的路径是**索引根相对**，`working_directory` 切换后与 `read_file` 分叉（至少该在输出里声明基准）；
+- `repo_graph` 的路径是**索引根相对**，`working_directory` 切换后与 `read` 分叉（至少该在输出里声明基准）；
 - `subagent_stop` 不认 `task_list` 的 `subagent:<id>` 前缀，且失败时报 `kind=success`（与 `task_stop` 的修法不一致）；
 - `worktree` 描述里「用 bash 的 cwd 参数在那边执行」与 policy 的强制覆盖矛盾，应改成「先 `working_directory set`」。
 
@@ -763,7 +763,7 @@ claudecode 5/5，22.6s / 10 次。
 | # | 遗留 | 修法 |
 |---|---|---|
 | ① | `monitor` 没走共享路径解析器 | 接 `解析路径` + 补 **`pathScoped`**（它此前连**路径门**都不走！）+ `cwdScoped`；注入优先、回退 `opts.cwd`（SDK 直调用法不变） |
-| ② | `repo_graph` 是索引根相对，切工作目录后与 `read_file` 分叉 | `cwdScoped` + 相对路径**先按会话工作目录解析成绝对**、再剥索引根前缀；描述里点明两种基准 |
+| ② | `repo_graph` 是索引根相对，切工作目录后与 `read` 分叉 | `cwdScoped` + 相对路径**先按会话工作目录解析成绝对**、再剥索引根前缀；描述里点明两种基准 |
 | ③ | `subagent_stop` 不认 `subagent:<id>` 前缀，且失败报 `success` | 剥前缀（与 `task_stop` 认 `bash:` 同一口径）；没停到改 **`error`** 并区分「不存在」与「已非运行中」 |
 | ④ | `worktree` 描述让模型用 `bash` 的 `cwd`，而 policy 会**强制覆盖** | 改成只教真生效的 `working_directory`，并**明说 bash 的 cwd 会被覆盖** |
 
@@ -837,3 +837,34 @@ commit message 里的结论：
 把两行换个顺序。那些才是最可能被将来的改动引入的错法。
 
 所以：**变异要选「别人会怎么改坏它」，不是「我会怎么改坏它」**。
+
+## 演进：工具名向单字对齐（2026-12-03，`T-04`）
+
+**决定**：`read_file` → `read`、`write_file` → `write`。常量标识仍是 `READ_FILE`/`WRITE_FILE`
+（工具名单一来源 = `packages/core/src/agent/tools/names.ts`，值变了、引用点不变）。
+
+**依据**（2026-12-03 直接读参考项目源码，**不含 Tianshu**）：
+
+| 能力 | claudecode | codex | dsh | pi | opencode |
+|---|---|---|---|---|---|
+| 读 | `Read` | 无（`exec_command` 读） | `read` | `read` | `read` |
+| 写 | `Write` | 无（`apply_patch` 改） | `write` | `write` | `write` |
+
+读/写用单字的是 4/4 有该能力的项目；`read_file`/`write_file` 是少数写法。跨 harness 的模型先验
+（尤其 Claude Code 的 `Read`/`Write`）落在本仓原本就是「未注册工具」。
+
+**旧名兼容（只读侧；旧名不再注册）**：
+
+- `LEGACY_READ_FILE` / `LEGACY_WRITE_FILE` + `规范工具名(name)`：把旧名映射回规范名，认不出原样返回。
+- 接入点（都只在**读旧数据**时用，不参与新调用的派发）：`permission.rules` 匹配、技能 `allowed-tools`、
+  `DALUO_TOOL_GROUPS`、压缩「最近写过的文件」、完成门 `collectCalls`、`session-files` 所有权、
+  turn-changes、嵌套 `AGENTS.md` 注入。
+- **为什么必须做**：`write_file` 是**会改文件**的工具名。旧日志里认不出它 ⇒ 完成门的「改过文件要独立验证」
+  静默失效；用户手写的 `deny write_file` 旧规则认不出新名 ⇒ 直接绕过权限。宁可多一条映射，不要静默失效。
+
+**不做**：通用大小写折叠（不区分大小写地查工具名）。MCP / 插件工具可以真的只差大小写（例如 `Read` 与 `read`
+同时存在），折叠会静默执行错工具；参考的 5 家没有一家这么做——它们用**显式别名表** + 未命中时的
+did-you-mean / 教学提示（见 `spec/tool-registry.md` 的未知工具口径）。
+
+**判据**：`check:tools-table`（22 个工具与 `assembleTools` 最小配置逐行一致）· `npm run typecheck` 0 错误 ·
+`tool-names.test.ts` / `permission-rules` / `session-files` / `completion-guard` / `tool-groups` 的旧名用例。

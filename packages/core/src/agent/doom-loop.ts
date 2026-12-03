@@ -2,7 +2,7 @@
  * 重复调用（doom loop）检测：同一个工具、同一份入参**连续**重复 N 次 ⇒ 执行前问人一句。
  *
  * 为什么需要它（现场）：模型卡在死循环里是 agent 最常见的**静默**故障——它不会报错，只会把
- * 同一个 `read_file` / 同一个 `bash` 反复打十几遍，每次都"成功"、每次都一样。用户看到的是
+ * 同一个 `read` / 同一个 `bash` 反复打十几遍，每次都"成功"、每次都一样。用户看到的是
  * 账单在涨、界面在滚，却没有任何一扇门会拦（policy 每次都放行，因为它确实"允许"；Guardian 只看
  * 高风险工具，读文件压根不问）。上游两家都有这一层：opencode 有独立的 `doom_loop` 权限项，
  * claudecode 把它放在「重复三轮相同工具调用」的启发式里。
@@ -177,7 +177,7 @@ export interface DoomLoopOptions {
  *
  * **挂在 Guardian 外层**（`builtins.ts` 的 `decisionEntries` 里排在它前面）：循环是**与风险无关**的
  * 机械故障，一个只读工具的重复调用也该拦，而 Guardian 只审高风险工具——排在里层的话，
- * 重复的 `read_file` 永远走不到这里。
+ * 重复的 `read` 永远走不到这里。
  */
 export function createDoomLoopListener(
   opts: DoomLoopOptions = {},

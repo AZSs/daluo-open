@@ -15,7 +15,7 @@
  * 按 run 收窄会逼模型把改动挤成一坨。
  */
 import type { SessionEvent } from '../session/event/schema.ts'
-import { EDIT, MULTIEDIT, WRITE_FILE } from './tools/names.ts'
+import { EDIT, MULTIEDIT, WRITE_FILE, 规范工具名 } from './tools/names.ts'
 
 /** 只读入参（只读我们关心的字段）：判据可以喂**真事件形状**（`SessionEvent` 解析过的对象）。 */
 export type SessionEventLike = SessionEvent | { type?: string; content?: unknown; toolCallId?: string; output?: unknown }
@@ -39,7 +39,7 @@ function isFailure(output: unknown): boolean {
   return output !== null && typeof output === 'object' && 'error' in (output as Record<string, unknown>)
 }
 
-/** 从一次工具调用的入参里取它写的路径（write_file/edit 是 `path`；multiedit 是 `edits[].path`）。 */
+/** 从一次工具调用的入参里取它写的路径（write/edit 是 `path`；multiedit 是 `edits[].path`）。 */
 function pathsOfInput(toolName: string, input: unknown): string[] {
   if (input === null || typeof input !== 'object') return []
   const rec = input as Record<string, unknown>
@@ -72,7 +72,7 @@ export function sessionWrittenPaths(events: readonly SessionEventLike[]): string
     if (e.type !== 'message/assistant' || !Array.isArray(e.content)) continue
     for (const part of e.content as ToolCallPart[]) {
       if (part.type !== 'tool-call' || typeof part.toolName !== 'string' || typeof part.toolCallId !== 'string') continue
-      if (!MUTATING_TOOLS.has(part.toolName)) continue
+      if (!MUTATING_TOOLS.has(规范工具名(part.toolName))) continue
       const output = outputs.get(part.toolCallId)
       if (output === undefined || isFailure(output)) continue // 没结果（在飞/被打断）或失败 ⇒ 不算
       for (const p of pathsOfInput(part.toolName, part.input)) paths.add(p)

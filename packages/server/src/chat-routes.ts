@@ -448,7 +448,7 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
            *
            * **`skill` 只在档真的点了技能时放行**（`skills` 非空）：`tools` 白名单会挡掉一切不在里面的
            * 工具（`toolAllowlist`），而 skill 是 runner 内部注册的工厂工具——档写了 `skills: [a]` 却
-           * 把 `tools` 收窄到 `[read_file]` 时，最自然的读法是「工具面就这些 + 技能面就 a」，
+           * 把 `tools` 收窄到 `[read]` 时，最自然的读法是「工具面就这些 + 技能面就 a」，
            * 结果会是**技能工具被挡掉、`skills` 白名单静默作废**。`skills: []` 或省略 ⇒ 不放行
            * （那正是「这个档没有技能面」与「沿用既有行为」）。
            */

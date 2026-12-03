@@ -83,7 +83,7 @@ export interface InterruptedCall {
 /**
  * 中断提示里单条调用参数的上限（字符）。
  *
- * 为什么要有上限：一次 `write_file` 的参数可能是几十 KB 的正文——整段灌进提示会吃掉一大块上下文，
+ * 为什么要有上限：一次 `write` 的参数可能是几十 KB 的正文——整段灌进提示会吃掉一大块上下文，
  * 而提示的用途只是「让人认出这是哪一次调用」。超限**如实标注**（不静默截、不假装完整）。
  */
 export const INTERRUPTED_CALL_INPUT_MAX_CHARS = 240

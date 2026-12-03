@@ -23,7 +23,7 @@ daluo 插件并让它进装配链。参考实现（claudecode / codex）走的�
   "hooks": {
     "commands": [
       { "事件": "PreToolUse",  "匹配": "bash",        "命令": "./scripts/hook.sh", "超时ms": 5000 },
-      { "事件": "PostToolUse", "匹配": "write_file,edit", "命令": "npm run lint-fix --", "失败策略": "closed" }
+      { "事件": "PostToolUse", "匹配": "write,edit", "命令": "npm run lint-fix --", "失败策略": "closed" }
     ]
   }
 }

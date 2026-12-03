@@ -51,13 +51,13 @@ describe('遮蔽检测：完全遮蔽（永远不会生效）', () => {
 
   it('★ 前缀不包含就不许报（`npm` 不吃 `pnpm test`；路径同理）', () => {
     expect(检([规则('deny', 'bash', 'npm'), 规则('allow', 'bash', 'pnpm test')]), '不是前缀关系').toEqual([])
-    expect(检([规则('deny', 'write_file', 'src/'), 规则('allow', 'write_file', 'src/gen/')]).map((x) => x.完全))
+    expect(检([规则('deny', 'write', 'src/'), 规则('allow', 'write', 'src/gen/')]).map((x) => x.完全))
       .toEqual([true])
-    expect(检([规则('deny', 'write_file', 'src/gen/'), 规则('allow', 'write_file', 'src/')]), '更宽的 allow 不死').toEqual([])
+    expect(检([规则('deny', 'write', 'src/gen/'), 规则('allow', 'write', 'src/')]), '更宽的 allow 不死').toEqual([])
   })
 
   it('★ 工具不同 ⇒ 互不遮蔽；通配 deny 吃掉具体工具', () => {
-    expect(检([规则('deny', 'bash', 'rm'), 规则('allow', 'write_file', 'src/')])).toEqual([])
+    expect(检([规则('deny', 'bash', 'rm'), 规则('allow', 'write', 'src/')])).toEqual([])
     const 通吃 = 检([规则('deny', '*'), 规则('allow', 'bash', 'npm test')])
     expect(通吃.map((x) => [x.序号, x.by序号, x.完全])).toEqual([[2, 1, true]])
   })

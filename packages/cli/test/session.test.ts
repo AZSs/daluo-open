@@ -71,7 +71,7 @@ async function seedWithTool(h: Harness, name = 's-tool.jsonl', id = 's-tool'): P
   const events = [
     { sessionId: id, seq: 1, ts, type: 'session/created' },
     { sessionId: id, seq: 2, ts, type: 'message/user', content: '看一下' },
-    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.ts' } }] },
     { sessionId: id, seq: 4, ts, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
     { sessionId: id, seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
   ] as const
@@ -397,7 +397,7 @@ describe('daluo session revert：消息级回退（G3-14；文件 + 对话一起
     expect(输出).toContain('源会话未动') // 「不需要 unrevert」在用户面说清
     // ★ G3-16 的「重新提议」：被撤销的那一步原本要跑的调用（名字 + **原参数**）要摆到用户面前
     expect(输出).toContain('原本要跑')
-    expect(输出).toContain('c1 read_file')
+    expect(输出).toContain('c1 read')
     expect(输出).toContain('{"path":"a.ts"}') // 参数**原样**（数据往返，不是一句空话）
     const 新名 = 输出.match(/s-\d+\.jsonl/g)!.at(-1)!
     const 新 = await EventLog.restore(resolveResumeTarget(新名, h.cwd))

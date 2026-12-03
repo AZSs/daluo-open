@@ -15,7 +15,7 @@ describe('数据摘要（X-01）', () => {
     expect(数据摘要({ code: 1, lines: 3, truncated: true })).toBe('exit 1 · 3 行输出（已截断）')
   })
 
-  it('[AC-3] ★ read_file 形状：路径 + 字节 + 行数（+ 片段标记）', () => {
+  it('[AC-3] ★ read 形状：路径 + 字节 + 行数（+ 片段标记）', () => {
     expect(数据摘要({ path: 'a.ts', bytes: 2048, lines: 120 })).toBe('a.ts · 2.0 KB · 120 行')
     expect(数据摘要({ path: 'a.ts', bytes: 10, lines: 1, partial: true })).toBe('a.ts · 10 B · 1 行（片段）')
   })

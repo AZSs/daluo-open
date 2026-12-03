@@ -53,8 +53,8 @@ const cwd = resolve('/home/user/work')
 /** 与 policy.test.ts 同一张 meta 表（policy 读 meta 判分支，不读 toolName）。 */
 function metaOf(toolName: string): ToolMetadata | undefined {
   const map: Record<string, ToolMetadata> = {
-    read_file: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
-    write_file: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
+    read: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
+    write: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
     bash: { readOnly: false, shell: true },
     terminal: { readOnly: false, interactiveShell: true },
     web_fetch: { readOnly: true, external: true },
@@ -84,8 +84,8 @@ describe('riskLevel 声明表（spec 演进节的表 = 这里的机械对账）'
     ['ask 子串命中', { toolName: 'bash', input: { command: 'deploy now' } }, { ask: { commands: ['deploy'] } }],
     ['profile 非自动放行', { toolName: 'bash', input: { command: 'npm test' } }, { profile: 'read-only' as const }],
     ['external 工具出网', { toolName: 'web_fetch', input: { url: 'https://x' } }, { profile: 'read-only' as const }],
-    ['路径 ask 命中', { toolName: 'write_file', input: { path: resolve(cwd, '.env'), content: 'A=1' } }, { ask: { paths: ['.env'] } }],
-    ['文件写 profile 非自动', { toolName: 'write_file', input: { path: resolve(cwd, 'a.txt'), content: 'x' } }, { profile: 'read-only' as const }],
+    ['路径 ask 命中', { toolName: 'write', input: { path: resolve(cwd, '.env'), content: 'A=1' } }, { ask: { paths: ['.env'] } }],
+    ['文件写 profile 非自动', { toolName: 'write', input: { path: resolve(cwd, 'a.txt'), content: 'x' } }, { profile: 'read-only' as const }],
   ])('%s → medium', (_名, exec, 额外配置) => {
     const policy = createPolicy({ cwd, forbiddenCommands: [], ...额外配置 })
     expect(riskOf(policy(call(exec)))).toBe('medium')
@@ -131,7 +131,7 @@ describe('裸跑升一档（受沙箱保护的确认 + 请求了沙箱却无后�
   it('不受沙箱保护的确认（文件写）⇒ 即使请求了沙箱且无后端也不升档', () => {
     setSandboxProbe(() => false)
     const policy = createPolicy({ cwd, forbiddenCommands: [], enableBashSandbox: true, profile: 'read-only' })
-    const out = policy(call({ toolName: 'write_file', input: { path: resolve(cwd, 'a.txt'), content: 'x' } }))
+    const out = policy(call({ toolName: 'write', input: { path: resolve(cwd, 'a.txt'), content: 'x' } }))
     expect(riskOf(out)).toBe('medium')
   })
 })

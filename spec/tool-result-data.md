@@ -36,8 +36,8 @@ wave / CC 的做法是**同一个工具结果分两份**：给模型 `text`、�
 
 ### 决策 4：第一版只给三件最常用的工具，其余沿用文本
 
-`bash`（`{ code, lines }`）、`read_file`（`{ path, bytes, lines, partial? }`）、
-`grep`（`{ pattern, hits, files, truncated? }`）。**字段名按语义各取**：`read_file` 是「只返回了一部分」
+`bash`（`{ code, lines }`）、`read`（`{ path, bytes, lines, partial? }`）、
+`grep`（`{ pattern, hits, files, truncated? }`）。**字段名按语义各取**：`read` 是「只返回了一部分」
 （`partial`），`grep` 是「结果被 head_limit 截断」（`truncated`）；`bash` 第一版**不给** `truncated`
 （超时/转后台那两条出口另算，见边界）。理由：这三件的文本最不适合当摘要（前者是输出流、
 后两者是「一堆行」），而它们的结构化事实本来就在工具内部算过一遍。
@@ -51,7 +51,7 @@ wave / CC 的做法是**同一个工具结果分两份**：给模型 `text`、�
 
 - AC-1：假设是老日志里没有 `data` 字段的 `tool/result`，当重放，则照样能读（**零迁移**）；假设带 `data`，则能**原样读回**。
 - AC-2：假设 `tool/result` 带 `data`，当看发给模型的请求体，则**搜不到它的字段名**（`data` 不进 to-llm 投影）。
-- AC-3：假设调那三个工具，当看 `data`，则各自是契约里写的形状（bash 有 `code`+`lines`；read_file 有 `path`+`bytes`+`lines`；
+- AC-3：假设调那三个工具，当看 `data`，则各自是契约里写的形状（bash 有 `code`+`lines`；read 有 `path`+`bytes`+`lines`；
   grep 有 `pattern`+`hits`+`files`）。
 - AC-4：假设给 `数据摘要()` 三种形状，当调它，则各给一行可读摘要；假设形状不认或缺省，则返回 `undefined`（渲染层回落文本）。
 - AC-5：假设 `data` 存在，当 TUI 画工具卡，则显示摘要行，且**不改变**原有正文折行行为。
@@ -88,8 +88,8 @@ wave / CC 的做法是**同一个工具结果分两份**：给模型 `text`、�
 - `data` 是 `unknown`，schema 不做形状校验：**错误形状由渲染层兜**（`数据摘要` 认不出就回落）。
   为什么不加 zod：那会让「给 data 加一个字段」变成一次契约迁移，而它的消费者只有像素。
 - 只给三件工具 ⇒ 其余卡片与改动前**逐字一致**；这条差异是能力没铺开，不是行为退化。
-- **`read_file.data.bytes` 用磁盘字节数**（`字节.length`），不是重编码后的 UTF-8 长度——后者对带 BOM、
-  GBK/UTF-16 解码的文件**不等于文件大小**（第一轮审查 P1-1）。`read_file.data.lines` 是**全文**行数。
+- **`read.data.bytes` 用磁盘字节数**（`字节.length`），不是重编码后的 UTF-8 长度——后者对带 BOM、
+  GBK/UTF-16 解码的文件**不等于文件大小**（第一轮审查 P1-1）。`read.data.lines` 是**全文**行数。
 - **`bash` 的 `lines` 数的是命令输出**（`输出行数(renderOutput(...))`），不是拼了 `sandboxNotes`/备份说明的
   展示正文；结尾换行不算多一行，零输出是 `0`。
 - **`bash` 的两条非标准出口**（超时转后台、被后置钩子拦）第一版不给 `data`：前者「还在跑」、

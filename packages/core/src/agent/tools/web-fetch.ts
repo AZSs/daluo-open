@@ -64,7 +64,7 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
         /**
          * **没声明 Content-Type 时按内容嗅探**（`U-17`）：第一版 `if (ct && !isText…)` 里那个
          * `ct &&` 意味着**服务端不给 Content-Type 就直接当文本** —— 实测一段 PNG 字节被原样当
-         * 「文本」返回给模型（含 NUL）。判据与 `read_file` 同款：含 NUL 就当二进制。
+         * 「文本」返回给模型（含 NUL）。判据与 `read` 同款：含 NUL 就当二进制。
          */
         if (ct === '' && /\u0000/u.test(text ?? '')) {
           return {
@@ -76,7 +76,7 @@ export function createWebFetchTool(fetchFn: FetchFn = (raw, opts) => fetchPublic
         if (ct && !isTextContentType(ct)) {
           /**
            * **明确报不支持 + 指路**（`G2-04`）：以前只有一句「仅文本类」，模型拿到它只能换 URL 再试。
-           * 现在按**是什么**给出各自的那条出口 —— PDF 先转文本、图片走视觉管道（下载到磁盘再 `read_file`）。
+           * 现在按**是什么**给出各自的那条出口 —— PDF 先转文本、图片走视觉管道（下载到磁盘再 `read`）。
            */
           const 出口 =
             ct === 'application/pdf'

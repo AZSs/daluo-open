@@ -63,7 +63,7 @@ function 父脚本(nodes: NodeSpec[], dependsOn: Record<string, string[]>): Roun
 /** 造一个「改过文件、跑过验证」的子代理脚本（本门要的 `verifiedBy` 由它留下）。 */
 function 子代理改后验(out: string, command: string): Round[] {
   return [
-    { toolCalls: [{ id: `${out}#1`, name: 'write_file', arguments: JSON.stringify({ path: out, content: 'export const x = 1\n' }) }] },
+    { toolCalls: [{ id: `${out}#1`, name: 'write', arguments: JSON.stringify({ path: out, content: 'export const x = 1\n' }) }] },
     { toolCalls: [{ id: `${out}#2`, name: 'bash', arguments: JSON.stringify({ command }) }] },
     { content: '已实现并自验' },
   ]

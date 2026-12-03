@@ -179,7 +179,7 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 
 | 「自身文档」的候选 | 运行时在不在 | 本仓现状（证据） |
 |---|---|---|
-| `spec/*.md`（产品契约） | **不在** —— `scripts/build.ts` 的 `dist/` 只有 `run.js` + `page.{css,js}`（页面资源的注释里明写「与 `run.js` 同级」）⇒ **装出来的产品里没有这份文档** | 在**本仓工作时**（cwd = 本仓）模型本来就能 `read_file` / `grep` 它们 —— 它们是纯文本，`README.md` 也在；**不需要新工具** |
+| `spec/*.md`（产品契约） | **不在** —— `scripts/build.ts` 的 `dist/` 只有 `run.js` + `page.{css,js}`（页面资源的注释里明写「与 `run.js` 同级」）⇒ **装出来的产品里没有这份文档** | 在**本仓工作时**（cwd = 本仓）模型本来就能 `read` / `grep` 它们 —— 它们是纯文本，`README.md` 也在；**不需要新工具** |
 | **系统提示的行为模块** | 在，而且**总在上下文里** | `assembleSystemPrompt` 按**在场能力**渲染各行为模块（`request-step.ts:143-163`：memory/todo/goal/plan/subagent/workflow/session-search/skill/team/verify/code-graph）—— 这本身就是「agent 对自己的描述」，比一份要额外查的文档更可靠（它**随装配面走**） |
 | **技能**（`skill` 工具） | 在（分发路径 `.daluo/skills/**` + 打包来源） | 两阶段**渐进披露**：`list()` 只给 `name + description`（正文不进 listing、省上下文），模型选中后 `get()` 才加载正文（`spec/skill.md` 决策 2 + `agent/tools/skill.ts:25-27`）—— **这就是「按需查文档」的形态**，而且它自带分发路径与预算（listing 单条 ≤250 字符、正文 ≤60k 字符） |
 
@@ -188,7 +188,7 @@ dsh 同款（`SkillCandidate` vs `SkillDefinition`）。**收益不在省 IO**�
 1. 想做的那个「查产品文档」在真实安装里**没有可查的那份**（`dist` 不带 docs）⇒ 要做得**先解决分发**
    （把 `docs/` 与一个索引进包，或安装时生成索引），否则工具会指到一片真空。
 2. 运行时已经有两条真路径（系统提示 + 技能），而且其中一条（技能）**可分发、可扩展、有预算与两阶段披露**——
-   新增一个「查 spec/」的工具只在**本仓工作时**才有内容，那正是 `read_file`/`grep` 已经覆盖的场景（不加壳）。
+   新增一个「查 spec/」的工具只在**本仓工作时**才有内容，那正是 `read`/`grep` 已经覆盖的场景（不加壳）。
 3. **触发条件**：真出现「用户装了这个产品之后问『你这东西怎么配沙箱 / 记忆怎么开』，而模型答不上来
    （因为提示里没有、技能里也没有）」的现场时 → 第一步是**把那份内容做成一个内置技能**（走既有分发与
    披露路径），而不是新做一个读 `spec/` 的工具。
@@ -289,9 +289,9 @@ serve 改成 `process.env` ⇒ ⑥ 红。三条都还原后全绿。
 
 | 形态 | 判定 |
 |---|---|
-| `read_file` 拼好的绝对路径（`<技能根>/analyse-codegen-bug/download-sandbox-logs.mjs`） | `allow` |
-| `read_file` 纯相对 `../analyse-codegen-bug/download-sandbox-logs.mjs` | `ask` —— 解析成 `<工作目录>/../analyse-codegen-bug/…`，**到不了文件** |
-| `read_file` 同上，但技能根只配了**单个技能目录** | `ask`（跨根读是问一句，不是拒——刀60） |
+| `read` 拼好的绝对路径（`<技能根>/analyse-codegen-bug/download-sandbox-logs.mjs`） | `allow` |
+| `read` 纯相对 `../analyse-codegen-bug/download-sandbox-logs.mjs` | `ask` —— 解析成 `<工作目录>/../analyse-codegen-bug/…`，**到不了文件** |
+| `read` 同上，但技能根只配了**单个技能目录** | `ask`（跨根读是问一句，不是拒——刀60） |
 | `bash` `cd <技能目录> && node ../analyse-codegen-bug/download-sandbox-logs.mjs` | `allow` |
 | `bash` `node <绝对路径>` | `allow`（逃逸判只看程序本身与 `cd` 目标，不看普通参数） |
 
@@ -388,5 +388,5 @@ listing 展示别名 / no-op 出声）+ `packages/core/test/agent/skill-tool.tes
   `complete:false` 只表示发现面不完整（目录/manifest 读不了或上限截断），单个坏文件不冒充「列表不全」。
   256KB 是安全上限，不是完整性承诺：`skill` 工具单次结果 60k 字符，接近上限的正文会被工具层截断。
 - **边界**：插件 `agents/` 与插件自带 MCP 声明未接；依赖它们的技能在验收时显式报缺口。
-  插件技能目录不在默认 `readOnlyRoots` 里：`bash` 绝对路径脚本可跑，`read_file` 读插件模板可能走跨根 ask
+  插件技能目录不在默认 `readOnlyRoots` 里：`bash` 绝对路径脚本可跑，`read` 读插件模板可能走跨根 ask
   （与用户级技能同款的既有边界）。

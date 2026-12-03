@@ -56,9 +56,9 @@ CLI 三入口经 `setupSession` 一处装配（对齐 `budget` 的既有做法�
 ### 活锁改判：窗口 64k → 1M、保留 8 → 40 条，并开 env 旋钮（2026-09-15 真跑事故）
 
 **事故**：daluo 自审跑（读本仓源码 → 写一份长文档，只读快照，同任务书）**200 轮跑满预算、22 分钟、
-`write_file/edit/multiedit` 调用 0 次**，交付物一个字节没动。日志实测：
+`write/edit/multiedit` 调用 0 次**，交付物一个字节没动。日志实测：
 - `compaction/summary` **215 次**（第 8 轮就开始，中位**每轮 1 次**，103/200 轮发生，单轮最多 3 次）；
-- `read_file` **158 次 / 仅 15 个不同文件** ⇒ **91% 是重复读**（`check-docs-site.ts` 27×、任务书 25×）；
+- `read` **158 次 / 仅 15 个不同文件** ⇒ **91% 是重复读**（`check-docs-site.ts` 27×、任务书 25×）；
 - **200 轮里 assistant 文本全为空**（纯 tool-call 循环）；
 - 它自己的 todo 一直停在「深读源码面」`in_progress`，「重写 style.css / index.html」始终 `pending`
   ⇒ **不是不想写，是永远攒不齐写所需的材料**。
@@ -156,12 +156,12 @@ system + 把历史拍平成一段文本塞进新 user）**必然 0 命中**；�
   `attachments: {path, content, truncated}[]` + `attachmentsSkipped: {path, reason}[]`。
   **为什么放进压缩事件而不是另发 `context/injected`**：重注的内容必须在日志里（原则①「模型可见 ⟺ 已记录」）；
   挂在压缩事件上，**压缩与它带来的重注是同一条事实**，重放时一起重建、不可能对不上。
-- **来源**：`recentTouchedPaths(log)` —— 扫**日志里的 assistant tool-call**（`read_file`/`write_file`/`edit`/
+- **来源**：`recentTouchedPaths(log)` —— 扫**日志里的 assistant tool-call**（`read`/`write`/`edit`/
   `multiedit` 的 `path` / `paths`），新→旧去重。**不读进程内 readSet**：那是运行态，而「模型当时碰过哪些文件」
   是日志事实，重放可复算。
 - **预算**（本仓字符口径，数值**不照抄上游**）：≤5 个文件（同上游）/ 每文件 ≤8k 字符（≈2k token）/
   总额 ≤40k 字符（≈10k token）。理由：上游是 token 口径且面向「把正文基本塞回去」；本仓无 tokenizer，
-  且重注的目的是**让模型认出这些文件、不必立刻重读**（要看全文它自己有 `read_file`）——故按本仓既有
+  且重注的目的是**让模型认出这些文件、不必立刻重读**（要看全文它自己有 `read`）——故按本仓既有
   `chars ≈ 4 × tokens` 口径收紧，并压在本仓单条工具结果预算（50k 字符）之下，不喧宾夺主。
 - **投影**：渲染进**摘要消息的追加段**（`renderCompactionAttachments`，单一来源，fold 与测试共用）。
   **有意不新增 `source`、不改 `messages` 形态**（仍是 `[摘要]+保留窗口`）——那样就不与动态 context 块的
@@ -406,7 +406,7 @@ LLM 成功 ⇒ `llm` 且不出声 / **抛错** ⇒ `rule-degraded` + 出声一�
 
 
 **缺陷**：保留窗口一直是**条数**口径（`DALUO_SESSION_KEEP_MESSAGES` 缺省 40）。而 40 条里可能塞着
-**一条巨大的 tool result**（`read_file` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用
+**一条巨大的 tool result**（`read` 全文 / 一次 build 日志）⇒ **压完仍在阈值之上**：摘要那次调用
 付了钱、历史头被重写（暖前缀炸了），问题却没解决。上游 codex 的做法是「按 token 预算重放，
 单条超限即收手」——本片把这把尺子补上。
 

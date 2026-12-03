@@ -498,7 +498,7 @@ export function hasActiveSandbox(): boolean {
 
 /**
  * 沙箱档位选项（spec/sandbox.md 演进节）：`readOnly` = **只读档**（plan 模式用）——
- * 写全拒、读不限。**不做计划目录例外**：计划文件由 `write_file`/`edit` 写（不经 bash、不进沙箱）。
+ * 写全拒、读不限。**不做计划目录例外**：计划文件由 `write`/`edit` 写（不经 bash、不进沙箱）。
  */
 export interface SandboxOptions {
   readOnly?: boolean

@@ -23,7 +23,7 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-/** mock LLM：首响应让 agent 调 write_file 写 <path>，次响应文本收尾。 */
+/** mock LLM：首响应让 agent 调 write 写 <path>，次响应文本收尾。 */
 function toolCallLlm(path: string): { llm: LlmClient; fetchMock: ReturnType<typeof vi.fn> } {
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -31,7 +31,7 @@ function toolCallLlm(path: string): { llm: LlmClient; fetchMock: ReturnType<type
         index: 0, finish_reason: 'tool_calls',
         message: {
           role: 'assistant', content: null,
-          tool_calls: [{ id: 'call_env', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path, content: 'ASK=1' }) } }],
+          tool_calls: [{ id: 'call_env', type: 'function', function: { name: 'write', arguments: JSON.stringify({ path, content: 'ASK=1' }) } }],
         },
       }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -50,7 +50,7 @@ async function runWithAsk(opts: { dir: string; askUser?: (q: string) => Promise<
   const envPath = join(opts.dir, '.env')
   const { llm } = toolCallLlm(envPath)
   const decision = new Context()
-  // ask 规则：write_file 到 .env → 问用户（非直接放行）
+  // ask 规则：write 到 .env → 问用户（非直接放行）
   decision.on('tools/pre-execute', createPolicy({ cwd: opts.dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
   const questions: string[] = []
   const askUser = opts.askUser
@@ -77,7 +77,7 @@ async function runWithAsk(opts: { dir: string; askUser?: (q: string) => Promise<
   return { log: await EventLog.restore(logFile), questions, envWritten }
 }
 
-/** 从 log 取 write_file 的 tool/result output。 */
+/** 从 log 取 write 的 tool/result output。 */
 function writeResult(log: EventLog): unknown {
   const e = log.snapshot().find((ev) => ev.type === 'tool/result')
   return e?.type === 'tool/result' ? e.output : undefined

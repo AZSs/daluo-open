@@ -101,7 +101,7 @@ describe('★ 撤销：回落（此前只能等进程结束）', () => {
   it('★ 接线：policy 消费回落（提升后 write 放行 → 撤销后回到 ask）', () => {
     const e = new ProfileEscalation('read-only')
     const policy = createPolicy({ cwd: '/w', forbiddenCommands: [], getProfile: () => e.profile })
-    const writeExec = { toolCallId: 'c', toolName: 'write_file', input: { path: '/w/a.ts' }, meta: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' as const } } } as never
+    const writeExec = { toolCallId: 'c', toolName: 'write', input: { path: '/w/a.ts' }, meta: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' as const } } } as never
     expect(policy(writeExec).kind, '初始 read-only ⇒ ask').toBe('ask')
     e.escalate('danger-full', { at: 't1' })
     expect(policy(writeExec).kind).toBe('allow')

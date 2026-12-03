@@ -111,9 +111,9 @@ describe('createSubagentTool（依赖注入单元）', () => {
       runSubagent: async ({ tools }) => { received.push({ tools }); return { reply: 'ok', logFile: '/x/s.jsonl', sessionId: 'x' } },
     })
 
-    await tool.run({ task: 'x', tools: ['read_file', 'ghost'] })
+    await tool.run({ task: 'x', tools: ['read', 'ghost'] })
 
-    expect(received[0]?.tools?.map((t) => t.name)).toEqual(['read_file'])
+    expect(received[0]?.tools?.map((t) => t.name)).toEqual(['read'])
   })
 })
 
@@ -140,7 +140,7 @@ describe('makeAnnotator（串行 append——防并行 subagent 撞 EventLog seq
 describe('AgentRunner enableSubagent E2E', () => {
   const TASK = '读 data.txt 并回报内容'
 
-  it('主代理调 subagent → 子代理（独立 session）跑 read_file → 结果回主，主 log 记 start/report', async () => {
+  it('主代理调 subagent → 子代理（独立 session）跑 read → 结果回主，主 log 记 start/report', async () => {
     const dir = await tempDir()
     const target = join(dir, 'data.txt')
     await writeFile(target, 'ABC_CONTENT', 'utf8')
@@ -149,7 +149,7 @@ describe('AgentRunner enableSubagent E2E', () => {
       // 主首轮：派子代理
       { toolCalls: [{ id: 'call_main', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: TASK }) }] },
       // 子代理首轮（独立 session，user=TASK）：去读文件
-      { toolCalls: [{ id: 'call_sub', type: 'function' as const, name: 'read_file', arguments: JSON.stringify({ path: target }) }] },
+      { toolCalls: [{ id: 'call_sub', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
       // 子代理次轮（带 tool/result）：回报
       { content: '读到 ABC_CONTENT' },
       // 主 resume（带 subagent 结果）：汇总

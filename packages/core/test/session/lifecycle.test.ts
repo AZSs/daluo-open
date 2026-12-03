@@ -47,7 +47,7 @@ async function seedWithTool(dir: string, name = 's-tool.jsonl', id = 's-tool'): 
   const events: SessionEvent[] = [
     { sessionId: id, seq: 1, ts, type: 'session/created' },
     { sessionId: id, seq: 2, ts, type: 'message/user', content: '看一下文件' },
-    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_file', input: { path: 'a.ts' } }] },
+    { sessionId: id, seq: 3, ts, type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: { path: 'a.ts' } }] },
     { sessionId: id, seq: 4, ts, type: 'tool/result', toolCallId: 'c1', output: 'ok' },
     { sessionId: id, seq: 5, ts, type: 'message/assistant', content: [{ type: 'text', text: '看完了' }] },
   ]

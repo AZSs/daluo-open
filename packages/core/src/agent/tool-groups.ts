@@ -8,6 +8,7 @@
  * **未配置 = undefined ⇒ 零变化**：不注册 `load_tools`、不过滤、请求逐字节不变。
  */
 import { createLoadToolsTool } from './tools/load-tools.ts'
+import { 规范工具名 } from './tools/names.ts'
 import type { ToolRegistry } from './tool-registry.ts'
 import type { EventLog } from '../session/event-log.ts'
 
@@ -45,7 +46,7 @@ export function 解析工具组(
   /**
    * 全量装配目录里的工具名。
    * **传了才校验「工具名存在」**：子会话（验证者/子代理/角色/workflow node）的工具面是**收窄子集**，
-   * 拿它当判据会把组里的 `write_file` 误判成不存在（`V-07` 对抗审查 P0）。校验因此只在
+   * 拿它当判据会把组里的 `write` 误判成不存在（`V-07` 对抗审查 P0）。校验因此只在
    * `assembleTools`（全量装配目录、任何 restrict 之前）做一次；runner/子 run 只解析结构。
    */
   已知工具?: readonly string[],
@@ -91,7 +92,8 @@ export function 解析工具组(
     if (!Array.isArray(值) || 值.some((t) => typeof t !== 'string' || t.trim() === '')) {
       throw new Error(`${TOOL_GROUPS_ENV} 的组 ${JSON.stringify(组)} 必须是「非空工具名数组」`)
     }
-    const 工具 = [...new Set((值 as string[]).map((t) => t.trim()))]
+    // 旧名归一：配置里写 `write_file` 的旧组声明，改名后仍指向 `write`（否则启动即报未知工具）。
+    const 工具 = [...new Set((值 as string[]).map((t) => 规范工具名(t.trim())))]
     for (const 名 of 工具) {
       if (校验工具名 && !已知.has(名)) {
         未知.push(`${组}:${名}`)

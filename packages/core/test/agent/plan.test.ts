@@ -104,7 +104,7 @@ describe('plan 模式只读约束（policy）', () => {
     decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [] })) // 挂 policy（plan 只读约束在 policy 里）
     const llm = llmWith([
       { toolCalls: [call('c1', 'enter_plan_mode', {})] },
-      { toolCalls: [call('c2', 'write_file', { path: join(dir, 'b.ts'), content: 'x' })] },
+      { toolCalls: [call('c2', 'write', { path: join(dir, 'b.ts'), content: 'x' })] },
       { content: '收到' },
     ])
     await new AgentRunner().run({ prompt: '计划', sessionId: 's1', logFile, llm, decision, tools: [writeFileTool] })
@@ -130,7 +130,7 @@ describe('plan 模式只读约束（policy）', () => {
           call('c3', 'todo_write', { todos: [{ id: 't1', content: '读代码', status: 'pending' }] }),
         ],
       },
-      { toolCalls: [call('c4', 'write_file', { path: join(dir, 'b.ts'), content: 'x' })] },
+      { toolCalls: [call('c4', 'write', { path: join(dir, 'b.ts'), content: 'x' })] },
       { content: '收到' },
     ])
     // `goal` 工具随**目标模式**注册（2026-09-16 起缺省关）——本条判的是 plan 模式对它的放行，
@@ -210,7 +210,7 @@ describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', ()
       const body = n === 1
         ? { name: 'enter_plan_mode', arguments: '{}' }
         : n <= 3
-          ? { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'calc.mjs') }) }
+          ? { name: 'read', arguments: JSON.stringify({ path: join(dir, 'calc.mjs') }) }
           : { name: 'exit_plan_mode', arguments: JSON.stringify({ plan: '改 calc.mjs 的 add；跑 node test.mjs 验证' }) }
       const isTool = n <= 4
       return new Response(JSON.stringify({
@@ -258,7 +258,7 @@ describe('plan 收敛指引（三处：静态 / 动态块 / 工具描述）', ()
  * **本组重点在安全边界**：例外必须窄，越界一律仍拒。
  */
 describe('计划文件：plan 模式唯一可写对象（窄例外）', () => {
-  async function planWriteCase(dir: string, target: string, toolName = 'write_file'): Promise<unknown> {
+  async function planWriteCase(dir: string, target: string, toolName = 'write'): Promise<unknown> {
     const logFile = join(dir, `s-${Math.random().toString(36).slice(2)}.jsonl`)
     const decision = new Context()
     decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [] }))
@@ -311,7 +311,7 @@ describe('计划文件：plan 模式唯一可写对象（窄例外）', () => {
       { path: join(dir, 'src', 'x.ts'), oldText: 'a', newText: 'b' },
     ])
     const out = await planWriteCase(dir, edits, 'multiedit')
-    expect(JSON.stringify(out)).toMatch(/只读|需先 read_file/) // 至少不能真写出去
+    expect(JSON.stringify(out)).toMatch(/只读|需先 read/) // 至少不能真写出去
   })
 })
 

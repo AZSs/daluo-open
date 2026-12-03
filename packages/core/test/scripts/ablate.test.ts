@@ -72,7 +72,7 @@ describe('读过记忆文件：看入参，不看输出', () => {
   const 调用 = (input: unknown) => [{ type: 'message/assistant', content: [{ type: 'tool-call', input }] }]
   const 名 = 'memory.jsonl'
 
-  it('read_file 的 path 指向 memory.jsonl ⇒ 读了', () => {
+  it('read 的 path 指向 memory.jsonl ⇒ 读了', () => {
     expect(读过记忆文件(调用({ path: '/tmp/x/.daluo/memory.jsonl' }), 名)).toBe(true)
   })
 

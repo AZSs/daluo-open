@@ -26,7 +26,7 @@ const subagentIdOf = (output: string): string => {
   return m[0]
 }
 
-const fakeTools = [{ name: 'read_file' }, { name: 'bash' }, { name: 'write_file' }] as unknown as Tool[]
+const fakeTools = [{ name: 'read' }, { name: 'bash' }, { name: 'write' }] as unknown as Tool[]
 const CWD = '/tmp/daluo-identity-proj'
 
 beforeEach(() => resetAsyncAgentRegistry())
@@ -34,26 +34,26 @@ afterEach(() => resetAsyncAgentRegistry())
 
 describe('computeSubagentIdentity / subagentIdentityMismatch（纯函数）', () => {
   it('★ 确定性：工具名顺序无关；cwd 归一成绝对路径；digest 是 64 位 sha256', () => {
-    const a = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read_file'] })
-    const b = computeSubagentIdentity({ cwd: `${CWD}/`, toolNames: ['read_file', 'bash'] })
+    const a = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read'] })
+    const b = computeSubagentIdentity({ cwd: `${CWD}/`, toolNames: ['read', 'bash'] })
     expect(a.toolsDigest).toHaveLength(64)
     expect(b.toolsDigest, '顺序/尾斜杠不构成身份差异').toBe(a.toolsDigest)
     expect(a.cwd).toBe(CWD)
-    const c = computeSubagentIdentity({ toolNames: ['bash', 'read_file'] })
+    const c = computeSubagentIdentity({ toolNames: ['bash', 'read'] })
     expect(c.cwd).toBeUndefined()
     expect(describeSubagentIdentity(a)).toContain(CWD)
   })
 
   it('★ 身份不同 ⇒ 说清差在哪（cwd 变了直说，工具面给摘要前缀）', () => {
-    const 原 = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read_file'] })
+    const 原 = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read'] })
     expect(subagentIdentityMismatch(原, { ...原 })).toBeUndefined()
-    const 换cwd = computeSubagentIdentity({ cwd: '/tmp/other', toolNames: ['bash', 'read_file'] })
+    const 换cwd = computeSubagentIdentity({ cwd: '/tmp/other', toolNames: ['bash', 'read'] })
     const 理由 = subagentIdentityMismatch(原, 换cwd)!
     expect(理由).toContain('cwd 从')
     expect(理由).toContain('身份摘要不一致')
-    const 换工具 = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read_file', 'grep'] })
+    const 换工具 = computeSubagentIdentity({ cwd: CWD, toolNames: ['bash', 'read', 'grep'] })
     expect(subagentIdentityMismatch(原, 换工具)).toContain('工具面')
-    const 无cwd = computeSubagentIdentity({ toolNames: ['bash', 'read_file'] })
+    const 无cwd = computeSubagentIdentity({ toolNames: ['bash', 'read'] })
     expect(subagentIdentityMismatch(原, 无cwd)).toContain('（未指定）')
   })
 })

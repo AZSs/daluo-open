@@ -164,12 +164,12 @@ describe('chatLoop 多轮交互', () => {
     // chat 默认安全装配：policy + ask .env 规则（test 挂，同 applyDefaultPolicy 扩展）
     decision.on('tools/pre-execute', createPolicy({ cwd: dir, forbiddenCommands: [], enableBashSandbox: false, ask: { paths: ['.env'] } }))
 
-    // mock llm：首轮回 write_file 工具调用（写 .env），次轮回文本
+    // mock llm：首轮回 write 工具调用（写 .env），次轮回文本
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({
         choices: [{
           index: 0, finish_reason: 'tool_calls',
-          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: envPath, content: 'S=1' }) } }] },
+          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write', arguments: JSON.stringify({ path: envPath, content: 'S=1' }) } }] },
         }],
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -340,7 +340,7 @@ describe('chatLoop 工具进度可见（spec/agent-complete.md G2）', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({
         choices: [{
           index: 0, finish_reason: 'tool_calls',
-          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: target }) } }] },
+          message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: target }) } }] },
         }],
       }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({
@@ -356,7 +356,7 @@ describe('chatLoop 工具进度可见（spec/agent-complete.md G2）', () => {
       write: (s) => out.push(s),
     })
     const text = out.join('')
-    expect(text).toContain('read_file') // 工具名可见
+    expect(text).toContain('read') // 工具名可见
     expect(text).toContain('x.txt')     // 参数摘要可见（知道它在读哪个文件）
     expect(text).toContain('读完了')
     await decision.fiber.dispose()

@@ -72,11 +72,11 @@ function recordingLlm(
 /** 一次工具往返的脚本：第 1 次要求调工具，之后给文本。 */
 const toolThenText = (n: number): Record<string, unknown> =>
   n === 1
-    ? { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: 'a.txt' }) } }] }
+    ? { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: 'a.txt' }) } }] }
     : { role: 'assistant', content: '看完了' }
 
 const readFileTool = {
-  name: 'read_file',
+  name: 'read',
   description: 'r',
   parameters: { type: 'object' },
   readOnly: true,
@@ -86,7 +86,7 @@ const readFileTool = {
 describe('① 纯函数 requestInvariantViolation（相等/改一条/少一条）', () => {
   const 基准: ChatMessage[] = [
     { role: 'user', content: '看下 a.txt' },
-    { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.txt"}' } }] },
+    { role: 'assistant', content: '先看一眼', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"path":"a.txt"}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: '"hi"' },
   ]
 

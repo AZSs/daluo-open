@@ -19,8 +19,8 @@ import type { ToolMetadata } from '../../src/agent/tool.ts'
 const cwd = '/home/user/work'
 
 const metaOf: Record<string, ToolMetadata> = {
-  read_file: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
-  write_file: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
+  read: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
+  write: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
   bash: { readOnly: false, shell: true },
 }
 
@@ -59,11 +59,11 @@ describe('allow-persist 的规则：bash 用整条命令、跨根读用目录', 
   })
 
   it('★ 跨根读 ⇒ 规则 = 该文件**所在目录**（不是这个文件本身）', () => {
-    const 结果 = 政策({ 可持久化规则: true })(call('read_file', { path: '/home/user/other-repo/src/a.ts' }))
+    const 结果 = 政策({ 可持久化规则: true })(call('read', { path: '/home/user/other-repo/src/a.ts' }))
     expect(结果.kind).toBe('ask')
     expect(持久档(结果)?.effect).toEqual({
       kind: 'allow-persist',
-      rule: { action: 'allow', tool: 'read_file', prefix: '/home/user/other-repo/src' },
+      rule: { action: 'allow', tool: 'read', prefix: '/home/user/other-repo/src' },
     })
   })
 
@@ -85,7 +85,7 @@ describe('allow-persist 的规则：bash 用整条命令、跨根读用目录', 
   })
 
   it('deny 硬墙（跨根写）照样没有选项可谈', () => {
-    const 结果 = 政策({ 可持久化规则: true })(call('write_file', { path: '/etc/passwd', content: 'x' }))
+    const 结果 = 政策({ 可持久化规则: true })(call('write', { path: '/etc/passwd', content: 'x' }))
     expect(结果.kind).toBe('deny')
     expect(选项(结果)).toEqual([])
   })

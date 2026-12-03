@@ -79,7 +79,7 @@ describe('工具目录（G2-26）', () => {
     const 列出的 = 行s.slice(1).filter((l) => l.startsWith('  '))
     expect(列出的.length).toBe(Number(首行条数))
     // 抽样：几个必在场的工具
-    for (const n of ['bash', 'read_file', 'write_file', 'edit']) expect(正文).toContain(n)
+    for (const n of ['bash', 'read', 'write', 'edit']) expect(正文).toContain(n)
   }, 30_000)
 })
 
@@ -88,7 +88,7 @@ describe('工具目录（G2-26）', () => {
  *
  * 先写过一版「装配两次、逐工具比较 description+parameters」的判据，**它是假绿**：
  * `daluoTools` 是**模块级单例**（`tools/index.ts`），两次装配拿到的是同一批对象 ⇒ 指纹恒等，
- * 判据结构上永远绿。实测证据：把 `read_file` 的描述改成 `process.cwd() + '…'`，判据照样过
+ * 判据结构上永远绿。实测证据：把 `read` 的描述改成 `process.cwd() + '…'`，判据照样过
  * （同一进程里 `process.cwd()` 不变，而且是同一个对象）。
  *
  * 真风险不在「两次装配之间」，而在**模块加载期**读了环境（`process.cwd()` / `Date` / `os.homedir()`）——

@@ -48,7 +48,7 @@ describe('预算辅助纯函数', () => {
     expect(resultContentLength({ a: 1 })).toBe(JSON.stringify({ a: 1 }).length)
     expect(resultContentLength(undefined)).toBe(0)
     expect(resultPersistText('raw')).toBe('raw')
-    // D3：对象落盘 pretty JSON（多行 → read_file 可 offset/limit 行切片续读）
+    // D3：对象落盘 pretty JSON（多行 → read 可 offset/limit 行切片续读）
     const pretty = resultPersistText({ a: 1 })
     expect(pretty).toContain('"a": 1')
     expect(pretty).toContain('\n')
@@ -72,7 +72,7 @@ describe('预算辅助纯函数', () => {
     expect(elided).toContain('输出过大')
   })
 
-  it('stub 规模自证含**行数**（对齐 codex `Total output lines: M`）：模型据此决定值不值得 read_file', () => {
+  it('stub 规模自证含**行数**（对齐 codex `Total output lines: M`）：模型据此决定值不值得 read', () => {
     const stub = buildPersistedStub('a\nb\nc\n', '/tmp/r.txt')
     expect(stub).toContain('4 lines')
   })
@@ -200,7 +200,7 @@ describe('A 级单结果预算', () => {
   it('Infinity（read 例外）→ 永不落盘，原样返回，rawLen null', async () => {
     const dir = await tempDir()
     const raw = bigText(200_000)
-    const item: ResultBudgetItem = { toolCallId: 'call_r', toolName: 'read_file', output: raw, maxResultSizeChars: Number.POSITIVE_INFINITY }
+    const item: ResultBudgetItem = { toolCallId: 'call_r', toolName: 'read', output: raw, maxResultSizeChars: Number.POSITIVE_INFINITY }
     await applySingleBudget(item, dir)
     expect(item.output).toBe(raw)
     expect(item.rawLen).toBeNull()
@@ -283,7 +283,7 @@ describe('B 级每批聚合预算', () => {
 })
 
 describe.skipIf(!有可用POSIX壳())('dispatch 集成（bash 超限 → 事件存 stub + 文件可续读）', () => {
-  it('bash 真实超限输出 → tool/result output 是 stub + 溢出文件存在且 read_file 可读回全文', async () => {
+  it('bash 真实超限输出 → tool/result output 是 stub + 溢出文件存在且 read 可读回全文', async () => {
     const dir = await tempDir()
     const resultsRoot = join(dir, 'tool-results')
     let i = 0
@@ -321,7 +321,7 @@ describe.skipIf(!有可用POSIX壳())('dispatch 集成（bash 超限 → 事件�
       expect(m).toBeTruthy()
       // 产物根按 sessionId 嵌套（防跨会话 toolCallId 覆盖）
       expect(m![1]!.trim()).toContain(join(resultsRoot, 's1'))
-      // 溢出文件真实落盘，内容 = 全文（模型可 read_file 续读）
+      // 溢出文件真实落盘，内容 = 全文（模型可 read 续读）
       const filePath = m![1]!.trim()
       const full = await readFile(filePath, 'utf8')
       expect(full.length).toBeGreaterThan(50_000)
@@ -539,8 +539,8 @@ describe('空产物归一化 → 写入边界（budgetTurn）', () => {
     ['空字符串', ''],
     ['纯空白字符串', '   '],
   ])('output = %s ⇒ 返回带工具名的占位文案（不再是 undefined/空）', async (_label, output) => {
-    const out = await budgetTurn([{ toolCallId: 'c1', toolName: 'read_file', output }], undefined)
-    expect(out[0]).toBe('（read_file 没有返回内容）')
+    const out = await budgetTurn([{ toolCallId: 'c1', toolName: 'read', output }], undefined)
+    expect(out[0]).toBe('（read 没有返回内容）')
   })
 
   it('有图无文字 ⇒ 用「结果在随附的图片里」的文案（对齐 claudecode「非文本块算非空」）', async () => {

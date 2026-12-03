@@ -11,7 +11,7 @@ import {
   type TruncatedReadEnvelope,
 } from '../../../src/agent/tools/read-file.ts'
 
-/** read_file 护栏（对齐 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
+/** read 护栏（对齐 claudecode FileReadTool）：大文件预检 + offset/limit 分段 + limit 上限 + 二进制探测。 */
 
 const dirs: string[] = []
 async function tempDir(): Promise<string> {
@@ -49,11 +49,11 @@ async function bigLinesFile(dir: string): Promise<{ p: string; first3: string }>
   }
   const p = join(dir, 'big.txt')
   await writeFile(p, arr.join('\n'), 'utf8')
-  // 段末带换行（与 `read_file` 的「逐字节切片」契约一致，见 `U-12`）
+  // 段末带换行（与 `read` 的「逐字节切片」契约一致，见 `U-12`）
   return { p, first3: `${arr.slice(0, 3).join('\n')}\n` }
 }
 
-describe('read_file 基础读', () => {
+describe('read 基础读', () => {
   it('小文件整读 → 原文（行为向后兼容）', async () => {
     const dir = await tempDir()
     const p = await write(dir, 'a.txt', 'hello\nworld\n')
@@ -78,7 +78,7 @@ describe('read_file 基础读', () => {
   })
 })
 
-describe('read_file 护栏（大文件/行数/二进制）', () => {
+describe('read 护栏（大文件/行数/二进制）', () => {
   it('文件 > MAX_READ_BYTES 且未 offset/limit → error 引导分段读（不整读灌 LLM）', async () => {
     const dir = await tempDir()
     const p = await write(dir, 'huge.txt', 'x'.repeat(MAX_READ_BYTES + 100))
@@ -134,7 +134,7 @@ describe('read_file 护栏（大文件/行数/二进制）', () => {
  * 模型只能重试/瞎猜（改多大？还剩多少？）。这里钉住：截断退到行边界、
  * 坐标精确到「下一行就是 nextOffset」、规模自证，且按坐标续读能**无重叠无空洞**拼回全文。
  */
-describe('read_file 按预算截断 + 续读坐标（G2-32）', () => {
+describe('read 按预算截断 + 续读坐标（G2-32）', () => {
   it('★ 超预算整读 → 截断在行边界 + 精确续读坐标；按坐标续读拼回全文（无重叠无空洞）', async () => {
     const dir = await tempDir()
     const { p, lines } = await longLinesFile(dir, 1200, 120)
@@ -338,7 +338,7 @@ describe('续读拼接必须逐字节还原（`U-12`）', () => {
 })
 
 // **`U-26`**：截断信封**不许超自定 cap** —— cap 是给调用方的预算承诺，能超一次就不是承诺。
-describe('[AC-45] read_file：信封不越 cap（U-26）', () => {
+describe('[AC-45] read：信封不越 cap（U-26）', () => {
   it('★ 单行恰好 = cap 且后面还有行 ⇒ 信封长度仍 ≤ cap', async () => {
     const dir = await tempDir()
     // 一行正好 100000 字符 + 尾换行 + 一行尾巴 ⇒ 补边界换行会正好越界 1 个字符
@@ -356,7 +356,7 @@ describe('[AC-45] read_file：信封不越 cap（U-26）', () => {
 
 // **`U-27`：cap 边界既要守 cap、又要能逐字节往返** —— 第二轮对抗审查抓到我 U-26 的修法
 // 「为了守 cap 而不补段末换行」⇒ 照 nextOffset 拼回去会丢 1 个字符（实测 100006 → 100005）。
-describe('[AC-46] read_file：cap 边界仍要逐字节往返（U-27）', () => {
+describe('[AC-46] read：cap 边界仍要逐字节往返（U-27）', () => {
   const 拼回 = async (p: string): Promise<{ 拼: string; 最大: number; 错?: string }> => {
     let off = 1
     let 拼 = ''

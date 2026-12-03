@@ -350,7 +350,7 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 
 | 有损变换 | 本仓的回读坐标 |
 |---|---|
-| 工具结果溢出 | `<persisted-output>` stub：**绝对路径** + 头尾预览 + 「用 `read_file` 读它」 |
+| 工具结果溢出 | `<persisted-output>` stub：**绝对路径** + 头尾预览 + 「用 `read` 读它」 |
 | 读被预算截断 | `TruncatedReadEnvelope`：`nextOffset` / `totalLines` / `totalTokens` / `remainingLines` + `hint`（按坐标接力**无重叠无空洞**拼回全文） |
 | 压缩 | `compaction/summary`：`summarySource` 四态 + `keepMessages` + **重注清单** + `attachmentsSkipped` |
 
@@ -476,7 +476,7 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
 - **第 2 条作废**（「静态闸本来就抓不准」）。它写的是「扫字面量抓不到运行时拼进去的 `process.cwd()`」——
   但静态闸不必是**正则扫字面量**。`scripts/check-tool-definitions.ts` 走 **TS AST**：
   `` description: `当前目录 ${process.cwd()}` `` 里 `${}` 的**表达式部分**就是 AST 上的
-  `PropertyAccessExpression(process.cwd)`，正中禁用名（变异 ① 实测：往 `read_file` 描述里插一句 ⇒
+  `PropertyAccessExpression(process.cwd)`，正中禁用名（变异 ① 实测：往 `read` 描述里插一句 ⇒
   闸 `exit 1` 并点名 `read-file.ts:87 process.cwd`）。也就是说动态量只可能来自「代码里写了环境量」，
   而这**恰恰**是静态扫描看得见的那一类；上一轮把「静态闸」默认成了「扫字符串」，是判断失误。
 - **第 1 条仍成立**（250M+ token 里工具面断裂 0 次）。所以这条闸的性质是**防未来**、不是**修现在**：
@@ -486,7 +486,7 @@ tool_result）、双 TTL 桶、保活 ping、以及「缓存已冷就别做缓�
   但它只能事后归因，且不知道「作者刚写了什么」。两者互补。
 - **顺带一并作废的还有「两次装配逐字节比对」**（第 2 条里被当成「真正能抓的」那条）：它在本仓是
   **结构性恒绿**——`daluoTools` 是**模块级单例**，两次装配拿到同一批对象，指纹必然相同。
-  实测：把 `read_file` 描述改成 `process.cwd() + '…'`、甚至 `process.chdir` 换掉进程 cwd 之后，
+  实测：把 `read` 描述改成 `process.cwd() + '…'`、甚至 `process.chdir` 换掉进程 cwd 之后，
   那条判据照过。已删，留注释在 `tools-catalog.test.ts`。
 
 **撤闸的成本**（留着备查）：删 `scripts/check-tool-definitions.ts` + 注册表去掉第 14 条 +

@@ -1,13 +1,13 @@
 /**
  * `monitor` 工具（`P2` 编排类，spec/tools.md 演进「编排类工具面」）：等一个文件/路径出现变化。
  *
- * 缺口（研究结论）：长任务里"等构建产物/日志更新"此前只能让模型反复 `read_file` 轮询——每次都是一次
+ * 缺口（研究结论）：长任务里"等构建产物/日志更新"此前只能让模型反复 `read` 轮询——每次都是一次
  * 工具往返 + 一次 LLM 请求。若存有 monitor 类工具。本工具在**一次调用内**阻塞等待文件变化，零 LLM 往返。
  *
  * 判据（同一口径）：文件 `mtimeMs` 或 `size` 任一变化即返回「变了」；超时返回「没变」并如实说明等待了多久
  * （**不把超时说成成功**）；路径不存在时不假装等待——立即报错（"等一个不存在的东西"是模型该知道的错）。
  *
- * 边界：只观察**文件系统元数据**，不读内容、不 tail 日志（那是 `read_file` 的事）；上限 10 分钟
+ * 边界：只观察**文件系统元数据**，不读内容、不 tail 日志（那是 `read` 的事）；上限 10 分钟
  * （再长应让出回合，参考 `task_wait` 的让出语义）。
  */
 import { stat } from 'node:fs/promises'
@@ -27,7 +27,7 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
     name: MONITOR,
     readOnly: true,
     pathScoped: true,
-    /** 相对路径以**会话工作目录**为基点（`U-31`：与 read_file/edit 同一个基准）。 */
+    /** 相对路径以**会话工作目录**为基点（`U-31`：与 read/edit 同一个基准）。 */
     cwdScoped: true,
     description: `等一个文件出现变化（mtime 或 size 变了就立即返回；超时返回"没变"并给等待时长）。用于替代反复 ${READ_FILE} 轮询构建产物/日志。`,
     parameters: {
@@ -42,7 +42,7 @@ export function createMonitorTool(opts: { cwd?: string } = {}): Tool {
       const 原 = typeof raw.path === 'string' ? raw.path : ''
       if (原 === '') return { kind: 'error', message: `${MONITOR}: path 不能为空` }
       /**
-       * **与其它读写工具同一个基准**（`U-31`）：`read_file`/`edit`/`write_file` 用注入的
+       * **与其它读写工具同一个基准**（`U-31`）：`read`/`edit`/`write` 用注入的
        * **会话工作目录**解析相对路径（`agent-path.ts`），而本工具原来只看自己的 `opts.cwd`。
        * 两者不同时（HTTP server 的 `opts.cwd` ≠ 进程 cwd ≠ 会话工作目录）模型会盯错文件。
        */

@@ -6,7 +6,7 @@
  * 自审修正（2026-09-09）：
  *  - measure 一律按 JSON.stringify 长度（模型在 to-llm 层看到的正是序列化长度，string 引号/换行转义会略大）——
  *    与 to-llm 对齐（I2）；不再 string 按 raw 长度低估边界。
- *  - 对象产物落盘 pretty JSON（多行 → read_file 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
+ *  - 对象产物落盘 pretty JSON（多行 → read 行切片可续读，防 >256KB 单行 JSON 读不出的 D3）。
  *  - 任何写失败（A/B）都退「内联省略」并把该项标为不可再压（rawLen=null）——绝不把全量原文静默留在
  *    上下文或把已截断文本当 full 再落盘（D1/I3）；产物根 mkdir 失败 → 整批退化 A-only（dir=undefined）。
  *  - rawLen 语义 = 「仍驻留的全量可再压原文长度」；stub / 内联省略 / Infinity → null（已自限，不计批聚合）。
@@ -81,7 +81,7 @@ export function effectiveResultLimit(declared: number | undefined, globalLimit: 
  * **坏值 fail loud**（口径同 `agent/budget.ts` 的 `sessionBudgetFromEnv`）：静默退回 50_000 会让
  * 「我明明设了 8000」变成查不出的悬案——那比报错贵得多。
  *
- * **写小 ≠ 省钱（实测，issue #44）**：调得越低，模型越会**转头去 `read_file` 补读**那份持久化文件
+ * **写小 ≠ 省钱（实测，issue #44）**：调得越低，模型越会**转头去 `read` 补读**那份持久化文件
  * （read 走 `Infinity` 例外，不受本预算约束）⇒ 上下文里又出现整份内容，只是多了往返。
  * 外部评测平台在 SWE-bench Lite 上三组实测：50k → 590s、8k → 487s、**2k → 888s（+51% 时长，token 几乎不降）**。
  * 故：**一般不要低于 8000**；真要压常驻体积，该动的是**调用次数**而不是单条上限
@@ -104,7 +104,7 @@ export function resultContentLength(output: unknown): number {
   return s === undefined ? String(output).length : s.length
 }
 
-/** 落盘文本：string 原文（read 友好）；object/其它 → pretty JSON（多行 → read_file 可 offset/limit 行切片续读）。 */
+/** 落盘文本：string 原文（read 友好）；object/其它 → pretty JSON（多行 → read 可 offset/limit 行切片续读）。 */
 export function resultPersistText(output: unknown): string {
   if (typeof output === 'string') return output
   if (output === undefined || output === null) return String(output)
@@ -197,7 +197,7 @@ export function 结果展示预览(output: unknown, toolName: string, hasImages 
  * 写产物 + **落盘时的指纹**（`G2-34` 的第四格 / `G2-36`）：
  * `<id>.txt` 旁边放一份 `<id>.txt.meta.json`（`{ sha256, bytes, lines }`）。
  *
- * 为什么要有它：`read_file` 读回来的字节**没有任何办法**知道「这是不是当初那份」——
+ * 为什么要有它：`read` 读回来的字节**没有任何办法**知道「这是不是当初那份」——
  * 外部改写 / 磁盘截断 / 手滑 `>` 覆盖，读到的都是「另一份看起来正常的内容」。有了这份侧车，
  * 读侧比一次指纹就能**明说**「工件损坏」，而不是把脏字节当依据（上游的 `ArtifactCorruptionError`
  * 就是这条）。**它不是安全机制**（指纹跟着文件一起在本地，不做防篡改承诺），只挡**意外损坏**。
@@ -211,7 +211,7 @@ async function 写产物与指纹(path: string, full: string): Promise<void> {
   await writeFile(侧车路径(path), `${JSON.stringify({ sha256: fileHash(full), bytes: Buffer.byteLength(full, 'utf8'), lines: lineCountOf(full) })}\n`, 'utf8')
 }
 
-/** persisted-output stub（确定性：full+path → 同 stub）。模型据此 read_file 续读完整。 */
+/** persisted-output stub（确定性：full+path → 同 stub）。模型据此 read 续读完整。 */
 export function buildPersistedStub(full: string, path: string): string {
   const kb = full.length / 1024
   const size = kb >= 1000 ? `${(kb / 1024).toFixed(1)} MB` : `${kb.toFixed(1)} KB`
@@ -219,7 +219,7 @@ export function buildPersistedStub(full: string, path: string): string {
     `<persisted-output>\n` +
     // 规模与行数**都报**（对齐 codex `formatted_truncate_text` 的
     // `Warning: truncated output (original token count: N) / Total output lines: M`）：
-    // 模型据此决定「值不值得去 read_file 补全」，而不是看到一个模糊的「太大了」。
+    // 模型据此决定「值不值得去 read 补全」，而不是看到一个模糊的「太大了」。
     `Output too large (${size}, ${lineCountOf(full)} lines). Full output saved to: ${path}\n\n` +
     `Preview (head+tail of ${PREVIEW_CHARS} chars; the middle is omitted):\n${previewOf(full)}\n` +
     `...\n</persisted-output>`

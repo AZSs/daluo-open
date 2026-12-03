@@ -1,4 +1,4 @@
-/** write_file 工具（spec/tools.md + spec/file-write.md）：**原子写**（同目录 tmp + rename），自动建父目录。失败 → error result。 */
+/** write 工具（spec/tools.md + spec/file-write.md）：**原子写**（同目录 tmp + rename），自动建父目录。失败 → error result。 */
 import { readFile } from 'node:fs/promises'
 
 import type { Tool } from '../tool.ts'
@@ -44,11 +44,11 @@ export const writeFileTool: Tool = {
     /**
      * **必须按目标文件的原编码写回**（`U-29`，四核心工具全量回归对抗抓到的 **P0**）。
      *
-     * 现场：GBK 的 HTML 经 `read_file` 读成正确中文 → 原样 `write_file` 写回 ⇒ 磁盘变成 **UTF-8**，
+     * 现场：GBK 的 HTML 经 `read` 读成正确中文 → 原样 `write` 写回 ⇒ 磁盘变成 **UTF-8**，
      * 而 `<meta charset="gbk">` 还写着 gbk ⇒ **自相矛盾的文件**，再读就是 `涓枃` 乱码，浏览器同样乱码。
      * UTF-16 文件会被静默转成 UTF-8；UTF-8 的 BOM 会被丢掉。
      *
-     * 根因：`read_file` 有 `解码文本`、`edit` 有 `编码回原样`+`有BOM`，**唯独 `write_file` 没有编码概念**
+     * 根因：`read` 有 `解码文本`、`edit` 有 `编码回原样`+`有BOM`，**唯独 `write` 没有编码概念**
      * —— 三个写读核心工具对「一份文件是什么编码」这件事口径不一致。
      *
      * 现在与 `edit` 完全同款：读得出来且支持写回 ⇒ **按原编码 + 原 BOM** 写；
@@ -56,8 +56,8 @@ export const writeFileTool: Tool = {
      * 目标不存在（新建）⇒ UTF-8、无 BOM。
      */
     /**
-     * **写进去就读不回来的内容要拦**（`U-29`，P2）：`read_file` 在**字节**上判 NUL 并拒绝读回，
-     * 所以 `write_file` 写含 NUL 的内容 = 造一个自己读不回来的文件（往返不可逆）。要看二进制请用 bash。
+     * **写进去就读不回来的内容要拦**（`U-29`，P2）：`read` 在**字节**上判 NUL 并拒绝读回，
+     * 所以 `write` 写含 NUL 的内容 = 造一个自己读不回来的文件（往返不可逆）。要看二进制请用 bash。
      */
     if (content.includes('\u0000')) {
       return {

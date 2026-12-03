@@ -270,7 +270,7 @@ nodeIds = 整批」钉住末波不评估门、非末波一次门拿到整批 `['
 
 | # | 发现 | 处置 |
 |---|---|---|
-| N1 | `define` 绕过 ⑤ 的 tools 契约：`" read_file "` 原样存盘 ⇒ 内联能跑、注册后跑不了 | `RegisteredNodeSchema.tools` 加 `trim().min(1)`（名字归一）；空数组在 **S3 已反转为合法零工具**（旧 min(1) 已删）；判据改为 define 零工具成功 + trim |
+| N1 | `define` 绕过 ⑤ 的 tools 契约：`" read "` 原样存盘 ⇒ 内联能跑、注册后跑不了 | `RegisteredNodeSchema.tools` 加 `trim().min(1)`（名字归一）；空数组在 **S3 已反转为合法零工具**（旧 min(1) 已删）；判据改为 define 零工具成功 + trim |
 | N2 | zod 4.6.7 的 `z.record` **静默跳过** `__proto__` 键（实测只剩其它键）⇒ define 成功但依赖边消失 | define 前对原始 dependsOn 检查自有 `__proto__` 键并拒绝；读侧 parse 前同一判据 fail loud（手写/旧日志也不静默丢边）；2 条判据 |
 | N4 | 证据只数事件、不校验 `sessionId`：撞名时子 run 在前一个 node 的会话里续跑，证据门会假绿 | `inspectNodeEvidence` 增 `expectedSessionId` → `sessionMismatch`；裁决先判归属；工具传 `subagentId`；单测 + 工具级判据 |
 | N5 | `RunOutput.logFile` 空串时理由不点名路径；undefined 会先炸 TypeError | 空串/非字符串退回工具自拼路径（读不到仍 failed 且点名）；1 条判据 |
@@ -301,11 +301,11 @@ throw，整份注册表永久打不开。工作区注册表（`workspace.ts` 两
 
 **缺口**：旧 `gateFileAccess` 的防陈旧只比 `cur > stamp.mtimeMs`。三种真实形态会静默放行：
 ① mtime 被回拨（rsync / 恢复工具 / `utimes`）；② 同一毫秒内替换；③ 大小变了但 mtime 恰好相同。
-A 基于 v1 的推理会落进 B 的 v2 之上；`write_file` 直接整文件覆盖，`edit` 只要 `old_string` 还在就成功。
+A 基于 v1 的推理会落进 B 的 v2 之上；`write` 直接整文件覆盖，`edit` 只要 `old_string` 还在就成功。
 
 **落法**：`FileStamp` 增 `size`；`recordFileState` 在读/写后都记 `size`；`gateFileAccess` 的
 write/edit 分支按代价从低到高做 CAS：**mtime → size → 内容 hash**（`contentHash` 只在整读时存在，
-局部读没有全文基线）。任一不符 ⇒ `deny` 并明确「请先重新 read_file」。新文件 write 仍免 read；
+局部读没有全文基线）。任一不符 ⇒ `deny` 并明确「请先重新 read」。新文件 write 仍免 read；
 dirty 戳（本会话自己写的）继续放行顺序写。
 
 **判据**（`packages/core/test/agent/file-cas-cross-session.test.ts`，6 条）：
@@ -329,11 +329,11 @@ contentHash 不符 ⇒ 内容 hash 分支拦；④同 session 连续写不误拦
 
 
 **S1 对抗复审补强（B1/B2，2026-11-29）**：
-- **B1 可恢复性**：CAS 拒绝后，`read_file` 去重不能仍以 mtime 相等为准（外部工具可保留 mtime 改内容）。
+- **B1 可恢复性**：CAS 拒绝后，`read` 去重不能仍以 mtime 相等为准（外部工具可保留 mtime 改内容）。
   现在去重另比 `size` 与 `contentHash`；任一 CAS 分支 deny 都把戳标 `dirty`，令下一次 read 真读；
   外部变动提醒在 mtime 相等时也用 size/hash 识别并刷新基线。
 - **B2 锁内复核**：gate 在工具锁外，两个 node 可以都通过再依次进锁写（lost update）。dispatch 在锁外
-  算好期望指纹注入 `__expectedFileStamps`；`write_file`/`edit`/`multiedit` 在**各自的串行段内**、读到
+  算好期望指纹注入 `__expectedFileStamps`；`write`/`edit`/`multiedit` 在**各自的串行段内**、读到
   底稿之后调 `校验写前指纹` 复核，不一致即 error（比较与写在同临界区）。
 - **判据**：`file-cas-cross-session.test.ts` 19 条（真 read→同 size 改写+utimes 回拨→hash 拒且重读拿到
   新内容、两 session 并发写恰好一个赢、**两个 session 并发新建同一路径也恰好一个赢**、edit/multiedit

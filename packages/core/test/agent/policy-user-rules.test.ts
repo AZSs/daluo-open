@@ -21,8 +21,8 @@ const cwd = '/home/user/work'
 
 function metaOf(toolName: string): ToolMetadata | undefined {
   const map: Record<string, ToolMetadata> = {
-    read_file: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
-    write_file: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
+    read: { readOnly: true, pathScoped: true, fileAccess: { op: 'read' } },
+    write: { readOnly: false, pathScoped: true, fileAccess: { op: 'write' } },
     bash: { readOnly: false, shell: true },
     terminal: { readOnly: false, interactiveShell: true },
     web_fetch: { readOnly: true, external: true },
@@ -42,21 +42,21 @@ afterEach(() => { setSandboxProbe(undefined) })
 
 describe('deny 一侧：在最前面，比任何自动放行都严', () => {
   it('★ 命中 deny 规则 ⇒ 直接拒（理由点出是哪一条规则）', () => {
-    const out = 政策([{ action: 'deny', tool: 'write_file' }])(call({ toolName: 'write_file', input: { path: `${cwd}/a.txt` } }))
+    const out = 政策([{ action: 'deny', tool: 'write' }])(call({ toolName: 'write', input: { path: `${cwd}/a.txt` } }))
     expect(out.kind).toBe('deny')
     expect(out.kind === 'deny' ? out.reason : '').toContain('命中你的权限规则')
-    expect(out.kind === 'deny' ? out.reason : '').toContain('deny write_file')
+    expect(out.kind === 'deny' ? out.reason : '').toContain('deny write')
   })
 
   it('★ danger-full（平时全自动）也拦得住：deny 不是「只在要问的地方生效」', () => {
-    const out = 政策([{ action: 'deny', tool: 'write_file' }], { profile: 'danger-full' })(
-      call({ toolName: 'write_file', input: { path: `${cwd}/a.txt` } }),
+    const out = 政策([{ action: 'deny', tool: 'write' }], { profile: 'danger-full' })(
+      call({ toolName: 'write', input: { path: `${cwd}/a.txt` } }),
     )
     expect(out.kind).toBe('deny')
   })
 
   it('★ plan 模式的只读放行也被 deny 规则收紧（用户的边界比「这一轮只读」更严，没有理由放开）', () => {
-    const out = 政策([{ action: 'deny', tool: 'read_file' }])(call({ toolName: 'read_file', input: { path: `${cwd}/a.txt` }, mode: 'plan' }))
+    const out = 政策([{ action: 'deny', tool: 'read' }])(call({ toolName: 'read', input: { path: `${cwd}/a.txt` }, mode: 'plan' }))
     expect(out.kind).toBe('deny')
   })
 
@@ -70,12 +70,12 @@ describe('deny 一侧：在最前面，比任何自动放行都严', () => {
 })
 
 describe('allow 一侧：只在 `问()` 收口上，撬不动硬墙', () => {
-  const 放行写 = [{ action: 'allow', tool: 'write_file', prefix: cwd }] as const
+  const 放行写 = [{ action: 'allow', tool: 'write', prefix: cwd }] as const
 
   it('★ 本来要问的（workspace 档的文件写）⇒ 命中规则后直接放行', () => {
-    const 无 = 政策([])(call({ toolName: 'write_file', input: { path: `${cwd}/a.txt` } }))
+    const 无 = 政策([])(call({ toolName: 'write', input: { path: `${cwd}/a.txt` } }))
     expect(无.kind, '对照：没有规则时这一档是 ask').toBe('ask')
-    const out = 政策(放行写)(call({ toolName: 'write_file', input: { path: `${cwd}/a.txt` } }))
+    const out = 政策(放行写)(call({ toolName: 'write', input: { path: `${cwd}/a.txt` } }))
     expect(out.kind).toBe('allow')
   })
 
@@ -86,7 +86,7 @@ describe('allow 一侧：只在 `问()` 收口上，撬不动硬墙', () => {
   })
 
   it('★ 跨根写是硬墙：allow 规则（连 prefix 都不写）撬不开它', () => {
-    const out = 政策([{ action: 'allow', tool: 'write_file' }])(call({ toolName: 'write_file', input: { path: '/etc/passwd' } }))
+    const out = 政策([{ action: 'allow', tool: 'write' }])(call({ toolName: 'write', input: { path: '/etc/passwd' } }))
     expect(out.kind).toBe('deny')
   })
 
@@ -128,6 +128,6 @@ describe('设置来路：脏值丢掉之后规则照常生效（fail-safe 不放
 
   it('整份值不是数组 ⇒ 空表（恢复缺省行为，不炸）', () => {
     const p = 政策(解析权限规则('oops'))
-    expect(p(call({ toolName: 'write_file', input: { path: `${cwd}/a.txt` } })).kind).toBe('ask')
+    expect(p(call({ toolName: 'write', input: { path: `${cwd}/a.txt` } })).kind).toBe('ask')
   })
 })

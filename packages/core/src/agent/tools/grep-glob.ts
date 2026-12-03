@@ -346,14 +346,14 @@ async function nodeGrep(
       const st = await stat(r.绝对)
       if (st.size > FALLBACK_GREP_MAX_FILE_BYTES) continue
       /**
-       * **按字节读、再按「文件里的声明」解码**（与 `read_file` 同一口径，见 `net/charset.ts`）。
+       * **按字节读、再按「文件里的声明」解码**（与 `read` 同一口径，见 `net/charset.ts`）。
        *
        * 此前这里是 `readFile(..., 'utf8')` —— 对 GBK / UTF-16 文件而言，「搜中文搜不到」比乱码更隐蔽：
        * 模型会以为「这个仓库里没有这个词」，然后基于空结果去推理。`rg` 那条路自带 BOM 处理、
        * 但对 GBK 同样无言（它只认 UTF-8 族），所以兜底这条路要先把口径做对。
        *
        * 二进制嗅探仍在**字节**上判（解成字符串之后已经看不出原始 NUL），带 BOM 的 UTF-16 例外：
-       * 那种文件整篇是 0x00，而 BOM 是文件自己说的「我是文本」（同 `read_file` 的护栏 3）。
+       * 那种文件整篇是 0x00，而 BOM 是文件自己说的「我是文本」（同 `read` 的护栏 3）。
        */
       const 字节 = await readFile(r.绝对)
       const 解码 = 解码文本(字节, 文件字符集声明(r.相对, 字节))
@@ -596,7 +596,7 @@ export const grepTool: Tool = {
   present: (input) => ({ title: `搜内容：${String(input.pattern ?? '')}`, kind: 'search' }),
   readOnly: true,
   // **路径门**（2026-09-20 翻面发现的深层缺口）：此前 grep 不 pathScoped ⇒ 走「非路径工具放行」，
-  // 模型可对**任意绝对路径**搜索（读面外泄）。现在与 read_file 同门：搜索根必须在允许根内。
+  // 模型可对**任意绝对路径**搜索（读面外泄）。现在与 read 同门：搜索根必须在允许根内。
   pathScoped: true,
   // 结果预算声明：matches 列表易大，生效限额取 min(20k, 全局)（上游 Grep 20k 小预算，超限落盘+stub）
   maxResultSizeChars: 20_000,
@@ -631,7 +631,7 @@ export const grepTool: Tool = {
        * 输出模式与上下文（`U-05`，2026-11-26 对标 CC 的 `Grep`）。
        *
        * 缺口：此前只会给命中行。而「哪些文件有」「每个文件几处」「前后几行长什么样」是日常里
-       * 更常问的三个问题——尤其最后一个，模型此前只能 `read_file` 再按行号猜（多一次往返、还可能猜偏）。
+       * 更常问的三个问题——尤其最后一个，模型此前只能 `read` 再按行号猜（多一次往返、还可能猜偏）。
        */
       output_mode: {
         type: 'string',
@@ -1010,9 +1010,9 @@ export const globTool: Tool = {
      *
      * 两处必现的断链，根因同一个 —— 工具 A 的输出基准与工具 B 的输入基准不一致：
      * ① `glob({path:"<绝对外部目录>"})` 返回的是**相对 searchPath** 的路径（`sub/x.ts`），
-     *    而 `read_file`/`edit` 按 `cwd` 解析 ⇒ `ENOENT`（实测）；
+     *    而 `read`/`edit` 按 `cwd` 解析 ⇒ `ENOENT`（实测）；
      * ② 不给 `path` 时本工具忽略 policy 注入的 `cwd`，直接用 `process.cwd()` ——
-     *    会话在别处时它会列出**工作目录之外**的文件，而 `read_file` 同参只看会话工作目录。
+     *    会话在别处时它会列出**工作目录之外**的文件，而 `read` 同参只看会话工作目录。
      *
      * 现在统一：`基点` = 注入的会话工作目录（没有就 `process.cwd()`）；
      * `path` 相对它解析，**输出也相对它**（落在它外面就返回绝对路径，至少不会指错文件）。
@@ -1049,7 +1049,7 @@ export const globTool: Tool = {
           searchPath,
           sandbox,
         )
-        // 统一转相对基点（rg 输出可能是 ./ 相对或绝对——agent 据此 read_file/edit）
+        // 统一转相对基点（rg 输出可能是 ./ 相对或绝对——agent 据此 read/edit）
         all = stdout.split('\n')
           .filter((l) => l.trim())
           .map((l) => {

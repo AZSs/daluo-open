@@ -51,7 +51,7 @@ import type { EventLog } from '../../event-log.ts'
 import type { Step, StepOutcome } from '../scheduler.ts'
 import { countDenials, denialLoopActive, type DenialCounts } from '../../../agent/denial.ts'
 import { hasUnquotedPipe } from '../../../agent/command-semantics.ts'
-import { DECLARE_UNVERIFIABLE, VERIFY_WORK } from '../../../agent/tools/names.ts'
+import { DECLARE_UNVERIFIABLE, VERIFY_WORK, 规范工具名 } from '../../../agent/tools/names.ts'
 
 /** 该 step 的 id（runner 装配 + request step 的文本出口都指向它）。 */
 export const COMPLETION_GUARD_STEP_ID = 'completion-guard'
@@ -112,7 +112,7 @@ export interface VerificationInspection {
   blocked: boolean
   /**
    * **小改动**（`2026-11-27`）：需独立验证的改动只碰了 1 个文件、改动行数 ≤ 阈值、且没有
-   * 规模未知的 `write_file`。仅当**另有成功验证命令**时才用来豁免独立验证（见调用的地方）。
+   * 规模未知的 `write`。仅当**另有成功验证命令**时才用来豁免独立验证（见调用的地方）。
    */
   smallChange: boolean
   /** 改动规模读数（如实进事件/提醒文案，便于「为什么豁免了」可查）。 */
@@ -130,7 +130,7 @@ export interface VerificationInspection {
 
 /** 工具名注入（**由装配方传入**——session 层不反向依赖 agent 层的工具名常量）。 */
 export interface VerificationTools {
-  /** 会改动文件的工具名（write_file/edit/multiedit）。 */
+  /** 会改动文件的工具名（write/edit/multiedit）。 */
   mutationTools: readonly string[]
   /** 执行类工具名（bash）。 */
   bashTool: string
@@ -216,7 +216,7 @@ function isDocPath(path: string): boolean {
  * 散文扩展名（`.md/.mdx/.rst/.adoc`）与 **`.txt`** 都不要求；其余一律要求。
  *
  * 为什么 `.txt` 与散文同等对待：扩展名分不出「交付的数据产物」与「散文」——同一个
- * `write_file a.txt` 既可能是产出、也可能是改措辞。按扩展名要一条可执行验证，代价是**散文写入
+ * `write a.txt` 既可能是产出、也可能是改措辞。按扩展名要一条可执行验证，代价是**散文写入
  * 被判成没干完**（`eval/suites/core/01-read-write`「把 a.txt 改成 v2」当场撞红：脚本里没有
  * 第四条命令、模型被要求再来一轮 → `脚本用完`）。数据产物的核验改挂到独立验证者上，见下。
  */
@@ -232,7 +232,7 @@ function needsExecutableVerification(path: string): boolean {
  * 2. `.txt`：**被产出（写作工具）时要**，被编辑时不要——交付物是「写出来」的，散文是「改」的；
  * 3. 其余散文扩展名 ⇒ 不要。
  *
- * 为什么 `.txt` 要分这一刀：benchmark `heterogeneous-dates` 用 `write_file` 把 `11.43`（真值
+ * 为什么 `.txt` 要分这一刀：benchmark `heterogeneous-dates` 用 `write` 把 `11.43`（真值
  * 11.429）写进 `avg_temp.txt`，因为 `.txt` 整体在豁免里 ⇒ `verify_work` 一次没调、值错着交付。
  * 分界放在「产出 vs 编辑」而不是「扩展名」上，散文 `.txt` 的编辑仍按散文处理（否则「改一下措辞」
  * 也会被要求起验证者）。没注入 `writeTools` 时按**最严**（`.txt` 一律算产出）。
@@ -289,7 +289,7 @@ function isVerificationCandidate(input: unknown, patterns: readonly RegExp[]): b
  * 口径（保守，宁大勿小）：
  * - `edit`：`old_string` 与 `new_string` 行数的**较大者**（替换掉 10 行写回 20 行算 20）；
  * - `multiedit`：逐个 edit 求和；
- * - `write_file`：**规模未知 ⇒ 直接判「大」**（整体重写可能是 3000 行，凭入参看不出来，
+ * - `write`：**规模未知 ⇒ 直接判「大」**（整体重写可能是 3000 行，凭入参看不出来，
  *   那种情况必须让验证者看一眼）。
  *
  * 为什么用入参而不是 diff：完成门只看事件，没有「改动前」的文件内容；入参是**日志里已有的真相**。
@@ -312,7 +312,7 @@ export function changeSizeOf(events: readonly SessionEvent[], tools: Verificatio
     if (rec === undefined) { unknown = true; continue }
     const 一段 = rec as Record<string, unknown>
     if ((tools.writeTools ?? []).includes(call.toolName)) {
-      // **行数照记**（读数要诚实），但**仍然标 unknown**：`write_file` 可能整体重写一个更大的既有文件，
+      // **行数照记**（读数要诚实），但**仍然标 unknown**：`write` 可能整体重写一个更大的既有文件，
       // 而入参里只有新内容、看不到旧内容 —— 「写了 3 行」不等于「只改了 3 行」。
       lines += 行数(一段.content)
       unknown = true
@@ -337,7 +337,8 @@ function collectCalls(events: readonly SessionEvent[]): Map<string, { toolName: 
   for (const event of events) {
     if (event.type !== 'message/assistant') continue
     for (const part of event.content) {
-      if (isToolCallPart(part)) calls.set(part.toolCallId, { toolName: part.toolName, input: part.input })
+      // 旧名归一：旧会话日志里的 `write_file` 也得算「改过文件」，否则完成门的独立验证会静默失效。
+      if (isToolCallPart(part)) calls.set(part.toolCallId, { toolName: 规范工具名(part.toolName), input: part.input })
     }
   }
   return calls

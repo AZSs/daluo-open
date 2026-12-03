@@ -504,7 +504,7 @@ export function panelActions<Info extends SessionFace>(deps: PanelActionDeps<Inf
         r.保存
           ? `已写进设置 \`permission.readRoots\`（${r.文件 ?? 'settings.json'}）——跨项目、跨会话永久生效；要撤回就用 /allow-dir rm <序号>`
           : '只在本会话有效（重启即消失；要长期用就加 --save）',
-        // 工具名不写全称：`read_file` 那种字面量归 `agent/tools/names.ts`（`tool-names` 结构门盯着）
+        // 工具名不写全称：`read` 那种字面量归 `agent/tools/names.ts`（`tool-names` 结构门盯着）
         '只加读：读文件/搜内容的工具能读它，写与改（write / edit）仍旧只认工作目录',
       ].join('\n'))
     }, (e: unknown) => deps.pour(`/allow-dir 没加成：${e instanceof Error ? e.message : String(e)}`))

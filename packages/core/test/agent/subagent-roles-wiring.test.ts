@@ -65,10 +65,10 @@ function 捕获Llm(responses: { content?: string | null; toolCalls?: LlmToolCall
 }
 
 const 角色: readonly SubagentRole[] = [
-  { name: 'log-forensics', persona: '你是日志取证者，只读日志，不写任何文件', tools: ['read_file'], model: 'forensics-model' },
+  { name: 'log-forensics', persona: '你是日志取证者，只读日志，不写任何文件', tools: ['read'], model: 'forensics-model' },
 ]
 
-/** 主代理派一个具名角色子代理；子代理先试图调白名单外的 write_file（应失败），再回报。 */
+/** 主代理派一个具名角色子代理；子代理先试图调白名单外的 write（应失败），再回报。 */
 async function 跑一轮(
   dir: string,
   roles: readonly SubagentRole[],
@@ -76,7 +76,7 @@ async function 跑一轮(
 ) {
   const { llm, 请求 } = 捕获Llm([
     { toolCalls: [{ id: 'c1', type: 'function' as const, name: 'subagent', arguments: JSON.stringify({ task: '看日志', role: 'log-forensics' }) }] },
-    { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'write_file', arguments: JSON.stringify({ path: 'x.txt', content: 'y' }) }] },
+    { toolCalls: [{ id: 'c2', type: 'function' as const, name: 'write', arguments: JSON.stringify({ path: 'x.txt', content: 'y' }) }] },
     { content: '我只读，不改文件' },
     { content: '汇总完成' },
   ])
@@ -88,7 +88,7 @@ async function 跑一轮(
     logFile,
     llm,
     decision: new Context(),
-    tools: [假工具('read_file'), 假工具('write_file'), 假工具('grep')], // 装配目录（三个都在）
+    tools: [假工具('read'), 假工具('write'), 假工具('grep')], // 装配目录（三个都在）
     enableSubagent: true,
     subagentRoles: roles,
     // 提问工具（`ask_user_question`）只在装配方给了通道时才注册 —— G5-09 的判据要它**在场**才好对照
@@ -100,7 +100,7 @@ async function 跑一轮(
 }
 
 describe('R9 装配层：角色真的约束了子代理', () => {
-  it('★ 子代理发给模型的工具清单 = **角色白名单**（write_file/grep 都不在），persona 进系统提示，model 换成角色的', async () => {
+  it('★ 子代理发给模型的工具清单 = **角色白名单**（write/grep 都不在），persona 进系统提示，model 换成角色的', async () => {
     const dir = await tempDir()
     const { result, 请求, logFile } = await 跑一轮(dir, 角色)
     expect(result.reply).toBe('汇总完成')
@@ -108,8 +108,8 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     // 子代理那次请求：**第 2 次**（主 1 → 子 1 → 子 2 → 主 2）
     const 子请求 = 请求[1]!
     const 子工具名 = 子请求.tools?.map((t) => t.function?.name) ?? []
-    expect(子工具名, '角色白名单里的那个在').toContain('read_file')
-    expect(子工具名, '白名单外的**目录**工具一个都不给（write_file 是最要紧的那个）').not.toContain('write_file')
+    expect(子工具名, '角色白名单里的那个在').toContain('read')
+    expect(子工具名, '白名单外的**目录**工具一个都不给（write 是最要紧的那个）').not.toContain('write')
     expect(子工具名, 'grep 不在白名单 ⇒ 也不给').not.toContain('grep')
     // 基座脚手架（todo/plan/task_list/declare_unverifiable）**不受角色控制**——它们是"跑一个 agent"的
     // 最小面，不是产品的可下发能力（spec/subagent-roles.md 决策 8）。这里**显式断言它们在**：
@@ -122,7 +122,7 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     // 主代理那一次**不受影响**（还是主模型 + 装配目录里的三个都在）
     expect(请求[0]!.model).toBe('main-model')
     const 主工具名 = 请求[0]!.tools?.map((t) => t.function?.name) ?? []
-    for (const n of ['grep', 'read_file', 'write_file']) expect(主工具名, `主代理该有 ${n}`).toContain(n)
+    for (const n of ['grep', 'read', 'write']) expect(主工具名, `主代理该有 ${n}`).toContain(n)
 
     // ★ 白名单外的工具在子代理里**真的调不动**（不是"清单里没有"而已）
     const 主log = await EventLog.restore(logFile)
@@ -130,8 +130,8 @@ describe('R9 装配层：角色真的约束了子代理', () => {
     const subId = (start as { subagentId: string }).subagentId
     const 子log = await EventLog.restore(join(SUBAGENTS_DIR, `${subId}.jsonl`))
     const 工具结果 = 子log.snapshot().filter((e) => e.type === 'tool/result').map((e) => JSON.stringify(e)).join('\n')
-    expect(工具结果, 'write_file 在子代理里是未注册工具').toContain('未注册工具')
-    expect(工具结果).toContain('write_file')
+    expect(工具结果, 'write 在子代理里是未注册工具').toContain('未注册工具')
+    expect(工具结果).toContain('write')
   })
 
   /**
@@ -193,11 +193,11 @@ describe('R9 装配层：角色真的约束了子代理', () => {
 
   it('★ 角色没声明 model ⇒ 继承主代理的模型（决策：model 是可选的差异化，不是必填）', async () => {
     const dir = await tempDir()
-    const { 请求 } = await 跑一轮(dir, [{ name: 'log-forensics', persona: '只读', tools: ['read_file'] }])
+    const { 请求 } = await 跑一轮(dir, [{ name: 'log-forensics', persona: '只读', tools: ['read'] }])
     expect(请求[1]!.model, '没声明就继承').toBe('main-model')
     const 名 = 请求[1]!.tools?.map((t) => t.function?.name) ?? []
-    expect(名).toContain('read_file')
-    expect(名, '白名单外的目录工具仍被挡（与 model 缺省无关）').not.toContain('write_file')
+    expect(名).toContain('read')
+    expect(名, '白名单外的目录工具仍被挡（与 model 缺省无关）').not.toContain('write')
   })
 
   it('★ 装配期 fail loud：角色白名单里有目录里没有的工具 ⇒ 整轮起不来（不是悄悄少给）', async () => {

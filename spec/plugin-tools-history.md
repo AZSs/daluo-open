@@ -49,7 +49,7 @@ plugin_echo 结果条数: 1
 | read-only | `allow` |
 | workspace | `allow` |
 | danger-full | `allow` |
-| 对照：`write_file`（pathScoped）在 read-only | `ask` |
+| 对照：`write`（pathScoped）在 read-only | `ask` |
 
 `web_fetch` 的注释写着「此前标 true 的真实后果……2026-09-13 修」——**那次修只覆盖了 plan 模式与 MCP 暴露面**，
 profile 档位这条路没修（探针可复现）。插件工具与它同类，所以本片**不改 policy**：改它会动既有工具的行为，

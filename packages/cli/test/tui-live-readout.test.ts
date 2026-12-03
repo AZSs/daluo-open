@@ -59,26 +59,26 @@ describe('运行中工具的耗时读数（刀85）', () => {
    */
   it('★ 多条并行：报**最久的那个**，并把个数一起交出来', () => {
     let m = 一个跑着的工具() // bash，起于 起
-    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read_file', summary: 'a.ts', at: 起 + 500 })
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read', summary: 'a.ts', at: 起 + 500 })
     m = pushToolCall(m, { toolCallId: 'c3', toolName: 'grep', summary: 'x', at: 起 + 8000 })
     expect(runningToolReadout(m, 起 + 9000)).toEqual({ name: 'bash', ms: 9000, count: 3 })
   })
 
   it('★ 最久的那个完成后：换到次久的、读数**变小**（不是从 3s 跳到 9s 那种倒退）', () => {
     let m = 一个跑着的工具() // bash，起于 起
-    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read_file', summary: 'a.ts', at: 起 + 500 })
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read', summary: 'a.ts', at: 起 + 500 })
     m = pushToolCall(m, { toolCallId: 'c3', toolName: 'grep', summary: 'x', at: 起 + 8000 })
     const 前 = runningToolReadout(m, 起 + 9000)
     m = resolveTool(m, 'c1', true, 'done') // 最久的 bash 完成
     const 后 = runningToolReadout(m, 起 + 9000)
     expect(前).toEqual({ name: 'bash', ms: 9000, count: 3 })
-    expect(后).toEqual({ name: 'read_file', ms: 8500, count: 2 })
+    expect(后).toEqual({ name: 'read', ms: 8500, count: 2 })
     expect(后!.ms, '换人之后变小（那个最久的已经结束了）').toBeLessThan(前!.ms)
   })
 
   it('★ 个数与耗时覆盖同一批行：缺开始时间的那条既不算数、也不计入个数', () => {
     let m = 一个跑着的工具()
-    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read_file', summary: '' }) // 没有 at
+    m = pushToolCall(m, { toolCallId: 'c2', toolName: 'read', summary: '' }) // 没有 at
     expect(runningToolReadout(m, 起 + 1000)).toEqual({ name: 'bash', ms: 1000, count: 1 })
   })
 

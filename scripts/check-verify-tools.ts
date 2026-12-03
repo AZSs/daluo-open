@@ -86,7 +86,7 @@ export const 检查们: readonly 检查[] = [
   {
     id: 'read-file-roundtrip',
     可重试: true,
-    名: 'read_file 续读拼接逐字节还原',
+    名: 'read 续读拼接逐字节还原',
     跑: async (仓根) => {
       const { readFileTool } = await import('../packages/core/src/agent/tools/read-file.ts')
       const 目标 = join(仓根, 'packages/core/src/agent/tools/grep-glob.ts')
@@ -221,7 +221,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-dangling-symlink',
-    名: 'write_file 悬空软链 ⇒ 拒绝且链接还在',
+    名: 'write 悬空软链 ⇒ 拒绝且链接还在',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')
@@ -234,7 +234,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-readonly',
-    名: 'write_file 444 只读 ⇒ 拒绝且内容不变',
+    名: 'write 444 只读 ⇒ 拒绝且内容不变',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const f = join(临时目录('daluo-v-'), 'ro.txt')
@@ -248,7 +248,7 @@ export const 检查们: readonly 检查[] = [
   },
   {
     id: 'write-file-umask',
-    名: 'write_file 覆盖后权限不受 umask 影响',
+    名: 'write 覆盖后权限不受 umask 影响',
     跑: async () => {
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')

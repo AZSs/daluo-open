@@ -241,7 +241,7 @@ describe('ro 沙箱接线（spec/sandbox.md 演进：四个直 spawn 缺口收�
     // **刀60 起是 ask 不是 deny**：grep/glob 是只读工具，跨根读在 `policy.ts` 里改成「问一句」
     // （写工具仍硬拒、凭据类路径仍硬拒，见 `policy.test.ts` 那一节）。这条判据守的**没变**：
     // 决策层认得路径、与档位无关（danger-full 也不能一声不响就搜到 `/etc`）。
-    expect(out.kind, '即使 danger-full 也要问——路径门与档位独立（read_file 同款）').toBe('ask')
+    expect(out.kind, '即使 danger-full 也要问——路径门与档位独立（read 同款）').toBe('ask')
     expect(String(out.question)).toContain('/etc')
   })
 
@@ -497,7 +497,7 @@ describe('搜索边界参数（G2-51）', () => {
  *
  * 缺口：我们只给「命中行」。而日常真正要问的常常是另外三个：
  * ①「哪些文件里有」（内容刷屏时只要文件名）、②「每个文件几处」（判影响面）、
- * ③「命中前后几行长什么样」（读代码时最重要，此前只能 `read_file` 再按行号猜）。
+ * ③「命中前后几行长什么样」（读代码时最重要，此前只能 `read` 再按行号猜）。
  * 参考项目里 **CC 三种都有**（`output_mode` + `-A/-B/-C` + `multiline`）；dsh 只有 pattern/path/include。
  *
  * 缺省仍 `content`（**零回归**）：不传新参数时输出与改动前逐字一致。
@@ -1187,8 +1187,8 @@ describe('[AC-41] glob 兜底路径要与 rg 同口径（U-22）', () => {
 
 // **`U-30` 跨工具契约**：审查者点名「所有测试都只验『工具 X 对自己的输入做了什么』，
 // 没有一条验『工具 A 的输出原样进工具 B』」。这两条就是补这个切面。
-describe('[AC-50] glob / grep 的输出能直接喂给 read_file（U-30）', () => {
-  it('★ glob 三种 path 形态的输出，**每一条**都能被 read_file 读到', async () => {
+describe('[AC-50] glob / grep 的输出能直接喂给 read（U-30）', () => {
+  it('★ glob 三种 path 形态的输出，**每一条**都能被 read 读到', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-xt-'))
     dirs.push(dir)
     await mkdir(join(dir, 'sub'), { recursive: true })
@@ -1202,9 +1202,9 @@ describe('[AC-50] glob / grep 的输出能直接喂给 read_file（U-30）', () 
       const files = (r.output as { files: string[] }).files
       expect(files.length, `${名}: 一个都没找到`).toBeGreaterThan(0)
       for (const f of files) {
-        // **判据落在 read_file 上**：glob 给的路径必须能原样读回来
+        // **判据落在 read 上**：glob 给的路径必须能原样读回来
         const rd = await readFileTool.run({ path: f, cwd: dir })
-        expect(rd.kind, `★ glob 给的 ${JSON.stringify(f)} 喂给 read_file 成了 ${rd.kind}`).toBe('success')
+        expect(rd.kind, `★ glob 给的 ${JSON.stringify(f)} 喂给 read 成了 ${rd.kind}`).toBe('success')
       }
     }
   })

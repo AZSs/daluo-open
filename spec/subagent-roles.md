@@ -18,7 +18,7 @@
    const named = Array.isArray(input.tools) ? input.tools.filter(...) : []
    const tools = named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
    ```
-   ⇒ 模型说"这次只要只读的"，服务端**没有任何东西**能保证它下次不说"要 write_file"。**约束不在基座手里**。
+   ⇒ 模型说"这次只要只读的"，服务端**没有任何东西**能保证它下次不说"要 write"。**约束不在基座手里**。
 2. **`restrict()/child()` 已实现、已测、但生产未接线**：接口在 `tool-registry.ts:87`（`restrict`）与 `:93`
    （`child`），`tool-registry.test.ts` 有 5 条判据（含跨链相交）；而 `runner.ts:501` 的注释自述
    「registry.child()/restrict() 预留批5 异步 subagent 再接线」——即**至今没有消费者**。
@@ -92,7 +92,7 @@ export interface SubagentRole {
 （`runner.ts:730-748`，与角色无关）。所以子代理的工具面 = **角色白名单 ∪ 脚手架**。
 **为什么不做成"字面白名单"**：那要把这五个工具**逐名列进例外表**（硬编码枚举，正是本仓要消灭的形态），
 且它们**都不是产品能力**（不改文件、不起进程、不碰网络；`todo_write` 只写自己的日志）——
-一个"只读角色"拿不到 `write_file`/`bash` 才是这条约束的实质。
+一个"只读角色"拿不到 `write`/`bash` 才是这条约束的实质。
 **这条是判据跑了才发现的**：第一版判据写的是"子代理工具面 == 角色那套"，实际跑出来多出五个脚手架
 ——**先把它写成决策，再改判据**（而不是把判据改宽了事）；判据现在**显式断言脚手架在**，
 "写下来才叫边界，没写下来就是漏洞"。
@@ -134,7 +134,7 @@ export interface SubagentRole {
   自造角色名 ⇒ error；角色的 `model` 真的传给了子 run；**决策 7**——没声明角色时老路逐字不变
   （`tools` 子集仍生效）；schema 的 `role.enum` 由声明生成、声明了角色就不暴露 `tools`。
 - **装配层（钉被消费的那份数据）**：子代理**发给模型的工具清单**里白名单外的目录工具一个都没有
-  （`write_file`/`grep` 都不在）、脚手架仍在（决策 8）、`model` 换成了角色的、**persona 在子代理这次请求里**
+  （`write`/`grep` 都不在）、脚手架仍在（决策 8）、`model` 换成了角色的、**persona 在子代理这次请求里**
   （且主代理那次没有）；角色没声明 model ⇒ 继承主代理；坏白名单 ⇒ 整轮起不来。
 - **服务端接缝**：`DaluoServerOptions.subagentRoles` 好声明跑得通；坏声明经 HTTP ⇒ 500 且消息里带
   那个不存在的工具名（证明这条选项**真的到了 runner 的装配期**，不是被吞掉）。
@@ -150,7 +150,7 @@ runner 不换模型 / runner 不解析角色 / 角色路径下 schema 仍暴露 
 （收窄真的由 `restrict` 承担）之后，删掉它 ⇒ 目录里白名单外的工具与工厂工具全冒出来 ⇒ 变异②真红。
 
 **活体验收（真模型 + 真 runner，`.scratch/r9/live.mjs`）5/5**：主日志 `subagent/start` + `report` 成对；
-子会话日志里**真的出现**被读文件的内容（角色的 `read_file` 跑通）；子会话无工具报错、无"未注册工具"；
+子会话日志里**真的出现**被读文件的内容（角色的 `read` 跑通）；子会话无工具报错、无"未注册工具"；
 主回复把子代理读到的内容带回。**persona 与 model 两条活体不覆盖**（只在请求体里可见），
 由装配层判据钉住——如实说明，不假装验过。
 

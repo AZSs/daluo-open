@@ -378,7 +378,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
           {/*
             **本轮交付物行**（`D-14`）：只列 `send_file` 交付的文件。
             「改了哪些文件」由下面的 `TurnChangesCard` 负责（服务端真快照 diff），这里**不重复统计**
-            `write_file`/`edit` —— 同一屏两份口径必然漂。交付一个**未修改**的文件时改动卡里根本没有它
+            `write`/`edit` —— 同一屏两份口径必然漂。交付一个**未修改**的文件时改动卡里根本没有它
             （没有 diff），而它恰恰是「这次活儿的产物」，所以需要这一行。
           */}
           <交付物行 交付={交付物们(parts.flatMap((part) => part.toolCalls))} onOpenFile={onOpenFile} />

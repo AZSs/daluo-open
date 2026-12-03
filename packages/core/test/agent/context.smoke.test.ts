@@ -20,7 +20,7 @@ const hasKey =
   typeof process.env.DALUO_LLM_API_KEY === 'string' && process.env.DALUO_LLM_API_KEY.length > 0
 
 describe.skipIf(!hasKey)('静态/动态上下文分层 真实冒烟', () => {
-  it('动态块指令被模型读到（末尾回显 CTX_OK_99），用 read_file 读真实文件', async () => {
+  it('动态块指令被模型读到（末尾回显 CTX_OK_99），用 read 读真实文件', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'daluo-ctxsmoke-'))
     try {
       const file = join(dir, 'data.txt')
@@ -31,16 +31,16 @@ describe.skipIf(!hasKey)('静态/动态上下文分层 真实冒烟', () => {
       const runner = new AgentRunner()
 
       const result = await runner.run({
-        prompt: `用 read_file 读 ${file} 并告诉我里面的名字，用中文回答。`,
+        prompt: `用 read 读 ${file} 并告诉我里面的名字，用中文回答。`,
         sessionId: 's1', logFile, llm, decision,
         tools: [readFileTool],
-        // 动态 context 块：要求末尾回显标记（证明块抵达模型）+ 只用 read_file
-        extraSystem: '本次会话指令：回答末尾必须原样包含 CTX_OK_99；读文件必须用 read_file。',
+        // 动态 context 块：要求末尾回显标记（证明块抵达模型）+ 只用 read
+        extraSystem: '本次会话指令：回答末尾必须原样包含 CTX_OK_99；读文件必须用 read。',
       })
 
       // ① 动态块被模型读到并遵守（末尾回显标记）
       expect(result.reply).toContain('CTX_OK_99')
-      // ② 用 read_file（系统指引的绝对路径/先读引导在真实链路生效）
+      // ② 用 read（系统指引的绝对路径/先读引导在真实链路生效）
       const log = await EventLog.restore(logFile)
       const toolNames = log.snapshot()
         .filter((e) => e.type === 'tool/result')
@@ -49,8 +49,8 @@ describe.skipIf(!hasKey)('静态/动态上下文分层 真实冒烟', () => {
           const entry = log.state.toolCalls.get(e.toolCallId) as { toolName?: string } | undefined
           return entry?.toolName ?? ''
         })
-      expect(toolNames).toContain('read_file')
-      // ③ reply 涉及文件内容（read_file 结果真正被用上）
+      expect(toolNames).toContain('read')
+      // ③ reply 涉及文件内容（read 结果真正被用上）
       expect(result.reply).toMatch(/ALICE|Alice|爱丽丝/)
       await decision.fiber.dispose()
     } finally {

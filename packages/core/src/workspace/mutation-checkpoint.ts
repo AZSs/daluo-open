@@ -1,5 +1,5 @@
 /**
- * 文件变更**之前**的自动打点（P0-8 第二片）：只要这一批里要跑 `write_file` / `edit` / `multiedit`，
+ * 文件变更**之前**的自动打点（P0-8 第二片）：只要这一批里要跑 `write` / `edit` / `multiedit`，
  * 就先把**变更前**的状态快照下来。
  *
  * **为什么是「之前」而不是「之后」**（这一步想错会让整个功能没意义）：快照记录的是「那一时刻的磁盘」。
@@ -29,7 +29,7 @@ export function snapshotEnabled(env: Record<string, string | undefined>): boolea
 }
 
 /** 「改文件」的工具（与编辑器/写工具的名字单一来源一致：`tools/names.ts` 的常量值）。 */
-const FILE_MUTATING: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+const FILE_MUTATING: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit'])
 
 /** 从工具 input 取被改的路径（与引擎 `pathsOfInput` 同口径：`path` 或 `paths[]`）。 */
 export function mutationPaths(toolName: string, input: unknown): string[] {

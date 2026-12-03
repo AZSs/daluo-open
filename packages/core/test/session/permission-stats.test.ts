@@ -23,17 +23,17 @@ describe('permissionStats（纯派生）', () => {
   it('★ 5 ask / 1 deny 的日志：bash calls=6 asks=5 denies=1 askRate=83.3%，且按询问率排第一', () => {
     const events: SessionEvent[] = [
       ...[1, 2, 3, 4, 5, 6].map((i) => 调(i, 'bash', `c${i}`)),
-      调(7, 'read_file', 'r1'),
-      调(8, 'read_file', 'r2'),
+      调(7, 'read', 'r1'),
+      调(8, 'read', 'r2'),
       ...[1, 2, 3, 4, 5].map((i) => 问(10 + i, `a${i}`, 'bash')),
       ...[1, 2, 3, 4].map((i) => 答(20 + i, `a${i}`, true)),
       答(30, 'a5', false),
     ]
     const stats = permissionStats(events)
     expect(stats[0]).toEqual({ tool: 'bash', calls: 6, asks: 5, denies: 1, askRate: 5 / 6 })
-    const read = stats.find((s) => s.tool === 'read_file')!
-    expect(read).toEqual({ tool: 'read_file', calls: 2, asks: 0, denies: 0, askRate: 0 })
-    expect(stats.map((s) => s.tool)).toEqual(['bash', 'read_file'])
+    const read = stats.find((s) => s.tool === 'read')!
+    expect(read).toEqual({ tool: 'read', calls: 2, asks: 0, denies: 0, askRate: 0 })
+    expect(stats.map((s) => s.tool)).toEqual(['bash', 'read'])
     expect(permissionSuggestion(stats[0]!)).toContain('没被批准')
     expect(permissionSuggestion(read)).toBeUndefined()
     const 文本 = renderPermissionStats(stats, { sessions: 1 })
@@ -44,8 +44,8 @@ describe('permissionStats（纯派生）', () => {
 
   it('★ 拒绝口径：deny 按钮 / timeout / abandoned 都算「没被批准」；allow=true 不算', () => {
     const events: SessionEvent[] = [
-      调(1, 'write_file', 'c1'),
-      问(2, 'x1', 'write_file'), 问(3, 'x2', 'write_file'), 问(4, 'x3', 'write_file'),
+      调(1, 'write', 'c1'),
+      问(2, 'x1', 'write'), 问(3, 'x2', 'write'), 问(4, 'x3', 'write'),
       答(5, 'x1', true),
       { sessionId: 's1', seq: 6, ts, type: 'ask/answered', id: 'x2', optionId: 'deny-session', reason: 'user' } as SessionEvent,
       { sessionId: 's1', seq: 7, ts, type: 'ask/answered', id: 'x3', allow: true, reason: 'timeout' } as SessionEvent,

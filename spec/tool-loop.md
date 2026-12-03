@@ -23,7 +23,7 @@ AgentRunner 目前只会纯文本对话：request step 把 user prompt 喂 LLM �
 
 ## User Stories
 
-1. 作为 agent，我想 LLM 需要读文件时能返回 read_file 的 tool_call，以便工具被执行。
+1. 作为 agent，我想 LLM 需要读文件时能返回 read 的 tool_call，以便工具被执行。
 2. 作为核心，我想 request step 见 tool_calls 就去 tool-dispatch（游标回归），以便循环表达在 step 不在 for。
 3. 作为 agent，我想工具结果 append 成 tool/result 事件并回传 LLM（tool role），以便 LLM 看结果继续。
 4. 作为核心，我想给 LLM 传 tools 声明（name/description/parameters schema），以便 LLM 知道能调什么。
@@ -111,7 +111,7 @@ run:
 - **好测试的样子**（tool 循环）：⑤mock LLM 第一次回 tool_calls、第二次回最终文本 → log 含 assistant(tool-call)+tool/result+assistant(text) 且 runner reply=最终文本；⑥before/tool 决策点拦截；⑦工具 error → tool/result 带错；⑧LLM 调了 tools 里未注册的工具名 → tool/result 带 error result（不崩）。
 - **装配错保护**：零工具集时 tool-dispatch 直接 throw（正常路径不带 tools 则 request 不传 tools → LLM 不回 tool_calls → tool-dispatch 到不了；被调到 = runner 装配漏了 tools，开发期应炸，不静默）。
 - **在哪测**：`packages/core/test/agent/to-llm.test.ts` + `packages/core/test/agent/tool-loop.test.ts`。
-- **真实冒烟**：CLI 用真 key 跑一次"读文件"请求，验证 LLM 真调 read_file 并正确报告（已通过 2026-09-07，DALUO_TOOL_LOOP_SECRET_42 读回）。
+- **真实冒烟**：CLI 用真 key 跑一次"读文件"请求，验证 LLM 真调 read 并正确报告（已通过 2026-09-07，DALUO_TOOL_LOOP_SECRET_42 读回）。
 
 ## Out of Scope
 
@@ -132,7 +132,7 @@ run:
     不该有「内容缺失」这种不可判读形态；且归一化在**预算之前**，空产物不会以 `len=0` 混过 A 级）；
     ②**投影边界** `to-llm.ts` 的 `toolResultContent`（兜住本笔之前**已落盘**的旧日志——`fold` 的
     `target.output = event.output` 会**建键**，故 `'output' in callState` 为真，不兜就会发出空 content）。
-  - **文案带工具名**（对齐 claudecode `(${toolName} completed with no output)`）：`（read_file 没有返回内容）`；
+  - **文案带工具名**（对齐 claudecode `(${toolName} completed with no output)`）：`（read 没有返回内容）`；
     有图无文字时改说「结果在随附的图片里」（对齐它的「非文本块算非空」——本仓产物与图并列，故文案要说清）。
   - **判定只针对顶层产物**：`0` / `false` / `[]` / `{}` **不算空**——那是信息（「匹配 0 条」「集合为空」），
     归各工具自己渲染成人话（本仓既有的 `(清单为空)` / `(空 workflow)` / `(空文件——无内容可读)`）。

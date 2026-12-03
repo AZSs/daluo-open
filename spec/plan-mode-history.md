@@ -175,7 +175,7 @@ user 说明（「本轮不提供探索工具：请直接产出计划，或用 ex
 `request-step` 在 kick 轮把工具面收窄到只剩 `concludesTurn` 工具 + 注入说明，**消费即清**（下一轮满血）；
 **E2E**：plan 循环走到 kick 轮 → 该轮请求的 tools 只含 `exit_plan_mode`（不含 read/grep）、含 kick 说明；
 mock 回文本 → run 以该文本收尾。**零回归**：非 plan 模式永不 kick。
-**变异验证**：①不置 `planKick` → E2E 红；②request-step 不收窄工具面 → E2E 红（tools 里仍有 read_file）。
+**变异验证**：①不置 `planKick` → E2E 红；②request-step 不收窄工具面 → E2E 红（tools 里仍有 read）。
 
 **Testing 判据**：纯逻辑 `planTurnsSinceEnter`（无 plan/mode → 0；active 后计入；exit 后归零；再次 enter 重新计）；
 step（plan 未激活 → 直通；8、14 各提醒一次且不重复；20 → `end` + `planStop`；非法阈值 fail loud）；
@@ -345,7 +345,7 @@ task-contract/分支/深度层信号，我们没有那套输入），故按我�
 非 planOnly（含 auto 档）只结束**计划阶段**、回合继续，想对齐 claudecode 批准后的 *You can now start coding.*
 
 **真跑暴露的缺口**：非 planOnly 的「回合继续」**机制上成立、效果上不发生**。两轮 auto 档真跑
-（opencode 6095 文件）里 Run 2 交计划后又跑了 **23 轮 / 41 次工具调用**（26 次 bash + 15 次 read_file），
+（opencode 6095 文件）里 Run 2 交计划后又跑了 **23 轮 / 41 次工具调用**（26 次 bash + 15 次 read），
 **写工具调用 0 次**——它继续只读探索，从未落笔。与「18 次真跑交计划 0 次」同型：**卡点在控制流**——
 「交了计划」**不产生可感知的后果**，模型没有理由切换行为模式。
 
@@ -356,7 +356,7 @@ task-contract/分支/深度层信号，我们没有那套输入），故按我�
   **次数说法要精确**：标记由 `exit_plan_mode` **每次调用**置位 ⇒ 注入次数 = 该工具被调用次数。
   探针实测模型会重复调它（两批各有一跑调 **3 次**）——故别把「只注入一轮」读成「整跑一次」；
   重复调用时重复注入是有意的（模型重新交计划 = 重新给一次后果）。块内容：
-  明确「计划已提交、计划阶段结束，现在开始实现：用 write_file/edit 改代码、跑验证、不要重复只读探索」。
+  明确「计划已提交、计划阶段结束，现在开始实现：用 write/edit 改代码、跑验证、不要重复只读探索」。
 
 **为什么不是又一轮提示词**：上一轮已经证伪过三次「改措辞/语言/交付物能让模型收敛」；但那次失败的是
 「劝它**交**计划」，而本次是「交完之后 harness 给一个**后果**」——属机制类，与本仓有效的那些改动
@@ -422,11 +422,11 @@ opencode / sirius 同结构（`## Plan File Info` + 唯一例外）。对照我�
 **决策**：plan 模式开一个**窄例外**——只允许写**计划文件**（`<cwd>/.daluo/plans/` 下的 `.md`），其余一律仍拒。
 具体：
 
-- **路径判据**（fail-closed）：工具为 `write_file`/`edit`/`multiedit`，且**所有**目标路径都落在
+- **路径判据**（fail-closed）：工具为 `write`/`edit`/`multiedit`，且**所有**目标路径都落在
   `<cwd>/.daluo/plans/` 内 + 扩展名 `.md` → allow；否则仍走原 deny 分支。
   用现成的 `isWithinDir`（解析符号链接/`..`），**不写第二套路径判定**。
 - **真相仍在日志**：计划文件是**物化产物**（可丢弃派生，同 `spec/result-budget.md` 的 tool-results 溢出物）——
-  写它的 `write_file`/`edit` tool-call 事件带全部内容，重放即可重建；**它不是第二真相**。
+  写它的 `write`/`edit` tool-call 事件带全部内容，重放即可重建；**它不是第二真相**。
 - **动态块**告知路径（`Plan file: <abs path> — the ONLY file you may write in plan mode`），
   与上游 `## Plan File Info` 同构——模型必须知道往哪写。
 - **不做**（对齐本 spec 的既有取舍）：不做 `## Plan File Info` 里那些上游附加项（计划模板章节、

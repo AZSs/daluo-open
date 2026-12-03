@@ -3,7 +3,7 @@
  *
  * 适用：配置/设置这类「一次性 JSON 快照、坏了会丢整份」的文件。
  * **不适用**：事件日志（append-only + torn-tail + 行校验和是另一套纪律），
- * 也不适用 agent 的普通 `write_file`（那是用户文件，语义由 edit/write spec 决定）。
+ * 也不适用 agent 的普通 `write`（那是用户文件，语义由 edit/write spec 决定）。
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises'

@@ -26,7 +26,7 @@ const mkTool = (name: string, readOnly: boolean): Tool => ({
   run: async () => ({ kind: 'success', output: 'ok' }),
 })
 
-const TOOLS = [mkTool('read_file', true), mkTool('grep', true), mkTool('write_file', false), mkTool('bash', false)]
+const TOOLS = [mkTool('read', true), mkTool('grep', true), mkTool('write', false), mkTool('bash', false)]
 
 const OPTS: McpToolServerOptions = {
   tools: TOOLS,
@@ -39,8 +39,8 @@ const call = (method: string, params?: unknown, id: number | undefined = 1): unk
 
 describe('exposedTools（暴露面的唯一真源）', () => {
   it('缺省只读收窄；readOnly=false 的一律不在暴露面', () => {
-    expect(exposedTools(TOOLS).map((t) => t.name)).toEqual(['read_file', 'grep'])
-    expect(exposedTools(TOOLS, false).map((t) => t.name)).toEqual(['read_file', 'grep', 'write_file', 'bash'])
+    expect(exposedTools(TOOLS).map((t) => t.name)).toEqual(['read', 'grep'])
+    expect(exposedTools(TOOLS, false).map((t) => t.name)).toEqual(['read', 'grep', 'write', 'bash'])
   })
 })
 
@@ -64,20 +64,20 @@ describe('handleMcpMessage（协议镜像本仓 client）', () => {
 
   it('tools/list → [{name, description, inputSchema}]，只列暴露面', async () => {
     const res = (await handleMcpMessage(OPTS, call('tools/list'))) as { result: { tools: { name: string; inputSchema?: unknown }[] } }
-    expect(res.result.tools.map((t) => t.name)).toEqual(['read_file', 'grep'])
+    expect(res.result.tools.map((t) => t.name)).toEqual(['read', 'grep'])
     expect(res.result.tools[0]?.inputSchema).toEqual({ type: 'object', properties: {} })
   })
 
   it('tools/call → content 文本 + 无 isError（成功时）', async () => {
-    const res = (await handleMcpMessage(OPTS, call('tools/call', { name: 'read_file', arguments: { path: '/x' } }))) as {
+    const res = (await handleMcpMessage(OPTS, call('tools/call', { name: 'read', arguments: { path: '/x' } }))) as {
       result: { content: { type: string; text: string }[]; isError?: boolean }
     }
-    expect(res.result).toEqual({ content: [{ type: 'text', text: 'ran:read_file' }] })
+    expect(res.result).toEqual({ content: [{ type: 'text', text: 'ran:read' }] })
   })
 
   it('callTool 报错 → isError: true（内容仍是文本，不抛）', async () => {
     const opts = { ...OPTS, callTool: async () => ({ content: '读不到', isError: true }) }
-    const res = (await handleMcpMessage(opts, call('tools/call', { name: 'read_file', arguments: {} }))) as { result: { isError?: boolean } }
+    const res = (await handleMcpMessage(opts, call('tools/call', { name: 'read', arguments: {} }))) as { result: { isError?: boolean } }
     expect(res.result.isError).toBe(true)
   })
 
@@ -210,7 +210,7 @@ describe('serveMcpStdio：取消 + 进度通知（请求排队，通知不排队
     }
     const input = Readable.from([
       `${JSON.stringify(call('tools/call', { name: 'grep', arguments: {} }, 1))}\n`,
-      `${JSON.stringify(call('tools/call', { name: 'read_file', arguments: {} }, 2))}\n`,
+      `${JSON.stringify(call('tools/call', { name: 'read', arguments: {} }, 2))}\n`,
     ])
     const chunks: string[] = []
     const output = new Writable({ write(c, _e, cb) { chunks.push(String(c)); cb() } })
@@ -223,6 +223,6 @@ describe('serveMcpStdio：取消 + 进度通知（请求排队，通知不排队
     })
     expect(parsed).toHaveLength(2)
     expect(parsed[0]?.error?.code).toBe(-32603)
-    expect(parsed[1]?.result?.content?.[0]?.text).toBe('ran:read_file')
+    expect(parsed[1]?.result?.content?.[0]?.text).toBe('ran:read')
   })
 })

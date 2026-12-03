@@ -49,7 +49,7 @@ tmp 以 `0600` 创建，rename 后目标文件**继承**该权限。这比“先
 ## 不适用
 
 - **事件日志**：append-only + torn-tail + 行级 `$sha256` 是另一套纪律，不在本文件。
-- **agent 的 `write_file` / `edit`**：那是用户文件，语义由对应工具 spec 决定。
+- **agent 的 `write` / `edit`**：那是用户文件，语义由对应工具 spec 决定。
 
 ## Testing Decisions
 

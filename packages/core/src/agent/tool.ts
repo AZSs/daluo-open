@@ -34,7 +34,7 @@ export interface Tool {
   shell?: boolean
   /**
    * **声明式高风险**（P1-09 的「声明驱动高风险集合」）：这个工具的调用要过 Guardian 审查。
-   * 缺省四个（bash/edit/write_file/multiedit）**永远在**——声明只能**加**，不能摘掉内置的那四个
+   * 缺省四个（bash/edit/write/multiedit）**永远在**——声明只能**加**，不能摘掉内置的那四个
    * （摘掉等于用一条声明关掉安全门）。消费：`guardian.ts` 的 `isHighRiskTool(name, meta)`。
    */
   guardianReview?: boolean

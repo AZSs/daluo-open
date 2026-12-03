@@ -53,30 +53,30 @@ function callPair(toolCallId: string, toolName: string, input: Record<string, un
 describe('会话归属（从事件日志推导，纯函数）', () => {
   it('★ 只认**成功**的写类调用；失败的、只读的、在飞的都不算', () => {
     const events = [
-      ...callPair('c1', 'write_file', { path: 'a.ts' }),
+      ...callPair('c1', 'write', { path: 'a.ts' }),
       ...callPair('c2', 'edit', { path: 'b.ts' }),
       ...callPair('c3', 'multiedit', { edits: [{ path: 'c.ts' }, { path: 'd.ts' }] }),
-      ...callPair('c4', 'write_file', { path: 'refused.ts' }, true), // 失败 ⇒ 不算归属
-      ...callPair('c5', 'read_file', { path: 'read-only.ts' }), // 只读 ⇒ 不算
-      ev({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c6', toolName: 'write_file', input: { path: 'inflight.ts' } }] }),
+      ...callPair('c4', 'write', { path: 'refused.ts' }, true), // 失败 ⇒ 不算归属
+      ...callPair('c5', 'read', { path: 'read-only.ts' }), // 只读 ⇒ 不算
+      ev({ type: 'message/assistant', content: [{ type: 'tool-call', toolCallId: 'c6', toolName: 'write', input: { path: 'inflight.ts' } }] }),
       // ^ 还没有 tool/result（在飞/被打断）⇒ 不算
     ] as never[]
     expect(sessionWrittenPaths(events)).toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts'])
     // **阳性对照**：把失败的调用也塞进去，它必须出现——证明上面那条不是「空集恒真」
     const withFailure = sessionWrittenPaths([
-      ...callPair('c4', 'write_file', { path: 'refused.ts' }, true),
+      ...callPair('c4', 'write', { path: 'refused.ts' }, true),
     ] as never[])
     expect(withFailure, '除它之外没有别的来源时，失败调用不该被算进来').toEqual([])
   })
 
   it('★ 变异对照：把「成功」判定去掉（失败也计入）⇒ 必须红', () => {
-    const events = [...callPair('c4', 'write_file', { path: 'refused.ts' }, true)] as never[]
+    const events = [...callPair('c4', 'write', { path: 'refused.ts' }, true)] as never[]
     // 直接重演判据内核：只看有没有 tool/result（不看成败）会把失败的也算进来
     const lenient = events.flatMap((e) => {
       const r = e as { type?: string; content?: unknown; toolCallId?: string }
       if (r.type !== 'message/assistant' || !Array.isArray(r.content)) return []
       return (r.content as { toolName?: string; input?: { path?: string } }[])
-        .filter((p) => p.toolName === 'write_file')
+        .filter((p) => p.toolName === 'write')
         .map((p) => p.input?.path ?? '')
     })
     expect(lenient, '宽松版（这就是变异）算出 refused.ts').toEqual(['refused.ts'])

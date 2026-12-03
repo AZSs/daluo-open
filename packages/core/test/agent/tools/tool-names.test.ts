@@ -3,10 +3,11 @@ import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { assembleSystemPrompt, renderToolPreference } from '../../../src/agent/system-prompt.ts'
+import { READ_FILE, WRITE_FILE, 规范工具名 } from '../../../src/agent/tools/names.ts'
 
 /**
  * 结构门：**工具名不许硬编码**（spec/tool-registry.md 演进节；`names.ts` 开头就写着
- * 「消费方不再手写字面量——谁硬编码 'read_file' 谁就在 toolName 变更时悄悄失效」）。
+ * 「消费方不再手写字面量——谁硬编码 'read' 谁就在 toolName 变更时悄悄失效」）。
  *
  * 两条判据：
  * ① **工具名位置**（任何工具名）不得出现字面量：`toolName ===/!==`、`available(...)`、
@@ -26,8 +27,14 @@ const ROOT = process.cwd()
 const NAMES_FILE_SUFFIX = ['agent/tools/names.ts', 'agent/team/names.ts']
 
 /** 无歧义子集：不会与其它命名空间的值撞车。 */
+/**
+ * 无歧义子集：不会与其它命名空间的值撞车。
+ *
+ * **`read`/`write` 不在这里**（`T-04` 改名后移出）：它们同时是 fileAccess op、WAL 读/写、流 read 的
+ * 普通英文词，当字面量抓会成批误报；这两个名字由上面判据①（位置）覆盖。
+ */
 const UNAMBIGUOUS = [
-  'read_file', 'write_file', 'multiedit', 'verify_work', 'declare_unverifiable',
+  'multiedit', 'verify_work', 'declare_unverifiable',
   'session_search', 'web_fetch', 'ask_user_question', 'task_list', 'task_stop',
   'remember', 'recall', 'enter_plan_mode', 'exit_plan_mode',
   'subagent_stop', 'subagent_send', 'todo_write', 'escalate',
@@ -193,6 +200,31 @@ describe('结构门：工具名单一来源（names.ts）', () => {
     const unevaluated = [...rendered.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0])
     expect(unevaluated, `渲染后残留插值：${[...new Set(unevaluated)].join(', ')}`).toEqual([])
     // 反向自检：渲染文本里应真出现工具名（否则「没有插值」可能只是因为整段没渲染）
-    expect(rendered).toContain('read_file')
+    expect(rendered).toContain('read')
   }, 30_000)
+})
+
+/**
+ * `T-04`（2026-12-03）：`read_file`→`read`、`write_file`→`write`。
+ *
+ * 旧名**不再注册**，只在读旧数据时归一——所以这里钉两条：①旧名认得出；②**不做通用大小写折叠**
+ * （`Read` 不该被当成 `read`：MCP/插件工具真的可能只差大小写，折叠会静默执行错工具）。
+ */
+describe('旧名归一（T-04）', () => {
+  it('规范名是单字（不再是 read_file / write_file）', () => {
+    expect(READ_FILE).toBe('read')
+    expect(WRITE_FILE).toBe('write')
+  })
+
+  it('旧名映射回规范名；不相干的名字原样返回', () => {
+    expect(规范工具名('read_file')).toBe(READ_FILE)
+    expect(规范工具名('write_file')).toBe(WRITE_FILE)
+    expect(规范工具名('bash')).toBe('bash')
+    expect(规范工具名('nope')).toBe('nope')
+  })
+
+  it('不折叠大小写：`Read` 仍是 `Read`（不是规范名 `read`）', () => {
+    expect(规范工具名('Read')).toBe('Read')
+    expect(规范工具名('READ')).toBe('READ')
+  })
 })

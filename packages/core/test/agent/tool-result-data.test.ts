@@ -32,7 +32,7 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
   ({ id, type: 'function', name, arguments: JSON.stringify(args) })
 
 describe('三个工具产出的 data 形状（AC-3）', () => {
-  it('[AC-3] ★ read_file：path + bytes + lines', async () => {
+  it('[AC-3] ★ read：path + bytes + lines', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.txt'), 'l1\nl2\nl3\n', 'utf8')
     const r = await readFileTool.run({ path: join(dir, 'a.txt') })
@@ -86,7 +86,7 @@ describe('事件层（AC-1 / AC-2）', () => {
   it('[AC-1] ★ `data` 落进 `tool/result` 且能原样读回；不带它的老日志照常解析', async () => {
     const dir = await tempDir()
     await writeFile(join(dir, 'a.txt'), 'hi\n', 'utf8')
-    const log = await 跑一轮(dir, [readFileTool], [call('c1', 'read_file', { path: join(dir, 'a.txt') })])
+    const log = await 跑一轮(dir, [readFileTool], [call('c1', 'read', { path: join(dir, 'a.txt') })])
     const ev = (await log).snapshot().filter((e) => e.type === 'tool/result')
     expect(ev).toHaveLength(1)
     const d = (ev[0] as { data?: { path: string } }).data
@@ -102,7 +102,7 @@ describe('事件层（AC-1 / AC-2）', () => {
       n += 1
       请求体s.push(String(init.body))
       const message = n === 1
-        ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'a.txt') }) } }] }
+        ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'a.txt') }) } }] }
         : { role: 'assistant', content: '好' }
       return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
     }) as unknown as typeof fetch
@@ -130,7 +130,7 @@ describe('后置钩子拦成 error 时 data 丢掉（P1-4）', () => {
     const fetchMock = (async () => {
       n += 1
       const message = n === 1
-        ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: join(dir, 'a.txt') }) } }] }
+        ? { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: join(dir, 'a.txt') }) } }] }
         : { role: 'assistant', content: '好' }
       return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: n === 1 ? 'tool_calls' : 'stop', message }] }), { status: 200 })
     }) as unknown as typeof fetch
@@ -149,7 +149,7 @@ describe('后置钩子拦成 error 时 data 丢掉（P1-4）', () => {
 })
 
 /** 第一轮审查 P1-1 / P1-2：`bytes` 用磁盘字节数、`partial` 只在**真片段**时给。 */
-describe('read_file 的 bytes / partial 口径（P1-1 / P1-2）', () => {
+describe('read 的 bytes / partial 口径（P1-1 / P1-2）', () => {
   it('★ 带 BOM 的文件：`bytes` 是磁盘字节数（含 BOM），不是重编码正文的长度', async () => {
     const dir = await tempDir()
     const body = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hi\n', 'utf8')])

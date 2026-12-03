@@ -48,10 +48,10 @@ async function 造会话(dir: string, name: string, 步: readonly { tool: string
 
 describe('失败签名（归并键）', () => {
   it('★ 只有路径不同的同一条纪律 ⇒ 同一个签名（否则永远是孤例）', () => {
-    const a = 失败签名('edit 需先 read_file：/Users/me/proj/src/a.ts')
-    const b = 失败签名('edit 需先 read_file：/Users/me/proj/packages/b.ts')
+    const a = 失败签名('edit 需先 read：/Users/me/proj/src/a.ts')
+    const b = 失败签名('edit 需先 read：/Users/me/proj/packages/b.ts')
     expect(a).toBe(b)
-    expect(a).toContain('需先 read_file')
+    expect(a).toContain('需先 read')
     expect(a).not.toContain('/Users/me')
   })
 
@@ -73,15 +73,15 @@ describe('归类与措辞（三段式：cue / lesson 都要是能对上号的）
     expect(目标.kind).toBe('order')
     expect(目标.lesson).toContain('goal create')
 
-    const 先读 = 归类('edit 需先 read_file：/x/y.ts', 'edit_file')
+    const 先读 = 归类('edit 需先 read：/x/y.ts', 'edit_file')
     expect(先读.kind).toBe('order')
-    expect(先读.lesson).toContain('read_file')
+    expect(先读.lesson).toContain('read')
 
     const 缺装 = 归类('grep 需安装 ripgrep（brew install ripgrep）', 'grep')
     expect(缺装.kind).toBe('env')
     expect(缺装.lesson).toContain('装')
 
-    const 太大 = 归类('文件过大（1.2MB > 262144 bytes）', 'read_file')
+    const 太大 = 归类('文件过大（1.2MB > 262144 bytes）', 'read')
     expect(太大.kind).toBe('size')
     expect(太大.lesson).toContain('offset')
 
@@ -98,15 +98,15 @@ describe('归类与措辞（三段式：cue / lesson 都要是能对上号的）
   })
 
   it('★ 顺序敏感：`权限拒绝` 里带路径也归 permission，不被路径/数字规则抢走', () => {
-    expect(归类('权限拒绝：/etc/passwd 不在允许的工作目录', 'read_file').kind).toBe('permission')
+    expect(归类('权限拒绝：/etc/passwd 不在允许的工作目录', 'read').kind).toBe('permission')
   })
 })
 
 describe('mineLessons：归并与门槛', () => {
   it('★ 跨会话同签名归并：2 个会话各踩一次 ⇒ 一条候选（count 2 / sessions 2），证据带文件名与 seq', async () => {
     const dir = await tempSessionsDir()
-    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/a.ts' } }])
-    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/b.ts' } }])
+    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/a.ts' } }])
+    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/b.ts' } }])
     const r = await mineLessons(dir)
     expect(r.candidates).toHaveLength(1)
     const c = r.candidates[0]!
@@ -164,8 +164,8 @@ describe('mineLessons：归并与门槛', () => {
     const dir = await tempSessionsDir()
     // 一条只在 1 个会话里踩了 3 次的 other；一条在 2 个会话里各踩 1 次的 order
     await 造会话(dir, 's-1.jsonl', Array.from({ length: 3 }, () => ({ tool: 'WebFetch', 结果: { error: 'socket hang up' } })))
-    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/a.ts' } }])
-    await 造会话(dir, 's-3.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/b.ts' } }])
+    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/a.ts' } }])
+    await 造会话(dir, 's-3.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/b.ts' } }])
     const r = await mineLessons(dir)
     expect(r.candidates.map((c) => c.kind)).toEqual(['order', 'other'])
     expect(r.candidates[0]!.count).toBe(2)
@@ -176,7 +176,7 @@ describe('mineLessons：归并与门槛', () => {
     const dir = await tempSessionsDir()
     for (let i = 0; i < 6; i += 1) {
       await 造会话(dir, `s-${i}.jsonl`, [
-        { tool: 'edit_file', 结果: { error: `edit 需先 read_file：/p/${i}.ts` } },
+        { tool: 'edit_file', 结果: { error: `edit 需先 read：/p/${i}.ts` } },
         { tool: 'bash', 结果: { error: `未知失败 ${i}` } },
       ])
     }
@@ -205,8 +205,8 @@ describe('mineLessons：坏输入的容错（不许炸，也不许静默虚报�
 
   it('★ 残尾半行 ⇒ 前面的失败照挖（torn tail 不该让整份会话作废）', async () => {
     const dir = await tempSessionsDir()
-    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/a.ts' } }])
-    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/b.ts' } }])
+    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/a.ts' } }])
+    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/b.ts' } }])
     // 断在半行上（进程被杀）：追加一段没有换行的残片
     await writeFile(join(dir, 's-2.jsonl'), '{"sessionId":"s1","seq":9,"ty', { flag: 'a' })
     const r = await mineLessons(dir)
@@ -216,8 +216,8 @@ describe('mineLessons：坏输入的容错（不许炸，也不许静默虚报�
 
   it('★ 读不动的会话（未来格式版本）⇒ 计入 sessionsSkipped，且 files 只数真读进来的', async () => {
     const dir = await tempSessionsDir()
-    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/a.ts' } }])
-    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read_file：/p/b.ts' } }])
+    await 造会话(dir, 's-1.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/a.ts' } }])
+    await 造会话(dir, 's-2.jsonl', [{ tool: 'edit_file', 结果: { error: 'edit 需先 read：/p/b.ts' } }])
     // 新版本写的日志：本版本读不了（`loadEventsDetailed` 抛「需升级」）
     await writeFile(join(dir, 's-9.jsonl'), `${JSON.stringify({ $daluoFormat: 99 })}\n`, 'utf8')
     const r = await mineLessons(dir)

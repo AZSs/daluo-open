@@ -140,7 +140,7 @@ usage 列出两选项）+ 1 条 label 同锚。
 做「回合文件改动卡」时，快照引擎不再只被单测喂**已存在、根目录**的文件——真实工具调用会给出
 「绝对路径 / 点目录路径 / 还没创建的新文件」，于是两个原本静默或只在真机出现的问题变成必现：
 
-1. **`paths` 里有还不存在的文件**（`write_file` 新建时打点在写之前）⇒
+1. **`paths` 里有还不存在的文件**（`write` 新建时打点在写之前）⇒
    `git add -A -- <不存在且未跟踪>` 整体报 `fatal: pathspec ... did not match any files`，
    `createCheckpoint` 返回 `ok:false`：这一轮**连 before 快照都没有**（回合卡缺卡、`rewind` 少一格）。
    修法：先把 `paths` 归一成 workspace 相对路径（工具可能给绝对路径），再过滤——

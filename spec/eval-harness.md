@@ -84,7 +84,7 @@ interface 执行器 {
 **判据必须在本地评，永远不上远端**：`eval/suites/*.json` 里含期望值与验证命令，模型只要读得到它
 就不是在解题。同机方案做不到这一点 —— 模型能 `find /` 找到 `eval/suites/real/01-sum-empty.json`
 （实测它在一次保留的日志里就是这么干的），能读 `spec/` 与 `TODO.md`（里面写着期望数字），
-甚至能**改 `scripts/eval/harness.ts` 自己**（它有 bash + write_file，仓库可写）。
+甚至能**改 `scripts/eval/harness.ts` 自己**（它有 bash + write，仓库可写）。
 
 所以两层的用途分开：
 
@@ -548,7 +548,7 @@ real 必须写 `预算` + 必须带「命令」判据）—— 数据写错要�
    所以「验证者实际说了什么、有没有误判」在评测里看不到（只有主会话日志 + 工作目录）。
    这是**故意取舍**：留着它就和「跑完远端不留痕」冲突。要看时用本地执行器（子会话日志在本地
    `os.tmpdir()/daluo-subagents/`，跑完还在），别指望远端回传。
-5. **同机真跑挡不住判据泄漏**（决策 8）：模型有 bash + write_file 且仓库可写，它能 `find /` 找到
+5. **同机真跑挡不住判据泄漏**（决策 8）：模型有 bash + write 且仓库可写，它能 `find /` 找到
    `eval/suites/*.json`、读 `spec/` 与 `TODO.md`（写着期望数字）、甚至改 `scripts/eval/harness.ts` 自己。
    实测它在一次保留的日志里跑过 `cat ../eval/suites/real/01-sum-empty.json` 与 `find / -name '01-sum-empty.json'`。
    **这不是修得掉的**（把判据挪出盘还有 `ps`/`/proc/<pid>/cmdline`、git 历史），只能靠换机器 —— 所以
@@ -608,7 +608,7 @@ Terminal-Bench 7 条可读 + SWE-bench Lite 5 条的真实跑完后，逐条查�
 
 1. **整体移出豁免**（`.txt` 与代码同待遇）⇒ `revert-message.test.ts` 红：一轮 `edit a.txt` 后多出提醒事件，
    夹具的 `toSeq` 取到提醒而不是那条 user 消息。
-2. **被 `write_file` 写出时要求可执行验证**（产出=交付物、编辑=散文）⇒ `eval/suites/core/01-read-write`
+2. **被 `write` 写出时要求可执行验证**（产出=交付物、编辑=散文）⇒ `eval/suites/core/01-read-write`
    红：「把 a.txt 改成 v2」这条用例里模型写完 `a.txt` 就被要求再来一轮，而脚本只有 3 轮（`脚本用完`）。
    这条反证比缺口本身更有信息量：**扩展名分不出「交付的数据产物」与「散文」**，按 `.txt` 要一条测试
    只会把成功的散文任务判成没干完——正是第三轮（`csv-to-parquet`）那类假失败的另一种形状。

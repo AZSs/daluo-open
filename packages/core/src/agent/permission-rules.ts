@@ -27,6 +27,7 @@ import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
 import { 切链式段, 段可匹配 } from './bash-chain.ts'
 import { splitSegments } from './bash-escape.ts'
+import { 规范工具名 } from './tools/names.ts'
 import type { ToolMetadata } from './tool.ts'
 
 /** 规则能表的两态。`ask` 不在这里：它已有 `ask.paths` / `ask.commands`（装配输入），本刀不动。 */
@@ -154,7 +155,8 @@ function shell前缀命中(command: unknown, prefix: string): boolean {
 
 /** 一条规则是否命中这次调用。 */
 function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
-  if (rule.tool !== '*' && rule.tool !== 事实.toolName) return false
+  // 旧名兼容：用户手写的 `deny write_file` 这类旧规则，改名后仍要命中新的 `write` 调用。
+  if (rule.tool !== '*' && 规范工具名(rule.tool) !== 规范工具名(事实.toolName)) return false
   if (rule.prefix === undefined) return true
   if (事实.meta?.shell === true) return shell前缀命中((事实.input as { command?: unknown } | undefined)?.command, rule.prefix)
   if (事实.meta?.pathScoped === true) {
@@ -287,7 +289,7 @@ export const 过宽放行程序: ReadonlySet<string> = new Set([
 ])
 
 /** 路径类工具里「写」的那几个：allow 规则不写 prefix = 整个写工具免问（同样是过宽）。 */
-const 过宽无前缀工具: ReadonlySet<string> = new Set(['write_file', 'edit', 'multiedit'])
+const 过宽无前缀工具: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit'])
 
 /**
  * **这条 allow 规则是不是过宽**（`P1-i`）：返回原因（undefined = 宽度可接受）。
@@ -304,7 +306,7 @@ export function 过宽放行原因(rule: PermissionRule, 事实: 规则事实): 
   const shellish = 事实.meta?.shell === true || 事实.meta?.interactiveShell === true
   if (rule.prefix === undefined) {
     if (shellish) return '没写 prefix ⇒ 这个 shell 工具的所有命令都免问（连 sudo/删库也不用确认）'
-    if (过宽无前缀工具.has(rule.tool)) return '没写 prefix ⇒ 整个写工具免问（任意路径/任意内容）'
+    if (过宽无前缀工具.has(规范工具名(rule.tool))) return '没写 prefix ⇒ 整个写工具免问（任意路径/任意内容）'
     return undefined
   }
   if (!shellish) return undefined

@@ -62,7 +62,7 @@ const call = (id: string, name: string, args: Record<string, unknown>): LlmToolC
 
 const fakeTool = (name: string, output: string): Tool => ({
   name,
-  readOnly: name === 'read_file',
+  readOnly: name === 'read',
   description: name,
   parameters: { type: 'object', properties: {}, required: [] },
   async run() { return { kind: 'success', output } },
@@ -80,7 +80,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       //  见 assistant-text-with-toolcalls.test.ts 的第三例。）
       {
         content: '先读一眼再下结论',
-        toolCalls: [call('r1', 'read_file', { path: '/p/src/a.ts' })],
+        toolCalls: [call('r1', 'read', { path: '/p/src/a.ts' })],
       },
       { content: '改好了' },
     ])
@@ -91,7 +91,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
       logFile,
       llm,
       decision,
-      tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
+      tools: [fakeTool('edit', '已写入'), fakeTool('read', 'a')],
       enableSubagent: true,
       requireGoalCompletion: false, // 与本用例主旨（验证者预算）正交，隔离掉完成契约的往返
       requireVerifiedCompletion: false, // 上面那条只关目标模式（2026-09-16 拆开）——验证核验要单独关才是真隔离
@@ -119,7 +119,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
 
     // 完成门同样不认它（改过文件 + 只有一条被截断的结论 → 不算独立验证通过）
     expect(independentVerificationPassed(log.snapshot(), {
-      mutationTools: ['write_file', 'edit', 'multiedit'],
+      mutationTools: ['write', 'edit', 'multiedit'],
       bashTool: 'bash',
       verifyTool: 'verify_work',
       requireIndependent: true,
@@ -164,7 +164,7 @@ describe('验证者预算（A2b-6：截断的验证不算通过）', () => {
     expect(text).toContain('独立验证结果：verified')
     expect(text).toContain('1 轮') // 成本可见：轮数打在结果里
     expect(independentVerificationPassed(log.snapshot(), {
-      mutationTools: ['write_file', 'edit', 'multiedit'],
+      mutationTools: ['write', 'edit', 'multiedit'],
       bashTool: 'bash',
       verifyTool: 'verify_work',
       requireIndependent: true,
@@ -193,7 +193,7 @@ describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）',
       logFile,
       llm,
       decision,
-      tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
+      tools: [fakeTool('edit', '已写入'), fakeTool('read', 'a')],
       enableSubagent: true,
       requireGoalCompletion: false, // 只关目标模式；验证核验另行关掉（本用例要的是契约整体静默）
       requireVerifiedCompletion: false,
@@ -226,7 +226,7 @@ describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）',
     const { llm } = llmWith([
       { toolCalls: [call('c1', 'edit', { path: '/p/src/a.ts', old_string: 'a', new_string: 'b' })] },
       { toolCalls: [call('c2', 'verify_work', { claim: 'x' })] },
-      { toolCalls: [call('r1', 'read_file', { path: '/p/src/a.ts' })] }, // 验证者在读——应被转发
+      { toolCalls: [call('r1', 'read', { path: '/p/src/a.ts' })] }, // 验证者在读——应被转发
       { content: 'VERDICT: verified\n证据：ok' },
       { content: '改好了' },
     ])
@@ -238,16 +238,16 @@ describe('去重 / 复用 + 进度转发（A2b-6 决策 3；真 AgentRunner）',
       logFile,
       llm,
       decision,
-      tools: [fakeTool('edit', '已写入'), fakeTool('read_file', 'a')],
+      tools: [fakeTool('edit', '已写入'), fakeTool('read', 'a')],
       enableSubagent: true,
       requireGoalCompletion: false, // 只关目标模式；验证核验另行关掉（本用例要的是契约整体静默）
       requireVerifiedCompletion: false,
       onToolCall: (e) => { seen.push(e.toolName) },
     })
-    // 父级自己的调用 + **验证者**的 read_file 都在同一条进度流里（对齐 peer 的既有做法）
+    // 父级自己的调用 + **验证者**的 read 都在同一条进度流里（对齐 peer 的既有做法）
     expect(seen).toContain('edit')
     expect(seen).toContain('verify_work')
-    expect(seen).toContain('read_file')
+    expect(seen).toContain('read')
     await decision.fiber.dispose()
   }, 30_000)
 })

@@ -94,11 +94,11 @@ async function realRun(logFile: string): Promise<SessionEvent[]> {
     sessionId: 's1',
     logFile,
     llm: llmWith([
-      { toolCalls: [call('c1', 'read_file', { path: 'a.ts' })] },
+      { toolCalls: [call('c1', 'read', { path: 'a.ts' })] },
       { content: 'a.ts 里是 const a = 1' },
     ]),
     decision,
-    tools: [fakeTool('read_file', 'const a = 1')],
+    tools: [fakeTool('read', 'const a = 1')],
     onEvent: (e) => written.push(e),
   })
   return written

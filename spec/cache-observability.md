@@ -122,7 +122,7 @@ cache 诊断：1/1 轮有缓存账；这一轮命中 4%（平均 prompt 21.3K to
 **断裂归因（演进 2026-09-21，G1-04）**：**只有真断过**才再多一行（正常续跑不该多占一行）：
 
 ```
-cache 断裂：#12 工具 schema（read_file）变了；#18 静态 system 变了（复盘：取这些 seq 与其 prevSystemSeq 的 prompt/system 原文对比）
+cache 断裂：#12 工具 schema（read）变了；#18 静态 system 变了（复盘：取这些 seq 与其 prevSystemSeq 的 prompt/system 原文对比）
 ```
 
 - 数据来自 `prompt/cache-break` **事件**（读侧：真相在事件里，不在 fold 态；文案由

@@ -70,7 +70,7 @@ describe('工具计数（用了几次）[AC-3]', () => {
       [
         '{"type":"message/user"}',
         '{"type":"tool/intent","toolName":"grep"}',
-        '{"type":"tool/intent","toolName":"read_file"}',
+        '{"type":"tool/intent","toolName":"read"}',
         '{"type":"tool/result"}',
       ].join('\n'),
       'utf8',

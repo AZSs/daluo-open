@@ -1,7 +1,7 @@
 # REPL / Code Mode（把核心工具收进一个脚本执行面）
 
 > 状态：**accepted 且第一版已实现（2026-11-26）**——用户拍板：**缺省关**（`DALUO_REPL=1` 才开）、
-> **只读四件**（`read_file`/`grep`/`glob`/`lsp`）。实现：`packages/core/src/agent/tools/repl.ts` +
+> **只读四件**（`read`/`grep`/`glob`/`lsp`）。实现：`packages/core/src/agent/tools/repl.ts` +
 > `repl-session.ts` + `repl-register.ts` + `tool-dispatch.ts` 的注入缝 + `policy.ts` 的档位第二道。
 > 来源：`TODO.md` 的 `R-01`。
 > 用户实测口径（2026-11-25）：「wave 最新版跟进了 CC 的 REPL（Code Mode），打开 `enableReplCoreTools`
@@ -94,7 +94,7 @@ REPL 有一个 policy 无法穿透的性质：**它执行的是任意 JS**，不
 
 - 返回正文用**固定围栏**包起来（`<repl-output>` 之类），与脚本里的 `console` 输出分开；
 - 中间结果**不进**上下文（这是省 token 的全部来源）；
-- 结果超限 ⇒ 走既有的**结果预算**（落盘 + stub，`spec/result-budget.md`），并给出可 `read_file` 的路径；
+- 结果超限 ⇒ 走既有的**结果预算**（落盘 + stub，`spec/result-budget.md`），并给出可 `read` 的路径；
 - **失败如实**：脚本抛错时给「第几行 + 错误消息 + 已产生的部分输出」，不返回半截假装成功。
 - **失败也带 trace**：失败结果用「成功形状里内嵌 `{ error, trace }`」而不是 `kind:'error'`
   （`kind:'error'` 带不了结构化附加信息）——于是中止/失败后仍然能回答「它跑过什么」。
@@ -115,7 +115,7 @@ REPL 有一个 policy 无法穿透的性质：**它执行的是任意 JS**，不
 1. **内层调用不产生新事件**（只读调用不改世界，不落也不丢事实）；
 2. **外层 REPL 的 `tool/result` 里带 `trace`**：每个内层调用一条（工具名 + 参数摘要 + 成功/失败 + 不含正文），
    于是「会话里能回答它跑过什么」，而 prompt 不会被中间正文撑大；
-3. **写类工具第一版不进脚本**（`read_file` / `grep` / `glob` / `lsp` 四个只读工具）。
+3. **写类工具第一版不进脚本**（`read` / `grep` / `glob` / `lsp` 四个只读工具）。
    这是让上面第 1 条**成立**的前提：完成门 / rewind / 会话归属 / 意图恢复之所以「看不到内层动作」没有后果，
    是因为**内层没有动作可看**。反过来，只要放开写类工具，这四处会同时假绿——**那必须先改本节**，
    而不是顺手把工具加进名单。
@@ -143,7 +143,7 @@ REPL 不是自包含工具：它要 `decision` / 工具注册表 / `log` / annot
 ### 决策 7：脚本 API 与插桩（写清到可以实现）
 
 - **语言与形态**：纯 **JavaScript**（不接 TS 编译器——引一个编译器就是第二个工具链）；
-  脚本是普通脚本，内层调用**必须 `await`**：`const r = await tools.read_file({ path })`
+  脚本是普通脚本，内层调用**必须 `await`**：`const r = await tools.read({ path })`
   （不 `await` 会拿到 Promise 对象，工具描述要写明这一点）。
 - **工具名与参数形状**：与模型看到的工具 schema **逐字一致**（`tools.<name>(input)`），不做大小写/下划线改写；
   返回值就是该工具的 `output`（字符串或对象），**不包一层**。
@@ -188,7 +188,7 @@ REPL 不是自包含工具：它要 `decision` / 工具注册表 / `log` / annot
 ### 决策 10：工具面（第一版：显式**只读**名单，不是按 `readOnly === true` 取）
 
 - 按 `readOnly` 过滤会带进三类不合适的东西：`open_file`（只读但**有 UI 副作用**）、`notify`（只读但**有桌面副作用**）、
-  `monitor`（只读但会**阻塞很久**）。所以第一版给**显式名单**：`read_file` / `grep` / `glob` / `lsp`。
+  `monitor`（只读但会**阻塞很久**）。所以第一版给**显式名单**：`read` / `grep` / `glob` / `lsp`。
 - REPL 自己的 `readOnly` 怎么声明：**不能静态说 true**（它能跑任意脚本、经脚本间接调用别的工具），
   第一版声明为 `false`，并接受后果（plan 模式拒、MCP 默认不暴露、计入动作工具）。**脚本再调 REPL 一律拒**（递归），
   编排类工具（子代理 / 工作流 / 任务）同样拒（那会嵌套 run）。
@@ -237,7 +237,7 @@ REPL 不是自包含工具：它要 `decision` / 工具注册表 / `log` / annot
 ## 用户拍板（2026-11-26）
 
 1. **缺省开关 = off**：`DALUO_REPL=1` 才注册（与 `web_search` 同口径）。因此 `check:tools-table` 的最小表**不含** `repl`。
-2. **工具面 = 只读四件**：`REPL_TOOL_NAMES` = `read_file` / `grep` / `glob` / `lsp`；写类进脚本要等决策 5 第 4 条
+2. **工具面 = 只读四件**：`REPL_TOOL_NAMES` = `read` / `grep` / `glob` / `lsp`；写类进脚本要等决策 5 第 4 条
    （新事件类型 + fold 投影 + 完成门/rewind 读取面）先落地。
 
 ## 修订记录（四轮独立审查）

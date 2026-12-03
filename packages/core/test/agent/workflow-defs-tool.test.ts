@@ -260,7 +260,7 @@ describe('注册表定义复用 tools / dependsOn 契约', () => {
     const 新会话 = createWorkflowTool({
       annotate: async () => {},
       subagentTools: [{
-        name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+        name: 'read', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
         run: async () => ({ kind: 'success', output: 'x' }),
       }],
       runSubagent: async ({ logFile, sessionId, tools }: { prompt: string; logFile: string; sessionId?: string; tools?: readonly Tool[] }) => {
@@ -276,17 +276,17 @@ describe('注册表定义复用 tools / dependsOn 契约', () => {
 
   it('define 的工具名会被 trim（内联能跑 ⇔ 注册后能跑）', async () => {
     const { tool, file } = await 装配()
-    const out = await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })
+    const out = await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read '] }] })
     expect(out.kind).toBe('success')
-    expect((await readWorkflowDefinitions(file)).get('trimmed')?.nodes[0]?.tools).toEqual(['read_file'])
+    expect((await readWorkflowDefinitions(file)).get('trimmed')?.nodes[0]?.tools).toEqual(['read'])
   })
 
   it('register 后按名跑：trim 过的 tools 真的传进子代理', async () => {
     const { tool, file } = await 装配()
-    await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read_file '] }] })
+    await tool.run({ action: 'define', name: 'trimmed', nodes: [{ id: 'a', task: 't', tools: [' read '] }] })
     const received: string[][] = []
     const 子工具: Tool = {
-      name: 'read_file', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
+      name: 'read', description: 'stub', parameters: { type: 'object', properties: {} }, readOnly: true,
       run: async () => ({ kind: 'success', output: 'x' }),
     }
     const 新会话 = createWorkflowTool({
@@ -301,7 +301,7 @@ describe('注册表定义复用 tools / dependsOn 契约', () => {
     })
     const out = await 新会话.run({ name: 'trimmed' })
     expect(out.kind).toBe('success')
-    expect(received).toEqual([['read_file']])
+    expect(received).toEqual([['read']])
   })
 
   it('define 的 dependsOn 含 __proto__ 键 ⇒ error（zod record 会静默丢它）', async () => {
