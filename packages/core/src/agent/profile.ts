@@ -402,6 +402,11 @@ export function profileSubagentRoles(
   if (profile.subagents === undefined) return []
   return profile.subagents.map((name) => {
     const 子 = resolveAgentProfile(name, profiles)
+    // 身份校验不能只看名字：user/project 里可以有字面 `<plugin>:x` 的文件；
+    // 插件名重复时也只能靠 scope+plugin 判断“是不是同一个包”。
+    if (profile.scope === 'plugin' && (子.scope !== 'plugin' || 子.plugin !== profile.plugin)) {
+      throw new Error(`插件 agent ${profile.name} 的 subagents 只能引用同插件（收到：${name}）`)
+    }
     if (子.tools === undefined || 子.tools.length === 0) {
       throw new Error(`agent 档 ${profile.name} 引用的子档 ${name} 没有声明 tools —— 子代理角色必须给工具白名单`)
     }

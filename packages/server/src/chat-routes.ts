@@ -383,10 +383,19 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             const 档目录们 = agentProfileRoots(deps.root(), deps.configDir(), 配置env)
             try {
               档 = loadAgentProfile(chat.agentProfile, 档目录们)
+              const 父档 = 档
               // 子代理角色引用的子档也**按名直读**（同样不扫全目录）：只解析这一档真用到的文件
-              const 表 = new Map<string, AgentProfile>([[档.name, 档]])
-              for (const 子名 of 档.subagents ?? []) {
-                if (!表.has(子名)) 表.set(子名, loadAgentProfile(子名, 档目录们))
+              const 表 = new Map<string, AgentProfile>([[父档.name, 父档]])
+              // 插件父档的子档**只从同插件 root 取**：项目里放一个字面 `p:reviewer.md`
+              // 不能抢先 shadow（否则插件 agent 会硬 400，而不是加载自己的子档）。
+              const 子档目录们 = 父档.scope === 'plugin'
+                ? 档目录们.filter((r) => r.scope === 'plugin' && r.plugin === 父档.plugin)
+                : 档目录们
+              for (const 子名 of 父档.subagents ?? []) {
+                if (父档.scope === 'plugin' && !子名.startsWith(`${父档.plugin ?? ''}:`)) {
+                  throw new Error(`插件 agent ${父档.name} 的 subagents 只能引用同插件（收到：${子名}）`)
+                }
+                if (!表.has(子名)) 表.set(子名, loadAgentProfile(子名, 子档目录们))
               }
               档子代理 = profileSubagentRoles(档, 表)
             } catch (error) {

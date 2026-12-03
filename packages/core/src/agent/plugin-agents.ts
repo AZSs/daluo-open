@@ -49,8 +49,11 @@ export function pluginAgentProfileRoots(
       const pkg = 读插件包(包目录, { manifestPaths: COMPONENT_PLUGIN_MANIFEST_PATHS })
       if (pkg === undefined) continue
       const 已有 = 包名s.get(pkg.name)
-      if (已有 !== undefined) 报(`插件 manifest.name 重复：${pkg.name}（${已有} 与 ${目录名}）`)
-      else 包名s.set(pkg.name, 目录名)
+      if (已有 !== undefined) {
+        报(`插件 manifest.name 重复：${pkg.name}（${已有} 与 ${目录名}），后者跳过`)
+        continue
+      }
+      包名s.set(pkg.name, 目录名)
       for (const w of pkg.warnings) if (w.includes('agent')) 报(`插件 ${pkg.name}：${w}`)
       if (pkg.agents.length === 0) continue
       const agentsRoot = join(pkg.dir, 'agents')

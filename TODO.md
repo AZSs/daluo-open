@@ -2667,6 +2667,14 @@ writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会�
 `agentProfile:{name:'demo-agent:helper',scope:'plugin'}`。证据在 `.scratch/plugin-components-evidence/`。
 `DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**824 文件通过 / 1 skipped，9243 passed / 7 skipped**（2026-12-03；共享工作树含并发写者的其它改动）。
 
+### 插件 agent subagents 跨 scope 收紧（P1，2026-12-03）
+
+插件 agent 的 `subagents` 只能引用同插件 `<plugin>:...`；跨 scope 在 server `/chat` 选中时 400、零 LLM。
+身份校验下沉到 core `profileSubagentRoles`（按 `scope+plugin`，不只看名字）；子档只从同插件 root 取，防项目字面
+`p:x.md` 抢先；重复 manifest.name 后者整包跳过。`skills` 保持跨 scope（CC 同款）。判据：
+`chat-agent-profile.test.ts` `[AC-12]` 跨 scope 400 / 同插件角色枚举；core `[AC-12]` 身份校验 + 重复 manifest.name 跳过。
+全量 `DALUO_TEST_MAX_WORKERS=3 npm run check`：**824 文件通过 / 1 skipped，9249 passed / 7 skipped**（2026-12-03）。
+
 ### 插件诊断净化（P2，2026-12-03）
 
 **缺口**：插件目录名/agent 文件名/MCP server 名可带 ESC/换行，被原样拼进 warning/issue 后进入 stderr/TUI，
