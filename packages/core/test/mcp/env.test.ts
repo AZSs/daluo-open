@@ -47,6 +47,17 @@ describe('parseMcpServersEnv', () => {
     expect((out.servers[1] as { transport: string }).transport).toBe('sse')
   })
 
+  it('[AC-1] ★ ws：ws(s) url 透传；headers/http url 逐条 issue', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
+      { name: 'w', transport: 'ws', url: 'wss://x/ws' },
+      { name: 'h', transport: 'ws', url: 'wss://x', headers: { a: 'b' } },
+      { name: 'bad', transport: 'ws', url: 'https://x' },
+    ]) })!
+    expect((out.servers[0] as { transport: string }).transport).toBe('ws')
+    expect(out.servers).toHaveLength(1)
+    expect(out.issues.map((i) => i.reason).join('|')).toMatch(/ws 不支持 headers|ws url 非法/)
+  })
+
   it('[AC-1] sse 缺 url / 非 http(s) / 带 command ⇒ 逐条 issue', () => {
     const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
       { name: 'a', transport: 'sse' },

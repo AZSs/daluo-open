@@ -39,6 +39,14 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
     测试: ['packages/server/test/api-plane.test.ts', 'packages/cli/test/serve.test.ts', 'packages/cli/test/serve-public-e2e.test.ts'],
   },
   {
+    spec: 'spec/mcp-ws.md',
+    测试: [
+      'packages/core/test/mcp/ws.test.ts',
+      'packages/core/test/mcp/env.test.ts',
+      'packages/core/test/plugin-agents-mcp.test.ts',
+    ],
+  },
+  {
     spec: 'spec/mcp-sse.md',
     测试: [
       'packages/core/test/mcp/sse.test.ts',

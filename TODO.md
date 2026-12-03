@@ -2763,20 +2763,21 @@ mods loader/manager 日志 sink、skill provider、MCP issue/连接失败、插�
 `resolveAgentSubagentRoles`（同插件 root、前缀、scope+plugin 身份校验）；server `/chat` 改用这两个 helper，
 行为不变。CLI `--agent` 接线仍在下一刀。测试：`profile.test.ts` 25 条 + server `chat-agent-profile` 20 条。
 
-### MCP SSE transport（阶段 4，2026-12-03）
+### MCP SSE/WS transport（阶段 4，2026-12-03）
 
-**落地**：新增 `McpSseClient`（legacy HTTP+SSE：GET 流 / endpoint 事件 / POST JSON-RPC /
-initialize/list/call），接进 `McpEnvServer`、插件 `.mcp.json`（`sse`/`sse-ide`）与 `connectMcpServer`
-分支。未实现 WS/SDK（无真实消费方，逐条 issue 不静默降级）。
-**测试**：`sse.test.ts` AC-3/4/5（本地 http mock：正常、并发超时、close）；`env.test.ts` AC-1；
-`plugin-agents-mcp.test.ts` AC-2/6（插件映射、ws/sdk 仍 issue）。`spec/mcp-sse.md` 已绑场景闸。
-**对抗**：Claude Code 两轮：首轮 P1（endpoint unhandled rejection / open 失败漏水）+ P2（CRLF/EOF/headers）；修复后复核无 P0/P1。
-全量 `DALUO_TEST_MAX_WORKERS=2 npm run check`：**827 文件通过 / 1 skipped，9311 passed / 7 skipped**。
+**落地**：新增 `McpSseClient`（legacy HTTP+SSE）与 `McpWsClient`（WebSocket JSON-RPC），接进
+`McpEnvServer`、插件 `.mcp.json`（`sse`/`sse-ide`/`ws`）与 `connectMcpServer` 分支。SDK 无标准
+in-process 形态，仍逐条 issue（不静默降级）。
+**测试**：`sse.test.ts` AC-3/4/5（本地 http mock：正常、并发/超时、close）；`ws.test.ts` AC-3/4/5（可注入假 socket：正常、并发、server request、close）；`env.test.ts` AC-1；
+`plugin-agents-mcp.test.ts` AC-2/6（插件映射、sdk 仍 issue）。`spec/mcp-sse.md` / `spec/mcp-ws.md` 已绑场景闸。
+**对抗**：SSE 两轮（首轮 P1 endpoint unhandled rejection/open 漏水；复核无 P0/P1）；WS 一轮（首轮 P1 onMessage 回包异常冒到进程；修复后定向绿）。
+全量 `DALUO_TEST_MAX_WORKERS=2 npm run check`：**827 文件通过 / 1 skipped，9318 passed / 7 skipped**；
+1 条 TUI 并行计时用例在负载下假红（负数间隔），单跑绿。
 
 ### 阶段 3：插件 MCP 生命周期决策（2026-12-03）
 
 **决策**：插件 MCP 不做热重载。`createToolAssembly` 的 `toolsAssembly` 与 `插件McpCache` 按根缓存，
-`invalidate()` 是切根唯一弃缓存入口；增删改 `.mcp.json`/manifest `mcpServers` 需重启或切根生效。
+`invalidate()` 只弃 tools/cua/decision，**不清 `插件McpCache`**；增删改 `.mcp.json`/manifest `mcpServers` 仅重启进程生效（切根不重扫）。
 agents 每 `/chat` 重扫、下一轮生效，与 MCP 不同。
 
 **文档**：`spec/plugins-agents-mcp.md` 的「插件 MCP 生命周期：不做热重载」；含手工验收与「不写自动热重载测试」的理由。

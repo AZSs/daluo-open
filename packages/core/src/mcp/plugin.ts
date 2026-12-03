@@ -53,8 +53,8 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { reason: 'server 声明不是对象' }
   const it = raw as Record<string, unknown>
   const type = typeof it.type === 'string' ? it.type : typeof it.transport === 'string' ? it.transport : undefined
-  if (type === 'ws' || type === 'sdk') {
-    return { reason: `transport ${type} 不支持（大罗只支持 stdio/http/sse）` }
+  if (type === 'sdk') {
+    return { reason: `transport ${type} 不支持（大罗只支持 stdio/http/sse/ws）` }
   }
   const timeoutMs = typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0
     ? { timeoutMs: it.timeoutMs }
@@ -67,7 +67,14 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   const effects: { effects?: McpToolEffects } = {}
   const url = typeof it.url === 'string' ? it.url : undefined
   const isSse = type === 'sse' || type === 'sse-ide'
-  const isHttp = type === 'http' || (url !== undefined && !isSse)
+  const isWs = type === 'ws'
+  const isHttp = type === 'http' || (url !== undefined && !isSse && !isWs)
+  if (isWs) {
+    if (it.headers !== undefined) return { reason: 'ws 不支持 headers（浏览器 WebSocket API 不能设 header）' }
+    if (url === undefined || !/^wss?:\/\//i.test(url)) return { reason: 'ws 缺合法 url（须 ws(s)://）' }
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'ws url 含控制字符' }
+    return { server: { transport: 'ws', serverName: name, url, ...timeoutMs, ...effects } }
+  }
   if (isSse) {
     if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'sse 缺合法 url（须 http(s)://）' }
     if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'sse url 含控制字符' }

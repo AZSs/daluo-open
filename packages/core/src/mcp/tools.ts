@@ -9,6 +9,7 @@ import type { Tool } from '../agent/tool.ts'
 import { McpStdioClient, type McpRpcClient, type McpServerConfig, type McpToolDecl, type McpToolEffects } from './client.ts'
 import { McpHttpClient, type McpHttpConfig } from './http.ts'
 import { McpSseClient, type McpSseConfig } from './sse.ts'
+import { McpWsClient, type McpWsConfig } from './ws.ts'
 
 export interface McpServerHandle {
   /** 注册好的 daluo 工具（每 server 声明一个）。 */
@@ -35,14 +36,16 @@ export interface ConnectMcpServerOptions {
 
 /** 连接 MCP server（stdio 缺省 / http 判别）并注册全部声明工具。 */
 export async function connectMcpServer(
-  config: McpServerConfig | McpHttpConfig | McpSseConfig,
+  config: McpServerConfig | McpHttpConfig | McpSseConfig | McpWsConfig,
   opts: ConnectMcpServerOptions = {},
 ): Promise<McpServerHandle> {
   const client: McpRpcClient = config.transport === 'http'
     ? new McpHttpClient(config)
     : config.transport === 'sse'
       ? new McpSseClient(config)
-      : new McpStdioClient(config)
+      : config.transport === 'ws'
+        ? new McpWsClient(config)
+        : new McpStdioClient(config)
   await client.open()
   let decls: McpToolDecl[]
   try {
