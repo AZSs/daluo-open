@@ -2645,3 +2645,24 @@ writer 锁按 pid 认，**同进程**第二个 run 领锁会成功——同会�
 **判据**：`packages/server/test/concurrency-gate.test.ts` 11 条（真起服务 + 真并发请求：上限 1/2/0、对外缺省 4、本机不限、
 被拒不留痕、槽位释放、`/runs` limit、坏值装配期抛、同会话满载 429）；变异 5 处全红
 （`.scratch/api-plane-evidence/concurrency-mutations.txt`）。`npm run check` 全绿：**821 文件通过 / 1 skipped，9220 passed / 7 skipped**（2026-12-02）。
+
+### 插件 agents / MCP（2026-12-03）
+
+**缺口**：插件包只接 skills；`agents/` 与 `.mcp.json` / manifest `mcpServers` 不读，插件作者写了也用不了。
+
+**落地**：
+- `packages/core/src/agent/plugin-agents.ts`：`agents/` 递归发现，命名 `<plugin>:<path>`；插件专用
+  `parsePluginAgentProfile` 只映射 `description/model/tools/skills/subagents`，`permissionMode/hooks/mcpServers`
+  等 CC 键忽略并进 warnings；`${CLAUDE_PLUGIN_ROOT}`/`${WAVE_PLUGIN_ROOT}` 展开。
+- `profile-roots.ts` 加 `scope:'plugin'` + `files` 安全映射；server `/chat` 的 `agentProfile` 可直接选中；
+  CLI/run/tui 仍无 `--agent`（明确边界）。
+- `packages/core/src/mcp/plugin.ts`：`.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象）→ `McpEnvServer`；
+  按 manifest 形状分流同名优先级：CC/大罗 manifest 胜，Wave `.mcp.json` 胜；显式 `DALUO_MCP_SERVERS` 最高。
+- `DALUO_PLUGIN_MCP` 缺省开、0/off 关、坏值 fail loud；stdio 的 `env/cwd` 已透传；sse/ws/sdk 与
+  string/array manifest 明确不支持，单条坏 server 只跳过自己。
+- CLI `assembleProductTools({configHome})` 与 server `buildTools()` 都把插件 MCP 传进 `assembleTools`。
+
+**判据**：新增 `spec/plugins-agents-mcp.md`（AC-1..10）；core 13、CLI 3、server 1、server `/chat` 1；
+真机 CLI `mcp__demo__echo` 回 `PLUGIN_MCP_ECHO:hello`；server `/chat` 回
+`agentProfile:{name:'demo-agent:helper',scope:'plugin'}`。证据在 `.scratch/plugin-components-evidence/`。
+`DALUO_TEST_MAX_WORKERS=3 npm run check` 全绿：**824 文件通过 / 1 skipped，9238 passed / 7 skipped**（2026-12-03；共享工作树含并发写者的其它改动）。

@@ -58,6 +58,11 @@ export interface McpAssemblyOptions {
    * 产品入口 `agent/assembly.ts` 用 `DALUO_MCP_TRUST_ANNOTATIONS`（`mcpTrustAnnotations`）算它。
    */
   trustAnnotations?: boolean
+  /**
+   * 插件包声明的 server（由载体扫 `<configHome>/plugins` 后传入）。
+   * **显式 `DALUO_MCP_SERVERS` 同名时胜出**；插件同名之间先者胜并 warn。
+   */
+  extraServers?: readonly McpEnvServer[]
 }
 
 export async function mcpAssemblyFromEnv(
@@ -65,17 +70,30 @@ export async function mcpAssemblyFromEnv(
   opts?: McpAssemblyOptions,
 ): Promise<McpAssemblyHandle | undefined> {
   const parsed = parseMcpServersEnv(env)
-  if (!parsed) {
+  const extras = opts?.extraServers ?? []
+  if (!parsed && extras.length === 0) {
     if (env.DALUO_MCP_SERVERS) console.warn('DALUO_MCP_SERVERS 无效（期望 JSON 数组 [{name,transport?,command?,url?,headers?,timeoutMs?}]），MCP 工具关闭')
     return undefined
   }
-  for (const issue of parsed.issues) {
-    console.warn(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)
+  if (parsed) {
+    for (const issue of parsed.issues) {
+      console.warn(`DALUO_MCP_SERVERS[${issue.index}] 跳过：${issue.reason}`)
+    }
   }
-  if (parsed.servers.length === 0) return undefined
+  const servers: McpEnvServer[] = [...(parsed?.servers ?? [])]
+  const names = new Set(servers.map((s) => s.serverName))
+  for (const cfg of extras) {
+    if (names.has(cfg.serverName)) {
+      console.warn(`插件 MCP server '${cfg.serverName}' 与显式 DALUO_MCP_SERVERS 同名，已忽略插件声明`)
+      continue
+    }
+    names.add(cfg.serverName)
+    servers.push(cfg)
+  }
+  if (servers.length === 0) return undefined
   // 并发 connect（各条 try/catch 吞错 warn 跳过；按原序归并保确定性；单条超时由各自 timeoutMs 兜底）
   const results = await Promise.all(
-    parsed.servers.map(async (cfg: McpEnvServer) => {
+    servers.map(async (cfg: McpEnvServer) => {
       try {
         return {
           cfg,

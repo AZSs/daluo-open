@@ -138,6 +138,7 @@ export * from './agent/run-registry.ts'
 export * from './agent/profile.ts'
 export * from './agent/profile-tools.ts'
 export * from './agent/profile-roots.ts'
+export * from './agent/plugin-agents.ts'
 // 后台子代理的运行态（刀73b）：`runningBackgroundSubagents()` 是从**策展面**提到 index.ts 的唯一一件，
 // 其余（registry 那只带 stop/send/spawn 的手）留在内部门——策展面 ⊆ 内部面这条闸要求这里也能拿到。
 export * from './agent/async-agent.ts'
@@ -243,6 +244,7 @@ export * from './mcp/tools.ts'
 export * from './mcp/http.ts'
 export * from './mcp/env.ts'
 export * from './mcp/assembly.ts'
+export * from './mcp/plugin.ts'
 // LSP 引擎已拆出 core（2026-11-05 第 6 刀，@daluo/lsp 能力包）：client/manager/tools/env/diagnostics
 // 随包走；探测表（detect）与 DiagnosticsProbeFn（plugin/post-edit-diag.ts）见上面各自条目。
 export * from './agent/style-drift.ts'

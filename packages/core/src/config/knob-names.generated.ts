@@ -56,6 +56,7 @@ export const 已知旋钮名: readonly string[] = [
   'DALUO_PLUGINS',
   'DALUO_PLUGINS_FILE',
   'DALUO_PLUGIN_LOAD_TIMEOUT_MS',
+  'DALUO_PLUGIN_MCP',
   'DALUO_PLUGIN_SKILLS',
   'DALUO_PORT',
   'DALUO_POWERSHELL',

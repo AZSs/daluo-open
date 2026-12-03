@@ -2,7 +2,7 @@
   "schema": 1,
   "package": "@daluo/core",
   "note": "契约快照（2026-09-13 起公开面已策展）：覆盖**策展入口** index.ts——显式列举、不许 export *；内部实现走 @daluo/core/internal（无兼容承诺）。任何变化都必须更新本文件，让 diff 可评审。npm run api:surface 重新生成。",
-  "count": 471,
+  "count": 479,
   "exports": [
     {
       "name": "AgentProfile",
@@ -485,6 +485,10 @@
       "kind": "value"
     },
     {
+      "name": "PLUGIN_MCP_ENV",
+      "kind": "value"
+    },
+    {
       "name": "PLUGIN_ROOT_TOKENS",
       "kind": "value"
     },
@@ -545,6 +549,10 @@
       "kind": "type"
     },
     {
+      "name": "PluginAgentRootsOptions",
+      "kind": "type"
+    },
+    {
       "name": "PluginAuditRow",
       "kind": "type"
     },
@@ -555,6 +563,14 @@
     {
       "name": "PluginLoadError",
       "kind": "both"
+    },
+    {
+      "name": "PluginMcpIssue",
+      "kind": "type"
+    },
+    {
+      "name": "PluginMcpResult",
+      "kind": "type"
     },
     {
       "name": "PluginSkillProvider",
@@ -1541,6 +1557,10 @@
       "kind": "value"
     },
     {
+      "name": "parsePluginAgentProfile",
+      "kind": "value"
+    },
+    {
       "name": "parsePorcelainZ",
       "kind": "value"
     },
@@ -1553,7 +1573,15 @@
       "kind": "value"
     },
     {
+      "name": "pluginAgentProfileRoots",
+      "kind": "value"
+    },
+    {
       "name": "pluginFromExports",
+      "kind": "value"
+    },
+    {
+      "name": "pluginMcpServers",
       "kind": "value"
     },
     {
@@ -1799,6 +1827,10 @@
     {
       "name": "提醒表",
       "kind": "type"
+    },
+    {
+      "name": "插件Mcp开着",
+      "kind": "value"
     },
     {
       "name": "插件技能开着",

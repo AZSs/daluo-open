@@ -9,7 +9,7 @@
  * 声明面：`mods`（相对路径数组）与 `hooks/hooks.json` 的 `modules`（CC 形状）。
  * 只解析**路径**，不加载代码；加载仍由 loader 的沙箱负责。
  */
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /**
@@ -31,10 +31,15 @@ export const SKILL_PLUGIN_MANIFEST_PATHS = [
   'plugin.json',
 ] as const
 
+/** 声明式组件（skills/agents/MCP）共用的 manifest 候选：CC + Wave + 大罗。 */
+export const COMPONENT_PLUGIN_MANIFEST_PATHS = SKILL_PLUGIN_MANIFEST_PATHS
+
 export interface PluginPackage {
   /** 包名（manifest.name；也用作 mod id 前缀）。 */
   readonly name: string
   readonly version?: string
+  /** 命中的 manifest 形状：MCP 同名优先级按它分流（CC/Wave 相反）。 */
+  readonly manifestKind: 'cc' | 'wave' | 'daluo'
   readonly dir: string
   /** mod 模块的绝对路径。 */
   readonly mods: readonly string[]
@@ -44,6 +49,12 @@ export interface PluginPackage {
   readonly shellHooks: readonly { 事件: string; 命令: string; 超时秒?: number; asyncRewake?: boolean }[]
   /** 声明的命令 md（绝对路径；本版不加载，只登记）。 */
   readonly commands: readonly string[]
+  /** `agents/` 下递归的 `.md`（绝对路径；已过包内 realpath/普通文件/64KB/硬链门）。 */
+  readonly agents: readonly string[]
+  /** `.mcp.json` 里的 server 对象（包裹/扁平都已归一；坏 JSON 进 warnings）。 */
+  readonly mcpJsonServers?: Readonly<Record<string, unknown>>
+  /** manifest 内联 `mcpServers` 对象；非对象进 warnings。 */
+  readonly mcpServers?: Readonly<Record<string, unknown>>
   /**
    * manifest 是否**真的声明过** mods/modules（哪怕全部无效）。
    * 有声明但有效项为 0 时**不能**回退去扫包根全部源码——那等于「显式声明」形同虚设。
@@ -140,11 +151,13 @@ export function 读插件包(
     return {
       name: 包名,
       ...(typeof m.version === 'string' ? { version: m.version } : {}),
+      manifestKind: manifestPath.includes('.wave-plugin') ? 'wave' : manifestPath.includes('.claude-plugin') ? 'cc' : 'daluo',
       dir,
       mods: [],
       community: [],
       shellHooks: [],
       commands: [],
+      agents: [],
       declared: false,
       warnings: [],
     }
@@ -219,14 +232,97 @@ export function 读插件包(
       }
     }
   } catch { /* 只登记；读不了就空 */ }
+
+  /**
+   * 插件 agents：`agents/` 下递归的 `.md`；与 skills 同一套安全门。
+   * 这里只登记**绝对路径**，命名空间与 frontmatter 映射在 `agent/plugin-agents.ts`。
+   */
+  const agents: string[] = []
+  let agentCount = 0
+  const 收Agent = (abs: string, rel: string): void => {
+    if (agentCount >= 200) return
+    try {
+      const st = statSync(abs)
+      if (!st.isFile()) { warnings.push(`agent 不是普通文件：${rel}`); return }
+      if (st.nlink > 1) { warnings.push(`agent 是硬链接：${rel}`); return }
+      if (st.size > 64 * 1024) { warnings.push(`agent 过大（>64KB）：${rel}`); return }
+      agentCount += 1
+      agents.push(abs)
+    } catch {
+      warnings.push(`agent 读不了：${rel}`)
+    }
+  }
+  const 走Agents = (dirPath: string, depth: number): void => {
+    if (depth > 8 || agentCount >= 200) return
+    let entries
+    try {
+      entries = readdirSync(dirPath, { withFileTypes: true })
+    } catch {
+      warnings.push(`agents 目录读不了：${relative(dir, dirPath)}`)
+      return
+    }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (entry.isSymbolicLink()) {
+        warnings.push(`agent 软链不跟随（越界风险）：${relative(dir, join(dirPath, entry.name))}`)
+        continue
+      }
+      const abs = join(dirPath, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === '.git') continue
+        走Agents(abs, depth + 1)
+        continue
+      }
+      if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue
+      const 收 = 在包内(dir, relative(dir, abs))
+      if (收 === undefined) { warnings.push(`agent 路径越界：${relative(dir, abs)}`); continue }
+      收Agent(收, relative(dir, 收))
+    }
+  }
+  const agentsDir = join(dir, 'agents')
+  try {
+    const st = lstatSync(agentsDir)
+    if (st.isSymbolicLink()) warnings.push('agents 目录是软链，不跟随')
+    else if (st.isDirectory()) 走Agents(agentsDir, 0)
+  } catch { /* 没有 agents/ 是常态 */ }
+
+  /** 插件 MCP：`.mcp.json` + manifest 内联对象；只读 JSON，不连接。 */
+  let mcpJsonServers: Record<string, unknown> | undefined
+  const mcpJsonPath = join(dir, '.mcp.json')
+  if (existsSync(mcpJsonPath)) {
+    try {
+      if (在包内(dir, relative(dir, mcpJsonPath)) === undefined) throw new Error('.mcp.json 越界（软链指向包外）')
+      const parsed: unknown = JSON.parse(读受限文本(mcpJsonPath))
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('.mcp.json 必须是对象')
+      const wrapped = (parsed as Record<string, unknown>).mcpServers
+      const servers = typeof wrapped === 'object' && wrapped !== null && !Array.isArray(wrapped)
+        ? wrapped as Record<string, unknown>
+        : parsed as Record<string, unknown>
+      mcpJsonServers = servers
+    } catch (e) {
+      warnings.push(`.mcp.json 读不了：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  let mcpServers: Record<string, unknown> | undefined
+  if (m.mcpServers !== undefined) {
+    if (typeof m.mcpServers === 'object' && m.mcpServers !== null && !Array.isArray(m.mcpServers)) {
+      mcpServers = m.mcpServers as Record<string, unknown>
+    } else {
+      warnings.push('manifest mcpServers 只支持对象形态（string/array 不支持）')
+    }
+  }
+
   return {
     name: 包名,
     ...(typeof m.version === 'string' ? { version: m.version } : {}),
+    manifestKind: manifestPath.includes('.wave-plugin') ? 'wave' : manifestPath.includes('.claude-plugin') ? 'cc' : 'daluo',
     dir,
     mods,
     community,
     shellHooks,
     commands,
+    agents,
+    ...(mcpJsonServers === undefined ? {} : { mcpJsonServers }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
     declared,
     warnings,
   }

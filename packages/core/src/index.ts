@@ -97,11 +97,13 @@ export type { ModelDelta, RunInput, RunOutput, RunStopReason } from './agent/run
 export { resolveSubagentRoles } from './agent/tools/subagent.ts'
 export type { ResolvedSubagentRole, SubagentRole } from './agent/tools/subagent.ts'
 // Agent 装配档（spec/agent-profiles.md）：机制在 core（扫描/校验/收窄），档的内容由项目提供
-export { listAgentProfileNames, loadAgentProfile, loadAgentProfiles, MAX_AGENT_PROFILE_BYTES, parseAgentProfile, profileSubagentRoles, resolveAgentProfile } from './agent/profile.ts'
+export { listAgentProfileNames, loadAgentProfile, loadAgentProfiles, MAX_AGENT_PROFILE_BYTES, parseAgentProfile, parsePluginAgentProfile, profileSubagentRoles, resolveAgentProfile } from './agent/profile.ts'
 export type { AgentProfile } from './agent/profile.ts'
 export { narrowMcpTools, narrowSkills, narrowTools } from './agent/profile-tools.ts'
 // 档目录与「用户级要不要读」（spec/agent-profiles.md）：一处判定，装配点不许各写一遍
 export { agentProfileRoots, 用户级档目录开着, 用户级档目录旋钮 } from './agent/profile-roots.ts'
+export { pluginAgentProfileRoots } from './agent/plugin-agents.ts'
+export type { PluginAgentRootsOptions } from './agent/plugin-agents.ts'
 export type { AgentProfileRoot } from './agent/profile-roots.ts'
 // 运行预算（spec/budget.md）：嵌入方要能命名类型 + 复用产品缺省（主会话 maxTurns 200）与 env 覆盖。
 export { BUDGET_TIME_WARNING_RATIO, DEFAULT_MAX_TURNS, DEFAULT_SESSION_BUDGET, DEFAULT_VERIFY_BUDGET, SESSION_DURATION_BUDGET_MINUTES_ENV, SESSION_MAX_MINUTES_ENV, SESSION_MAX_TURNS_ENV, VERIFY_DURATION_BUDGET_MINUTES_ENV, VERIFY_MAX_MINUTES_ENV, VERIFY_MAX_TURNS_ENV, VERIFY_SMALL_EDIT_LINES_ENV, sessionBudgetFromEnv, smallEditLinesFromEnv, verifyBudgetFromEnv } from './agent/budget.ts'
@@ -252,6 +254,8 @@ export type { Doc, SessionSearchHit, SessionSearchOptions } from './session/sear
 // ── MCP 两端 ──
 // daluo 既能消费别人的 MCP server，也能把自己暴露成 MCP server——两侧都是对外契约。
 export { mcpAssemblyFromEnv } from './mcp/assembly.ts'
+export { pluginMcpServers, 插件Mcp开着, PLUGIN_MCP_ENV } from './mcp/plugin.ts'
+export type { PluginMcpIssue, PluginMcpResult } from './mcp/plugin.ts'
 export type { McpAssemblyHandle } from './mcp/assembly.ts'
 export { McpStdioClient, mcpTextOfResult } from './mcp/client.ts'
 export type { McpRpcClient, McpServerConfig, McpToolDecl } from './mcp/client.ts'

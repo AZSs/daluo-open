@@ -242,7 +242,7 @@ subagents: [log-digger]
 - **档要在 `tools` 里点名工厂工具才有派活入口**：`tools` 写了白名单却不含 `subagent`，这一轮就派不了
   子代理（工厂工具由 runner 内部注册，装配目录里看不见）。想让「5 个取证子 agent」的档工作，
   就在 `tools` 里写 `subagent` **并**给出非空 `subagents`。
-- **档名只到「项目目录」这一层**：没有 managed/插件级档，也没有档继承/叠加。
+- **档名有项目/用户/插件三层**：插件 agent 走 `<plugin>:<相对路径>` 命名空间（`spec/plugins-agents-mcp.md`），只由 server `/chat` 的 `agentProfile` 选中；CLI/run/tui 仍没有 `--agent` 入口。没有 managed 档，也没有档继承/叠加。
 - **档名不来自 env 旋钮**：档的选择是**请求级事实**（这一次调用是哪个 agent），写在请求体里；
   `DALUO_AGENT_PROFILE` 之类进程级默认值会让「同一进程里两种 agent 混跑」这件事失去表达方式。
   唯一的旋钮是 `DALUO_AGENT_PROFILE_USER`，它管**读不读用户级目录**（装配面），不碰档内容、不选档。
