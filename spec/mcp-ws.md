@@ -31,3 +31,4 @@
 - AC-3：假设 mock WebSocket 回 initialize/tools/list/tools/call，当 `McpWsClient` open/list/call，则拿到声明与结果文本。
 - AC-4：假设并发 call、单条超时、server request，则按 id 配对、超时只失败该条、server request 回 -32601。
 - AC-5：假设 open 后 close，则 socket 关闭、pending 拒绝、后续调用报已关闭；stdio/http/sse 零回归。
+- AC-6：假设连接 error / open 前 close / 连接超时 / initialize 失败，当 open，则拒绝并关闭 socket；后续调用 fail-fast 报已关闭。

@@ -50,6 +50,7 @@
   连接在 MCP 装配时发生，加载期不 spawn。
 - manifest `mcpServers` 只收 **对象**；string/array/MCPB 明确报不支持（Wave 同口径）。
 - `sse`/`sse-ide` 支持（映射为 legacy HTTP+SSE，见 `spec/mcp-sse.md`）；`ws` 支持（见 `spec/mcp-ws.md`）；`sdk` 不支持：单条 issue + 跳过，不猜成 http。
+- http/sse 的 `headers` 在解析期校验（key 须 token、value 拒 CR/LF/控制字符）；不合法该 server 进 issue。
 - 单个 server 坏（缺 command/url、非法 name、连接失败）只影响该 server；插件其余组件照常。
 - 开关：`DALUO_PLUGIN_MCP` 缺省开；`0/false/off/no` 关；坏值 fail loud。关闭时不读插件 MCP 声明。
 - 显式 `DALUO_MCP_SERVERS` 与插件同名 ⇒ 显式胜出并 warn；插件同名之间先者胜并 warn。
