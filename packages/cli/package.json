@@ -4,7 +4,7 @@
   "description": "大罗 CLI — 真实 agent 会话入口",
   "type": "module",
   "bin": {
-    "daluo": "./dist/run.js"
+    "daluo": "dist/run.js"
   },
   "main": "./dist/run.js",
   "files": [
