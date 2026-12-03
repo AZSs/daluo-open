@@ -236,6 +236,13 @@ describe('node 工具声明（⑤：声明语义不静默）', () => {
     expect(received[0]?.map((t) => t.name)).toEqual(['bash', 'read'])
   })
 
+  it('节点 tools 名字归一（T-05）：写 Read 也能解析成 read', async () => {
+    const { tool, received } = 装配([工具('read'), 工具('edit')])
+    const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: ['Read'] }] })
+    expect(out.kind).toBe('success')
+    expect(received[0]?.map((t) => t.name)).toEqual(['read'])
+  })
+
   it('声明空数组 ⇒ 零工具（合法：纯推理/只读任务；不放大成全部工具）', async () => {
     const { tool, received, 事件类型 } = 装配([工具('read')])
     const out = await tool.run({ nodes: [{ id: 'a', task: 't', tools: [] }] })

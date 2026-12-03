@@ -318,8 +318,19 @@ describe('旧名兼容（T-04）', () => {
     expect(命中(rules, 'write_file', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
   })
 
-  it('不做通用大小写折叠：deny read 不误伤 Read（那是另一个名字）', () => {
+  it('大小写也视为同一把工具（T-05）：deny read 同样拦得住 Read 调用', () => {
     const rules = 解析权限规则([{ action: 'deny', tool: 'read' }])
-    expect(命中(rules, 'Read', { path: '/home/user/work/a.txt' }, readTool)).toBeUndefined()
+    expect(命中(rules, 'Read', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+    // 但「看起来像」的名字不会命中（不做模糊匹配）：Reed ≠ read。
+    expect(命中(rules, 'Reed', { path: '/home/user/work/a.txt' }, readTool)).toBeUndefined()
+  })
+
+  it('CC 习惯拼写的 deny 规则也生效（T-05）：Write/Task/KillShell', () => {
+    const write = 解析权限规则([{ action: 'deny', tool: 'Write' }])
+    expect(命中(write, 'write', { path: '/home/user/work/a.txt' }, readTool)).toBeDefined()
+    const task = 解析权限规则([{ action: 'deny', tool: 'Task' }])
+    expect(命中(task, 'subagent', { task: 'x' }, undefined)).toBeDefined()
+    const kill = 解析权限规则([{ action: 'deny', tool: 'KillShell' }])
+    expect(命中(kill, 'task_stop', { task_id: 'x' }, undefined)).toBeDefined()
   })
 })

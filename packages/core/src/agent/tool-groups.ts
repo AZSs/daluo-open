@@ -9,6 +9,7 @@
  */
 import { createLoadToolsTool } from './tools/load-tools.ts'
 import { 规范工具名 } from './tools/names.ts'
+import { resolveToolName } from './tool-aliases.ts'
 import type { ToolRegistry } from './tool-registry.ts'
 import type { EventLog } from '../session/event-log.ts'
 
@@ -92,8 +93,12 @@ export function 解析工具组(
     if (!Array.isArray(值) || 值.some((t) => typeof t !== 'string' || t.trim() === '')) {
       throw new Error(`${TOOL_GROUPS_ENV} 的组 ${JSON.stringify(组)} 必须是「非空工具名数组」`)
     }
-    // 旧名归一：配置里写 `write_file` 的旧组声明，改名后仍指向 `write`（否则启动即报未知工具）。
-    const 工具 = [...new Set((值 as string[]).map((t) => 规范工具名(t.trim())))]
+    // 名字归一（T-04/T-05）：旧名（`write_file`）、别名（`Task`）、大小写（`Write`）都按装配目录归一；
+    // 没有已知目录（子 run 只解析结构）时至少做旧名映射。
+    const 工具 = [...new Set((值 as string[]).map((t) => {
+      const raw = t.trim()
+      return 已知工具 !== undefined ? (resolveToolName(raw, 已知工具) ?? raw) : 规范工具名(raw)
+    }))]
     for (const 名 of 工具) {
       if (校验工具名 && !已知.has(名)) {
         未知.push(`${组}:${名}`)

@@ -27,6 +27,7 @@ import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
 import { 切链式段, 段可匹配 } from './bash-chain.ts'
 import { splitSegments } from './bash-escape.ts'
+import { resolveToolName } from './tool-aliases.ts'
 import { EDIT, MULTIEDIT, WRITE_FILE, 规范工具名 } from './tools/names.ts'
 import type { ToolMetadata } from './tool.ts'
 
@@ -153,10 +154,17 @@ function shell前缀命中(command: unknown, prefix: string): boolean {
   return p.every((t, i) => 整.tokens[i] === t)
 }
 
+/** 规则名与调用名是否指向**同一把工具**：`write_file`/`Write`/`write` 在归一后都算同一个。 */
+function 同一个工具(a: string, b: string): boolean {
+  return a === b || resolveToolName(a, [b]) === b || resolveToolName(b, [a]) === a
+}
+
 /** 一条规则是否命中这次调用。 */
 function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
-  // 旧名兼容：用户手写的 `deny write_file` 这类旧规则，改名后仍要命中新的 `write` 调用。
-  if (rule.tool !== '*' && 规范工具名(rule.tool) !== 规范工具名(事实.toolName)) return false
+  // **规则名与调用名用同一套归一**（`T-05`）：用户按别的 harness 习惯写的 `deny Write`/`deny Task`、
+  // 或改名前的 `deny write_file`，都必须命中归一后的调用名。只做旧名映射（`规范工具名`）不够：
+  // 那会让 `deny Write` 在 `write` 调用上静默不命中 —— 而 deny 是拦在一切自动放行之前的最后一道。
+  if (rule.tool !== '*' && !同一个工具(rule.tool, 事实.toolName)) return false
   if (rule.prefix === undefined) return true
   if (事实.meta?.shell === true) return shell前缀命中((事实.input as { command?: unknown } | undefined)?.command, rule.prefix)
   if (事实.meta?.pathScoped === true) {
@@ -306,7 +314,8 @@ export function 过宽放行原因(rule: PermissionRule, 事实: 规则事实): 
   const shellish = 事实.meta?.shell === true || 事实.meta?.interactiveShell === true
   if (rule.prefix === undefined) {
     if (shellish) return '没写 prefix ⇒ 这个 shell 工具的所有命令都免问（连 sudo/删库也不用确认）'
-    if (过宽无前缀工具.has(规范工具名(rule.tool))) return '没写 prefix ⇒ 整个写工具免问（任意路径/任意内容）'
+    // 旧名/别名/大小写都算「同一个写工具」：`allow Write` 不写 prefix 同样是「整个写工具免问」。
+    if (resolveToolName(rule.tool, [...过宽无前缀工具]) !== undefined) return '没写 prefix ⇒ 整个写工具免问（任意路径/任意内容）'
     return undefined
   }
   if (!shellish) return undefined

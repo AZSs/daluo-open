@@ -252,13 +252,31 @@ P1 = 超时不留孤儿（裸 `execFile` 只杀父进程）· 子进程环境未
 - 归一在 `request-step` 构建 tool-call 块时做**一次**（派发与 policy 之前，单一入口）；规范名进
   `toolName`（下游按名比对），原始拼写写 `rawToolName`（`schema-assistant.ts` 新增可选字段，
   `spec/session-event.md` 同步）。同一套规则（`resolveToolName(raw, 可见名清单)`）也用于
-  `subagent({tools})` 这类模型给的子集列表。
+  `subagent({tools})`、`workflow` 节点 `tools`、REPL 脚本 `tools.<name>`。
 - 三条约束：**歧义不猜**（同层 `read` 与 `Read` 并存 ⇒ 放弃）、**restriction 不放行就不算**、
-  **不做模糊匹配**（编辑距离会静默执行另一把工具）。
+  **不做模糊匹配**（编辑距离会静默执行另一把工具）。**显式工具名单不回退全量**（全认不出 = 零工具）。
 
-**判据**：`tool-registry.test.ts` 7 条（精确/大小写/旧名/别名/歧义/未知/restriction）+
-`tool-loop.test.ts` 端到端 1 条（模型写 `Read` ⇒ 按 `read` 执行，日志 `toolName=read` +
-`rawToolName=Read`，且不是「未注册」）+ `schema.test.ts` 2 条（可带可省 / 空串拒）。`npm run check` 全绿。
+**对抗审查（2026-12-03，两路 claude-code + 逐条复核）**：
+
+- **P1**：`permission.rules` 只做旧名映射 ⇒ 用户写的 `deny Write`/`deny Task`/`deny KillShell`
+  在归一后的调用上**静默不命中**（deny 是自动放行前最后一道）。修：规则名与调用名**双向**归一
+  （`同一个工具`）；外挂钩子 `matchesTool` 同步双向。
+- **P1**：插件撞名守卫只比精确名 ⇒ 插件叫 `Read`/`read_file` 会被模型写的兼容拼写**精确命中**，
+  正是守卫要防的「看起来像内置、实际是别的」。修：`mergeTools` 按**等价类**判冲突。
+- **P2**：归一用 `list()`、派发用 `get()`；父层 restriction 对子层注册的工具两种口径。修：候选名逐个过 `get()`。
+- **P2**：`subagent({tools})` 全认不出时回退成全量（最小权限反了）。修：显式名单不回退。
+- **P2**：REPL / workflow 节点未接归一。修：接上。
+- **P2**：`DALUO_TOOL_GROUPS` 与 agent 档 `tools` 也按同一套归一（原为响亮失败，但不该和别处不一致）。
+- **边界（如实记）**：只归**名字**，不翻译**参数名**（cc 的 `file_path` vs 本仓 `path` 仍会参数校验失败，响亮）；
+  MCP server 与 external-import **有意不归一**（对外协议面按 `tools/list` 精确匹配；历史导入按原样保留）。
+
+**判据**：`tool-registry.test.ts` 9 条（精确优先于别名/大小写/旧名/别名/歧义/未知/restriction/与派发同口径）+
+`tool-loop.test.ts` 2 条（正向：写 `Read` ⇒ 按 `read` 执行且 `rawToolName=Read`；反向：写规范名 ⇒
+不带 `rawToolName`，均按 tool-call 块字段断言）+ `schema.test.ts` 1 条（可带 / 可省 / 空串拒）+
+`subagent.test.ts` 3 条（`Read` 命中 / 全认不出 = 零 / 显式空名单 = 零）+
+`workflow.test.ts` 1 条（节点 `tools` 写 `Read` 能解析）+ `repl-tool.test.ts` 2 条 +
+`permission-rules.test.ts` 2 条（大小写 / CC 拼写 deny）+ `external-hooks.test.ts` 1 条（双向/不模糊）+
+`plugin/tools.test.ts` 1 条（等价类撞名）。`npm run check` 全绿。
 
 ### `D-02` spec 验收场景改成 GWT ✅（2026-11-27）
 

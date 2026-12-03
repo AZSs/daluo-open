@@ -810,7 +810,7 @@ if (log.state.planMode) {
               response.finishReason === '' ? undefined : response.finishReason,
             )
           }
-          // **工具名归一（T-04）**：模型可能带着别的 harness 的写法（`Read`/`Bash`/`Task`/`TodoWrite`）。
+          // **工具名归一（T-05）**：模型可能带着别的 harness 的写法（`Read`/`Bash`/`Task`/`TodoWrite`）。
           // 精确名 → 旧名 → 跨 harness 别名 → 大小写不敏感且**唯一**命中；歧义/未知一律保留原名，
           // 让 dispatch 落「未注册工具」并给出可用清单——**不猜**（猜错会静默执行另一把工具）。
           // 归一后的规范名进日志（下游按名比对的子系统才一致），原始拼写留在 `rawToolName` 供追查。

@@ -231,7 +231,7 @@ describe('tool 循环', () => {
     await decision.fiber.dispose()
   })
 
-  it('工具名大小写归一（T-04）：模型写 Read ⇒ 按 read 执行，日志留 rawToolName', async () => {
+  it('工具名大小写归一（T-05）：模型写 Read ⇒ 按 read 执行，日志留 rawToolName', async () => {
     const dir = await tempDir()
     const target = join(dir, 'a.txt')
     await writeFile(target, 'hello', 'utf8')
@@ -250,16 +250,43 @@ describe('tool 循环', () => {
     })
 
     expect(result.reply).toBe('读到了')
-    const log = await EventLog.restore(logFile)
-    const 事件 = log.snapshot()
-    const 调用 = 事件.find((e) => e.type === 'message/assistant' && JSON.stringify(e).includes('"type":"tool-call"'))
-    // 规范名进日志（下游按名比对），原始拼写留在 rawToolName（追「它老写错哪个」）
-    expect(JSON.stringify(调用)).toContain('"toolName":"read"')
-    expect(JSON.stringify(调用)).toContain('"rawToolName":"Read"')
+    const 事件 = (await EventLog.restore(logFile)).snapshot()
+    // 取**真正的 tool-call 块**再断言字段（不在整条事件 JSON 上做子串匹配——
+    // 否则 input 里恰好含 `"toolName":"read"` 的文本会蒙混通过）。
+    const 块 = 事件
+      .filter((e) => e.type === 'message/assistant')
+      .flatMap((e) => (e.type === 'message/assistant' ? e.content : []))
+      .find((p) => p.type === 'tool-call') as { toolName?: string; rawToolName?: string } | undefined
+    expect(块?.toolName).toBe('read')
+    expect(块?.rawToolName).toBe('Read')
     // 且真的执行了（不是「未注册」）
     const 结果 = 事件.find((e) => e.type === 'tool/result')
     expect(JSON.stringify(结果)).toContain('hello')
     expect(JSON.stringify(结果)).not.toContain('未注册')
+    await decision.fiber.dispose()
+  })
+
+  it('模型写的就是规范名 ⇒ 不写 rawToolName（反向自检）', async () => {
+    const dir = await tempDir()
+    const target = join(dir, 'a.txt')
+    await writeFile(target, 'hello', 'utf8')
+
+    const { llm } = sequencedLlm([
+      { toolCalls: [{ id: 'call_c2', type: 'function' as const, name: 'read', arguments: JSON.stringify({ path: target }) }] },
+      { content: '读到了' },
+    ])
+    const decision = new Context()
+    const logFile = join(dir, 's.jsonl')
+    const runner = new AgentRunner()
+    await runner.run({ prompt: '读 a.txt', sessionId: 's1', logFile, llm, decision, tools: [readFileTool] })
+
+    const 事件 = (await EventLog.restore(logFile)).snapshot()
+    const 块 = 事件
+      .filter((e) => e.type === 'message/assistant')
+      .flatMap((e) => (e.type === 'message/assistant' ? e.content : []))
+      .find((p) => p.type === 'tool-call') as { toolName?: string; rawToolName?: string } | undefined
+    expect(块?.toolName).toBe('read')
+    expect(块, '没归一就不该有 rawToolName').not.toHaveProperty('rawToolName')
     await decision.fiber.dispose()
   })
 

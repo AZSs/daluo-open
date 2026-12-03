@@ -1,9 +1,9 @@
 /**
- * **跨 harness 的工具名别名**（`T-04` 大小写归一的第二层）。
+ * **跨 harness 的工具名别名**（`T-05` 大小写归一的第二层）。
  *
  * 为什么需要：模型带着别的 harness 的先验写工具名。纯大小写差异（`Read`/`read`、`Bash`/`bash`）
  * 由 `ToolRegistry.resolveName` 的**唯一不敏感匹配**兜住；这里只收**词形也不同**的那批
- * （`TodoWrite` → `todo_write`、`Task` → `subagent`）。
+ * （`TodoWrite` → `todo_write`、`Task` → `subagent`）。与规范名完全相同的键**不收**（那是第 4 层的事）。
  *
  * 键一律**小写**（查表时 `raw.toLowerCase()`），所以同一张表同时覆盖 `WebFetch`/`webfetch`/
  * `web_fetch` 三种写法。值必须是 `names.ts` 里真实存在的规范名。
@@ -17,15 +17,11 @@ import {
   ASK_USER_QUESTION,
   ENTER_PLAN_MODE,
   EXIT_PLAN_MODE,
-  MULTIEDIT,
-  SKILL,
   SUBAGENT,
-  SUBAGENT_SEND,
   TASK_STOP,
   TODO_WRITE,
   WEB_FETCH,
   WEB_SEARCH,
-  WORKTREE,
   规范工具名,
 } from './tools/names.ts'
 
@@ -42,10 +38,8 @@ export const TOOL_ALIASES: Readonly<Record<string, string>> = {
   exitplanmode: EXIT_PLAN_MODE,
   taskstop: TASK_STOP,
   killshell: TASK_STOP, // cc 的旧别名
-  sendmessage: SUBAGENT_SEND, // `SendMessage`（发给子代理/队友）
-  multiedit: MULTIEDIT,
-  skill: SKILL,
-  worktree: WORKTREE,
+  // **不映射 `SendMessage`**：本仓同时可能有团队工具 `send_message`（语义是「给队友发消息」），
+  // 映射到 `subagent_send` 会在两者共存时静默派错工具——宁可按未知名报错。
 }
 
 /**
@@ -59,8 +53,13 @@ export function resolveToolName(raw: string, names: readonly string[]): string |
   if (names.includes(raw)) return raw
   const 旧名 = 规范工具名(raw)
   if (旧名 !== raw && names.includes(旧名)) return 旧名
-  const 别名 = TOOL_ALIASES[raw.toLowerCase()]
+  // **大小写变体优先于别名**：`Task` 在真有 `task` 工具时该指 `task`（名字字面如此），
+  // 不能因为别名表里有 `task`→`subagent` 就把它抢走——那是「猜错另一把真实工具」。
+  const 小写 = raw.toLowerCase()
+  const 命中 = names.filter((n) => n.toLowerCase() === 小写)
+  if (命中.length > 1) return undefined // 歧义：不猜（也不再用别名兜底）
+  if (命中.length === 1) return 命中[0]
+  const 别名 = TOOL_ALIASES[小写]
   if (别名 !== undefined && names.includes(别名)) return 别名
-  const 命中 = names.filter((n) => n.toLowerCase() === raw.toLowerCase())
-  return 命中.length === 1 ? 命中[0] : undefined
+  return undefined
 }

@@ -99,6 +99,13 @@ describe('resolveName', () => {
     expect(regWith('read', 'bash').resolveName('read')).toBe('read')
   })
 
+  it('★ 精确名优先于别名（删掉精确层会红）：同时注册 task 与 subagent ⇒ task 指 task 自身', () => {
+    // 别名表里 `task`→`subagent`；没有精确层时 `task` 会被别名抢走。
+    expect(regWith('task', 'subagent').resolveName('task')).toBe('task')
+    // 大小写变体同样优先于别名（`Task` 在真有 `task` 时指 `task`，不是 `subagent`）。
+    expect(regWith('task', 'subagent').resolveName('Task')).toBe('task')
+  })
+
   it('大小写不敏感且唯一命中：Read→read、BASH→bash', () => {
     const reg = regWith('read', 'bash')
     expect(reg.resolveName('Read')).toBe('read')
@@ -134,5 +141,16 @@ describe('resolveName', () => {
     const reg = regWith('subagent')
     reg.restrict((t) => t.name !== 'subagent')
     expect(reg.resolveName('Task')).toBeUndefined()
+  })
+
+  it('★ 归一口径与派发一致：子层注册、父层 restriction 挡住的工具不可归一（`list()` 会错觉可见）', () => {
+    const parent = new ToolRegistry()
+    const child = parent.child()
+    child.register(tool('foo'))
+    parent.restrict((t) => t.name !== 'foo')
+    // list() 认为可见，get() 拒绝 ⇒ 归一必须跟 get()（否则「归一到 foo、dispatch 却拒绝」）
+    expect(child.list().map((t) => t.name)).toEqual(['foo'])
+    expect(child.get('foo')).toBeUndefined()
+    expect(child.resolveName('foo')).toBeUndefined()
   })
 })

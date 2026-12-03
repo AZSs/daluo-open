@@ -271,3 +271,32 @@ describe('第二轮审查的 P1', () => {
     expect(replWallMs({ DALUO_REPL_TIMEOUT_MS: '10' } as NodeJS.ProcessEnv), '过小按缺省').toBeUndefined()
   })
 })
+
+/**
+ * `T-05`：脚本里也是**模型写的名字**。写 `tools.Read(...)`（别的 harness 的写法）要归一到 `read`，
+ * 而不是落到「不在本轮可用集合」。
+ */
+describe('REPL 工具名归一（T-05）', () => {
+  it('★ `tools.Read(...)` ⇒ 按 `read` 执行（不是「不在可用集合」）', async () => {
+    const calls: string[] = []
+    const r = await runReplScript({
+      script: 'return await tools.Read({ path: "a" })',
+      state: {},
+      declared: 声明,
+      executor: async (toolName) => { calls.push(toolName); return { ok: true, output: 'OK' } },
+    })
+    expect(r.error).toBeUndefined()
+    expect(r.output).toBe('OK')
+    expect(calls).toEqual(['read'])
+  })
+
+  it('认不出的名字仍是可读错误（不猜）', async () => {
+    const r = await runReplScript({
+      script: 'return await tools.Reed({ path: "a" })',
+      state: {},
+      declared: 声明,
+      executor: async () => ({ ok: true, output: 'x' }),
+    })
+    expect(r.error).toContain('不在本轮可用集合')
+  })
+})

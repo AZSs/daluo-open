@@ -278,17 +278,22 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         model = 角色.model
         agentType = 角色.name // 来源里的「是什么角色」（R9）——没选角色就不带
       } else {
-        // input.tools 子集（名字过滤 subagentTools；缺省全 subagentTools）——LLM 自主限定子代理工具面
-        // 名字归一（T-04/T-05）：模型可能写 `Read`/`read_file`/`Task`——先按可见子集归一，再过滤；
-        // 认不出的名字保持旧行为（不进子集）。
+        // input.tools 子集（名字过滤 subagentTools；**没给**才用全部）——LLM 自主限定子代理工具面。
+        // 名字归一（T-05）：模型可能写 `Read`/`read_file`/`Task`——先按可见子集归一，再过滤。
+        // **显式给了名单就必须按名单来**：哪怕全部名字都认不出，也只能给零个工具，
+        // 不许回退成「全部」——那是把「猜不中就放宽权限」，与本仓的最小权限方向相反。
         const 可见 = deps.subagentTools?.map((t) => t.name) ?? []
-        const named = Array.isArray(input.tools)
-          ? input.tools
+        const 声明了 = Array.isArray(input.tools)
+        const 名单: readonly unknown[] = 声明了 ? (input.tools as readonly unknown[]) : []
+        const named = 声明了
+          ? 名单
             .filter((n): n is string => typeof n === 'string')
             .map((n) => resolveToolName(n, 可见))
             .filter((n): n is string => n !== undefined)
           : []
-        tools = named.length > 0 && deps.subagentTools ? deps.subagentTools.filter((t) => named.includes(t.name)) : deps.subagentTools
+        tools = 声明了 && deps.subagentTools
+          ? deps.subagentTools.filter((t) => named.includes(t.name))
+          : deps.subagentTools
       }
 
       const subagentId = `sub-${randomUUID().slice(0, 8)}`
