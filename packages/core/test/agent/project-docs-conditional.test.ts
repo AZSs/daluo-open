@@ -46,6 +46,7 @@ function fakeFs(files: Readonly<Record<string, string>>, dirs: readonly string[]
       : allDirs.has(p) ? { name: '', isDirectory: true, isFile: false, isSymlink: false } : null),
     realpath: (p) => (p in files || allDirs.has(p) ? p : null),
     exists: (p) => p in files || allDirs.has(p),
+    statSize: (p) => (p in files ? Buffer.byteLength(files[p]!, 'utf8') : null),
   }
 }
 
@@ -119,5 +120,46 @@ describe('条件规则命中', () => {
     expect(parts[0]!.text).toContain('按路径生效')
     expect(parts[0]!.text).toContain('/repo/.claude/rules/ts.md')
     expect(parts[0]!.text).toContain('必须用 tsx 跑')
+  })
+})
+
+describe('条件通道的判界与递归（对抗回归）', () => {
+  it('[AC-24] ★ rules 目录是软链接指向工作区外：整个目录不读', () => {
+    const fs = fakeFs({
+      '/repo/.git/HEAD': 'ref: refs/heads/main',
+      '/outside/rules/cond.md': 规则('**', 'EXTERNAL-COND'),
+    }, ['/repo/.git'])
+    // 把 /repo/.claude/rules 指到 /outside/rules
+    fs.readdir = ((orig) => (p: string) => (p === '/repo/.claude/rules' ? [{ name: 'cond.md', isDirectory: false, isFile: true, isSymlink: false }] : orig(p)))(fs.readdir)
+    fs.realpath = ((orig) => (p: string) => (p === '/repo/.claude/rules' ? '/outside/rules' : orig(p)))(fs.realpath)
+    fs.readFile = ((orig) => (p: string) => (p === '/repo/.claude/rules/cond.md' ? 规则('**', 'EXTERNAL-COND') : orig(p)))(fs.readFile)
+    const r = conditionalRulesFor({
+      cwd: '/repo', fs, env: {}, calls: [调用(READ_FILE, '/repo/src/a.ts')],
+    })
+    expect(r.rules).toEqual([])
+  })
+
+  it('[AC-28] ★ 条件规则在 rules 子目录里也要递归加载', () => {
+    const fs = fakeFs({
+      '/repo/.claude/rules/sub/c.md': 规则('src/**', 'NESTED-COND'),
+    })
+    const r = conditionalRulesFor({ cwd: '/repo', fs, env: {}, calls: [调用(READ_FILE, '/repo/src/a.ts')] })
+    expect(r.rules.map((x) => x.content)).toContain('NESTED-COND')
+  })
+
+  it('软链接指向工作区内的规则文件仍可读（只拦越界）', () => {
+    const fs = fakeFs({
+      '/repo/real/c.md': 规则('src/**', 'REAL'),
+    }, ['/repo/real'])
+    fs.readdir = ((orig) => (p: string) => (p === '/repo/.claude/rules'
+      ? [{ name: 'c.md', isDirectory: false, isFile: false, isSymlink: true }]
+      : orig(p)))(fs.readdir)
+    fs.lstat = ((orig) => (p: string) => (p === '/repo/.claude/rules/c.md'
+      ? { name: '', isDirectory: false, isFile: true, isSymlink: true }
+      : orig(p)))(fs.lstat)
+    fs.realpath = ((orig) => (p: string) => (p === '/repo/.claude/rules/c.md' ? '/repo/real/c.md' : orig(p)))(fs.realpath)
+    fs.readFile = ((orig) => (p: string) => (p === '/repo/real/c.md' || p === '/repo/.claude/rules/c.md' ? 规则('src/**', 'REAL') : orig(p)))(fs.readFile)
+    const r = conditionalRulesFor({ cwd: '/repo', fs, env: {}, calls: [调用(READ_FILE, '/repo/src/a.ts')] })
+    expect(r.rules.map((x) => x.content)).toContain('REAL')
   })
 })

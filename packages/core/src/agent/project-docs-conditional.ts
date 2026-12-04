@@ -18,10 +18,11 @@ export { parseRuleFrontmatter } from './project-docs-frontmatter.ts'
 import { MAX_CONTEXT_BLOCK_CHARS, type ContextPart } from './context-block.ts'
 import { READ_FILE, WRITE_FILE, EDIT } from './tools/names.ts'
 import {
-  detectWorkspaceRoot, docLayerEnabled, managedDocsDir, type ProjectDocLayer,
+  MAX_DOCS_PER_LOAD, detectWorkspaceRoot, docLayerEnabled, managedDocsDir, workspaceContains,
+  type ProjectDocLayer,
 } from './project-docs.ts'
 import {
-  ancestorDirs, matchesExcludes, nodeProjectDocsFs, normalizeDocPath, relativeGlobToRegExp,
+  ancestorDirs, matchesExcludes, nodeProjectDocsFs, normalizeDocPath, relativeGlobToRegExp, samePath,
   type DocsPlatform,
   type ProjectDocsFs,
 } from './project-docs-fs.ts'
@@ -113,15 +114,34 @@ export function conditionalRulesFor(input: {
   const seen = new Set<string>()
   const rules: ConditionalResult['rules'] = []
   const 没放下: ConditionalResult['没放下'] = []
-  for (const { dir, base, layer } of ruleDirs(input.cwd, env, fs, fs.platform())) {
+  /** 只对 project/local 判界（Managed/User 目录本就在工作区外）。 */
+  const 需判界 = (layer: ProjectDocLayer): boolean => layer === 'project' || layer === 'local'
+  let 已扫 = 0
+  const walk = (dir: string, base: string, layer: ProjectDocLayer, depth: number): void => {
+    if (depth > 5 || 已扫 >= MAX_DOCS_PER_LOAD) return
+    // 目录本身是软链接、且真实目标在工作区外 ⇒ 整个目录不读（对抗测试 P0：条件通道曾绕过判界）
+    if (需判界(layer)) {
+      const realDir = fs.realpath(dir)
+      if (realDir !== null && !samePath(realDir, resolve(dir), fs) && !workspaceContains(workspaceRoot, realDir, fs)) return
+    }
     const entries = fs.readdir(dir)
-    if (entries === null) continue
+    if (entries === null) return
     for (const entry of [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (!entry.isFile || !entry.name.toLowerCase().endsWith('.md')) continue
       const path = join(dir, entry.name)
+      // 软链接按真实目标判类型（ZCode/codex 同向：软链接不可信；至少不能靠它绕判界）
+      const info = entry.isSymlink ? fs.lstat(path) : entry
+      if (info === null) continue
+      if (info.isDirectory) { walk(path, base, layer, depth + 1); continue }
+      if (!info.isFile || !entry.name.toLowerCase().endsWith('.md')) continue
+      if (已扫 >= MAX_DOCS_PER_LOAD) return
       const norm = normalizeDocPath(path, fs)
       if (seen.has(norm)) continue
+      if (需判界(layer)) {
+        const real = fs.realpath(path)
+        if (real !== null && !samePath(real, resolve(path), fs) && !workspaceContains(workspaceRoot, real, fs)) continue
+      }
       if (layer !== 'managed' && matchesExcludes(path, excludes, fs, workspaceRoot)) continue
+      已扫 += 1
       const raw = fs.readFile(path)
       if (raw === null || raw.trim() === '') continue
       const parsed = parseRuleFrontmatter(raw)
@@ -138,6 +158,7 @@ export function conditionalRulesFor(input: {
       rules.push({ path, content: parsed.body.trim() === '' ? raw : parsed.body.trim(), chars })
     }
   }
+  for (const { dir, base, layer } of ruleDirs(input.cwd, env, fs, fs.platform())) walk(dir, base, layer, 0)
   return { rules, 没放下 }
 }
 

@@ -430,6 +430,18 @@ export function renderProjectDocsSection(docs: ProjectDocs): string {
       ? '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md → 项目 AGENTS.local.md'
         + ' → 项目 CLAUDE.local.md），互相冲突以后者为准；' + 有个人说明
       : '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。'
+  /**
+   * **把「没注入的」也说清**（`AC-16`/`AC-17`）：静默少读一份规范，与读错规范是同一类失败。
+   * 只有 `report` 存在时才追加（旧调用方只传 `{docs}` ⇒ 输出逐字不变，零回归）。
+   */
+  const 报告 = docs.report
+  const 说明: string[] = []
+  if (报告?.overBudget === true) {
+    说明.push('', '**预算不足**：Managed 层已占满全部预算，其余层未注入（提高预算见 spec 决策 8）。')
+  } else if (报告 !== undefined && 报告.omitted.length > 0) {
+    说明.push('', `**本次有 ${报告.omitted.length} 份未注入**（份数/预算上限；需要时直接读）：`,
+      ...报告.omitted.map((p) => `- ${p}`))
+  }
   return [
     '项目规范（本工作区自带，**逐条遵守**）：',
     '下面是这个项目自己的规范文件。它们**优先于你的通用习惯**——与默认做法冲突时以它们为准；',
@@ -437,6 +449,7 @@ export function renderProjectDocsSection(docs: ProjectDocs): string {
     '规范里若要求某件事（提交前跑什么、用什么命令、不许做什么），照它做，不要凭常识替代。',
     '',
     ...blocks,
+    ...说明,
   ].join('\n')
 }
 
