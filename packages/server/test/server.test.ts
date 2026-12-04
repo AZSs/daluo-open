@@ -978,8 +978,12 @@ describe('SSE /events', () => {
       // ★ 响应头必须**立刻**到：文件里没有事件时，首帧要等心跳（最长 15s），而 Node 默认等第一次 write
       // 才发 head ⇒ 旧代码这里实测 15011ms（复验者用新旧代码对照证过）。这条时长断言是 `flushHeaders` 的回归样本。
       expect(headersMs).toBeLessThan(2000)
-      await new Promise((r) => setTimeout(r, 150))
-      expect(timeouts()).toBeGreaterThan(before) // 流活着：轮询 + 心跳在跑
+      // ★ 流活着：轮询 / 心跳定时器已挂上。固定等 150ms 在负载高时会假红——与下面「断连清理」同一个病根
+      // （2026-11-20 记过一例，2026-12-04 全量跑连中两次：`expected 2 to be greater than 2`，单跑恒绿）。
+      // 语义不变（**必须**看见定时器增长），只是把「猜一个固定等待」换成有上界的轮询（2s）。
+      const 活截止 = Date.now() + 2000
+      while (Date.now() < 活截止 && timeouts() <= before) await new Promise((r) => setTimeout(r, 25))
+      expect(timeouts()).toBeGreaterThan(before)
       // **真断连**：`reader.cancel()` 只是停止读、socket 还开着（服务端看不到断开），
       // 于是 `server.close()` 会一直等这条连接——这正是本用例此前要 15 秒的原因，
       // 而它当时只断言了 `/health` 200，所以**没抓到任何东西**。现在断言定时器回基线。
