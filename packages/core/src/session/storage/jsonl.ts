@@ -286,6 +286,31 @@ export async function appendEvent(
 }
 
 /** 把若干**已序列化**的行一次性追加到文件末尾（单次 write + 单次 fsync；`stat` 也在 try 里 ⇒ open 之后任何失败都会 close）。 */
+/**
+ * **一次 write 不一定写完**（`2026-12-04` 外部只读审计 `session-truth.md` 第 1 条）。
+ *
+ * POSIX `write(2)` 允许少写：磁盘满、被信号打断、单次写入量超过实现上限。Node 的
+ * `FileHandle.write(string)` **不替调用方重试**，只把真实落了几个字节放在 `bytesWritten` 里。
+ * 原来这里把返回值整个丢掉、紧跟 `sync()` 就置 `success = true` —— 于是「写了一半」被当成成功：
+ * 残行进日志、回滚不触发，下次加载才发现末行是半截，而那时那行**已经没法恢复**。
+ *
+ * 做法：按 `bytesWritten` 往前推，直到写完。`bytesWritten === 0` 且还有剩余 ⇒ 立刻抛
+ * （继续循环会变成死等；抛了才会走 `finally` 的回滚把这次 append 的字节撤掉）。
+ */
+export async function 写完全(
+  句柄: { write(数据: string, ...其余: never[]): Promise<{ bytesWritten: number }> },
+  数据: string,
+): Promise<void> {
+  let 已写 = 0
+  while (已写 < 数据.length) {
+    const { bytesWritten } = await 句柄.write(数据.slice(已写))
+    if (!(bytesWritten > 0)) {
+      throw new Error(`EventLog: 写入返回 0 字节（已写 ${已写}/${数据.length}）——磁盘满或写入被拒，拒绝把残写入当成功`)
+    }
+    已写 += bytesWritten
+  }
+}
+
 async function appendLines(
   file: string,
   lines: readonly string[],
@@ -318,8 +343,8 @@ async function appendLines(
       if (lastByte[0] !== 0x0a) payload += '\n'
     }
     写前 = before.size // 到这里才置位：只有真会写盘，才记「写前 size」给 finally 回滚
-    // 整批一次 write（批内行已在调用方保证合法）：单次落盘调用，配合下方单次 sync。
-    await handle.write(payload + lines.join(''))
+    // 整批落盘（批内行已在调用方保证合法）：**按返回值补写**，写全了才 sync —— 见 `写完全`。
+    await 写完全(handle, payload + lines.join(''))
     await handle.sync()
     success = true
     // 回传写完后的身份，供 EventLog 更新预期值（下次 append 据此校验）

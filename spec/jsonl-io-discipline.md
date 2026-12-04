@@ -171,3 +171,21 @@
 若有残行立即 `repairTornTailRecorded`（截断 + `.repairs` 账）。会话日志的 `EventLog.restore` 早就是
 这条纪律；本片把它对齐到 log-io 的三个调用方。`JSONL_LOGS` 的 `readEntries` 已同步认领
 （`jsonl-logs.test.ts` 双向穷尽闸会红，若漏登记）。
+
+## 演进：写入按 `bytesWritten` 补写，不把「写了一半」当成功（2026-12-04，外部审计 `session-truth.md` 第 1 条）
+
+**问题**：`appendLines` 里 `await handle.write(payload)` 的返回值被整个丢掉，紧跟 `sync()` 就
+`success = true`。而 POSIX `write(2)` **允许少写**（磁盘满、被信号打断、单次写入量超过实现上限），
+Node 的 `FileHandle.write(string)` 不替调用方重试，只把真实落了几个字节放在 `bytesWritten` 里。
+于是「写了一半」被当成「写成功」：残行进了日志、`finally` 的回滚不触发（它只看 `success`），
+下次 `restore` 才发现末行是半截 —— 而那时**那一行已经没法恢复**。
+
+**决定**：抽 `写完全(句柄, 数据)`，按 `bytesWritten` 往前推直到写完；`bytesWritten === 0` 且仍有剩余
+⇒ 立刻抛（继续循环会变成死等，抛了才会走 `finally` 的 `truncateForRollback` 把这次 append 的字节撤掉）。
+
+**判据**（`packages/core/test/session/storage/jsonl-io-discipline.test.ts`，用既有的 `open` 代理注入故障）：
+① 第 1 次 `write` 只落一半 ⇒ 内容最终完整、`截断` 计数为 0（短写不是失败）；② `bytesWritten: 0`
+⇒ 抛「写入返回 0 字节」、截断计数 > 0、文件回到写前内容。撤回源码 ⇒ `Tests 2 failed | 17 passed (19)`。
+
+**残余**：`sync()` 之后再崩（或盘在 fsync 时满）仍可能留下「数据在页缓存、没落盘」的窗口——那是
+`fsync` 语义本身的边界，不是这层能堵的；本仓另有 `DALUO_FSYNC=0` 的关断开关（`U-31`）。
