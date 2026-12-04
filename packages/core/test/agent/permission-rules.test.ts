@@ -334,3 +334,30 @@ describe('旧名兼容（T-04）', () => {
     expect(命中(kill, 'task_stop', { task_id: 'x' }, undefined)).toBeDefined()
   })
 })
+
+describe('deny 必须穿透包装（2026-12-04 对抗实测：sudo / env / xargs / bash -c 曾全部 allow）', () => {
+  const 拒 = (command: string): PermissionRule | undefined =>
+    命中([{ action: 'deny', tool: 'bash', prefix: 'rm' }], 'bash', { command }, shell)
+
+  it('★ 对照组：裸 rm 命中（墙本身是好的）', () => {
+    expect(拒('rm x'), '裸命令').toBeDefined()
+  })
+
+  it('★ 提权/环境/间接执行包装都要穿透', () => {
+    for (const c of ['sudo rm x', 'doas rm x', 'env A=1 rm x', 'xargs rm x', 'nohup rm x', 'time rm x']) {
+      expect(拒(c), `应命中 deny：${c}`).toBeDefined()
+    }
+  })
+
+  it('★ shell -c 的内层命令也要看进去', () => {
+    for (const c of [`bash -c "rm x"`, `sh -c 'rm x'`, `bash -lc "rm x"`]) {
+      expect(拒(c), `应命中 deny：${c}`).toBeDefined()
+    }
+  })
+
+  it('不放大：前缀没命中的命令仍不命中', () => {
+    for (const c of ['npm test', 'echo rm', 'rmdir x', 'ls -la']) {
+      expect(拒(c), `不该命中：${c}`).toBeUndefined()
+    }
+  })
+})

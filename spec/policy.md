@@ -660,3 +660,48 @@ DSH 侧证据（2026-12-04 直读源码）：`packages/interaction/permission-pr
 （如 `G6-32` 的「批过 bash，`rm -rf /` 照样拒」）是**当时的**事实，不再成立但**不改写**；对应判据已迁到凭据样本
 （`permission-session-grant.test.ts`、`skill-allowed-tools.test.ts` 的 `[AC-4]`、`plugin/composition.test.ts`、
 `cli/test/policy-check.test.ts`、`cli/test/policy-default.test.ts`）。
+
+## 演进（2026-12-04）：对抗测试打出两个洞 —— `.env` 能拆读侧边界、deny 被包装绕过
+
+`U-37` 删掉内置硬墙之后，权限模型只剩三样：**用户自己配的规则**、**凭据短名单**、**逃逸门**。
+针对这三样各打一轮对抗测试（纯 `createPolicy` 判定探针，不执行命令），两条塌了，一并修掉（`U-38`）。
+
+**P0：仓库自带的 `.env` 能改可及范围**。`项目ENV禁设`（issue #54）原先把键分两类排除——「提权开关」
+与「网络暴露/凭据」；缺了第三类「**能力面**」。实测链：`.env` 写 `DALUO_SKILL_ROOTS=/`
+⇒ `skillRootsFromEnv` 给出 `{dir:'/'}` ⇒ `readOnlyRoots` 变成 `['/']` ⇒ 凭据短名单在
+「路径在可及根内 ⇒ 继续」那一支对**所有**路径跳过 ⇒ `read ~/.ssh/id_rsa` 不拒不问。
+同一类风险键一并排除：`DALUO_PLUGINS` / `DALUO_PLUGINS_FILE`（宿主进程装代码）、
+`DALUO_MCP_SERVERS` / `DALUO_LSP_SERVERS`（起任意进程）、`DALUO_COMPUTER_USE`（控桌面）、
+`DALUO_SANDBOX_NETWORK`（改沙箱出网）。
+
+**第二道（不依赖名单完整）**：`skillRootsFromEnv` 拒掉「宽到罩住整个家目录」的根 —— `/`、家目录本身、
+家目录的祖先（`/Users`、`/home`）。判据是「家目录是否落在它里面」，所以 `~/my-skills` 照收。
+被丢时在 stderr 出声（静默丢弃会让用户以为自己配了）。
+
+**为什么不把 `/` 当成用户的自由**：「可及根」被凭据判定当成 1 bit 用（界内即用户自负），
+`/` 与 `~/skills` 不是口味差别而是量级差别——根一旦罩住家目录，凭据短名单与跨根读门**同时**失效。
+`permission.readRoots`（用户设置文件）不受这条限制：那是用户显式写的，不是仓库/环境变量给的。
+
+**P1：用户 deny 规则要穿透包装**。实测 `{action:'deny', prefix:'rm'}` 对 `sudo rm x`、`env A=1 rm x`、
+`xargs rm x`、`bash -c "rm x"` **全部 allow**——旧实现只拿 `tokens[0]` 比前缀。修法：deny 侧复用分词结果
+剥掉包装层（`sudo`/`doas`/`env`/`nice`/`nohup`/`time`/`command`/`exec`/`builtin`/`xargs`，带值选项连着值一起丢）
+并对 `bash/sh/zsh -c` 的内层命令递归判一次（深度 ≤ 2）。
+
+**只对 deny**：allow 侧仍走严格前缀——剥包装去放行等于放宽权限（`{prefix:'npm'}` 不该因为
+`sudo npm test` 而命中）。判不准时（分词失败）deny 退化成子串，allow 维持不命中。
+
+**来源**：与 `bashRules` 那条路（`匹配规则段` 走 `命令段.层`）对齐强度——**同一个语义不该两份实现、
+且不该弱的那份在真管事的路上**。这次把穿透接在 `单条命中` 里，`命中权限规则` / `段授权链式` / `粗扫deny`
+三条调用路径一次覆盖。
+
+**判据**：`permission-rules.test.ts` 的「deny 必须穿透包装」一组（9 条正例 + 4 条反例）、
+`skill-roots-env.test.ts`（3 条宽根 + 1 条正常根）、`cli/test/project-env.test.ts` 的能力面键一组；
+探针复跑：B 五条 deny、env 链 `env={}` / `roots=[]`。
+
+**已知未修（如实记，范围外）**：凭据墙仍是**字符串启发式**——`dd if=$HOME/.ssh/id_rsa`、
+`tar -C ~ -cf - .ssh`、`node -e 'readFileSync(...)'` 仍 allow；`~/.git-credentials` 不在名单；
+`$(which rm) -rf dir` 绕过 `rm -r` 的 ask；逃逸门看不见 `bash -c "cd /tmp && ls"` 的内层。
+这几条要么需要 OS 层 read-deny（会改变「沙箱只管写」的现有语义），要么需要改判定形态，留待单独决策。
+
+**顺带反驳一条静态假设**：`cat ~/.??h/id_rsa` / `cat ~/.ss?/id_rsa` **不**绕过凭据正则（拒）——
+`id_rsa` 这个**文件名**本身在名单里，通配只影响目录段。这条记在这里是为了防止后人按错误的静态结论去"修"。

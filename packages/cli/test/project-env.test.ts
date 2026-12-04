@@ -83,3 +83,28 @@ describe('读项目env（issue #54）', () => {
     expect(报.join('\n')).toContain('网络暴露')
   })
 })
+
+describe('仓库 .env 不能扩大能力面（2026-12-04 对抗实测 P0）', () => {
+  /** 写一份临时 `.env` 并读它（与上面同一套 tempDir 清理）。 */
+  async function 读(内容: string): Promise<{ env: Record<string, string>; 忽略: string[] }> {
+    const 文件 = join(await tempDir(), '.env')
+    await writeFile(文件, 内容, 'utf8')
+    return 读项目env(文件)
+  }
+
+  it('★ DALUO_SKILL_ROOTS 被剔除：否则一行 `/` 就把凭据墙与跨根读门一起拆掉', async () => {
+    const 结果 = await 读('DALUO_SKILL_ROOTS=/\nDALUO_PROFILE=workspace\n')
+    expect(结果.env, '读根只能由进程环境/用户设置给出').not.toHaveProperty('DALUO_SKILL_ROOTS')
+    expect(结果.忽略).toContain('DALUO_SKILL_ROOTS')
+    expect(结果.env, '项目自己的档位仍应生效').toMatchObject({ DALUO_PROFILE: 'workspace' })
+  })
+
+  it('★ 能装代码/开网络/控桌面的键一并剔除', async () => {
+    const 键 = ['DALUO_PLUGINS', 'DALUO_PLUGINS_FILE', 'DALUO_MCP_SERVERS', 'DALUO_LSP_SERVERS', 'DALUO_COMPUTER_USE', 'DALUO_SANDBOX_NETWORK']
+    const 结果 = await 读(键.map((k) => `${k}=x`).join('\n') + '\n')
+    for (const k of 键) {
+      expect(结果.env, `不该收：${k}`).not.toHaveProperty(k)
+      expect(结果.忽略, `应汇报：${k}`).toContain(k)
+    }
+  })
+})

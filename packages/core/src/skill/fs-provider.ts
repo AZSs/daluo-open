@@ -218,7 +218,29 @@ export function skillRootsFromEnv(env: Record<string, string | undefined>): Skil
     .split(delimiter)
     .map((s) => s.trim())
     .filter((s) => s !== '' && isAbsolute(s))
+    // 宽到罩住家目录的根不收（2026-12-04 对抗实测 P0）：技能根会进 `readOnlyRoots`，
+    // 而凭据短名单对「可及根内」的路径直接放行 —— 于是 `DALUO_SKILL_ROOTS=/` 等于拆掉
+    // 凭据墙与跨根读门（模型可 `read ~/.ssh/id_rsa`）。`.env` 那侧已拦（issue #54 信任边界），
+    // 这里守进程环境那条：手滑设成 `/` 或家目录时**丢掉并出声**，而不是静默把整个盘变可读。
+    .filter((dir) => {
+      if (!罩住家目录(dir)) return true
+      process.stderr.write(`⚠ 技能根 ${dir} 宽到罩住整个家目录，已忽略（它会同时放行凭据目录的读取）\n`)
+      return false
+    })
     .map((dir) => ({ dir, source: 'env' }))
+}
+
+/**
+ * 这个根是否宽到罩住了整个家目录（`/`、家目录本身、家目录的祖先）。
+ *
+ * 判据是「家目录是否落在它里面」——`~/my-skills` 不算（家目录不在它里面），`/` 与 `/Users` 算。
+ * 不写成「等于 `/` 或 `~`」的黑名单：`/Users`、`/home` 这类祖先同样是「整个家目录变可读」。
+ */
+function 罩住家目录(dir: string): boolean {
+  const 家 = homedir()
+  if (dir === 家) return true
+  const 带sep = dir.endsWith('/') ? dir : `${dir}/`
+  return 家.startsWith(带sep)
 }
 
 export interface FileSystemSkillProviderOptions {
