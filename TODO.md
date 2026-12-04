@@ -139,6 +139,7 @@
 | `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
 | `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（两轮对抗：`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`；第二轮补 `规范根`（realpath+resolve）挡变形/软链、包装表改形态表挡 `su -c`/`chroot`/`script -c`/`timeout`；第三轮据外部审计补「前置赋值不剥 ⇒ `FOO=1 git push` 绕过」；第四轮据同一批审计修命令扫描面：剥壳层数 2→剥不动为止（`env env env rm -r x` 原来解出 `env`）、内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道） |
 | `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、守护审查按 root 缓存跨会话（无 TTL）、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
+| `U-40` | **第三轮对抗（Claude Code 双探针）**：判定面 + 真相面各派一个子代理静态对抗，主代理逐条回核并补跑探针 | P1 | 中 | 🚧 2026-12-04（**已修 5 笔**：`log-io` 短写 + `写完全` 字节/码元混用、`收口` 顺序 await、deny 不看命令替换、替换的引号状态机、强推/管道等价写法；**驳掉 2 条**：`\rm` 与 `$(shutdown …)` 都不成立；**待办**：中断在工具执行期被报成成功、孤儿收尸只验组长、`stop()` 僵尸、`restore` 非原子、抑制无上界、两套 deny 深度不一致、工具组归一配置被丢） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3007,6 +3008,9 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - **中断自证**：`RunResult.endReason` 把结束那一步的 `reason` 带出来，`RunStopReason` 增 `'aborted'`，
   runner 据它出 `stopReason:'aborted'` 且优先于其它信号（`spec/scheduler.md` 演进节；判据
   `runner.test.ts`「请求期间被 abort」，撤回接线 `expected undefined to be 'aborted'`）。
+- **等人期间抑制停顿看门狗**：`runSubagent` 把父的 `askUser`/`askPermission` 包一层，进出调
+  `onAwaitingHuman`；子代理用计数转成 `suppressed`（`spec/stall-watchdog.md` 演进节；判据
+  `subagent-stall.test.ts`「正在等人 ⇒ 不判停顿」，撤回接线 `expected true to be false`）。
 
 **真但本轮不修（登记，不假装已堵）**：
 - `jsonl.ts:322` 短写不校验字节数 ✅ **已修**（见下「已修」段第三笔）：`写完全` 按 `bytesWritten` 补写，
@@ -3033,8 +3037,43 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 判据：`tracked-budget.test.ts` 新模式账用例（改前红）、真仓实测两本都在上限内；闸自检新增「模式账必能红」一道。
 
 **不成立 / 属实现选择**：守护审查按 root 缓存跨会话（无 TTL）——缓存键就是 root，跨会话命中是设计意图；
-停顿看门狗 `suppressed` 生产未接线——**不是缺口**：`spec/stall-watchdog.md:82-84` 早就写明「子代理里
-等待审批/输入没有可观察信号 ⇒ 不臆造」，而「长时间等模型」由阈值随输入规模放大来覆盖
-（`stall-watchdog.ts:60-69`：基础 90s、每 100k token 加 60s、上限 900s），不是靠抑制；
+（另：停顿看门狗 `suppressed` 那条我一度判成「不成立」——**判断错了**。我只 grep 了
+`tools/subagent.ts` 没看到询问通道，而前台子代理的询问是 `runner.ts:773` **继承**进来的。
+按「断言先取源」重查后确认审计成立，已按真实信号（我们自己发起的询问的进出）接线，见「已修」段。）
 `run-registry` 无界 Map——进程内运行态（`CLAUDE.md` 原则 1 豁免），进程死即灭。
 **未核实**：约 20 条我还没逐条读到对应源码，不写成结论。
+
+### `U-40` 第三轮对抗（Claude Code 双探针）🚧 进行中（2026-12-04）
+
+**性质**：用户在 `fe44ce62` 上要求「用 claudecode 进行对抗性测试」。派了两个 Claude Code 子代理分打
+「判定面」（policy/命令扫描/危险模式/工具组/装配）与「真相面」（JSONL/事件日志/中断语义/看门狗/生命周期）。
+**两个子代理的写盘与 bash 都被它们自己的沙箱拒绝**（don't-ask 模式），所以只产出静态判定；探针与落盘由主代理
+补做。产物：`.scratch/adv/round3/{policy,truth}.md` + `probe-{verify,deny,git,bytes}.mts`。
+口径：**每条都回核过**，子代理说的不算数（本轮实际驳掉 1 条、修正 2 条判据）。
+
+**已修（7 笔，各自带先红记录）**：
+- `77a75bd6` — 短写修复只治一半：`log-io.ts` 仍吞 `bytesWritten`（记忆/工作区/workflow 三类真相日志）；
+  且 `写完全` 按字节推进却按 UTF-16 码元切片，**中文短写静默丢尾**（我自己上一笔写出来的）。
+- `19c54657` — `收口()` 顺序 await：`lsp.close()` 抛则 MCP/索引不关、原始错误被盖（也是我上一笔的 bug）。
+- `6ce5f2ff` — deny 不看命令替换：`echo "$(rm x)"` 穿过用户写的 `prefix:'rm'`。
+- `fc0c0790` — 命令替换的引号状态机不认双引号：`echo "don't $(poweroff)"` 里撇号让其后替换失明。
+- `bee1e4b5` — 强推 `git -c/--no-pager push -f`、`--force-with-lease=o:m`、`+main`；`|&` 与 `>(sh)`。
+- `24df79bc` — 中断判据直接读信号：让出等待（`task_wait`）路径不再把中断报成 `waiting`（退出码 0）。
+- `fix(orphan-reaper)` — 按 `pgid` 收整组 + `组内成员` 为空才算干净 + 安全门（不碰自己所在的组）。
+
+**驳掉的（不成立，据实记）**：
+- `\rm x` 穿过 deny —— **不成立**。分词器本来就归一成 `rm`，改前也拦得住。是我方探针把它写成了反引号
+  模板里的 `\rm`（`\r` 变回车符），探针的错。
+- `$(shutdown …)` 该命中 `system-power` —— **不成立**。`U-37` 删内置硬墙后模式表只剩 `poweroff`/`halt`。
+
+**成立待办（登记，不假装已堵）**：
+- ~~**中断在工具执行期间被报成成功**~~ ✅ **已修**（24df79bc）：`被中断` 也吃 `input.signal?.aborted`，
+  让出等待路径不再报成 `waiting`。
+- ~~**孤儿收尸只验组长**~~ ✅ **已修**（见下「已修」段）：改成按 `pgid` 收、`组内成员` 为空才算干净，
+  并加安全门（绝不按组动**自己所在的组**）。
+- **`stop()` abort 抛错后的永久 running**：`挂完成` 在 `signal.aborted` 时不终结 ⇒ 僵尸条目占并发槽。
+  （可达性依赖「真实 `abort()` 监听器抛错是否冒回调用方」，未实跑。）
+- **`restore` 的事件快照与 `fileIdentity` 非原子**（跨进程窗口里身份可比事件新 ⇒ 同 seq 双写不 fail loud）。
+- **「等人」抑制无上界**：裸 `askUser` 永不 settle ⇒ 看门狗永久失效（内置通道有 5 分钟超时能兜）。
+- **两套 deny 深度不一致**：`permission-rules` 剥 5 层包装 / 2 层 `bash -c`，而扫描面是 16/6。
+- **工具组归一配置被丢**：`assembly.ts:210` 丢弃校验后的归一配置，`runner.ts:689` 用 `process.env` 重解析。

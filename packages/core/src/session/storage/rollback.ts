@@ -17,17 +17,38 @@ import { truncate as truncateByPath } from 'node:fs/promises'
 export async function truncateForRollback(
   file: string,
   size: number,
-  handle: { truncate(size: number): Promise<void> },
-): Promise<void> {
+  handle: { truncate(size: number): Promise<void>; stat?(): Promise<{ size: number }> },
+  /**
+   * **只允许截到 `size` 的期望当前大小**（`2026-12-04` 第四轮对抗）。
+   *
+   * 短写修复让「写一半 ⇒ 回滚」真的会发生，于是回滚从「几乎不触发」变成热点路径，
+   * 一个旧问题就暴露了：`appendEventLine`（workflow 注册表那一族）**没有串行化**，若在我们失败与回滚
+   * 之间另一个写者追加了一整行，无条件 `truncate(写前)` 会把**别人成功写下的字节一起吃掉**——
+   * 那是不可恢复的丢失，比留一条残行糟得多（残行下次 `loadEventLines` 会容忍并截断）。
+   * 给了期望值且当前大小对不上 ⇒ **放弃回滚**（返回 false），把决定权留给残行修复。
+   */
+  期望当前大小?: number,
+): Promise<boolean> {
+  if (期望当前大小 !== undefined) {
+    try {
+      if (handle.stat === undefined) return false
+      const 实际 = (await handle.stat()).size
+      if (实际 !== 期望当前大小) return false
+    } catch {
+      return false // 连大小都看不出来 ⇒ 不截
+    }
+  }
   try {
     await handle.truncate(size)
-    return
+    return true
   } catch {
     // 追加句柄的 ftruncate 在 Windows 不可用（EPERM），落到按路径截断。
   }
   try {
     await truncateByPath(file, size)
+    return true
   } catch {
     // 回滚失败时仍把原始写错误抛给调用方。
+    return false
   }
 }

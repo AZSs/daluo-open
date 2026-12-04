@@ -7,6 +7,7 @@ import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { EventLog } from '../../src/session/event-log.ts'
 import { LlmClient } from '../../src/llm/client.ts'
+import type { Tool } from '../../src/agent/tool.ts'
 
 /** AgentRunner v1 — 真实单轮 agent 会话（spec/agent-runner.md）：mock LLM + 真 EventLog。 */
 
@@ -50,6 +51,52 @@ describe('AgentRunner.run', () => {
     // 2026-09-21 翻面：多一条 context/injected（决策 7：动态块落日志；实测顺序在 prompt/system **之后**）
     expect(snapshot.map((e) => e.type)).toEqual(['session/created', 'message/user', 'prompt/system', 'context/injected', 'message/assistant'])
     expect(snapshot.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]) // 多一条 prompt/system（决策 49）后 seq 仍连续
+    await decision.fiber.dispose()
+  })
+
+  it('★ abort 落在让出等待的路径上也要自证（审计点名的 `task_wait` 那条：改前报成 waiting ⇒ 退出码 0）', async () => {
+    const logFile = await tempLogFile()
+    const runner = new AgentRunner()
+    const decision = new Context()
+    const ac = new AbortController()
+    // 复现「工具在等人期间被中断」：工具像 `task_wait` 一样返回让出标记，并在返回前 abort。
+    // 调度器随后走 wait step ⇒ `end reason:'waiting'`（**这是一条成功档**，CLI 退出码 0），
+    // 而 `endReason` 只在 LLM 请求的 catch 里产出 `'aborted'` ⇒ 改前中断被记成「主动让出」。
+    const 让出工具: Tool = {
+      name: 'wait_like',
+      description: '模拟 task_wait 让出',
+      parameters: { type: 'object', properties: {}, required: [] },
+      readOnly: true,
+      async run() {
+        ac.abort()
+        return {
+          kind: 'success' as const,
+          output: { status: 'timeout', pending: ['task-1'], daluoWait: { yield: true as const }, message: '已让出' },
+        }
+      },
+    }
+    const 一次 = (async () =>
+      new Response(JSON.stringify({
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: 'wait_like', arguments: '{}' } }],
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+    const out = await runner.run({
+      prompt: 'hi',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, 一次),
+      decision,
+      tools: [让出工具],
+      signal: ac.signal,
+    })
+    expect(out.stopReason, '被中断就报中断，不许报成「有意让出」').toBe('aborted')
     await decision.fiber.dispose()
   })
 
