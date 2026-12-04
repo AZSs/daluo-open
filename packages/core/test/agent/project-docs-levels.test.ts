@@ -93,6 +93,7 @@ function fakeFs(files: Readonly<Record<string, string>>, opts: FakeOptions = {})
     },
     realpath: (p) => (symlinks[p] !== undefined || p in files || dirs.has(p) ? resolveLink(p) : null),
     exists: (p) => symlinks[p] !== undefined || p in files || dirs.has(p),
+    statSize: (p) => (p in files ? Buffer.byteLength((files as Record<string, string>)[p]!, 'utf8') : null),
   }
 }
 
@@ -506,5 +507,40 @@ describe('排除模式锚点（AC-27）', () => {
       cwd: '/repo/vendor/web', home: HOME, fs, excludes: ['vendor/CLAUDE.md'],
     })!
     expect(docs.docs.map((d) => d.content)).toEqual(['web 规范'])
+  })
+})
+
+describe('读盘上限 / 超大字 / 报告渲染（对抗回归）', () => {
+  it('[AC-29] ★ 超过字节上限的文件在读取前就被拒，路径进报告', () => {
+    const huge = 'x'.repeat(4_000_001)
+    const fs = fakeFs({ '/repo/CLAUDE.md': huge }, { home: HOME })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
+    expect(docs.docs).toEqual([])
+    expect(docs.report?.unreadable).toEqual(['/repo/CLAUDE.md'])
+  })
+
+  it('[AC-26] ★ 扇出被截断时，omitted 记的是**真实存在**的被跳目标', () => {
+    const files: Record<string, string> = {
+      '/repo/CLAUDE.md': Array.from({ length: 300 }, (_, i) => `@./f${i}.md`).join('\n'),
+    }
+    for (let i = 0; i < 300; i++) files[`/repo/f${i}.md`] = `f${i}`
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs: fakeFs(files, { home: HOME }) })!
+    expect(docs.report?.omitted.length).toBeGreaterThan(0)
+    expect(docs.report?.omitted.every((p) => /^\/repo\/f\d+\.md$/.test(p))).toBe(true)
+  })
+
+  it('[AC-30] ★ 渲染把「未注入的」说出来，预算不足也说明', () => {
+    const files: Record<string, string> = {
+      '/repo/CLAUDE.md': Array.from({ length: 250 }, (_, i) => `@./f${i}.md`).join('\n'),
+    }
+    for (let i = 0; i < 250; i++) files[`/repo/f${i}.md`] = `f${i}`
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs: fakeFs(files, { home: HOME }) })!
+    expect(renderProjectDocsSection(docs)).toContain('未注入')
+
+    const fs = fakeFs({ '/managed/CLAUDE.md': 'm'.repeat(200), '/repo/CLAUDE.md': 'r' }, { home: HOME })
+    const 超预算 = loadProjectDocs({
+      cwd: '/repo', home: HOME, fs, env: { DALUO_MANAGED_DIR: '/managed' }, maxTotalChars: 100,
+    })!
+    expect(renderProjectDocsSection(超预算)).toContain('预算不足')
   })
 })

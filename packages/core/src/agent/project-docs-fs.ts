@@ -30,6 +30,8 @@ export interface ProjectDocsFs {
   lstat(path: string): DirEntryInfo | null
   realpath(path: string): string | null
   exists(path: string): boolean
+  /** 文件字节数（不存在/读不了 ⇒ null）。用于**读之前**挡住病态大文件。 */
+  statSize(path: string): number | null
 }
 
 /** 平台识别（测试可覆盖；缺省按宿主）。 */
@@ -81,6 +83,13 @@ export function nodeProjectDocsFs(): ProjectDocsFs {
       }
     },
     exists: (path) => existsSync(path),
+    statSize: (path) => {
+      try {
+        return lstatSync(path).size
+      } catch {
+        return null
+      }
+    },
   }
 }
 

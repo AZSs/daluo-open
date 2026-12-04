@@ -136,6 +136,9 @@ realpath 展开。**注释与实现漂移一处**：文件头说「被包含文�
 - AC-25：假设 `rules` 文件带 frontmatter `paths`，当启动加载，则它不出现在静态结果里（只由触碰路径时的条件通道注入）。
 - AC-26：假设一个规范文件 `@include` 了超过上限的文件数，当加载，则只处理到上限，不再继续展开，剩余候选进报告。
 - AC-27：假设从子目录启动且仓根有 `CLAUDE.md`，当排除模式写 `**/CLAUDE.md`，则仓根那份也被排除（锚点是工作区根，不是 cwd）。
+- AC-28：假设条件规则放在 `rules` 的子目录里，当本会话触碰匹配路径，则它被注入（条件通道递归子目录）。
+- AC-29：假设单份规范超过 4 MB 的字节上限，当加载，则**不读取**该文件、路径进报告（不先整份读入再截断）。
+- AC-30：假设有文件因份数或预算未注入，当渲染，则逐份点名；当 Managed 独占预算，则明写「预算不足」。
 
 ## Implementation Decisions
 
@@ -206,8 +209,10 @@ picomatch」，示例 `**` 前缀加 `code/CLAUDE.md`——它压根没有 cwd �
 Managed 自身超预算时全量注入、其余全省略，并声明「预算不足」。
 
 **扇出上限**：单次加载最多处理 `MAX_DOCS_PER_LOAD`（默认 200）份文件，包含 `@include` 展开；
-超出的候选进报告 `omitted`。预算裁剪发生在读盘**之后**，所以没有这道上限时，一个仓库可控的
-`CLAUDE.md` 用几百条 include 就能在裁剪前把整棵树读进内存。
+计数的是**实际读盘次数**（不是注入份数），检查在读 `readFile` **之前**——否则两千个条件规则文件
+会被白读一遍。超出的**真实存在**的候选进报告 `omitted`（不存在的候选不记账）。
+**单份字节上限** `MAX_PROJECT_DOC_BYTES`（4 MB）：超过的文件在读取前直接拒掉并进 `unreadable`，
+避免一条病态大文件先把整份读进内存再截断。
 
 ### 9. 条件规则
 
@@ -217,7 +222,8 @@ rules 文件可用 frontmatter `paths`（glob 数组）声明适用路径；启�
 ignore 语义。触发集合 = 本会话成功读取**或写入**过的路径——与 nested-docs 的「只读触发」刻意不同：
 规则管的是「该怎么改」，改之前就该知道。
 
-条件规则走**动态上下文块**（不是静态 system）；同一规则在同一会话内只注入一次（按路径去重）；
+条件规则走**动态上下文块**（不是静态 system）；`rules` 目录递归子目录（含软链接，按真实目标判类型），
+与静态加载器共用同一套 realpath 判界（外部 rules 目录整个不读）；同一规则在同一会话内只注入一次（按路径去重）；
 会话历史压缩到不再含那次触碰事件后，规则不再注入（已经注入的内容仍在消息里，与 `M-02` 同一条账）。
 相对路径与运行中切换工作目录的处理沿用 `M-02` 的既有安全规则。
 
@@ -239,7 +245,8 @@ worktree 之外、主仓之内的 Project 文件跳过（worktree 已有自己�
 ### 13. 报告结构与诊断
 
 加载结果除 `docs` 外给 `report`：`{ layers: {managed,user,project,local}[], excluded: string[],
-omitted: string[], unreadable: string[], truncated: {path,chars}[] }`。诊断面是既有 `daluo doctor`
+omitted: string[], unreadable: string[], truncated: {path,chars}[], totalChars, overBudget? }`。
+`overBudget` = Managed 层自己就超预算、其余层全被省略；渲染层据此明写「预算不足」。诊断面是既有 `daluo doctor`
 新增「项目规范」一节，逐层给份数并列出四类条目；报告只读，不进事件日志。
 
 ### 14. 文件系统 seam

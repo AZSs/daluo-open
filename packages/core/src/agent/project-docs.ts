@@ -49,6 +49,12 @@ export const MAX_RULES_DEPTH = 5
  * 进报告 `omitted`，不静默丢。
  */
 export const MAX_DOCS_PER_LOAD = 200
+/**
+ * 单份文件**在读取之前**就能拒掉的字节上限（防病态大文件先整份读入再截断）。
+ * 4 MB 以内的文件照常读入并按字符截断（保留「原文 N 字符」的准确性）；超过的一律不读，
+ * 进报告 `unreadable`——一条两 GB 的「规范」不该让会话 OOM（对抗测试 P1）。
+ */
+export const MAX_PROJECT_DOC_BYTES = 4_000_000
 /** 允许被 `@include` 的文本扩展名（防止把图片/PDF 读进 prompt）。 */
 export const TEXT_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.md', '.txt', '.text', '.json', '.yaml', '.yml', '.toml', '.xml', '.csv',
@@ -104,6 +110,8 @@ export interface ProjectDocsReport {
   truncated: { path: string; chars: number }[]
   /** 最终注入的总字符数。 */
   totalChars: number
+  /** 预算不足：Managed 层自己就超了，其余层全被省略。 */
+  overBudget?: boolean
 }
 
 export interface ProjectDocs {
@@ -150,6 +158,7 @@ function readOnlyFs(read: ReadFile, platform: DocsPlatform): ProjectDocsFs {
     lstat: () => null,
     realpath: () => null,
     exists: () => false,
+    statSize: () => null,
   }
 }
 
@@ -317,7 +326,7 @@ function 目录前缀(dir: string, fs: ProjectDocsFs): string {
   return samePath(d, fs.root(), fs) ? d : `${d}${sep}`
 }
 
-function workspaceContains(workspaceRoot: string, path: string, fs: ProjectDocsFs): boolean {
+export function workspaceContains(workspaceRoot: string, path: string, fs: ProjectDocsFs): boolean {
   const a = 目录前缀(workspaceRoot, fs)
   const b = `${resolve(path)}`
   return fs.platform() === 'windows' ? b.toLowerCase().startsWith(a.toLowerCase()) : b.startsWith(a)
@@ -389,6 +398,8 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
   const docs: ProjectDoc[] = []
   const seen = new Set<string>()
   const visitedRuleDirs = new Set<string>()
+  /** **实际读过的文件数**（不是注入份数）：扇出上限要卡在读盘之前，否则 2000 个条件规则文件会被白读。 */
+  let 已处理 = 0
 
   const readFile = (path: string): string | null => {
     try {
@@ -403,7 +414,10 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
 
   const processFile = (file: string, source: ProjectDocSource, layer: ProjectDocLayer, depth: number, parent?: string): void => {
     if (depth >= MAX_INCLUDE_DEPTH) return
-    if (docs.length >= MAX_DOCS_PER_LOAD) return
+    if (已处理 >= MAX_DOCS_PER_LOAD) {
+      if (fs.lstat(file) !== null) report.omitted.push(file)
+      return
+    }
     const norm = normalizeDocPath(file, fs)
     if (seen.has(norm)) return
     /**
@@ -423,6 +437,13 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
       if (fs.lstat(file) !== null) report.excluded.push(file)
       return
     }
+    // 读之前先看大小：病态大文件不读（否则 2 GB 的文件会先整份进内存再截断）
+    const 大小 = fs.statSize(file)
+    if (大小 !== null && 大小 > MAX_PROJECT_DOC_BYTES) {
+      report.unreadable.push(file)
+      return
+    }
+    已处理 += 1
     const raw = readFile(file)
     if (raw === null) {
       // 读不到：lstat 说有它 ⇒ 不可读；否则就是不存在（静默跳过）
@@ -472,6 +493,10 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
     const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     for (const entry of sorted) {
       const child = join(dir, entry.name)
+      if (已处理 >= MAX_DOCS_PER_LOAD) {
+        if (fs.lstat(child) !== null) report.omitted.push(child)
+        continue
+      }
       // 软链接：按真实目标判类型（防「看起来是文件、实际是目录」与成环）
       const info = entry.isSymlink ? fs.lstat(child) : entry
       if (info === null) continue
@@ -494,10 +519,6 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
     cwd: input.cwd, home, env, fs, platform,
     ...(input.additionalDocDirs !== undefined ? { additionalDocDirs: input.additionalDocDirs } : {}),
   })) {
-    if (docs.length >= MAX_DOCS_PER_LOAD) {
-      report.omitted.push(cand.path)
-      continue
-    }
     if (cand.kind === 'rules') processRulesDir(cand.path, cand.source, cand.layer, 0)
     else processFile(cand.path, cand.source, cand.layer, 0)
   }
@@ -514,6 +535,7 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
     total -= removed.content.length
   }
   report.totalChars = total
+  if (total > maxTotal && docs.every((d) => d.layer === 'managed')) report.overBudget = true
 
   // 零回归：一个都没读到、也没有任何账可记 ⇒ undefined。
   // 但「读到了却全被预算省略/排除」必须把报告交出去，否则「为什么没注入」无从观测。
