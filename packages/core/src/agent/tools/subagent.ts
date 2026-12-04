@@ -126,6 +126,12 @@ export interface SubagentDeps {
    * 静默阈值不得低于合法等待）。显式给就赢（判据用小阈值注入）。
    */
   stallLimits?: StallLimits
+  /**
+   * **「在等人」最多抑制多久**（`2026-12-04` 第四轮）：宿主若给了个永不 settle 的 `askUser`，
+   * 抑制就永久生效、看门狗再也不判死——把「卡住被误杀」换成了「卡住永不回收」。超过这个上限就
+   * 恢复正常计时（先出声提示、再按原配额判），默认 10 分钟：够人看完确认条，不够把一个死锁藏一夜。
+   */
+  stallSuppressionMaxMs?: number
   /** 阈值推导配置（缺省 `STALL_THRESHOLD`；判据用极小值注入）。 */
   stallThresholdConfig?: StallThresholdConfig
   /** 提供方档：slow provider 的首字节预算翻倍（缺省 'default'）。 */
@@ -456,8 +462,10 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         // 看门狗自己的中止仍照旧（卡死判死是真中止）。
         看门狗提示 = []
         // 「正在等人」的计数：询问可能并发/嵌套，用计数而不是布尔（进出各一次，回 0 才解除抑制）。
-        const 等人计 = { n: 0 }
-        前台 = watchdogFor(deps, undefined, task, (t) => 看门狗提示.push(t), () => 等人计.n > 0)
+        const 等人计 = { n: 0, 起: 0 }
+        const 抑制上限 = deps.stallSuppressionMaxMs ?? 10 * 60_000
+        前台 = watchdogFor(deps, undefined, task, (t) => 看门狗提示.push(t), () =>
+          等人计.n > 0 && (抑制上限 <= 0 || Date.now() - 等人计.起 < 抑制上限))
         /** 交接后 `subagent_stop` 用的控制器：与看门狗一起构成子运行的信号链。 */
         const 交接控制器 = new AbortController()
         const 子信号 = AbortSignal.any([前台.signal, 交接控制器.signal])
@@ -473,6 +481,8 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
           onAwaitingHuman: (waiting) => {
             等人计.n += waiting ? 1 : -1
             if (等人计.n < 0) 等人计.n = 0
+            // 从「0 → 有人在等」那一刻开始计上界；回到 0 就清零（下一轮重新计时）
+            等人计.起 = 等人计.n > 0 ? (等人计.起 === 0 ? Date.now() : 等人计.起) : 0
           },
           ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
           ...角色传参,
