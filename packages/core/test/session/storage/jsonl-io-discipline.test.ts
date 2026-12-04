@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { appendEventLine, loadEventLines } from '../../../src/session/storage/log-io.ts'
+import { truncateForRollback } from '../../../src/session/storage/rollback.ts'
 import {
   appendEvent,
   appendEvents,
@@ -407,5 +408,49 @@ describe('appendEventLine：同一落盘纪律（短写不许报成功）', () =
     共享.故障.零写 = 1
     await expect(appendEventLine(文件, JSON.stringify({ seq: 2 }))).rejects.toThrow(/写入返回 0 字节/)
     expect(await readFile(文件, 'utf8')).toBe(写前)
+  })
+})
+
+/**
+ * 回滚不许吃掉别人的行（`2026-12-04` 第四轮对抗）。
+ *
+ * 短写修复让「写一半 ⇒ 回滚」真的会发生，于是回滚从「几乎不触发」变成热点路径，旧问题暴露：
+ * `appendEventLine`（workflow 注册表那一族）**没有串行化**，若在我们失败与回滚之间另一个写者追加了
+ * 一整行，无条件 `truncate(写前)` 会把**别人成功写下的字节一起吃掉**——不可恢复，比留残行糟得多
+ * （残行下次读取会容忍并截断）。
+ */
+describe('回滚：只在「写前 + 本次已写」等于当前大小时才截', () => {
+  it('★ 文件比预期大（有别的写者追加过）⇒ 放弃回滚，不截别人的字节', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'e.jsonl')
+    await writeFile(文件, 版本头, 'utf8')
+    const 写前 = (await readFile(文件, 'utf8')).length
+    // 模拟「我们写了 5 字节 + 别人又追加了一行」
+    await writeFile(文件, 版本头 + 'AAAAA' + '{"别人的行":1}\n', 'utf8')
+    const { open } = await import('node:fs/promises')
+    const handle = await open(文件, 'r+')
+    try {
+      // 期望当前大小 = 写前 + 5，实际更大 ⇒ 必须返回 false 且不动文件
+      const 截了 = await truncateForRollback(文件, 写前, handle, 写前 + 5)
+      expect(截了, '对不上就不许截').toBe(false)
+      expect(await readFile(文件, 'utf8'), '别人的字节一个都不许少').toContain('{"别人的行":1}')
+    } finally {
+      await handle.close()
+    }
+  })
+
+  it('★ 对得上 ⇒ 正常回滚（这条路径不能因为上面那条被废掉）', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'e.jsonl')
+    await writeFile(文件, 版本头 + 'AAAAA', 'utf8')
+    const { open } = await import('node:fs/promises')
+    const handle = await open(文件, 'r+')
+    try {
+      const 截了 = await truncateForRollback(文件, 版本头.length, handle, 版本头.length + 5)
+      expect(截了).toBe(true)
+      expect(await readFile(文件, 'utf8')).toBe(版本头)
+    } finally {
+      await handle.close()
+    }
   })
 })

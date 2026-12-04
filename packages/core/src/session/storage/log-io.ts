@@ -37,6 +37,8 @@ import { truncateForRollback } from './rollback.ts'
 export async function appendEventLine(file: string, line: string): Promise<void> {
   const handle = await openForAppend(file)
   let 写前 = -1 // <0 = 还没决定写盘（没写就不回滚）
+  let 已写 = 0 // 本次**确认**落盘的字节（回滚判据：写前 + 已写 必须等于当前大小）
+  let 写入中断 = false // 写调用自己抛 ⇒ 落了多少不可知（见 `写完全` 里的标记）
   let success = false
   try {
     const before = await handle.stat()
@@ -53,12 +55,23 @@ export async function appendEventLine(file: string, line: string): Promise<void>
     // **与 `jsonl.ts` 同一条落盘纪律**（2026-12-04 第三轮对抗）：这里此前也把 `write` 的返回值丢了，
     // 于是「写半行」被当成成功、回滚不触发。记忆/工作区/workflow 三类日志都走这个入口，
     // 三处真相一样会被静默写残。复用同一份 `写完全`，不再各写一份。
-    await 写完全(handle, payload + line)
+    try {
+      await 写完全(handle, payload + line, (n) => {
+        已写 = n
+      })
+    } catch (错误) {
+      写入中断 = (错误 as Error & { 写入中断?: true }).写入中断 === true
+      throw 错误
+    }
     await handle.sync()
     success = true
   } finally {
     if (!success && 写前 >= 0) {
-      await truncateForRollback(file, 写前, handle)
+      // 只在「写前 + 本次已写」等于当前大小时才截：否则说明有别的写者在窗口里追加过，
+      // 无条件截会把**别人成功写下的行**一起吃掉（不可恢复，比留残行糟）。
+      // 写调用自己抛 ⇒ 落了多少不可知，退回无条件截断（那些字节只能当是我们自己的）；
+      // 否则只在「写前 + 已写」等于当前大小时才截：对不上说明有别的写者在窗口里追加过。
+      await truncateForRollback(file, 写前, handle, 写入中断 ? undefined : 写前 + 已写)
     }
     await handle.close()
   }
