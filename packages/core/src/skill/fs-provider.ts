@@ -10,11 +10,12 @@
  *   顺序显式而非 readdir 不定序）。
  * - 不做 YAML 全解析（daluo 无 yaml 依赖）：frontmatter 取 `key: value` 标量，复杂结构不支持。
  */
+import { realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 
 import { userConfigDir } from '../session/user-config.ts'
-import { join, delimiter, isAbsolute } from 'node:path'
+import { join, delimiter, isAbsolute, resolve } from 'node:path'
 
 import type {
   SkillCandidate,
@@ -222,6 +223,7 @@ export function skillRootsFromEnv(env: Record<string, string | undefined>): Skil
     // 而凭据短名单对「可及根内」的路径直接放行 —— 于是 `DALUO_SKILL_ROOTS=/` 等于拆掉
     // 凭据墙与跨根读门（模型可 `read ~/.ssh/id_rsa`）。`.env` 那侧已拦（issue #54 信任边界），
     // 这里守进程环境那条：手滑设成 `/` 或家目录时**丢掉并出声**，而不是静默把整个盘变可读。
+    .map((dir) => resolve(dir))
     .filter((dir) => {
       if (!罩住家目录(dir)) return true
       process.stderr.write(`⚠ 技能根 ${dir} 宽到罩住整个家目录，已忽略（它会同时放行凭据目录的读取）\n`)
@@ -231,15 +233,38 @@ export function skillRootsFromEnv(env: Record<string, string | undefined>): Skil
 }
 
 /**
+ * 判宽度时用的规范形：**先 realpath（软链），失败再 resolve（`//`、`/.`、`..`、尾斜杠）**。
+ *
+ * 只用于**判定**，不拿去当返回的 `dir`：realpath 会把 `/var/folders/…` 变成 `/private/var/…`，
+ * 调用方（会话装配、/allow-dir 回执）拿到的是「用户给的路径」才对得上（2026-12-04 实测：拿
+ * realpath 当 dir 会让 `session-setup` 的 tmpdir 断言全红）。存储用 `resolve`：它不碰软链，
+ * 只把变形写法归一，`//` 与 `/a/../b` 不会再差一层。
+ *
+ * 为什么两道都要：`//`、`/.`、`/Users/..`、`/Users/zhangzhi/` 在字符串上看着都不「宽」，
+ * resolve 之后全是 `/`（2026-12-04 第二轮对抗实测：这几种写法逐个绕过了第一版判据）；
+ * 而软链（`ln -s / /tmp/x`）连 resolve 都看不出来——`/tmp/x` 不是家目录的祖先，
+ * 但真读起来就是 `/`。纯字符串判据挡不住软链，所以这里允许一次 IO（技能根只在启动时解析一次）。
+ */
+function 规范根(dir: string): string {
+  try {
+    return realpathSync(dir)
+  } catch {
+    return resolve(dir)
+  }
+}
+
+/**
  * 这个根是否宽到罩住了整个家目录（`/`、家目录本身、家目录的祖先）。
  *
  * 判据是「家目录是否落在它里面」——`~/my-skills` 不算（家目录不在它里面），`/` 与 `/Users` 算。
- * 不写成「等于 `/` 或 `~`」的黑名单：`/Users`、`/home` 这类祖先同样是「整个家目录变可读」。
+ * 不写成「等于 `/` 或 `~`」的黑名单：`/Users`、`/home` 这类祖先同样是「整个家目录变可读」，
+ * 而且黑名单永远漏掉变形写法（见 `规范根`）。
  */
 function 罩住家目录(dir: string): boolean {
-  const 家 = homedir()
-  if (dir === 家) return true
-  const 带sep = dir.endsWith('/') ? dir : `${dir}/`
+  const 家 = 规范根(homedir())
+  const 根 = 规范根(dir)
+  if (根 === 家) return true
+  const 带sep = 根.endsWith('/') ? 根 : `${根}/`
   return 家.startsWith(带sep)
 }
 

@@ -227,18 +227,51 @@ export type 段授权 =
  * 值 = **吃一个参数**的选项（`sudo -u root rm x` 里的 `-u`）——剥的时候要连着值一起丢，
  * 否则剩下的 `root` 会被当成程序名，`rm` 这条 deny 就落空了。
  */
-const 包装程序: Readonly<Record<string, readonly string[]>> = {
-  sudo: ['-u', '-g', '-p', '-C', '-U', '-c', '-r', '-t', '-h', '-D', '-R', '-T'],
-  doas: ['-u', '-C'],
-  env: ['-u', '-C', '-S'],
-  nice: ['-n', '--adjustment'],
-  ionice: ['-c', '-n', '-p', '-P', '-u'],
-  time: [],
-  nohup: [],
-  command: [],
-  exec: [],
-  builtin: [],
-  xargs: ['-n', '-P', '-I', '-L', '-s', '-E', '-d', '-a', '--delimiter', '--max-args', '--max-procs', '--replace'],
+/**
+ * 包装形态。三类字段分别对应三种「内层程序在哪」：
+ *
+ * - `带值`：吃一个参数的选项（`sudo -u root`、`xargs -I{}`），剥的时候连值一起丢。
+ * - `跳位置`：程序前面还有几个**位置参数**（`timeout 5 rm`、`chroot / rm`）。
+ * - `命令串选项`：它的参数是**一整条命令串**（`su -c "rm x"`、`script -c "rm x"`），要递归进去分词。
+ *
+ * 为什么是表而不是「再补几个名字」：第一轮只列了 `sudo`/`env`/`xargs` 一族，第二轮对抗实测
+ * `su -c` / `chroot` / `script -c` / `timeout` 全部 allow（2026-12-04）。补名字治不了这个，
+ * 得让「内层程序在哪」这件事显式化——新增一个包装程序只要声明它是哪种形态。
+ *
+ * **仍然是尽力而为**：这层剥得掉已知形态，剥不掉 `$(which rm)`、变量拼接、here-doc。
+ */
+interface 包装形态 {
+  readonly 带值?: readonly string[]
+  readonly 跳位置?: number
+  readonly 命令串选项?: readonly string[]
+}
+
+const 包装程序: Readonly<Record<string, 包装形态>> = {
+  sudo: { 带值: ['-u', '-g', '-p', '-C', '-U', '-c', '-r', '-t', '-h', '-D', '-R', '-T'] },
+  doas: { 带值: ['-u', '-C'] },
+  env: { 带值: ['-u', '-C', '-S'] },
+  nice: { 带值: ['-n', '--adjustment'] },
+  ionice: { 带值: ['-c', '-n', '-p', '-P', '-u'] },
+  time: {},
+  nohup: {},
+  command: {},
+  exec: {},
+  builtin: {},
+  xargs: { 带值: ['-n', '-P', '-I', '-L', '-s', '-E', '-d', '-a', '--delimiter', '--max-args', '--max-procs', '--replace'] },
+  // 位置参数在前的
+  timeout: { 带值: ['-s', '--signal', '-k', '--kill-after'], 跳位置: 1 },
+  chroot: { 带值: ['--userspec', '--groups', '-g'], 跳位置: 1 },
+  // 只是把程序接着传下去的
+  setsid: {},
+  stdbuf: { 带值: ['-i', '-o', '-e'] },
+  busybox: {},
+  watch: { 带值: ['-n', '--interval'] },
+  strace: { 带值: ['-o', '-e', '-p', '-s', '-u', '-E', '-I', '-b', '-a', '-f'] },
+  ltrace: { 带值: ['-o', '-e', '-p', '-s', '-u', '-n'] },
+  // 命令串在选项里的（换用户/换根后跑的是一条字符串命令）
+  su: { 带值: ['-s', '--shell', '-g', '--group', '-G', '--supp-group', '-w', '--whitelist-environment'], 命令串选项: ['-c', '--command'] },
+  runuser: { 带值: ['-s', '--shell', '-g', '--group', '-G', '--supp-group'], 命令串选项: ['-c', '--command'] },
+  script: { 带值: ['-O', '-I', '-B', '-T', '-m', '-E'], 命令串选项: ['-c', '--command'] },
 }
 
 /** shell 系解释器（`bash -c "…"` 的内层命令要单独判）。 */
@@ -250,14 +283,37 @@ const shell解释器: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash'
  * 有界（4 轮）：`sudo sudo sudo …` 这种嵌套不该被无限剥下去。
  * 只剩包装、没有里层（`sudo -l`）时原样返回——它没有「要跑的程序」，不该凭空匹配出别的规则。
  */
-function 剥包装(tokens: readonly string[]): string[] {
+/**
+ * 剥掉包装层，返回「剩下要跑的程序」以及（若有）**藏在选项里的命令串**。
+ *
+ * 剥不动就原样返回；只剥得下包装本身（`sudo` 后面什么都没有）也原样返回。
+ */
+function 剥包装(tokens: readonly string[]): { 剩: string[]; 命令串?: string } {
   let 剩 = [...tokens]
   for (let 轮 = 0; 轮 < 4; 轮++) {
     const 头 = 剩[0]
-    if (头 === undefined) return 剩
+    if (头 === undefined) return { 剩 }
     const 程序 = basename(头)
-    const 带值 = 包装程序[程序]
-    if (带值 === undefined) return 剩
+    const 形态 = 包装程序[程序]
+    if (形态 === undefined) return { 剩 }
+
+    // `su -c "…"` / `script -c "…"`：命令串在选项里，**任何位置**都可能给（`su root -c "rm x"`）
+    const 命令串选项 = 形态.命令串选项
+    if (命令串选项 !== undefined) {
+      for (let j = 1; j < 剩.length; j++) {
+        const a = 剩[j]!
+        const 名 = a.includes('=') ? a.slice(0, a.indexOf('=')) : a
+        // 短选项簇：`-qc` 对 `script` 也算给了 c
+        const 是命令串 = 命令串选项.includes(名) || (命令串选项.includes('-c') && /^-[A-Za-z]*c[A-Za-z]*$/.test(a))
+        if (!是命令串) continue
+        const 值 = a.includes('=') ? a.slice(a.indexOf('=') + 1) : 剩[j + 1]
+        return 值 === undefined ? { 剩: [...tokens] } : { 剩: [], 命令串: 值 }
+      }
+      // 没有 `-c`：它不会跑内层命令（`su root` 只是换个身份进 shell），别把用户名当程序
+      return { 剩: [...tokens] }
+    }
+
+    const 带值 = 形态.带值 ?? []
     let i = 1
     while (i < 剩.length) {
       const a = 剩[i]!
@@ -268,10 +324,11 @@ function 剥包装(tokens: readonly string[]): string[] {
       const 名 = a.includes('=') ? a.slice(0, a.indexOf('=')) : a
       i += 带值.includes(名) && !a.includes('=') ? 2 : 1
     }
-    if (i >= 剩.length) return 剩
+    i += 形态.跳位置 ?? 0
+    if (i >= 剩.length) return { 剩: [...tokens] }
     剩 = 剩.slice(i)
   }
-  return 剩
+  return { 剩 }
 }
 
 /** shell 解释器里 `-c` 后面那条命令串（没有 `-c` 就没有内层：`bash script.sh` 跑的是文件）。 */
@@ -304,9 +361,9 @@ function 前缀命中(tokens: readonly string[], 前缀: readonly string[]): boo
  */
 function deny穿透命中(tokens: readonly string[], 前缀: readonly string[], 深度 = 0): boolean {
   const 剥 = 剥包装(tokens)
-  if (前缀命中(剥, 前缀)) return true
+  if (前缀命中(剥.剩, 前缀)) return true
   if (深度 >= 2) return false
-  const 内层命令 = shell内层(剥)
+  const 内层命令 = 剥.命令串 ?? shell内层(剥.剩)
   if (内层命令 === undefined) return false
   const 分 = tokenizeCommand(内层命令)
   if (!分.ok) return 内层命令.includes(前缀.join(' '))

@@ -355,6 +355,20 @@ describe('deny 必须穿透包装（2026-12-04 对抗实测：sudo / env / xargs
     }
   })
 
+  it('★ 间接执行器：su / chroot / script / timeout / setsid / busybox / stdbuf 同样要穿透', () => {
+    // 第一轮只列了 sudo/env/xargs 那一族；2026-12-04 第二轮对抗实测打出这一批（prefix: rm 时全部 allow）
+    for (const c of [
+      'su -c "rm x"', 'su root -c "rm x"', 'runuser -c "rm x"',
+      'chroot / rm x', 'script -qc "rm x" /dev/null', 'timeout 5 rm x',
+      'setsid rm x', 'busybox rm x', 'stdbuf -o0 rm x', 'strace -o /dev/null rm x',
+    ]) {
+      expect(拒(c), `应命中 deny：${c}`).toBeDefined()
+    }
+    // `su root` 本身不跑命令（没有 -c）：不该被剥出一个不存在的内层程序
+    expect(拒('su root'), 'su 不带 -c').toBeUndefined()
+    expect(拒('su -c "ls x"'), 'su -c 内层不是 rm').toBeUndefined()
+  })
+
   it('不放大：前缀没命中的命令仍不命中', () => {
     for (const c of ['npm test', 'echo rm', 'rmdir x', 'ls -la']) {
       expect(拒(c), `不该命中：${c}`).toBeUndefined()

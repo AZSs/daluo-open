@@ -339,6 +339,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
   /** 持久规则可以是函数（技能授权是 run 内动态的，见 `PolicyConfig.rules` 的注释）。 */
   const 取规则 = (sessionId?: string): readonly PermissionRule[] =>
     typeof config.rules === 'function' ? config.rules(sessionId) : config.rules ?? []
+  /**
+   * `readOnlyRoots` 装配时**规范化一次**（`//`、`/.`、`/a/../b`、尾斜杠）。
+   *
+   * 不规范化的话，`/Users/..` 这种写法在字符串比较里既不是 `/` 也不是家目录——判定按原样比，
+   * 而真读起来就是 `/`（2026-12-04 第二轮对抗实测：宽根上限被这类变形逐个绕过）。
+   * 注意这里只做**规范化**，不做「宽根拒收」：`permission.readRoots` 是用户自己写的设置，
+   * 宽度由他决定；「环境变量/仓库 `.env` 给的根不许罩住家目录」那道闸在 `skillRootsFromEnv`。
+   */
+  const 取可及根 = (): readonly string[] => (config.readOnlyRoots ?? []).map((r) => resolve(r))
   /** 只读安全程序（内置 + 用户追加，`P1-11`）：**装配时算一次**，判定路径上只做 `has`。 */
   const 只读集 = 只读白名单(config)
   const getProfile = config.getProfile ?? (() => config.profile ?? 'danger-full')
@@ -536,7 +545,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // 与 bash ③ 同款**不经 enableBashSandbox**：plan 的只读保证不因调用方漏开开关而静默消失。
         return {
           kind: 'allow',
-          input: hasActiveSandbox() ? { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }) } : input,
+          input: hasActiveSandbox() ? { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, 取可及根(), { readOnly: true }) } : input,
         }
       }
       /**
@@ -547,7 +556,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        */
       if (exec.meta?.interactiveShell === true) {
         if (hasActiveSandbox()) {
-          return { kind: 'allow', input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }), shellTier: 'read-only' } }
+          return { kind: 'allow', input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, 取可及根(), { readOnly: true }), shellTier: 'read-only' } }
         }
         return 问(`plan 模式只读：终端会话不能按命令判只读，需确认${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: false, 风险档: 'high', 受沙箱保护: true })
       }
@@ -559,7 +568,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         }
         // ② 逃逸门**接回 plan 分支**（此前 plan 分支绕过它）。它自身按段判（splitSegments），
         //    故 `ls A; cd /etc && x` 里的 `cd /etc` 照样被拦。
-        const escape = inspectBashEscape(command, config.cwd, config.readOnlyRoots)
+        const escape = inspectBashEscape(command, config.cwd, 取可及根())
         if (escape.kind === 'escape') {
           return { kind: 'deny', reason: `plan 模式只读：bash ${escape.detail}（cwd=${config.cwd}）` }
         }
@@ -571,7 +580,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
          * 读它不管；`cat <HOME>/.ssh/id_rsa` 在沙箱里照样把私钥交出去。所以这一道必须在沙箱放行之前。
          */
         const 段s = 扫描命令(command)
-        const 凭据 = 判定凭据路径(段s, [config.cwd, ...(config.readOnlyRoots ?? [])], 基点)
+        const 凭据 = 判定凭据路径(段s, [config.cwd, ...取可及根()], 基点)
         if (凭据?.kind === 'deny') {
           return { kind: 'deny', reason: `plan 模式只读：bash 命令读凭据类文件 ${凭据.绝对}（跨出可及根，且命中敏感短名单——需要凭证请走环境变量）` }
         }
@@ -586,7 +595,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
           //（库调用方缺省不开；只有两个产品入口显式开了）。plan 放行 ⇒ sandbox.readOnly 必在。
           return {
             kind: 'allow',
-            input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, config.readOnlyRoots, { readOnly: true }) },
+            input: { ...input, cwd: 基点, sandbox: 沙箱规格(config.cwd, 取可及根(), { readOnly: true }) },
           }
         }
         // ④ 无后端平台（win32，空链）→ 回退现状严格判据（记档为缺口：无 OS 强制可用）
@@ -644,7 +653,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 路径逃逸：解析 cd/pushd 目标与绝对路径程序，**resolve 后**比对 cwd（旧实现是
       // `includes('cd /')` 子串——既拒了 cwd 内的合法绝对路径，又漏了 `cd ..`/`cd ~`/绝对路径参数；
       // 见 spec/policy.md 与 bash-escape.ts 文件头）。判不了（变量/命令替换/`cd -`）→ ask，不静默放行。
-      const escape = inspectBashEscape(command, config.cwd, config.readOnlyRoots)
+      const escape = inspectBashEscape(command, config.cwd, 取可及根())
       if (escape.kind === 'escape') {
         return { kind: 'deny', reason: `bash 命令试图逃逸工作目录（${escape.detail}；cwd=${config.cwd}）` }
       }
@@ -660,7 +669,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 这与路径工具③（凭据类短名单跨根读也 deny）是同一条口径，两扇门现在一致。
        */
       const 段s = 扫描命令(command)
-      const 凭据 = 判定凭据路径(段s, [config.cwd, ...(config.readOnlyRoots ?? [])], 基点)
+      const 凭据 = 判定凭据路径(段s, [config.cwd, ...取可及根()], 基点)
       if (凭据?.kind === 'deny') {
         return { kind: 'deny', reason: `bash 命令读凭据类文件 ${凭据.绝对}（跨出工作区且命中敏感短名单——需要凭证请走环境变量）` }
       }
@@ -793,7 +802,7 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       // 沙箱规格与 `bashInput` 同款（同一处构造）：workspace 档自动放行时它必在（上面的判定保证）。
       return {
         kind: 'allow',
-        input: { ...input, cwd: 基点, ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, config.readOnlyRoots) } : {}), shellTier: profile },
+        input: { ...input, cwd: 基点, ...(config.enableBashSandbox ? { sandbox: 沙箱规格(config.cwd, 取可及根()) } : {}), shellTier: profile },
       }
     }
 
@@ -813,14 +822,14 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 这条分界就是"只加读、不加写"的落点——同一个路径，`read` 放行、`write` 仍拒。
        */
       const 只读工具 = exec.meta?.readOnly === true
-      const 可及根 = 只读工具 ? [config.cwd, ...(config.readOnlyRoots ?? [])] : [config.cwd]
+      const 可及根们 = 只读工具 ? [config.cwd, ...取可及根()] : [config.cwd]
       // 逃逸检查（多 path 任一逃逸 → 拒）。**相对路径按执行基点解析**（不是边界根）：
       // 检查的那条路径必须**就是**随后要写/读的那条（`resolve(基点, p)`），否则检查的是一个
       // 别的路径（`<边界>/p`）——而真身判定（`isWithinDir` 的 canonicalize）就白做了。
       for (const path of paths) {
         const 绝对 = path === undefined || path === '' || isAbsolute(path) ? path : resolve(基点, path)
-        if (绝对 !== undefined && 绝对 !== '' && !可及根.some((根) => isWithinDir(根, 绝对))) {
-          const 说明 = 只读工具 && (config.readOnlyRoots?.length ?? 0) > 0 ? '（只读白名单里也没有它）' : ''
+        if (绝对 !== undefined && 绝对 !== '' && !可及根们.some((根) => isWithinDir(根, 绝对))) {
+          const 说明 = 只读工具 && 可及根们.length > 1 ? '（只读白名单里也没有它）' : ''
           /**
            * **跨根的「读」改成问一句，不再不问就拒**（刀60，spec/policy.md 演进节）。
            *
