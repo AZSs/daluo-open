@@ -568,6 +568,43 @@ describe('跨实例并发：闸按文件路径共享（issue #27）', () => {
     })
     expect((await EventLog.restore(file)).snapshot().map((e) => e.seq)).toEqual([1, 2])
   })
+
+  it('★ `restore` 与写闸共用一把锁：持闸期间不读，放闸后才完成（2026-12-04 审计）', async () => {
+    const file = await tempFile()
+    await (await EventLog.create(file)).append(createdEvent)
+
+    let 放闸!: () => void
+    const 持闸 = withLogLock(
+      file,
+      () =>
+        new Promise<void>((r) => {
+          放闸 = r
+        }),
+    )
+    let 完成 = false
+    const 恢复 = EventLog.restore(file).then((log) => {
+      完成 = true
+      return log
+    })
+    // 让 restore 走到排队口（它只能等闸，不能抢读）
+    await new Promise((r) => setTimeout(r, 20))
+    expect(完成, '持闸期间 restore 必须排队——否则它会读到闸内写者的中间态/被截断前的旧文件').toBe(false)
+    放闸()
+    await 持闸
+    expect((await 恢复).snapshot().map((e) => e.seq)).toEqual([1])
+  })
+
+  it('★ 残行修复后取身份：修出来的实例能继续写（身份不是截断前的旧值）', async () => {
+    const file = await tempFile()
+    await (await EventLog.create(file)).append(createdEvent)
+    // 手工造残行（模拟写一半被杀）
+    await writeFile(file, `${await readFile(file, 'utf8')}{"sessionId":"s1","seq":2,"ts":"2026`, 'utf8')
+
+    const log = await EventLog.restore(file, { onTruncated: () => undefined })
+    expect(log.snapshot().map((e) => e.seq), '残行不进事件列表').toEqual([1])
+    await log.append(事件(2, '修复后接着写'))
+    expect((await EventLog.restore(file)).snapshot().map((e) => e.seq), '盘上残行已截、新事件可读').toEqual([1, 2])
+  })
 })
 
 /**

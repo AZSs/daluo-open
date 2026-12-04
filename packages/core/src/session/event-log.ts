@@ -195,28 +195,44 @@ export class EventLog {
     // （同一份会话 = 同一条 seq 流：这是「订一次、跨多次 run 都收得到且 seq 承接」的机制）；
     // 未登记则现造一份（不登记：各造各的，无共享即无串扰）。
     if (isMemoryLogRef(file)) return EventLog.inMemoryLogs.get(file) ?? EventLog.createInMemory(file, opts)
-    let truncated: TornTailInfo | undefined
-    // 跳过的事实由 `loadEventsDetailed` **默认收集**并随返回值给出（见字段注释）：这里只透传 + 冻结，
-    // 回调降级为附加通道（调用方想当场提示才传）。
-    const { events, lastSeenSeq, ignored } = await loadEventsDetailed(file, {
-      onTruncated: (info) => {
-        truncated = info
-      },
-      ...(opts.onIgnored !== undefined ? { onIgnored: opts.onIgnored } : {}),
+    /**
+     * **整段进写闸**（2026-12-04 外部审计 `session-truth.md` 第 2、3 条）：读事件 → 截残行 → 取身份
+     * 与 `append` 共用同一把按路径分的锁，否则两个具体的病：
+     *
+     * ① 并发写者刚 `fsync` 的事件可能落在「我读到的事件列表」之后、`repairTornTail` 之前，
+     *    于是截断按**旧**行号切，把它一起截掉——写者以为落了盘，真相里却没有（静默丢事件）；
+     * ② 读事件与取身份之间有写入 ⇒ 我拿着**旧**身份接手新内容，之后自己的第一笔 `append` 会以
+     *    旧 size 比预期身份，把「文件被改过」误报成用户手改（fail loud 错报）或反过来放过真改动。
+     *
+     * 残余（如实记）：若写者在**残行修复之前**就 `append` 成功（残行还在、身份又对得上），修复仍会把
+     * 它的行一起截掉。这种顺序在旧实现里同样存在且更宽；彻底堵要给残行修复加「文件头/尾指纹」比对，
+     * 不在本笔射程（见 `TODO.md` U-39 的残余条目）。
+     */
+    return byKey(队列键(file), async () => {
+      let truncated: TornTailInfo | undefined
+      // 跳过的事实由 `loadEventsDetailed` **默认收集**并随返回值给出（见字段注释）：这里只透传 + 冻结，
+      // 回调降级为附加通道（调用方想当场提示才传）。
+      const { events, lastSeenSeq, ignored } = await loadEventsDetailed(file, {
+        onTruncated: (info) => {
+          truncated = info
+        },
+        ...(opts.onIgnored !== undefined ? { onIgnored: opts.onIgnored } : {}),
+      })
+      if (truncated) {
+        await repairTornTailRecorded(file, truncated) // 截掉残行 + 留账（G8-25）；不静默
+        opts.onTruncated?.(truncated)
+      }
+      // 身份在**截断之后**取（截断会改 size/mtime；先取身份等于接手一个已经过期的身份）。
+      return new EventLog(
+        file,
+        events.map(deepFreeze),
+        foldSession(events),
+        lastSeenSeq,
+        await fileIdentity(file),
+        opts.onAppend,
+        Object.freeze(ignored),
+      )
     })
-    if (truncated) {
-      await repairTornTailRecorded(file, truncated) // 截掉残行 + 留账（G8-25）；不静默
-      opts.onTruncated?.(truncated)
-    }
-    return new EventLog(
-      file,
-      events.map(deepFreeze),
-      foldSession(events),
-      lastSeenSeq,
-      await fileIdentity(file),
-      opts.onAppend,
-      Object.freeze(ignored),
-    )
   }
 
   /** 当前 fold 态（进程内运行态，可丢弃；与全量重放等价的证明见测试）。 */

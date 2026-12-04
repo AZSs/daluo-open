@@ -137,6 +137,7 @@
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
 | `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
 | `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（两轮对抗：`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`；第二轮补 `规范根`（realpath+resolve）挡变形/软链、包装表改形态表挡 `su -c`/`chroot`/`script -c`/`timeout`；第三轮据外部审计补「前置赋值不剥 ⇒ `FOO=1 git push` 绕过」；第四轮据同一批审计修命令扫描面：剥壳层数 2→剥不动为止（`env env env rm -r x` 原来解出 `env`）、内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道） |
+| `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、孤儿收尸只杀单 pid + 失败也删账、`async-agent.stop()` 先置 stopped 再 abort、守护审查按 root 缓存跨会话（无 TTL）、`assembly.ts:194` 工具组校验在 MCP 启动之后（抛错漏 `close`）、停顿看门狗 `suppressed` 生产未接线、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`stopReason` 丢 `aborted`、`jsonl` 短写未校验字节数、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2982,3 +2983,34 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
   先红 3 条（`//`、软链、`su -c`），修后 44 条绿；探针 `probe-adv2.ts` 复跑 **0 红**。
 - **说明项（不是缺陷）**：`readOnlyRoots` 直接给宽根仍放行（用户自写设置）；`workspace` + OS 沙箱时 bash 整体放行
   （既有语义）——「allow 侧没被带松」只能在规则层验（`sudo npm test` / `env A=1 npm test` / `bash -c "npm test"` 全 miss）。
+
+### `U-39` 外部只读审计四份的收口 🚧 进行中（2026-12-04）
+
+**性质**：仓库根出现四份**未跟踪**的只读审计文档（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` /
+`session-runtime.md`，写于 2026-12-04 10:21–10:24，方法为 `read`/`grep`/`glob` + 一条
+`node --experimental-strip-types`，**没跑测试也没跑构建**）。共约 30 条判定；我逐条读源码复核，
+分三档：**真且已修** / **真但本轮不修（登记）** / **不成立或属实现选择**。四份文档是只读输入，我不改也不 `git add`。
+
+**已修**（各自单独 commit，判据与先红记录在 commit message 里）：
+- `f4e66a0f` — 命令扫描面四补（详见 `U-38` 第四轮）：`bash-command-scan` 剥壳层数 2→剥不动为止、
+  内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道。
+- `restore` 进写闸 + 锁内取身份（`spec/event-log.md` 演进节）：读事件/截残行/取身份整段进 `byKey`。
+
+**真但本轮不修（登记，不假装已堵）**：
+- `jsonl.ts:322` 短写不校验字节数：`handle.write` 的返回值被丢掉就 `sync()` + `success = true` ⇒ 磁盘满/中断
+  时残文件被当成功。修法要改成按返回值循环写，属持久化热路径，单独一笔做。
+- `orphan-reaper.ts:148` 只 `process.kill(pid,'SIGTERM')`：无进程组、无 TERM→grace→KILL 升级，且**失败也删账**。
+  现成正确实现见 `tools/process-group.ts:96-101` 与 `tools/background.ts:339-357`。
+- `async-agent.ts:284` 先置 `status='stopped'` 再 `abort()`：abort 抛错时状态已改（顺序应反过来）。
+- `assembly.ts:194` 工具组目录校验在 MCP 启动（`~:139`）与索引打开（`:147-149`）**之后**才抛，
+  于是 `close()`（`:199-204`）在抛错路径上不可达 ⇒ 泄漏句柄。修法：校验提到启动之前。
+- `subagent.ts:189` 是 `createStallWatchdog` 唯一生产调用点、没传 `suppressed`：停顿检测在子代理
+  长时间等模型时可能误报（需要先确认 `suppressed` 的契约再接线）。
+- `revert` 只看最近 50 个快照（超出即不可回退，静默）；`fork` 建日志用 `wx` 与 `create` 语义重叠；
+  `stopReason` 丢 `aborted`；`tool-result-budget` 字数与码点两把尺子；`runner` 心跳断言放在整轮之后。
+- Anthropic `cachedTokens` 与 `promptTokens` 不是子集关系：计费、token 预算、压缩触发三处同源错，
+  改动面横跨三处，需要一次专门的核对。
+
+**不成立 / 属实现选择**：守护审查按 root 缓存跨会话（无 TTL）——缓存键就是 root，跨会话命中是设计意图；
+`run-registry` 无界 Map——进程内运行态（`CLAUDE.md` 原则 1 豁免），进程死即灭。
+**未核实**：约 20 条我还没逐条读到对应源码，不写成结论。
