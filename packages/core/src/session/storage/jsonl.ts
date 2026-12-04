@@ -298,14 +298,22 @@ export async function appendEvent(
  * （继续循环会变成死等；抛了才会走 `finally` 的回滚把这次 append 的字节撤掉）。
  */
 export async function 写完全(
-  句柄: { write(数据: string, ...其余: never[]): Promise<{ bytesWritten: number }> },
+  句柄: { write(数据: Buffer, ...其余: never[]): Promise<{ bytesWritten: number }> },
   数据: string,
 ): Promise<void> {
+  /**
+   * **按字节推进，就必须按字节切片**（2026-12-04 第三轮对抗自查抓到的真 bug）。
+   * 第一版写的是 `数据.slice(已写)` + `已写 += bytesWritten` —— 把**字节数**当**UTF-16 码元**索引用，
+   * 纯 ASCII 时两者相等所以判据全绿，一遇中文就错：`"中A"`（2 码元 / 4 字节）首轮落 3 字节 ⇒
+   * `已写=3 >= length=2` ⇒ 当场判「写完了」，而 `"A"` 一个字节都没出去。
+   * 现在统一在 `Buffer` 上做：`Buffer.from(...)` 之后 `length` 与 `bytesWritten` 是同一把尺子。
+   */
+  const 全部 = Buffer.from(数据, 'utf8')
   let 已写 = 0
-  while (已写 < 数据.length) {
-    const { bytesWritten } = await 句柄.write(数据.slice(已写))
+  while (已写 < 全部.length) {
+    const { bytesWritten } = await 句柄.write(全部.subarray(已写))
     if (!(bytesWritten > 0)) {
-      throw new Error(`EventLog: 写入返回 0 字节（已写 ${已写}/${数据.length}）——磁盘满或写入被拒，拒绝把残写入当成功`)
+      throw new Error(`EventLog: 写入返回 0 字节（已写 ${已写}/${全部.length}）——磁盘满或写入被拒，拒绝把残写入当成功`)
     }
     已写 += bytesWritten
   }
