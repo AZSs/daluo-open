@@ -15,6 +15,7 @@ import { Composer, type ComposerHandle } from './Composer.tsx'
 import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
 import { ModBand } from './ModBand.tsx'
 import { GoalBar } from './GoalBar.tsx'
+import { PlanBar } from './PlanCard.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
@@ -422,6 +423,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             onClear={() => { 目标操作('clear') }}
           />
         )}
+        {/* 执行计划常驻条（决策 91）：目标 → 计划 → 待确认，同一条带上，讨论/打断同一视野 */}
+        {thread.view === null ? null : <PlanBar todos={thread.view.todos} />}
         {permission === undefined ? null : (
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}

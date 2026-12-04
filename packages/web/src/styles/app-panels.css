@@ -563,6 +563,28 @@
 .goal-bar.done .goal-status { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--border)); }
 .goal-bar.paused { border-style: solid; border-color: var(--border-strong); background: var(--panel-2); }
 .goal-bar.paused .tag { color: var(--text-3); }
+/**
+ * 执行计划常驻条（`spec/web-ui.md` 决策 91）：与 GoalBar / QueueDock 同一条带、紧贴输入卡上方。
+ * 收起 = 一行（当前步骤 + N/M）；展开 = 全表，复用 `.plan-list`（样式在 `app-shell.css`）。
+ * 宽度/外距与 GoalBar 同口径（812px），否则三条带左右会错开。
+ */
+.plan-bar {
+  max-width: 812px; margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.plan-bar-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 11px;
+  font-size: 12px; color: var(--text-2); text-align: left;
+}
+.plan-bar-head .g { flex: 0 0 auto; color: var(--accent); font-size: 10.5px; }
+.plan-bar-head .pb-title { flex: 0 0 auto; font-weight: 600; color: var(--text); }
+.plan-bar-head .pb-step {
+  flex: 1; min-width: 0; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.plan-bar-head .pb-badge { flex: 0 0 auto; margin-left: auto; }
+.plan-bar .pb-chev { flex: 0 0 auto; color: var(--text-3); font-size: 10px; }
+.plan-bar .plan-list { border-top: 1px solid var(--border); }
 .plan-toggle {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; margin-right: 6px;
   border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text-2);
