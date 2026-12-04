@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 收孤儿, 孤儿账本路径, 组收干净, 组收安全, 组内成员, 读进程组号 } from '../../src/agent/orphan-reaper.ts'
+import { 收孤儿, 孤儿账本路径, 组收干净, 组收安全, 安全门, 组内成员, 读进程组号 } from '../../src/agent/orphan-reaper.ts'
 import { 读进程信息 } from '../../src/agent/proc-info.ts'
 
 /**
@@ -234,6 +234,15 @@ describe('孤儿收尸（G2-47）', () => {
     expect(组收安全(process.pid), '自己就是组长 ⇒ 不许按组收').toBe(false)
     expect(组收安全(undefined), '取不到组号 ⇒ 不许按组收').toBe(false)
     expect(组收安全(自己的组! + 100_000), '无关的组 ⇒ 允许').toBe(true)
+  })
+
+  posix('★ 安全门默认值只能是「否」：取不到自己的组号 ⇒ 不许按组（第四轮对抗）', async () => {
+    // 抽象成可注入的形式判：不知道自己在哪组时，无法排除「pgid 就是我们自己的组」。
+    // 探针（第四轮）指出第一版 `自己的组 === undefined || ...` 在取不到时**放行**——那是最坏的方向。
+    expect(安全门(123, undefined), '不知道自己的组 ⇒ 拒绝').toBe(false)
+    expect(安全门(123, 123), 'pgid 等于自己的组 ⇒ 拒绝').toBe(false)
+    expect(安全门(process.pid, 456), 'pgid 等于本进程 pid ⇒ 拒绝').toBe(false)
+    expect(安全门(123, 456), '无关的组 ⇒ 允许').toBe(true)
   })
 
   posix('★ 组内成员能真数出来（含同组子进程）', async () => {

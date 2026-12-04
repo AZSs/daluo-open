@@ -21,7 +21,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { 读进程信息 } from './proc-info.ts'
-import { 杀进程组, 进程组宽限毫秒 } from './process-group.ts'
+import { 杀pid, 进程组宽限毫秒 } from './process-group.ts'
 import { safeSideChannel } from '../session/storage/side-channel.ts'
 
 export interface 子进程记录 {
@@ -151,11 +151,19 @@ export function 组内成员(pgid: number): number[] | undefined {
  * - pgid 就是本进程的组；
  * - pgid 等于本进程 pid（自己就是组长）。
  */
-export function 组收安全(pgid: number | undefined): pgid is number {
+export function 安全门(pgid: number | undefined, 自己的组: number | undefined): boolean {
+  // **不知道自己属于哪个组时，必须拒绝按组收**（2026-12-04 第四轮对抗打出的洞）：第一版是
+  // `自己的组 === undefined || 自己的组 !== pgid` —— 取不到自己的组号就**放行**，而「不知道」正意味着
+  // 无法排除「pgid 就是我们自己的组」，那一发 `kill(-pgid)` 会把 daluo/测试进程连同收掉。
+  // 安全门的默认值只能是**否**。
   if (pgid === undefined) return false
   if (pgid === process.pid) return false
-  const 自己的组 = 读进程组号(process.pid)
-  return 自己的组 === undefined || 自己的组 !== pgid
+  if (自己的组 === undefined) return false
+  return 自己的组 !== pgid
+}
+
+export function 组收安全(pgid: number | undefined): pgid is number {
+  return 安全门(pgid, 读进程组号(process.pid))
 }
 
 /**
@@ -240,11 +248,19 @@ export async function 收孤儿(
     // 组号在**杀之前**取：组长一死就查不到了（而我们要等的正是「组里还有没有别人」）
     const pgid = 读进程组号(记录.pid)
     const 按组 = 组收安全(pgid)
-    杀进程组(记录.pid, 'SIGTERM')
-    if (按组) 杀组(pgid, 'SIGTERM')
+    /**
+     * **按组时只用 `杀组(pgid)`，不再调 `杀进程组(记录.pid)`**（第四轮对抗打出的第二个洞）：
+     * `杀进程组` 内部先 `kill(-pid)` —— 若账本里的 pid 恰好是**我们自己所在组的组长**
+     * （detached 失效、账本被手工改坏等异常），那一发就直接打到自己的组，安全门拦得住 `杀组`
+     * 却拦不住它。不按组时用 `杀pid`（只发那一个），同样不碰 `-pid`。
+     */
+    const 发 = (signal: NodeJS.Signals): void => {
+      if (按组) 杀组(pgid, signal)
+      else 杀pid(记录.pid, signal)
+    }
+    发('SIGTERM')
     if (!(await 等组退出(记录.pid, pgid, 进程组宽限毫秒))) {
-      杀进程组(记录.pid, 'SIGKILL')
-      if (按组) 杀组(pgid, 'SIGKILL')
+      发('SIGKILL')
       if (!(await 等组退出(记录.pid, pgid, 进程组宽限毫秒))) {
         报告.保留.push({ pid: 记录.pid, 原因: `TERM→KILL 之后仍在（可能被更高权限持有）—— 账留着，下次再收` })
         留下.push(记录)
