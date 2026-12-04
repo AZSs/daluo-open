@@ -112,3 +112,18 @@ REPL 脚本不能绕过；`tool-dispatch` 只把 fold 激活集传下去，不�
 `fold` 做并集去重 ⇒ **重复事件无害**；「空增量不写」只保证**串行**调用不重复落事件（并发窗口不承诺）。
 
 **契约**：`tools/activated.groups` 在 schema 层 `min(1)`（空事件不允许）；fold 对事件**内部**重复组也去重。
+
+## 演进：目录校验失败时要先把已起的资源收口（2026-12-04，外部审计 `session-runtime.md`）
+
+**问题**：`assembleTools` 的 `校验工具组目录` 排在 `mcpAssemblyFromEnv`（起 MCP 子进程）与
+`resolveSessionIndex` / `resolveDocIndex`（开索引句柄）之后。它抛错时函数直接退出，调用方拿不到
+`ToolAssembly` ⇒ `close()` 永不可达：MCP 子进程成孤儿、索引句柄泄漏。同类问题在 `搜索端点` 那边
+已经踩过一次（提前校验修掉了），但这条**提前不了**——组值可以写 MCP 工具名，校验必须等 MCP 工具并进来。
+
+**决定**：把收口抽成函数内 `收口()`（成功路径由调用方 `close()`、失败路径由 catch 调），
+`校验工具组目录` 包进 try；抛之前先 `await 收口()` 再原样 rethrow（保留原始错误，不替换成收口错误）。
+
+**判据**：`tool-groups.test.ts`「工具组目录校验失败 ⇒ 已注入的 LSP 被 close」——用注入面 `lsp.close`
+当可观测资源，撤回源码 ⇒ `expected +0 to be 1`（装配失败把资源留在外面）。
+
+**边界**：`lsp` 是调用方注入的，本函数只承诺「我起的我收」；`close()` 幂等性由各资源自己保证。

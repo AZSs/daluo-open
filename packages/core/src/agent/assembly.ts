@@ -189,18 +189,33 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
      */
     ...(搜索端点 === undefined ? [] : [createWebSearchTool({ url: 搜索端点, ...(env.DALUO_WEB_SEARCH_KEY?.trim() ? { key: env.DALUO_WEB_SEARCH_KEY.trim() } : {}) })]),
   ]
-  // 工具组声明**只在全量装配目录校验一次**（`V-07` P0）：组值里写了不存在的工具名在启动时 fail loud；
-  // 子会话（验证者/子代理/角色/workflow node）的工具面是收窄子集，**不再重复校验**。
-  校验工具组目录(env.DALUO_TOOL_GROUPS, tools.map((t) => t.name))
+  /** 收口：装配出来的资源只在这里关一次（成功路径由调用方 `close()`，失败路径由下面的 catch）。 */
+  const 收口 = async (): Promise<void> => {
+    await lsp?.close()
+    mcp?.close()
+    sessionIndex?.close()
+    docIndex?.close()
+  }
+  /**
+   * 工具组声明**只在全量装配目录校验一次**（`V-07` P0）：组值里写了不存在的工具名在启动时 fail loud；
+   * 子会话（验证者/子代理/角色/workflow node）的工具面是收窄子集，**不再重复校验**。
+   *
+   * **必须在 try 里**（2026-12-04 外部审计 `session-runtime.md`）：这道校验只能排在 MCP 工具并进来
+   * **之后**（组值可以写 MCP 工具名，提前校验会把它们误判成不存在），而那时 MCP 子进程、会话索引、
+   * 文档索引都已经起来了。裸抛 ⇒ 调用方拿不到 `ToolAssembly` ⇒ `close()` 永不可达，MCP 子进程成孤儿、
+   * 索引句柄泄漏。所以抛之前先把已起的收掉再原样 rethrow（与本函数头 `搜索端点` 那条纪律同一目的：
+   * 那一条能提前就提前，这一条提前不了就兜住）。
+   */
+  try {
+    校验工具组目录(env.DALUO_TOOL_GROUPS, tools.map((t) => t.name))
+  } catch (错误) {
+    await 收口()
+    throw 错误
+  }
   return {
     tools,
     ...(lsp ? { probe: lsp.probe } : {}),
     ...(sessionIndex ? { sessionIndex } : {}),
-    close: async () => {
-      await lsp?.close()
-      mcp?.close()
-      sessionIndex?.close()
-      docIndex?.close()
-    },
+    close: 收口,
   }
 }

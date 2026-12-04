@@ -267,6 +267,32 @@ describe('[P0] 工具名校验只在全量装配目录做一次（收窄子 run 
   })
 })
 
+describe('★ 校验抛错时已起的资源必须收口（2026-12-04 外部审计 `session-runtime.md`）', () => {
+  it('工具组目录校验失败 ⇒ 已注入的 LSP 被 close，句柄不泄漏', async () => {
+    const { assembleTools } = await import('../../src/agent/assembly.ts')
+    let 关闭 = 0
+    const lsp = {
+      tool: 文器('lsp_tool'),
+      probe: async () => '',
+      close: async () => {
+        关闭 += 1
+      },
+    }
+    // 前置：组值里写一个不存在的工具名 ⇒ 装配尾部 fail loud（改前：抛在这里，close() 永不可达）
+    await expect(
+      assembleTools({
+        cwd: process.cwd(),
+        env: { ...process.env, DALUO_TOOL_GROUPS: JSON.stringify({ g: ['nope_tool'] }) },
+        lsp,
+        enableMcp: false,
+        enableSessionIndex: false,
+        enableDocIndex: false,
+      }),
+    ).rejects.toThrow(/不存在的工具名/)
+    expect(关闭, '装配失败不该把已起的资源留在外面').toBe(1)
+  })
+})
+
 describe('[P1-1] REPL 内层也受工具组门约束（executeCall 单一实现）', () => {
   it('★ 脚本里调未激活的 hidden_tool ⇒ 被拒，工具 run 零调用', async () => {
     process.env.DALUO_TOOL_GROUPS = JSON.stringify({ k: ['hidden_tool'] })
