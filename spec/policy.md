@@ -755,6 +755,22 @@ deny 穿透的目标是「用户写的规则别被一层最普通的包装当摆
 `workspace` 档 + 有 OS 沙箱时 bash 整体放行（`policy.ts` 既有语义）——所以「allow 侧没被带松」
 只能在**规则层**验（`命中权限规则` 对 `sudo npm test` / `env A=1 npm test` / `bash -c "npm test"` 全 miss）。
 
+## 演进：命令替换的引号状态机要认双引号（2026-12-04 第三轮对抗）
+
+**问题**：`取命令替换` 只跟踪**单引号**状态。于是 `echo "don't $(poweroff)"` 里那个撇号把状态翻成
+「单引号中」，其后整段 `$(…)` 再也不被摊开 —— 危险表完全看不见 `poweroff`（真 shell 里双引号内的
+`'` 只是个普通字符）。同一族还有「双引号里的替换要照常执行」这半边：不能被误当成字面量。
+
+**决定**：加 `double` 状态。`'` 只在**不在双引号里**时翻单引号状态；`"` 翻转自身；两者都不阻挡
+`$(…)` / 反引号的摊开（单引号里才挡）。
+
+**判据**：`danger-patterns.test.ts`「双引号里的撇号不许把其后的命令替换关掉」——3 条正
+（`don't`/`it's` 包裹的 `poweroff`/`halt`）+ 1 条反（`echo '$(poweroff)'` 单引号里不执行）。
+撤回 ⇒ `echo "don't $(poweroff)": expected undefined to be 'system-power'`。
+
+**同时更正一条误判**：`shutdown` 已不在模式表里（`U-37` 删内置硬墙时只剩 `poweroff`/`halt`），
+所以「`$(shutdown …)` 该命中」是判据写错，不是代码缺。
+
 ## 演进：deny 要看命令替换（2026-12-04 第三轮对抗）
 
 **问题**：用户写了 `{ action: 'deny', tool: 'bash', prefix: 'rm' }`，`echo "$(rm x)"` 却是 **allow**：
