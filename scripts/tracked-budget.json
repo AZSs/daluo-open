@@ -5,7 +5,7 @@
   },
   "scopes": {
     ".scratch/": 27262976,
-    "spec/": 5570560,
+    "spec/": 3565158,
     "TODO-archive/": 3145728
   },
   "notes": [
@@ -24,6 +24,13 @@
     {
       "date": "2026-12-04",
       "reason": "U-39 两笔演进节（`spec/event-log.md` 的 restore 进写闸、`spec/orphan-reaper.md` 的按组收尸）把 spec/ 顶过 5.25MiB；实测余量只剩 173 字节，压到再短也放不下（这两节记录的是**判定变更**，不是可选说明）。本轮按账本规则「向上放要显式改这里并留 note」上调至 5.3125MiB（+64KiB）：**这是一次性入账，不是新的余量**——下一次再超，按上一笔 note 的裁口清 `spec/*-history.md`（当前 `web-ui-history.md` 376KB、`agent-parity-roadmap-history.md` 256KB），不是继续放。"
+    },
+    {
+      "date": "2026-12-04",
+      "reason": "**`spec/` 改成两本账**（不再是一块块上调）。上一条 note 把 spec/ 顶到 5.3125MiB 只是把问题推后：300 份文件里正文 201 件 3.32MiB、`*-history.md` 99 件 1.93MiB，两者性质完全不同（正文是活契约、要跟实现同 commit 改；history 是审计证据、只写不改），用同一把尺量必然反复顶天花板。现在 `spec/` 那本只算**正文**（上限 3.40MiB，实测 3.32MiB），`patterns` 里 `spec/*-history.md` 单列一本（上限 2.00MiB，实测 1.93MiB）；命中模式的文件**不再计入** `scopes`，一本账一个口径、同一份字节不重复计。规则：模式账**只降不升**，超了只能合并或删已被推翻的段落（先看 `web-ui-history.md` 367KB 与 `agent-parity-roadmap-history.md` 250KB，这两个占 history 的 32%）。"
     }
-  ]
+  ],
+  "patterns": {
+    "spec/*-history.md": 2097152
+  }
 }

@@ -537,11 +537,25 @@ ${注入违规 ? "  { description: `当前目录 ${process.cwd()}` },\n" : ''}]
     违规退出码: 1,
     失效退出码: 2,
     造夹具(根, 注入违规) {
-      // 受检面 = `git ls-files` 的 tracked 文件（下限 100）。合法：120 个小文件、总量/分项都在上限内；
-      // 注入违规：`.scratch/` 塞一个超上限的文件 —— 正是「过程产物把 tracked 体积吃掉」的形状。
-      写文件(根, 'scripts/tracked-budget.json', JSON.stringify({ redline: { totalBytes: 100_000 }, scopes: { '.scratch/': 1_000 } }) + '\n')
+      // 受检面 = `git ls-files` 的 tracked 文件（下限 100）。合法：120 个小文件、总量/分项/模式账都在上限内；
+      // 注入违规：`.scratch/` 塞一个超上限的文件 —— 正是「过程产物把 tracked 体积吃掉」的形状；
+      // 另塞一个超模式下限的 `spec/*-history.md` —— 两本账（`scopes` / `patterns`）都要能红。
+      写文件(
+        根,
+        'scripts/tracked-budget.json',
+        JSON.stringify({
+          redline: { totalBytes: 100_000 },
+          scopes: { '.scratch/': 1_000, 'spec/': 1_000 },
+          patterns: { 'spec/*-history.md': 2_000 },
+        }) + '\n',
+      )
       for (let i = 0; i < 120; i += 1) 写文件(根, `src/f${i}.ts`, 'x')
-      if (注入违规) 写文件(根, '.scratch/big.bin', 'x'.repeat(5_000))
+      写文件(根, 'spec/a.md', 'x'.repeat(500))
+      写文件(根, 'spec/a-history.md', 'x'.repeat(800))
+      if (注入违规) {
+        写文件(根, '.scratch/big.bin', 'x'.repeat(5_000))
+        写文件(根, 'spec/b-history.md', 'x'.repeat(3_000))
+      }
       // **净化 GIT_***：从 pre-commit 钩子跑时环境里有 GIT_DIR/GIT_INDEX_FILE，
       // 不净化的话 `git init/add` 会作用到真实仓而不是夹具（本闸实测踩到：夹具红了却拿到 0）。
       const 洁净env = Object.fromEntries(Object.entries(process.env).filter(([名]) => !名.startsWith('GIT_')))
