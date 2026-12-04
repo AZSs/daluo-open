@@ -183,11 +183,11 @@ describe('本会话总是允许：授予真的免掉后续确认（真通道 + �
     const registry = new ToolRegistry()
     registry.register(bashTool)
 
-    const out = await 跑bash(decision, registry, { command: 'rm -rf /' }, undefined, false, grants)
-    // 被 `DEFAULT_FORBIDDEN_RULES` 的 program 规则拦下（`bash 规则禁止 rm`）——**关键是「被拒」**，
-    // 且这条拒绝发生在 ask 之前（授予连问的机会都没有，更谈不上放行）。
+    const out = await 跑bash(decision, registry, { command: 'cat /home/u/.ssh/id_rsa' }, undefined, false, grants)
+    // 被凭据短名单拦下（`读凭据类文件`）——**关键是「被拒」**，且这条拒绝发生在 ask 之前
+    // （授予连问的机会都没有，更谈不上放行）。2026-12-04 删内置硬墙后，凭据与逃逸是 bash 仅剩的 deny。
     expect(JSON.stringify(out)).toContain('权限拒绝')
-    expect(JSON.stringify(out)).toContain('rm')
+    expect(JSON.stringify(out)).toContain('凭据')
     await decision.fiber.dispose()
   })
 })

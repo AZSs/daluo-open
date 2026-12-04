@@ -102,7 +102,7 @@ export function parseProfileEnv(env: Record<string, string | undefined>): Policy
  * 只能自己绕路；误报（例如只读命令里出现 `.env` 字样）在会话里表现为**反复卡住**。
  * 用户要的是一条「我信这个仓库，别再问我」的路。
  *
- * **它不是「不设防」**：policy 的硬墙（工作区外写、`.git` 写、危险命令 blocklist）、工具参数校验、
+ * **它不是「不设防」**：policy 仍在的 deny（跨根写、`.git` 写、凭据短名单、逃逸）、工具参数校验、
  * `--trust` 的目录边界全都照旧，少掉的**只有执行前那一次 LLM 审查**。
  *
  * 与既有先例同款（`DALUO_SESSION_AUTO_TITLE` / `DALUO_PLUGINS` / `DALUO_INVARIANTS`）：

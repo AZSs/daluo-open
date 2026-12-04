@@ -798,11 +798,18 @@ deny 复用、review 每次都问（confirm 两次）；`reuseVerdicts:false` �
 （档显示「完全放开」、卡是 `curl|sh` 确认、且那条命令里根本没有真的管道执行，见
 `postmortem/0018-danger-table-vs-full-access.md`），口径收口为：
 
-- **`danger-full`（完全放开）= 危险模式**：`ask` 类危险命令不问（落回正常处置，用户显式 `ask` 规则仍会问）；
-  本轮不改的是**硬墙**——`deny` 类模式与 `DEFAULT_FORBIDDEN_RULES` 在任何档下都拒。
+- **`danger-full`（完全放开）= 危险模式**：`ask` 类危险命令不问（落回正常处置，用户显式 `ask` 规则仍会问）。
 - **`workspace` / `read-only`**：危险命令照旧每次确认（三按钮，无会话授予）。
 - 缺省档就是 `danger-full`，所以缺省配置下危险命令**不再产生确认**；`Composer.tsx` 的档位说明
   （「不限路径 · 不审查」）与事实一致，无需改文案。
 
 与既有「`guardianEnabled: 现档() !== 'danger-full'`」同一判据：档位名就是总开关，新层若要拦人，
 必须先改档名的语义（或明确写出「这是本档不生效的对例外」），不能各层自行决定。
+
+**当天下午的追改（2026-12-04，用户定稿「对表 DSH，删掉内置硬墙」）**：上面「硬墙不动」那句也撤了——
+内置 `rm -rf` / `chmod -R` / `chown -R` 的 deny 规则、`DEFAULT_FORBIDDEN` 的 5 条子串、以及危险模式表的 `deny` 处置
+全部删除；表只产生 `ask`，且它在完全放开档同样不问（只剩 `danger-patterns.ts` 的 ask 与 `policy.ts` 的
+`DEFAULT_BASH_ASK_RULES` 一条 `rm -r`，两者同一条降级口径）。仍会拒的是与命令形态无关的那几道：
+越界写、凭据短名单、逃逸门、plan 只读、用户自配的 `forbiddenCommands` / `{action:'deny'}` 规则。
+后果如实记：完全放开档下 `rm -rf /`、fork 炸弹、`mkfs`、关机**会真的执行**。
+口径与证据见 `spec/policy.md` 末尾「演进（2026-12-04）：对表 DSH 删掉内置硬墙」。

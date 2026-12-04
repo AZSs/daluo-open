@@ -118,8 +118,10 @@ describe('撬不动硬墙（AC-4 后半句）', () => {
     const 调 = (command: string) =>
       policy({ toolCallId: 'c1', toolName: 'bash', input: { command }, meta: { shell: true } as ToolMetadata })
 
-    // deny 在放行规则之前 return —— 技能声明撬不动它
-    expect(调('rm -rf /').kind).toBe('deny')
+    // deny 在放行规则之前 return —— 技能声明撬不动它。
+    // 2026-12-04 删内置危险命令硬墙后，bash 上仍有的 deny 是「凭据短名单」与「逃逸」：
+    // 这两条与「技能声明了什么」无关，`bash(*)` 撬不动。
+    expect(调('cat /home/u/.ssh/id_rsa').kind).toBe('deny')
     // 放行一侧确实生效（这不是 deny 的漏网，而是它该走的那条路）
     expect(调('git diff --stat').kind).toBe('allow')
   })

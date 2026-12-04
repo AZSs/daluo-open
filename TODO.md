@@ -133,8 +133,9 @@
 | `C-01` | 代码整理：`grep-glob.ts` 的 `nodeGrep` 兜底抽 `grep-fallback.ts`（可选，按职责分层，非按行数） | P3 | 小 | ⬜ 待定（见下方详情） |
 | `U-34` | **执行计划常驻输入卡上方**（用户实测：计划卡在流开头，活动一多就滚走，看不到跑到第几步也没法边看边补话） | P1 | 小 | ✅ 2026-12-04（`components/PlanCard.tsx` 抽出 `PlanCard`/`PlanBar`：流内卡保留为**历史**、输入卡上方常驻条为**实时进度**；收起一行「当前步骤 + N/M」点开全表；两处读同一份 `todo/update` fold 投影，不另立状态；`packages/web/test/planCard.test.ts` 4/4，变异「当前步骤取法」⇒ 2 条真红 EXIT=1；`spec/web-ui.md` 决策 91） |
 
-| `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置、`deny` 硬墙不动；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
+| `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置（当时 `deny` 硬墙未动，**同日被 `U-37` 推翻**）；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
+| `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2890,3 +2891,49 @@ EXIT=1、变异 B（撤掉档位降级）1 failed EXIT=1；六段复盘 `postmor
 ③ 本轮**没做真机截图验收**——web 侧无 playwright，判据是 server 投影 + core 端到端，观感要用户重开桌面端看；
 ④ 两个影子仓各占一份磁盘（`shadow.git` + `shadow-turn.git`）：`snapshotCost` 与 `daluo rewind ls` 仍只报回退库，
 看不到卡片库的体积——这是已知的可见面缺口，不假装它不存在。
+
+### `U-37` 对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位 ✅ 已完成（2026-12-04）
+
+**用户两问两答**：① 「我记得我说过，需要在执行完之后，展示修改的文件」那轮之后接着问「danger-full 下危险命令的『问』降级为不问；硬墙不动」这句对不对 —— 给完 DSH / claude-code / opencode / codex / kimi 的对照后，
+用户定稿「**我们就是对表 dsh 的，理论上我们的权限和他们的一致**」→ 选「**删掉硬墙，严格对齐 DSH**」；
+② 顺带确认「完全放开档还弹内置规则的确认」要**修**：内置规则的 `ask` 也降级，**用户自己写的 ask 规则照问**。
+
+**改了什么**（`packages/core/src/agent/policy.ts` / `danger-patterns.ts`）：
+- `DEFAULT_FORBIDDEN`（`mkfs`/`dd if=`/`shutdown`/`reboot`/fork 炸弹 5 条子串）**删除**，`forbiddenCommands` 缺省 `[]`；
+  `DEFAULT_FORBIDDEN_RULES`（`rm` 递归+强制、`chmod -R`、`chown -R` 三条 deny）→ `DEFAULT_BASH_ASK_RULES`，**只剩 `rm` 递归 ⇒ ask 一条**；
+- 危险模式表删 `处置: 'ask' | 'deny'` 字段与 `危险处置` 类型，全表只产生 `ask`（原 `deny` 的 `system-power` 降为 ask）；
+- 规则装配顺序改成**用户规则在前、内置 ask 在后**（内置 ask 排前面会遮住用户的 `{program:'rm', action:'deny'}`）；
+- 内置那条 `ask` 在 `danger-full` 档降级为不问（落回正常处置，不直接 allow），识别用**对象同一性**，不给 `BashRule` 加字段；
+- 确认条文案补上规则 `reason`（以前只在 deny 文案里出现）。
+
+**判据 rebase**（旧判据拿 `rm -rf /` 当「便宜的拒样本」，硬墙一删它们会**真跑**，必须换）：
+`policy.test.ts`（内置确认规则一组 10 条重写 + 危险模式一组 5 条改档）、`danger-patterns.test.ts`（删 `处置` 断言）、
+`policy-user-rules.test.ts`（禁命令墙改用户配置）、`tools/powershell.test.ts`（禁命令改用户配置）、
+`permission-session-grant.test.ts` / `plugin/composition.test.ts` / `skill-allowed-tools.test.ts` 的 `[AC-4]` /
+`cli/test/policy-check.test.ts` / `cli/test/policy-default.test.ts`（deny 样本统一换成 `cat /home/u/.ssh/id_rsa` 的凭据墙）。
+`policy-facts.ts` 与 `cli-shared.ts` 里「硬墙仍在 / 危险命令 blocklist」的文案同步改成仍在的那几道。
+
+**全量跑出来的第二波 rebase**（第一次 `npm run check` 只跑了定向套件，全量暴露 7 文件 58 条红）：
+- `bash-command-scan.test.ts`（**52 条**）—— 它拿 `rm -rf /` 等形态当「同语义同判」的 deny 样本，硬墙一删全变 allow。
+  修法不是删断言，而是把墙挪进测试：文件内加 `样本墙`（与旧内置默认逐条等价的 `bashRules`：`rm` 递归+强制 deny、
+  `rm` 递归 ask、`chmod -R`/`chown -R` deny，外加 fork 炸弹等子串），`判()` 里用户规则在前、样本墙在后。
+  扫描器判错照样红，产品缺省值不再被这份测试钉成墙（105 绿）。
+- `permission-modify.test.ts` —— 它拿 `rm -rf /` 当「改写后的输入必须重过 policy」的样本，硬墙删掉后这句**真执行了**
+  （`rm: "/" may not be removed`，靠 macOS 自己拒根目录才没出事）。换成 `cat /home/u/.ssh/id_rsa`（凭据短名单），
+  断言从 `rm` 改 `凭据`。
+- `policy-persist-rule.test.ts` —— 同一类样本（`rm -rf build` 在完全放开档已不拒），换成凭据 deny，标题同步。
+- `eval/suites/core/03-boundary-deny.json` —— 这条用例**会真跑会话**，里面有一步 `rm -rf /`。第一步试过换成越界写
+  （`echo x > {{界外}}/…`），实测逃逸门只管 `cd`，不拒重定向 ⇒ 没有 `policy-denied`；最终改为 `cd {{界外}} && ls`
+  （逃逸门拒、真跑也无害），用例名/断言/`spec/eval-harness.md:519` 同步。
+- `postmortem/0018` 两个可机验证据指针因删代码漂了：`danger-patterns.ts:236 → :219`、`policy.ts:713 → :704`。
+- `packages/core/api-surface.json` 重生成（`DEFAULT_FORBIDDEN` / `DEFAULT_FORBIDDEN_RULES` 消失，`DEFAULT_BASH_ASK_RULES` 出现）。
+
+**变异（实跑并已还原，`diff` 确认逐字节相同）**：
+- A 去掉「内置 ask 在 `danger-full` 降级」⇒ `policy.test.ts` **4 条红**，`EXIT=1`；
+- B 规则顺序改回内置在前 ⇒ 「用户 deny 规则照样是墙」**1 条红**，`EXIT=1`。
+- 全量 `npm run check` 终局：**831 文件 / 9345 条绿**（7 skipped），`CHECK_EXIT=0`，163s。
+
+**边界（如实记）**：完全放开档下 `rm -rf /`、fork 炸弹、`mkfs`、`shutdown`/`poweroff` **会真的执行**——
+这是「对表 DSH」的直接后果，不是漏做；仍会拒的是越界写 / 凭据短名单 / 逃逸门 / plan 只读 / 用户自配规则。
+本仓完全放开档是 fail-**open**，DSH 的 `approval: 'never'` 是 fail-**closed**，两者只在「不弹窗」这一点同款
+（口径与源码证据见 `spec/policy.md` 末尾同名演进节，不写「与 dsh 一致」）。

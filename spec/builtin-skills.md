@@ -37,7 +37,7 @@
 - AC-1：假设注册表里只有 fs provider，当装配过程加入内置 provider，则技能列表出现 `code-review` 且来源标注 `bundled`。
 - AC-2：假设项目里有同名技能 `code-review`，当列表合并完成，则胜出的是项目那份、内置那份不覆盖也不报错，且 `resourceBase` 指向项目目录。
 - AC-3：假设内置技能声明了 `disable-model-invocation: true`，当渲染模型侧技能清单，则清单里不含它；当显式按名调用，则正文仍能加载。
-- AC-4：假设技能声明 `allowed-tools: bash(git diff*), read`，当该技能被加载，则加载期内 `bash git diff --stat` 命中 allow 规则，而 `bash rm -rf /tmp/x` 仍按原策略判定，不被这条放行。
+- AC-4：假设技能声明 `allowed-tools: bash(git diff*), read`，当该技能被加载，则加载期内 `bash git diff --stat` 命中 allow 规则，而 `bash cat ~/.ssh/id_rsa` 仍按原策略判定（凭据 deny），不被这条放行。2026-12-04 起危险命令只有 ask 且完全放开档不问，故后半句改用**与档位无关的 deny** 来钉。
 - AC-5：假设技能已经加载并生效，当本次 run 结束，则临时规则随 run 一起消失，同名命令再次判定不再命中 allow。
 - AC-6：假设宿主给本次 run 注入了命令执行器，且技能正文有独立一行 `` !`echo hi` ``，当加载技能，则该行被替换成 `hi`；假设同一段文字位于 ``` 围栏代码块内，则原样保留、不执行。
 - AC-7：假设注入了执行器且插值命令退出码非 0，当加载技能，则正文保留该命令并附 `[命令失败：…]` 注记；假设输出超过长度上限，则截断并标注被截断。
@@ -107,7 +107,7 @@
   与插件链同一份判据）；ask/deny 与低档只注记「未执行」。
 - **未接**：无（CLI/TUI/Web/headless 四个入口的斜杠语义都已接；Web 菜单补全已由 `GET /skills` + 前端合并完成）。
 - **已知风险（按 CC 原义接受）**：`allowed-tools` 对**任何来源**的技能都生效，包括项目里第三方写进
-  `.claude/skills` 的 SKILL.md。缓解手段是 deny 优先 + 危险命令硬墙（AC-4 后半句已钉），
+  `.claude/skills` 的 SKILL.md。缓解手段是 deny 优先 + 凭据/逃逸硬墙（AC-4 后半句已钉），
   要连这条也不接受，得给技能加来源信任门（未做，也不在本 spec）。
 
 ## 边界情况

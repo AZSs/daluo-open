@@ -46,8 +46,8 @@ id=remote-pipe-shell）」的卡片，三个按钮只有【允许一次 / 改后
 - 变异 A（管道级匹配改回 `test(命令)`）⇒ `danger-patterns.test.ts` 1 failed / 31 passed，EXIT=1 [证据: file postmortem/logs/0018-mutation-a-red.txt:41]
 - 变异 B（撤掉 `danger-full` 降级，改回「任何档都问」）⇒ `policy.test.ts` 1 failed，EXIT=1 [证据: file postmortem/logs/0018-mutation-b-red.txt:115]
 - 修复落点①：扫描器 `剥heredoc` 把正文当数据（未引号定界符则收集 `$(…)`）[证据: file packages/core/src/agent/bash-command-scan.ts:609]
-- 修复落点②：危险模式管道级改测剥离后的文本 [证据: file packages/core/src/agent/danger-patterns.ts:236]
-- 修复落点③：`danger-full` 档降级落回正常处置（不直接 allow，显式 `ask` 规则仍问）[证据: file packages/core/src/agent/policy.ts:713]
+- 修复落点②：危险模式管道级改测剥离后的文本 [证据: file packages/core/src/agent/danger-patterns.ts:219]
+- 修复落点③：`danger-full` 档降级落回正常处置（不直接 allow，显式 `ask` 规则仍问）[证据: file packages/core/src/agent/policy.ts:704]
 
 ## Root cause
 

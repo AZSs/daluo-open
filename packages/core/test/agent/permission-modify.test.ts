@@ -63,12 +63,14 @@ async function 跑(
 
 describe('改后批准（modify）：吃透「改写后的输入」这条边界', () => {
   it('★ 改写后的输入**必须重过 policy**：改成命中封禁规则 ⇒ 拒，且不执行', async () => {
-    const c = 通道(() => ({ kind: 'modify', input: { command: 'rm -rf /' } }))
+    // 样本用**凭据短名单**（`~/.ssh/id_rsa` 一类）：它是删掉内置危险命令硬墙之后仍在的 deny，
+    // 且万一「重过 policy」坏了也不会真删东西（旧样本 `rm -rf /` 在硬墙删除后会**真执行**）。
+    const c = 通道(() => ({ kind: 'modify', input: { command: 'cat /home/u/.ssh/id_rsa' } }))
     const { out } = await 跑('echo alpha', c.fn, ['echo alpha'])
     // 参考 `permission-flow.ts:240-255` 的原文：「修改后的输入不能沿用修改前的权限结果」——
     // 用户一次「批准」不许把自己/agent 送过封禁规则。
     expect(JSON.stringify(out)).toContain('改后的输入命中策略拒绝')
-    expect(JSON.stringify(out)).toContain('rm')
+    expect(JSON.stringify(out)).toContain('凭据')
   })
 
   it.skipIf(!有可用POSIX壳()) ('★ 重检**仍是 ask** ⇒ 再问一轮（不是「改了就放」）；最终用**改写后的命令**真执行', async () => {

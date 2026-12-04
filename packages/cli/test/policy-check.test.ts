@@ -24,12 +24,14 @@ afterEach(async () => {
 })
 
 describe('daluo policy check（权限预检）', () => {
-  it('★ deny：内置禁命令规则命中 ⇒ 拒绝 + 点名规则（不问人、不执行）', async () => {
+  it('★ deny：凭据短名单命中 ⇒ 拒绝 + 说清理由（不问人、不执行）', async () => {
     const cwd = await tempDir()
-    const r = await runPolicyCheckCommand({ args: ['check', 'rm -rf /'], cwd, env: {} })
+    // 2026-12-04 删内置危险命令硬墙后，`rm -rf /` 在完全放开档是「放行」——预检的 deny 样本
+    // 改用与档位无关的凭据墙（`spec/policy.md` 的 deny 清单里仍有的那条）。
+    const r = await runPolicyCheckCommand({ args: ['check', 'cat /home/u/.ssh/id_rsa'], cwd, env: {} })
     expect(r.exitCode).toBe(0)
     expect(r.out, '三态要给结论').toContain('结论：**拒绝**')
-    expect(r.out, '要点名是哪条规则拦的').toContain('bash 规则禁止')
+    expect(r.out, '要说清是哪类墙拦的').toContain('凭据')
     expect(r.out, '并说清「不会问人」').toContain('也不会问人')
   })
 

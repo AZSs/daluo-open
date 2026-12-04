@@ -75,11 +75,11 @@ describe('allow-persist 的规则：bash 用整条命令、跨根读用目录', 
     expect(选项(结果).some((o) => o.optionId === 'allow-session')).toBe(true)
   })
 
-  it('★ 声明了但它**没有可表达的规则**时也不出现：plan 只读约束（不可会话记忆）', () => {
+  it('★ 声明了但它**没有可表达的规则**时也不出现：凭据 deny（不可会话记忆）', () => {
     const 结果 = 政策({ 可持久化规则: true, profile: 'danger-full' })(
-      call('bash', { command: 'rm -rf build' }),
+      call('bash', { command: 'cat /home/u/.ssh/id_rsa' }),
     )
-    // danger-full 下这条被禁命令规则拒了（硬墙），根本没有 ask——顺带钉住「拒上不能有按钮」
+    // danger-full 下这条被凭据短名单拒了（与档无关的 deny），根本没有 ask——顺带钉住「拒上不能有按钮」
     expect(结果.kind).toBe('deny')
     expect(选项(结果)).toEqual([])
   })

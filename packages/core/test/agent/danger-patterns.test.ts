@@ -43,13 +43,12 @@ describe('危险命令模式表 · 表自身', () => {
     expect(表ids, '模式表与用例表必须一一对应').toEqual(用例ids)
   })
 
-  it('★ id 唯一、理由非空、处置闭集、判定面至少一个', () => {
+  it('★ id 唯一、理由非空、判定面至少一个（表里只有 ask，没有处置字段）', () => {
     const ids = new Set<string>()
     for (const 模式 of 危险命令模式) {
       expect(ids.has(模式.id), `id 重复：${模式.id}`).toBe(false)
       ids.add(模式.id)
       expect(模式.reason.trim().length, `${模式.id} 必须有可读理由`).toBeGreaterThan(0)
-      expect(['ask', 'deny'], `${模式.id} 处置越界`).toContain(模式.处置)
       expect(模式.层 !== undefined || 模式.文本 !== undefined, `${模式.id} 没有判定面`).toBe(true)
     }
   })
@@ -75,7 +74,7 @@ describe('危险命令模式表 · 绕过面（结构判不了 / 引号 / 内层
 
   it('★ 包装链不遮硬拒：env 包着的关机命令仍命中 deny 模式', () => {
     expect(命中('env FOO=1 poweroff')?.模式.id).toBe('system-power')
-    expect(命中('env FOO=1 poweroff')?.模式.处置).toBe('deny')
+    expect(命中('env FOO=1 poweroff')?.模式.id).toBe('system-power')
   })
 
   it('★ 内层命令（bash -c）：内层危险命令也要看见', () => {
@@ -95,7 +94,7 @@ describe('危险命令模式表 · 绕过面（结构判不了 / 引号 / 内层
     expect(命中('cp ./hosts.bak /etc/hosts')?.模式.id).toBe('write-etc')
   })
 
-  it('★ rm -rf 不在这张表里（它由 DEFAULT_FORBIDDEN_RULES 硬拒；表不重复兜）', () => {
+  it('★ rm -rf 不在这张表里（它以前由内置规则硬拒；2026-12-04 硬拒已删，表仍不重复兜）', () => {
     expect(命中('rm -rf node_modules')).toBeUndefined()
   })
 })
