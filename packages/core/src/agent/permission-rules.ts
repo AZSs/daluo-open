@@ -27,6 +27,7 @@ import { isWithinDir } from './bash-escape.ts'
 import { tokenizeCommand } from './bash-rules.ts'
 import { 切链式段, 段可匹配 } from './bash-chain.ts'
 import { splitSegments } from './bash-escape.ts'
+import { 扫描命令, type 命令段 } from './bash-command-scan.ts'
 import { resolveToolName } from './tool-aliases.ts'
 import { EDIT, MULTIEDIT, WRITE_FILE, 规范工具名 } from './tools/names.ts'
 import type { ToolMetadata } from './tool.ts'
@@ -178,8 +179,13 @@ function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
     const 整 = tokenizeCommand(command)
     const 前缀 = tokenizeCommand(rule.prefix)
     if (!整.ok || !前缀.ok) return command.includes(rule.prefix)
-    // 包装 / shell 内层（tokens）与**命令替换**（原始串，按引号语义）两条都要看
-    return deny穿透命中(整.tokens, 前缀.tokens) || 替换穿透命中(command, 前缀.tokens)
+    // 三条都要看：包装 / shell 内层（tokens）、命令替换（原始串，按引号语义）、
+    // 以及**扫描面**（与危险表同一份分析器，深度 16/6，见 `扫描面命中`）
+    return (
+      deny穿透命中(整.tokens, 前缀.tokens) ||
+      替换穿透命中(command, 前缀.tokens) ||
+      扫描面命中(command, 前缀.tokens)
+    )
   }
   if (事实.meta?.pathScoped === true) {
     const 路径s = 提取路径(事实.input)
@@ -449,6 +455,31 @@ function deny穿透命中(tokens: readonly string[], 前缀: readonly string[], 
 }
 
 /**
+ * 用**扫描面**（与危险表同一份分析器）判 deny 前缀是否命中。
+ *
+ * 为什么要吃扫描结果（`2026-12-04` 第四轮对抗）：deny 自己那套 `剥包装`/`shell内层` 比扫描面**浅**
+ * （5 层包装 / 3 层 `bash -c`，扫描面是 16 / 6），而且两张包装表**互不包含**。实测能穿：
+ * `bash -c bash -c bash -c bash -c 'rm x'`、`sudo sudo sudo sudo sudo sudo rm x` ——
+ * 用户写的 deny 直接失效，而扫描面对这两条都看得见。**两套分析器必然漂**，deny 改吃同一份。
+ *
+ * 只用于 deny（宁严不松）：扫描结果里的 `命令替换` 段照样要看进去（`echo "$(rm x)"`）。
+ */
+function 扫描面命中(command: string, 前缀: readonly string[]): boolean {
+  const 规范前缀 = 去转义(前缀)
+  const 走 = (段s: readonly 命令段[]): boolean => {
+    for (const 段 of 段s) {
+      for (const 层 of 段.层) {
+        if (前缀命中(去转义(层), 规范前缀)) return true
+      }
+      if (段.program !== undefined && 前缀命中([段.program], 规范前缀)) return true
+      if (走(段.内层)) return true
+    }
+    return false
+  }
+  return 走(扫描命令(command))
+}
+
+/**
  * **命令替换穿透**（`2026-12-04` 第三轮对抗实测：`echo "$(rm x)"` 曾 allow）。
  *
  * 必须在**原始命令串**上扫，不能拿分词结果扫：`tokenizeCommand` 会把引号剥掉，
@@ -491,6 +522,7 @@ export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事�
       // 包装 / `shell -c` 内层 / 命令替换：只有 deny 走这里（见 `deny穿透命中` 的文件头）
       if (deny穿透命中(整.tokens, 前缀.tokens)) return rule
       if (替换穿透命中(干净, 前缀.tokens)) return rule
+      if (扫描面命中(干净, 前缀.tokens)) return rule
     }
     void 段事实
   }
