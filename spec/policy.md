@@ -705,3 +705,33 @@ DSH 侧证据（2026-12-04 直读源码）：`packages/interaction/permission-pr
 
 **顺带反驳一条静态假设**：`cat ~/.??h/id_rsa` / `cat ~/.ss?/id_rsa` **不**绕过凭据正则（拒）——
 `id_rsa` 这个**文件名**本身在名单里，通配只影响目录段。这条记在这里是为了防止后人按错误的静态结论去"修"。
+
+### 第二轮：修完再打一遍，补丁自己又被绕开两处（同日）
+
+「修好了」不是证据，**拿新探针再打一遍修出来的墙**才是。第二轮专打补丁本身（`.scratch/adv/probe-adv2.ts`），
+又打穿两处：
+
+**① 宽根上限挡不住路径变形与软链**。第一版判据是纯字符串比较（「家目录是否以它开头」），于是
+`//`、`/.`、`/Users/..`、`/Users/<user>/`、`ln -s / /tmp/x` 逐个穿过——它们字符串上都不「像 `/`」，
+`resolve` 之后全是 `/`，软链连 resolve 都看不出来。修法：`规范根` = **先 realpath（软链），失败再 resolve**
+（`//` / `/.` / `..` / 尾斜杠），技能根只在启动时解析一次，允许这一次 IO。`createPolicy` 装配时也把
+`readOnlyRoots` 各 `resolve` 一次——只防「写法与实际宽度不一致」的手滑，**不做宽度限制**：
+`permission.readRoots` 是用户自写设置，宽度由他定（闸在「环境变量/仓库 `.env` 替用户决定」那条路上）。
+
+**② 间接执行器只列了一族**。第一轮的表是 `sudo`/`env`/`xargs`/`nohup`/`time`…，第二轮实测
+`su -c "rm x"`、`su root -c "rm x"`、`chroot / rm x`、`script -qc "rm x" /dev/null`、`timeout 5 rm x`、
+`setsid rm x`、`busybox rm x`、`stdbuf -o0 rm x`、`strace -o /dev/null rm x` **全部 allow**。
+补名字治不了这个，得把「内层程序在哪」显式化：`包装程序` 从 `名字 → 带值选项[]` 改成
+**形态表** `{ 带值?, 跳位置?, 命令串选项? }`——`timeout 5 rm` 是「抢一个位置参数」，
+`chroot / rm` 同理，`su -c "…"` / `script -c "…"` 是「选项里是一整条命令串」（要递归分词），
+剩下的是「原样接着传」。新增一个包装程序只要声明它属于哪种形态。
+`su root`（无 `-c`）不再被剥出一个不存在的内层程序——不能为了多拦而把用户名当命令。
+
+**仍然是尽力而为**：这层剥得掉已知形态，剥不掉 `$(which rm)`、变量拼接、here-doc。
+deny 穿透的目标是「用户写的规则别被一层最普通的包装当摆设」，不是不可绕——`danger-full` 下本来就能真跑。
+
+**第二轮判据**：`permission-rules.test.ts` 的「间接执行器」一组（10 正 + 2 反）、
+`skill-roots-env.test.ts` 的「变形写法」「软链」两条。**先红**：修前 3 条（`//`、软链、`su -c`），修后 44 条全绿。
+**探针复跑 0 红**，并留两条说明项（不是缺陷）：`readOnlyRoots` 直接给宽根仍放行（用户自写设置）；
+`workspace` 档 + 有 OS 沙箱时 bash 整体放行（`policy.ts` 既有语义）——所以「allow 侧没被带松」
+只能在**规则层**验（`命中权限规则` 对 `sudo npm test` / `env A=1 npm test` / `bash -c "npm test"` 全 miss）。

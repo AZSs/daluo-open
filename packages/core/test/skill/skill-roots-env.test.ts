@@ -19,6 +19,26 @@ describe('技能根：拒绝宽到罩住家目录的根', () => {
     expect(取(dirname(homedir())), '家目录的父目录').toEqual([])
   })
 
+  it('★ 变形写法不能绕过：//、/.、家目录+斜杠、父目录/..', () => {
+    const 家 = homedir()
+    for (const 值 of ['//', '/.', `${家}/`, `${dirname(家)}/..`, `${家}/.`, `${家}/..`]) {
+      expect(取(值), `不该收：${值}`).toEqual([])
+    }
+  })
+
+  it('★ 软链指到 / 的根也不能收（字符串判据看不出软链，必须 realpath）', async () => {
+    const { mkdtempSync, symlinkSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const d = mkdtempSync(join(tmpdir(), 'skill-root-link-'))
+    try {
+      const 链 = join(d, 'to-slash')
+      symlinkSync('/', 链)
+      expect(取(链), '软链 → /').toEqual([])
+    } finally {
+      rmSync(d, { recursive: true, force: true })
+    }
+  })
+
   it('正常技能根照收（含家目录下的子目录），分隔符与空项照旧处理', () => {
     const 好 = join(homedir(), 'my-skills')
     expect(取(`/opt/skills:${好}`), '冒号分隔 + 家目录下的子目录').toEqual(['/opt/skills', 好])
