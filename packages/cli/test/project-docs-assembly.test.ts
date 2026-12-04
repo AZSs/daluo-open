@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -49,6 +49,48 @@ describe('项目规范的装配侧（setupSession）', () => {
     const s = await setupSession({ cwd, sessionId: 'p2', env: { ...CREDS, DALUO_PROJECT_DOCS: 'off' } })
     try {
       expect(s.projectDocs).toBeUndefined()
+    } finally {
+      await s.assembly.close()
+    }
+  }, 60_000)
+})
+
+
+describe('四级装配：从子目录启动', () => {
+  it('[AC-3] ★ 仓根到 cwd 逐层都在（远→近），rules 也在正确位置', async () => {
+    const root = await tempDir()
+    const web = join(root, 'apps', 'web')
+    await mkdir(join(root, '.claude', 'rules'), { recursive: true })
+    await mkdir(web, { recursive: true })
+    await writeFile(join(root, 'CLAUDE.md'), '仓根规范\n', 'utf8')
+    await writeFile(join(root, '.claude', 'rules', 'r.md'), '仓根规则\n', 'utf8')
+    await writeFile(join(root, 'apps', 'AGENTS.md'), '中层规范\n', 'utf8')
+    await writeFile(join(web, 'CLAUDE.md'), '子包规范\n', 'utf8')
+    const s = await setupSession({ cwd: web, sessionId: 'p3', env: { ...CREDS }, configHome: join(root, 'config') })
+    try {
+      const 我们的 = (s.projectDocs?.docs ?? []).filter((d) => d.path.startsWith(root))
+      expect(我们的.map((d) => d.content)).toEqual(['仓根规范\n', '仓根规则\n', '中层规范\n', '子包规范\n'])
+      expect(我们的.map((d) => d.layer)).toEqual(['project', 'project', 'project', 'project'])
+    } finally {
+      await s.assembly.close()
+    }
+  }, 60_000)
+
+  it('[AC-11] ★ 设置里的排除模式在装配侧真的生效', async () => {
+    const root = await tempDir()
+    const configHome = join(root, 'config')
+    await mkdir(configHome, { recursive: true })
+    await writeFile(join(root, 'CLAUDE.md'), '该被排除\n', 'utf8')
+    await writeFile(join(root, 'AGENTS.md'), '该保留\n', 'utf8')
+    await writeFile(
+      join(configHome, 'settings.json'),
+      JSON.stringify({ version: 1, values: { 'projectDocs.excludes': [join(root, 'CLAUDE.md')] } }),
+      'utf8',
+    )
+    const s = await setupSession({ cwd: root, sessionId: 'p4', env: { ...CREDS }, configHome })
+    try {
+      const 我们的 = (s.projectDocs?.docs ?? []).filter((d) => d.path.startsWith(root))
+      expect(我们的.map((d) => d.content)).toEqual(['该保留\n'])
     } finally {
       await s.assembly.close()
     }

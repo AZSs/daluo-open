@@ -225,12 +225,11 @@ omitted: string[], unreadable: string[], truncated: {path,chars}[] }`。诊断�
   rules、include、排除、去重、worktree、单份截断、总预算、报告、渲染 golden。
 - **条件规则**：`packages/core/test/agent/project-docs-conditional.test.ts`——命中/不命中/去重/压缩后失效。
 - **边界**：`packages/core/test/agent/nested-docs.test.ts`（扩展）——祖先链与懒注入不重复。
-- **装配**：`packages/cli/test/project-docs-assembly.test.ts`（扩展）——真 CLI 从子目录启动、总闸、
-  三档开关、诊断输出；server 侧在现有会话装配用例里补一条。
+- **装配**：`packages/cli/test/project-docs-assembly.test.ts`（扩展）——真 CLI 从子目录启动（多层顺序、
+  rules 位置、设置里的排除模式真生效）；`packages/cli/test/doctor.test.ts`——诊断一节逐层份数与排除点名。
 
-**闸登记时机**：本 spec 加入 `check:spec-scenarios` 清单放在 **P3 单测全绿那次提交**——闸要求每条 AC
-在指定测试文件的标题里被 `[AC-n]` 引用，23 条 AC 不可能在首批测试里全部落地，提前登记会让
-`npm run check` 必红。窗口期如实记在提交说明里。
+**闸登记**：已登记进 `check:spec-scenarios`（P3，2026-12-04），23 条 AC 全部在清单文件的测试标题里被
+`[AC-n]` 引用。登记放在测试齐全之后是机械必然——闸要求每条 AC 都被引用，提前登记会让 `npm run check` 必红。
 
 ## 边界情况
 
