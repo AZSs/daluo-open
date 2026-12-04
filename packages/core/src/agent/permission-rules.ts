@@ -178,7 +178,8 @@ function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
     const 整 = tokenizeCommand(command)
     const 前缀 = tokenizeCommand(rule.prefix)
     if (!整.ok || !前缀.ok) return command.includes(rule.prefix)
-    return deny穿透命中(整.tokens, 前缀.tokens)
+    // 包装 / shell 内层（tokens）与**命令替换**（原始串，按引号语义）两条都要看
+    return deny穿透命中(整.tokens, 前缀.tokens) || 替换穿透命中(command, 前缀.tokens)
   }
   if (事实.meta?.pathScoped === true) {
     const 路径s = 提取路径(事实.input)
@@ -354,6 +355,79 @@ function 前缀命中(tokens: readonly string[], 前缀: readonly string[]): boo
 }
 
 /**
+ * bash 词法里的**反斜杠去转义**（`2026-12-04` 第三轮对抗实测的绕过）。
+ *
+ * `\rm x` 在 shell 里就是 `rm x`（反斜杠只用来阻止别名/内建优先级，不改变程序名），而分词器把
+ * `\rm` 当成一个普通词 ⇒ 旧实现里「用户写了 deny prefix:`rm`」被一个反斜杠就绕过去了。
+ * 只对 deny 用（宁严不松）；allow 侧不动——那里多剥一层等于放宽。
+ */
+function 去转义(tokens: readonly string[]): string[] {
+  return tokens.map((t) => t.replace(/\\(.)/g, '$1'))
+}
+
+/**
+ * 从一段词里取出**命令替换**的内层命令串（`$(...)` 与反引号）。
+ *
+ * 为什么 deny 必须看它：`echo "$(rm x)"` 是一次**真执行**，而分词器只给出
+ * `['echo', '$(rm x)']` ⇒ 前缀 `rm` 比不到，用户写的墙就被「套一层 echo」绕过（第三轮对抗实测）。
+ * 引号处理按 shell 语义：**双引号里照样会执行**（`echo "$(git push)"` 真会推），单引号里不执行。
+ * 扫描**不假设配对成功**：找不到闭合就把剩余部分整体当内层（deny 宁严不松，宁可多判一次）。
+ */
+function 取替换命令(词: string): string[] {
+  const 出: string[] = []
+  let i = 0
+  let 单引号 = false
+  while (i < 词.length) {
+    const c = 词[i]!
+    if (c === '\\') {
+      i += 2
+      continue
+    }
+    // 双引号**不进入**「忽略」状态：里面的 `$(...)` / 反引号照样执行（第一轮审查 P1-1 同款教训）
+    if (c === "'" && !单引号) {
+      单引号 = true
+      i += 1
+      continue
+    }
+    if (c === "'" && 单引号) {
+      单引号 = false
+      i += 1
+      continue
+    }
+    if (单引号) {
+      i += 1
+      continue
+    }
+    if (c === '$' && 词[i + 1] === '(') {
+      let 深 = 0
+      let j = i + 1
+      for (; j < 词.length; j++) {
+        if (词[j] === '(') 深 += 1
+        else if (词[j] === ')') {
+          深 -= 1
+          if (深 === 0) break
+        }
+      }
+      出.push(词.slice(i + 2, j))
+      i = j + 1
+      continue
+    }
+    if (c === '`') {
+      const j = 词.indexOf('`', i + 1)
+      if (j < 0) {
+        出.push(词.slice(i + 1))
+        break
+      }
+      出.push(词.slice(i + 1, j))
+      i = j + 1
+      continue
+    }
+    i += 1
+  }
+  return 出.filter((x) => x.trim() !== '')
+}
+
+/**
  * deny 前缀是否命中——**穿透包装与 shell 内层**（2026-12-04 对抗实测）。
  *
  * 实测的绕过：用户写了 `{action:'deny', prefix:'rm'}`，`sudo rm x` / `env A=1 rm x` /
@@ -363,14 +437,36 @@ function 前缀命中(tokens: readonly string[], 前缀: readonly string[]): boo
  * **只用于 deny**（宁严不松的同一调子）：allow 侧仍走严格前缀，剥包装去放行等于放宽权限。
  */
 function deny穿透命中(tokens: readonly string[], 前缀: readonly string[], 深度 = 0): boolean {
-  const 剥 = 剥包装(tokens)
-  if (前缀命中(剥.剩, 前缀)) return true
-  if (深度 >= 2) return false
+  // 反斜杠去转义（`\rm x` → `rm x`）：分词器不会替 bash 做这一步
+  const 剥 = 剥包装(去转义(tokens))
+  if (前缀命中(剥.剩, 去转义(前缀))) return true
+  if (深度 >= 3) return false
   const 内层命令 = 剥.命令串 ?? shell内层(剥.剩)
   if (内层命令 === undefined) return false
   const 分 = tokenizeCommand(内层命令)
   if (!分.ok) return 内层命令.includes(前缀.join(' '))
   return deny穿透命中(分.tokens, 前缀, 深度 + 1)
+}
+
+/**
+ * **命令替换穿透**（`2026-12-04` 第三轮对抗实测：`echo "$(rm x)"` 曾 allow）。
+ *
+ * 必须在**原始命令串**上扫，不能拿分词结果扫：`tokenizeCommand` 会把引号剥掉，
+ * `echo '$(rm x)'`（单引号，**不执行**）与 `echo "$(rm x)"`（双引号，**会执行**）在 tokens 里长得一样。
+ * 拿 tokens 扫就会把前者也判成命中（实测过：这正是第一版的假阳性）。
+ */
+function 替换穿透命中(command: string, 前缀: readonly string[], 深度 = 0): boolean {
+  if (深度 >= 3) return false
+  for (const 内 of 取替换命令(command)) {
+    const 分 = tokenizeCommand(内)
+    if (!分.ok) {
+      if (内.includes(前缀.join(' '))) return true
+      continue
+    }
+    if (deny穿透命中(分.tokens, 前缀, 深度 + 1)) return true
+    if (替换穿透命中(内, 前缀, 深度 + 1)) return true
+  }
+  return false
 }
 
 export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事实): PermissionRule | undefined {
@@ -391,9 +487,10 @@ export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事�
         if (干净.includes(rule.prefix!)) return rule
         continue
       }
-      if (前缀命中(整.tokens, 前缀.tokens)) return rule
-      // 包装/`shell -c` 内层：只有 deny 走这里（见 `deny穿透命中` 的文件头）
+      if (前缀命中(去转义(整.tokens), 去转义(前缀.tokens))) return rule
+      // 包装 / `shell -c` 内层 / 命令替换：只有 deny 走这里（见 `deny穿透命中` 的文件头）
       if (deny穿透命中(整.tokens, 前缀.tokens)) return rule
+      if (替换穿透命中(干净, 前缀.tokens)) return rule
     }
     void 段事实
   }

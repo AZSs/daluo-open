@@ -375,6 +375,22 @@ describe('deny 必须穿透包装（2026-12-04 对抗实测：sudo / env / xargs
     expect(拒('su -c "ls x"'), 'su -c 内层不是 rm').toBeUndefined()
   })
 
+  it('★ 命令替换里的命令也真会执行（`echo "$(rm x)"` 曾 allow）', () => {
+    // 2026-12-04 第三轮对抗：分词器给出 `['echo', '$(rm x)']`，前缀 `rm` 比不到 ⇒ 套一层 echo 就绕过去。
+    // 双引号里照样会执行（`echo "$(git push)"` 真会推），所以两种引号形态都要看进去。
+    for (const c of [
+      'echo "$(rm x)"',
+      'echo $(rm x)',
+      'echo "$(rm -rf /tmp/x)"',
+      'echo `rm x`',
+      'echo "前缀"$(rm x)"后缀"',
+    ]) {
+      expect(拒(c), `应命中 deny：${c}`).toBeDefined()
+    }
+    expect(拒(`echo "$(ls x)"`), '替换里不是 rm').toBeUndefined()
+    expect(拒(`echo '$(rm x)'`), '单引号里不执行，不该命中').toBeUndefined()
+  })
+
   it('不放大：前缀没命中的命令仍不命中', () => {
     for (const c of ['npm test', 'echo rm', 'rmdir x', 'ls -la']) {
       expect(拒(c), `不该命中：${c}`).toBeUndefined()

@@ -754,3 +754,20 @@ deny 穿透的目标是「用户写的规则别被一层最普通的包装当摆
 **探针复跑 0 红**，并留两条说明项（不是缺陷）：`readOnlyRoots` 直接给宽根仍放行（用户自写设置）；
 `workspace` 档 + 有 OS 沙箱时 bash 整体放行（`policy.ts` 既有语义）——所以「allow 侧没被带松」
 只能在**规则层**验（`命中权限规则` 对 `sudo npm test` / `env A=1 npm test` / `bash -c "npm test"` 全 miss）。
+
+## 演进：deny 要看命令替换（2026-12-04 第三轮对抗）
+
+**问题**：用户写了 `{ action: 'deny', tool: 'bash', prefix: 'rm' }`，`echo "$(rm x)"` 却是 **allow**：
+分词器给出 `['echo', '$(rm x)']`，前缀 `rm` 比不到，替换里的命令**永远不会成为 tokens**。
+而 `echo "$(git push)"` 是一次真执行——用户写下的墙被「套一层 echo」绕过。
+
+**决定**：在**原始命令串**上按引号语义取命令替换（`$(...)` / 反引号），把里面每条命令再按 deny 判一遍。
+**必须在原始串上扫**：`tokenizeCommand` 会剥掉引号，`echo '$(rm x)'`（单引号，不执行）与
+`echo "$(rm x)"`（双引号，会执行）在 tokens 里长得一样——第一版拿 tokens 扫就把前者也判成命中（假阳性，
+判据当场抓到）。
+
+**判据**：`permission-rules.test.ts`「命令替换里的命令也真会执行」——5 条正（含双引号嵌套字面量）+
+2 条反（替换里不是 `rm`、单引号里不执行）。撤回 ⇒ `应命中 deny：echo "$(rm x)": expected undefined to be defined`。
+
+**边界（如实记）**：`\rm x` **不是**绕过——分词器本来就把它归一成 `rm`（我第一版探针把它写成反引号模板
+里的 `\rm`，`\r` 被当成回车符，那是探针的错，不是代码的洞）。
