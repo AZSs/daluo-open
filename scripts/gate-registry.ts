@@ -23,6 +23,7 @@ import { 认领形态, 盲区们 } from './blind-spot-registry.ts'
 import { 域们 } from './real-path-registry.ts'
 import { MIN_命令片段, typecheck脚本 } from './check-entry-commands.ts'
 import { MIN_受检行, 受检目录 } from './check-spec-symbols.ts'
+import { MIN_源文件 } from './check-principles.ts'
 import { MIN_描述节点, 扫描目录 as 工具目录 } from './check-tool-definitions.ts'
 import { MIN_调用点 } from './check-structured-contracts.ts'
 import { 必需场景的spec } from './check-spec-scenarios.ts'
@@ -157,6 +158,61 @@ export const 闸们: readonly 闸记载[] = [
         写JSON(根, 'packages/野包/package.json', { name: '@daluo/野包', exports: { '.': './src/index.ts' } })
         写文件(根, 'packages/野包/src/index.ts', "import '@daluo/core'\n")
       }
+      return { cwd: 根, 参数: [] }
+    },
+  },
+  {
+    脚本: 'scripts/check-principles.ts',
+    npm脚本: 'check:principles',
+    违规退出码: 1,
+    失效退出码: 2,
+    造夹具(根, 注入违规) {
+      // 受检面 = `packages/core/src` 的 `.ts`（撑过 `MIN_源文件`）+ 原则文档（五条原则 / 未建清单双向穷尽）。
+      // 合法侧：协议字面量只在 `llm/` 下；正文 3 处【未建】与表 3 行一一对应。
+      // 注入违规：把协议字面量写进 `agent/` —— 正是「模型差异漏出 llm 层」的形状。
+      填充(根, 'packages/core/src/agent', MIN_源文件 - 1)
+      写文件(根, 'packages/core/src/agent/real.ts', 'export const x = 1\n')
+      写文件(根, 'packages/core/src/llm/client.ts', "const 协议 = 'anthropic'\n")
+      if (注入违规) 写文件(根, 'packages/core/src/agent/policy.ts', "const 协议 = 'anthropic'\n")
+      写文件(根, 'spec/agent-architecture-principles.md', [
+        '# 原则（夹具）',
+        '',
+        '| 标记 | 含义 |',
+        '|---|---|',
+        '| 【未建】 | 如实记账（表格里的标记是解释，不是一条声明） |',
+        '',
+        '## 原则一：甲',
+        '',
+        '1.【闸】协议字面量收口在 llm 层。',
+        '',
+        '## 原则二：乙',
+        '',
+        '1.【闸】层序闸禁止编排依赖宿主。',
+        '',
+        '## 原则三：丙',
+        '',
+        '1.【落地】事件日志重放。',
+        '2.【未建】分布式工作区。',
+        '',
+        '## 原则四：丁',
+        '',
+        '1.【落地】sandbox 探针。',
+        '2.【未建】短期凭证。',
+        '',
+        '## 原则五：戊',
+        '',
+        '1.【闸】评测基线。',
+        '2.【未建】prompt 版本指纹。',
+        '',
+        '## 未建清单与触发条件',
+        '',
+        '| 能力 | 现状 | 触发条件 |',
+        '|---|---|---|',
+        '| 分布式工作区 | 单机 | 多 Runtime 并发写 |',
+        '| 短期凭证 | 无 | 接入外部凭证 |',
+        '| prompt 版本指纹 | 无 | 需要归因到提示改动 |',
+        '',
+      ].join('\n'))
       return { cwd: 根, 参数: [] }
     },
   },

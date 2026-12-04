@@ -43,6 +43,7 @@
 | `T-05` | 工具名归一（跨 harness 别名 + 大小写不敏感，留痕 `rawToolName`） | P2 | 小 | ✅ 2026-12-03 |
 | `K-01` | 技能级 frontmatter | P2 | 中 | ✅ 2026-11-26（`aliases` 完整；`disallowed-tools` 声明面；`hooks` 只解析与告知） |
 | `B-01` | 产物 / 宿主边界闸（宿主导入面 + 策展面闭包） | P2 | 小-中 | ✅ 2026-11-26 |
+| `B-02` | 五条架构原则 + `check:principles` 闸（协议收口 / 未建清单自洽） | P1 | 小 | ✅ 2026-12-04 |
 | `K-09` | 斜杠/技能面的入口收口（第六轮审查遗留） | P1 | 小-中 | ✅ 2026-12-02（`/chat` 端到端判据：真的把改写后的提示词发给模型、`/model` 原样透传；ACP 入口接上技能面与运行时，`/code-review` 改写进模型） |
 | `K-08` | 桌面驱动 harness（`spec/verify.md` §3） | P1 | 中 | ✅ 2026-12-02（`desktop_verify`：Playwright `_electron` 按需加载，appPath/executablePath + click/fill/wait/text + 截图；**剥掉 `ELECTRON_RUN_AS_NODE`**（实跑踩到：子进程继承后 Electron 退化成 node、`--remote-debugging-port` 报 bad option）；真 Electron 冒烟通过） |
 | `K-07` | Web 技能斜杠 + 网页驱动 harness（`spec/verify.md` §3） | P1 | 中 | ✅ 2026-12-02（服务端 `/chat` 对技能斜杠行做同一套提示词改写 ⇒ Web 输入框直接可用；`web_verify` 工具：**原生 Playwright 按需加载**，驱动 url → click/fill/wait/text → 截图 + 控制台错误，装不上回安装命令。**真浏览器冒烟已跑**：本地装 Playwright 1.65.2 + chromium，点按钮→文本变化→截图落盘→控制台错误全抓到） |
@@ -429,6 +430,30 @@ AC-3 既不必连续也不必被引用）→ 节内「含 `AC-n` 但不达标」
 
 **边界（如实记）**：①只判**依赖与入口的形状**，不判宿主真实产物体积（那要真打包）；②清单（`OPTIONAL_PACKAGES` /
 `SHELL_PACKAGES`）在代码里，「哪一包算外壳」是判断，加包要同步改。
+
+### `B-02` 五条架构原则 + `check:principles` 闸 ✅ 已完成（2026-12-04）
+
+**来源**：用户给的「企业级架构设计原则」五条（Model/Harness 解耦、编排/Runtime 解耦、状态外置、
+自主性与权限匹配、可观测/评估是运行前提）。原文只有立场、没有判据；本笔把它落成
+`spec/agent-architecture-principles.md`（每条 = 原则 + 判据 + 本仓现状 + 反例 + 补齐条件），
+并把**能机械判的**接进 `npm run check`。
+
+**落地**：`scripts/check-principles.ts`（`npm run check:principles`，已进 `check` 链与闸注册表，
+`MIN_注册表` 28 → 29）+ `packages/core/test/scripts/principles.test.ts`（13 条）。三条判定：
+
+1. **协议收口**（原则一）：`packages/core/src` 里带引号的协议字面量（`'anthropic'` / `'openai'` …）只许出现在 `llm/`；
+2. **未建清单双向穷尽**（原则三/四/五的记账承诺）：正文未建标记与「未建清单」表**恰好一一对应**，
+   每行必须有触发条件（表格里的图例不算声明）；
+3. **文档骨架**：五条原则标题齐、每条至少一条【闸】/【落地】判据、点名的 `spec/*.md` 不许是死链。
+
+**闸红过（违规样本 → 变红）**：协议字面量写进 `agent/policy.ts` ⇒ exit 1 并点名 `policy.ts:1`；
+合法夹具 ⇒ exit 0（已扫 201 个源文件 / 5 条原则 / 3 条记账）；受检面塌陷（只有 1 个源文件）⇒ exit 2；
+注入「永远判无违规」的判定 ⇒ `selfTest` 报 `ok:false`。`check:gates` 复核 29 个闸三向穷尽 + 逐个真跑，全绿。
+
+**边界（如实记）**：①不扫「主循环关键词」来判原则二——`scheduler.ts` 的注释与 `StepContext` 字段本来就有
+overflow/compact 字样（那是信号通道，不是分支），关键词扫描必然误报；原则二的机械判据是
+`check:architecture` 的层序闸。②只判**能机械判的**：短期凭证、出站白名单、prompt 版本指纹等仍是【未建】，
+写在文档的未建清单里并各自带触发条件。
 
 ### `U-02` TUI 选中对齐 CC（产品层可复刻）　✅ 已完成（阶段 1 六项 + 阶段 2 折行位图）
 
