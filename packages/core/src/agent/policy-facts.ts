@@ -77,7 +77,8 @@ export function policyContextText(f: PolicyFacts, hasConfirmChannel: boolean): s
   } else if (f.autoApproveAsks === true) {
     行.push('确认：**不会弹确认**（bypassPermissions）——所有走到确认口的动作直接放行；硬墙仍在（跨根写拒、凭据类文件拒、禁命令拒）。')
   } else if (f.profile === 'danger-full') {
-    行.push('确认：规则放行即自动执行（缺省档就是这档）；跨根读会问一句，跨根写与危险命令直接拒。')
+    行.push('确认：规则放行即自动执行（缺省档就是这档）；跨根读会问一句，跨根写拒；'
+      + '危险命令里恒拒的那类（关机 / rm -rf）拒，其余不再问。')
   } else if (f.profile === 'workspace') {
     行.push('确认：只读安全命令自动；副作用命令只在 OS 沙箱可用时自动，否则会问你。')
   } else {

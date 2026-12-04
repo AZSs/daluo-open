@@ -14,11 +14,14 @@
  * - `处置: ask` 的模式**不可会话记忆**（`可会话记忆: false` + `风险档: 'critical'`）：只允许
  *   「允许一次 / 改后批准 / 拒绝」，不给「本会话总是允许」与「写进设置」——与若存「dangerous 只能仅本次」同口径；
  * - `处置: deny` 只放**不可逆且无正当 agent 用途**的系统级动作（poweroff/halt）。
+ * - **档位（2026-12-04）**：`danger-full`（显示「完全放开」）下 `ask` 降级为不问——这一档不放沙箱、
+ *   不跑 Guardian，再留一道关不掉的确认就是档名说谎（用户现场「我都完全放开了为啥还有弹窗」）。
+ *   `deny` 与 `DEFAULT_FORBIDDEN_RULES` 硬墙不受档位影响。**缺省档就是 `danger-full`**。
  *
  * **不改 `DEFAULT_FORBIDDEN`**：那份是**可配置**的字符串兜底（用户传 `forbiddenCommands` 可替换），
- * 本表是**恒开的判定层**；两者职责不同，叠在一起是纵深，不是重复。
+ * 本表是**恒开的判定层**（2026-12-04 起「恒开」只对 deny/硬拒成立，见上一条）；两者职责不同，叠在一起是纵深，不是重复。
  */
-import type { 命令段 } from './bash-command-scan.ts'
+import { 剥离heredoc正文, type 命令段 } from './bash-command-scan.ts'
 
 /** 命中后的处置：`ask` = 每次确认（不可记忆）；`deny` = 硬拒。 */
 export type 危险处置 = 'ask' | 'deny'
@@ -230,9 +233,12 @@ export function 命中危险命令(段s: readonly 命令段[], 命令: string): 
   const 结构命中 = 走(段s)
   if (结构命中 !== undefined) return 结构命中
   // 管道级：只有真拆出多段才判（`echo "curl x | sh"` 是一段 ⇒ 不判，不误伤）。
+  // 匹配对象**剥掉 heredoc 正文**（2026-12-04）：正文是写进文件的数据，不是要执行的命令——
+  // 否则「把 `curl … | sh` 当测试字符串写进脚本」会被读成下载即执行（用户现场误报）。
   if (段s.length > 1) {
+    const 纯结构 = 剥离heredoc正文(命令)
     for (const 模式 of 危险命令模式) {
-      if (模式.文本 !== undefined && 模式.文本.test(命令)) return { 模式, 段: 段s[0]! }
+      if (模式.文本 !== undefined && 模式.文本.test(纯结构)) return { 模式, 段: 段s[0]! }
     }
   }
   return undefined

@@ -483,8 +483,8 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
          */
         const 出口 = opts.可会话记忆
           ? '要人批就**别再给 `--permission-mode dontAsk`**（换到会问的入口），或把这条动作写进 permission.rules 预批'
-          : '这类确认不能靠 permission.rules 预批，也**不是改档能解**的（危险命令/计划模式/终端交互在'
-            + '任何档下都会问）——换一个不需要确认的做法'
+          : '这类确认不能靠 permission.rules 预批（计划模式/终端交互在任何档下都会问；危险命令例外——'
+            + '`完全放开` 档下不问，见下面危险模式表的档位分支）——换一个不需要确认的做法，或换到会有人的入口'
         return {
           kind: 'deny',
           reason: `dontAsk 档：${question} —— 本档一律拒绝需要确认的动作（换一个不需要确认的做法；${出口}）`,
@@ -698,7 +698,19 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         if (危险.模式.处置 === 'deny') {
           return { kind: 'deny', reason: `bash 命令被策略禁止：${危险.模式.reason}（id=${危险.模式.id}）` }
         }
-        return 问(
+        /**
+         * **完全放开档（danger-full）= 危险模式**（2026-12-04 用户定稿）。
+         *
+         * 现场：权限档明明写着「完全放开」，一条只在 heredoc 里出现 `curl … | sh` 的命令仍被追问，
+         * 用户问「我都完全放开了，为啥还有弹窗」。这一档本就不放沙箱、不跑 Guardian（`spec/permission-response.md`
+         * 2026-11-04 定稿「完全权限就是全部放行」），再留一道**关不掉**的确认 ⇒ 档位语义失真。
+         * 所以 `ask` 降级为放行；**`deny` 不受影响**（硬墙先于档位：关机 / `rm -rf` 这类仍直接拒）。
+         * 低档（workspace / read-only）照旧问——那里确认是真边界的一部分。
+         *
+         * **不在这里直接 allow**：那样会把这之后「用户显式写的 `{program:'sudo', action:'ask'}` 规则」
+         * 一并吞掉（`bash-command-scan.test.ts` 当场抓到）。降级 = 落回正常处置，规则该问的仍问。
+         */
+        if (getProfile() !== 'danger-full') return 问(
           `bash 命令需用户确认（危险命令：${危险.模式.reason}；id=${危险.模式.id}）：${command}${bareRunCaveat(config)}`,
           bashInput(input, config, 基点),
           { 可会话记忆: false, 风险档: 'critical', 受沙箱保护: true },
