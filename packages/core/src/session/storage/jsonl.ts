@@ -300,6 +300,8 @@ export async function appendEvent(
 export async function 写完全(
   句柄: { write(数据: Buffer, ...其余: never[]): Promise<{ bytesWritten: number }> },
   数据: string,
+  /** 每次成功写入后回调**累计已写字节**（给回滚用：只有「写前 + 已写」等于当前大小才敢截断）。 */
+  进度?: (已写: number) => void,
 ): Promise<void> {
   /**
    * **按字节推进，就必须按字节切片**（2026-12-04 第三轮对抗自查抓到的真 bug）。
@@ -311,11 +313,26 @@ export async function 写完全(
   const 全部 = Buffer.from(数据, 'utf8')
   let 已写 = 0
   while (已写 < 全部.length) {
-    const { bytesWritten } = await 句柄.write(全部.subarray(已写))
+    let bytesWritten: number
+    try {
+      ;({ bytesWritten } = await 句柄.write(全部.subarray(已写)))
+    } catch (错误) {
+      // **写入本身抛**（可能已经落了一部分字节，但落了多少我们不知道）⇒ 打标记，
+      // 让回滚知道「这次的字节数不可知」，退回无条件截断（那些字节只能当是我们自己的）。
+      const 标记 = 错误 instanceof Error ? 错误 : new Error(String(错误))
+      ;(标记 as Error & { 写入中断?: true }).写入中断 = true
+      throw 标记
+    }
     if (!(bytesWritten > 0)) {
       throw new Error(`EventLog: 写入返回 0 字节（已写 ${已写}/${全部.length}）——磁盘满或写入被拒，拒绝把残写入当成功`)
     }
+    // 契约违约（句柄/桩说谎）：越过剩余长度会让循环直接退出，等于把残写当成功 —— 正是本函数要治的病。
+    // 不 clamp：clamp 会把「库在说谎」变成静默残写。
+    if (bytesWritten > 全部.length - 已写) {
+      throw new Error(`EventLog: 写入返回 ${bytesWritten} 字节但只剩 ${全部.length - 已写}（已写 ${已写}/${全部.length}）——句柄违反了 write 契约`)
+    }
     已写 += bytesWritten
+    进度?.(已写)
   }
 }
 
@@ -328,6 +345,8 @@ async function appendLines(
   if (lines.length === 0) return fileIdentity(file)
   const handle = await openForAppend(file, opts)
   let 写前 = -1 // <0 = 还没决定写盘（没写就不回滚）
+  let 已写 = 0 // 本次**确认**落盘的字节（回滚判据：写前 + 已写 必须等于当前大小）
+  let 写入中断 = false // 写调用自己抛 ⇒ 落了多少不可知（见 `写完全` 里的标记）
   let success = false
   try {
     const before = await handle.stat()
@@ -352,7 +371,14 @@ async function appendLines(
     }
     写前 = before.size // 到这里才置位：只有真会写盘，才记「写前 size」给 finally 回滚
     // 整批落盘（批内行已在调用方保证合法）：**按返回值补写**，写全了才 sync —— 见 `写完全`。
-    await 写完全(handle, payload + lines.join(''))
+    try {
+      await 写完全(handle, payload + lines.join(''), (n) => {
+        已写 = n
+      })
+    } catch (错误) {
+      写入中断 = (错误 as Error & { 写入中断?: true }).写入中断 === true
+      throw 错误
+    }
     await handle.sync()
     success = true
     // 回传写完后的身份，供 EventLog 更新预期值（下次 append 据此校验）
@@ -360,7 +386,11 @@ async function appendLines(
     return { dev: after.dev, ino: after.ino, size: after.size }
   } finally {
     if (!success && 写前 >= 0) {
-      await truncateForRollback(file, 写前, handle)
+      // 只在「写前 + 本次已写」等于当前大小时才截：否则说明有别的写者在窗口里追加过，
+      // 无条件截会把**别人成功写下的行**一起吃掉（不可恢复，比留残行糟）。
+      // 写调用自己抛 ⇒ 落了多少不可知，退回无条件截断（那些字节只能当是我们自己的）；
+      // 否则只在「写前 + 已写」等于当前大小时才截：对不上说明有别的写者在窗口里追加过。
+      await truncateForRollback(file, 写前, handle, 写入中断 ? undefined : 写前 + 已写)
     }
     await handle.close()
   }
