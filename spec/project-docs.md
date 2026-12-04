@@ -80,6 +80,20 @@ Managed 文件 → Managed rules
 realpath 展开。**注释与实现漂移一处**：文件头说「被包含文件排在包含者之前」，实现是**包含者先、
 被包含者后**（`claudemd.ts:663-682`）。本 spec 按实现。
 
+## 参考实现调研（2026-12-04，逐仓实读）
+
+| 项目 | 排除模式锚点 | 软链接 / 越界处理 |
+|---|---|---|
+| claudecode | 只对**绝对路径**做 picomatch（`claudeMdExcludes` 的 schema 描述原话）；Managed 永不被排除 | `safeResolvePath` 解析软链接，原路径与真实路径都登记；外部 include 需授权 |
+| RuoCun | 工作区根（`classifyPath` 用 abspath + `commonpath`） | **再叠加 realpath 的 commonpath 判定**；另查 NFKC/控制字符伪装 |
+| wave-agent | 无对应排除机制（规则文件全量加载） | `MemoryRuleManager` 用 `realpath` + visited 防环 |
+| ZCode | 无对应排除机制 | manifest 直接跳过软链接条目（`entry.kind !== "symlink"`） |
+| codex | 无对应排除机制（文件树 + grep） | 拒绝软链接的 memory root（`symlink_metadata` 判 `is_symlink`） |
+
+**结论**（本 spec 据此调整）：① 排除模式锚在**工作区根**并同时支持绝对模式，而不是 cwd；
+② 判界必须用 realpath（RuoCun 同款），软链接视为不可信（wave/ZCode/codex 同向）；
+③ 不采纳 RuoCun 的 NFKC/控制字符伪装检测——本能力读的都是仓库内文本，没有「用户输入路径」这一层。
+
 ## 用户故事
 
 - 作为在 monorepo 子包里工作的 agent，我要读到从仓根到当前目录每一层的规范，以便不违反上层与当前层的既有约定。（优先级：P1）
@@ -121,6 +135,7 @@ realpath 展开。**注释与实现漂移一处**：文件头说「被包含文�
 - AC-24：假设工作区内的软链接指向工作区外的文件，当加载（`@include` 目标或直接候选文件都算），则未授权时该内容不注入，且路径进报告。
 - AC-25：假设 `rules` 文件带 frontmatter `paths`，当启动加载，则它不出现在静态结果里（只由触碰路径时的条件通道注入）。
 - AC-26：假设一个规范文件 `@include` 了超过上限的文件数，当加载，则只处理到上限，不再继续展开，剩余候选进报告。
+- AC-27：假设从子目录启动且仓根有 `CLAUDE.md`，当排除模式写 `**/CLAUDE.md`，则仓根那份也被排除（锚点是工作区根，不是 cwd）。
 
 ## Implementation Decisions
 
@@ -163,6 +178,12 @@ Managed/User 两层不受此判界约束——它们的目录本来就在工作�
 设置键 `projectDocs.excludes`（`string[]`，picomatch，`dot: true`）。只作用于 User / Project / Local；
 Managed 永不排除。模式与文件路径两端都按 realpath 展开。排除发生在**预算裁剪之前**，并且同样作用于
 `@include` 的目标与条件规则的候选。
+
+**锚点 = 工作区根**（git toplevel；非 git 时 = cwd），**不是 cwd**。理由来自参考实现实测：
+claudecode 的 `claudeMdExcludes` 说明原话是「Patterns are matched against absolute file paths using
+picomatch」，示例 `**` 前缀加 `code/CLAUDE.md`——它压根没有 cwd 锚；按 cwd 锚会让「从子目录启动时
+祖先链上的仓根规范排除不掉」。两种写法都认：绝对模式对绝对路径匹配；相对模式先对**工作区相对路径**
+匹配，再退回绝对路径匹配（保住 `**` 前缀的全局语义）。
 
 ### 6. 额外目录
 

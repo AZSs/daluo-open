@@ -18,7 +18,7 @@ export { parseRuleFrontmatter } from './project-docs-frontmatter.ts'
 import { MAX_CONTEXT_BLOCK_CHARS, type ContextPart } from './context-block.ts'
 import { READ_FILE, WRITE_FILE, EDIT } from './tools/names.ts'
 import {
-  docLayerEnabled, managedDocsDir, type ProjectDocLayer,
+  detectWorkspaceRoot, docLayerEnabled, managedDocsDir, type ProjectDocLayer,
 } from './project-docs.ts'
 import {
   ancestorDirs, matchesExcludes, nodeProjectDocsFs, normalizeDocPath, relativeGlobToRegExp,
@@ -103,6 +103,9 @@ export function conditionalRulesFor(input: {
   const fs = input.fs ?? nodeProjectDocsFs()
   const env = input.env ?? {}
   const excludes = input.excludes ?? []
+  // 排除模式的锚点 = 工作区根（与静态加载器同一口径；git 根优先，非 git 退化 cwd）
+  const 词法根 = detectWorkspaceRoot(input.cwd, fs)
+  const workspaceRoot = fs.realpath(词法根) ?? 词法根
   const maxRules = input.maxRules ?? MAX_CONDITIONAL_RULES
   const touched = 触碰路径({ cwd: input.cwd, calls: input.calls, ...(input.切过目录 !== undefined ? { 切过目录: input.切过目录 } : {}) })
   if (touched.length === 0) return { rules: [], 没放下: [] }
@@ -118,7 +121,7 @@ export function conditionalRulesFor(input: {
       const path = join(dir, entry.name)
       const norm = normalizeDocPath(path, fs)
       if (seen.has(norm)) continue
-      if (layer !== 'managed' && matchesExcludes(path, excludes, fs, input.cwd)) continue
+      if (layer !== 'managed' && matchesExcludes(path, excludes, fs, workspaceRoot)) continue
       const raw = fs.readFile(path)
       if (raw === null || raw.trim() === '') continue
       const parsed = parseRuleFrontmatter(raw)

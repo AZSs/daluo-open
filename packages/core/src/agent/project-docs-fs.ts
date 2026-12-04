@@ -190,7 +190,20 @@ export function relativeGlobToRegExp(pattern: string): RegExp {
   }
 }
 
-/** 任一模式命中即排除。路径与模式两端都尝试 realpath 展开（macOS `/tmp → /private/tmp`）。 */
+/**
+ * 任一模式命中即排除。
+ *
+ * **锚点 = 工作区根**（`anchor` 由调用方传 git toplevel；非 git 时是 cwd）。两种写法都认：
+ * - **绝对模式**：与绝对路径匹配（上游 claudecode 的口径：`claudeMdExcludes` 的说明原话是
+ *   「Patterns are matched against absolute file paths using picomatch」，示例：`**` 前缀加 `code/CLAUDE.md`）；
+ * - **相对模式**（含 `**` 前缀的写法）：先与**工作区相对路径**匹配，再退回绝对路径匹配。
+ *   退回那一步是为了保持上游 `**` 前缀模式的全局语义——只按 cwd 锚会让祖先链上的仓根规范排除不掉
+ *   （对抗测试指出的静默欠排除）。
+ *
+ * 路径与模式两端都尝试 realpath 展开（macOS `/private/tmp`、`/var → /private/var`）。
+ * 软链接策略与参考实现一致：判界看真实路径（RuoCun 的 `commonpath + realpath`；
+ * ZCode/codex 更严——直接跳过/拒绝软链接）。
+ */
 export function matchesExcludes(
   path: string,
   patterns: readonly string[],
@@ -198,19 +211,31 @@ export function matchesExcludes(
   anchor: string,
 ): boolean {
   if (patterns.length === 0) return false
-  const candidates = new Set<string>([path.split(sep).join('/')])
+  const posix = (p: string): string => p.split(sep).join('/')
+  const abs = new Set<string>([posix(resolve(path))])
   const real = fs.realpath(path)
-  if (real !== null) candidates.add(real.split(sep).join('/'))
+  if (real !== null) abs.add(posix(real))
+  const root = posix(resolve(anchor))
+  const rel = posix(resolve(path)).startsWith(`${root}/`) ? posix(resolve(path)).slice(root.length + 1) : undefined
   for (const pattern of patterns) {
     const expanded = new Set<string>([pattern])
     // 绝对模式：把静态前缀（第一个通配符之前）realpath 一遍再拼回通配部分
     if (pattern.startsWith('/') && !/[*?]/.test(pattern)) {
       const realPattern = fs.realpath(pattern)
-      if (realPattern !== null) expanded.add(realPattern.split(sep).join('/'))
+      if (realPattern !== null) expanded.add(posix(realPattern))
     }
     for (const p of expanded) {
+      const absolute = p.startsWith('/')
+      if (absolute) {
+        const re = globToRegExp(p, anchor)
+        for (const c of abs) if (re.test(c)) return true
+        continue
+      }
+      // 相对模式：工作区相对路径优先，再退回绝对路径（保住上游 `**/x` 的全局语义）
+      const relRe = relativeGlobToRegExp(p)
+      if (rel !== undefined && relRe.test(rel)) return true
       const re = globToRegExp(p, anchor)
-      for (const c of candidates) if (re.test(c)) return true
+      for (const c of abs) if (re.test(c)) return true
     }
   }
   return false

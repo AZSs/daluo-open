@@ -418,7 +418,7 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
         return
       }
     }
-    if (layer !== 'managed' && matchesExcludes(file, excludes, fs, input.cwd)) {
+    if (layer !== 'managed' && matchesExcludes(file, excludes, fs, workspaceRoot)) {
       // 只把**真实存在**的被排除项记进报告（候选路径天然包含不存在的祖先目录）
       if (fs.lstat(file) !== null) report.excluded.push(file)
       return
