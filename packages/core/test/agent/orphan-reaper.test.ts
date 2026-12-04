@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { 收孤儿, 孤儿账本路径 } from '../../src/agent/orphan-reaper.ts'
+import { 收孤儿, 孤儿账本路径, 组收干净, 组收安全, 组内成员, 读进程组号 } from '../../src/agent/orphan-reaper.ts'
 import { 读进程信息 } from '../../src/agent/proc-info.ts'
 
 /**
@@ -160,6 +160,90 @@ describe('孤儿收尸（G2-47）', () => {
     expect(报告.收掉的.map((r) => r.pid), 'KILL 之后确认不在，才算收掉').toEqual([pid])
     expect(是活的(pid), '改前：发完 TERM 就删账，进程其实还活着').toBe(false)
     expect(readFileSync(账本, 'utf8'), '收干净了才清账').toBe('')
+  })
+
+  posix('★ 组长死了但组里还有人 ⇒ **不算收干净**（2026-12-04 第三轮对抗）', async () => {
+    // 旧判据只看记录的那个 pid：组长一死就报「收掉」并清账，组里忽略 TERM 的孙进程成了没人知道的遗留。
+    expect(组收干净(true, [98765], true), '组里还有成员').toBe(false)
+    expect(组收干净(true, [], true), '组空了才算收干净').toBe(true)
+    expect(组收干净(false, [], true), '本人还在就不算').toBe(false)
+    // 退化：不能按组验（pgid 取不到 / 就是我们自己的组）⇒ 只能以「本 pid 没了」为准
+    expect(组收干净(true, [98765], false), '不能按组验时退化').toBe(true)
+    expect(组收干净(true, undefined, true), 'ps 不可用时退化').toBe(true)
+  })
+
+  posix('★ 组长死了、组里忽略 TERM 的孙进程还活着 ⇒ 必须补 KILL，不许报收干净（第三轮对抗）', async () => {
+    const cwd = tempDir()
+    // 中介脚本落成文件（要在里面拼 shell 命令，放进测试源码会被多层引号搞坏）。
+    // 命令用 `JSON.stringify` 拼：`sh -c "…"` 的双引号由它转义，不靠手写反斜杠。
+    writeFileSync(join(cwd, 'helper.cjs'), [
+      "const { spawn } = require('node:child_process')",
+      "const 孙命令 = 'trap \"\" TERM; exec sleep 98771'",
+      "const 命令 = 'sh -c ' + JSON.stringify(孙命令) + ' & echo $!; sleep 600'",
+      "const c = spawn('/bin/sh', ['-c', 命令], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })",
+      "let buf = ''",
+      "c.stdout.on('data', (d) => { buf += String(d); if (buf.includes('\\n')) { process.stdout.write(buf); c.unref(); process.exit(0) } })",
+      '',
+    ].join('\n'), 'utf8')
+    // 中介起一个 **detached**（= 新进程组，组长是它自己）的 shell 后立刻退出 ⇒ 那个 shell 成了 ppid=1
+    // 的真孤儿，组里有一个**忽略 TERM** 的孙进程。这正是 `background.ts` 起后台任务的形状。
+    const 中介 = spawn(process.execPath, [join(cwd, 'helper.cjs')], { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+    const 孙pid = await new Promise<number>((resolve, reject) => {
+      let buf = ''
+      中介.stdout!.on('data', (d: Buffer) => {
+        buf += String(d)
+        const m = /(\d+)/.exec(buf)
+        if (m) resolve(Number(m[1]))
+      })
+      中介.on('error', reject)
+      setTimeout(() => reject(new Error('中介没给出孙进程 pid')), 5000)
+    })
+    活着的.push(孙pid)
+    let 组长pid = 0
+    for (let i = 0; i < 50; i += 1) {
+      const 组 = 读进程组号(孙pid)
+      if (组 !== undefined) {
+        组长pid = 组
+        break
+      }
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    expect(组长pid, '孙进程的组号就是组长 pid').toBeGreaterThan(0)
+    活着的.push(组长pid)
+    let 组长信息 = 读进程信息(组长pid)
+    for (let i = 0; i < 50; i += 1) {
+      组长信息 = 读进程信息(组长pid)
+      if (组长信息?.ppid === 1) break
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    expect(组长信息?.ppid, '组长应当已成孤儿').toBe(1)
+    const 账本 = 孤儿账本路径(cwd)
+    writeFileSync(账本, `${JSON.stringify({ pid: 组长pid, command: 组长信息!.command, cwd, startedAt: new Date().toISOString() })}\n`, 'utf8')
+
+    const 报告 = await 收孤儿(cwd)
+    expect(报告.收掉的.map((r) => r.pid)).toEqual([组长pid])
+    // **关键判据**：旧实现只等组长消失 ⇒ 孙进程还活着却已经报「收掉」并清账
+    expect(是活的(孙pid), '组里忽略 TERM 的孙进程必须补 KILL').toBe(false)
+    expect(readFileSync(账本, 'utf8'), '收干净了才清账').toBe('')
+  }, 20_000)
+
+  posix('★ 安全门：绝不对**我们自己所在的组**下手（差一点就是把测试进程一起杀了）', async () => {
+    const 自己的组 = 读进程组号(process.pid)
+    expect(自己的组, 'POSIX 上应当取得自己的组号').toBeDefined()
+    expect(组收安全(自己的组), '自己所在的组 ⇒ 不许按组收').toBe(false)
+    expect(组收安全(process.pid), '自己就是组长 ⇒ 不许按组收').toBe(false)
+    expect(组收安全(undefined), '取不到组号 ⇒ 不许按组收').toBe(false)
+    expect(组收安全(自己的组! + 100_000), '无关的组 ⇒ 允许').toBe(true)
+  })
+
+  posix('★ 组内成员能真数出来（含同组子进程）', async () => {
+    const 子 = spawn('/bin/sh', ['-c', 'exec sleep 98769'], { stdio: 'ignore' })
+    活着的.push(子.pid!)
+    await new Promise((r) => setTimeout(r, 150))
+    const 组 = 读进程组号(子.pid!)
+    expect(组, '子进程在某个组里').toBeDefined()
+    const 成员 = 组内成员(组!) ?? []
+    expect(成员, '子进程自己要在名单里').toContain(子.pid)
   })
 
   posix('★ 进程早就不在了 ⇒ 只清账、不报收掉；干跑只报告不动手', async () => {

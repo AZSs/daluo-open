@@ -3050,13 +3050,15 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 补做。产物：`.scratch/adv/round3/{policy,truth}.md` + `probe-{verify,deny,git,bytes}.mts`。
 口径：**每条都回核过**，子代理说的不算数（本轮实际驳掉 1 条、修正 2 条判据）。
 
-**已修（5 笔，各自带先红记录）**：
+**已修（7 笔，各自带先红记录）**：
 - `77a75bd6` — 短写修复只治一半：`log-io.ts` 仍吞 `bytesWritten`（记忆/工作区/workflow 三类真相日志）；
   且 `写完全` 按字节推进却按 UTF-16 码元切片，**中文短写静默丢尾**（我自己上一笔写出来的）。
 - `19c54657` — `收口()` 顺序 await：`lsp.close()` 抛则 MCP/索引不关、原始错误被盖（也是我上一笔的 bug）。
 - `6ce5f2ff` — deny 不看命令替换：`echo "$(rm x)"` 穿过用户写的 `prefix:'rm'`。
 - `fc0c0790` — 命令替换的引号状态机不认双引号：`echo "don't $(poweroff)"` 里撇号让其后替换失明。
 - `bee1e4b5` — 强推 `git -c/--no-pager push -f`、`--force-with-lease=o:m`、`+main`；`|&` 与 `>(sh)`。
+- `24df79bc` — 中断判据直接读信号：让出等待（`task_wait`）路径不再把中断报成 `waiting`（退出码 0）。
+- `fix(orphan-reaper)` — 按 `pgid` 收整组 + `组内成员` 为空才算干净 + 安全门（不碰自己所在的组）。
 
 **驳掉的（不成立，据实记）**：
 - `\rm x` 穿过 deny —— **不成立**。分词器本来就归一成 `rm`，改前也拦得住。是我方探针把它写成了反引号
@@ -3064,11 +3066,10 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - `$(shutdown …)` 该命中 `system-power` —— **不成立**。`U-37` 删内置硬墙后模式表只剩 `poweroff`/`halt`。
 
 **成立待办（登记，不假装已堵）**：
-- **中断在工具执行期间被报成成功**：`endReason:'aborted'` 只在 `request-step` 的 catch 里产出；abort 落在
-  `task_wait`/`turn-concluded` 路径时 `stopReason` 是 `waiting`/`plan-submitted`（**退出码 0**）。
-  修法：`abortedStopReason` 直接吃 `input.signal?.aborted`。
-- **孤儿收尸只验组长**：`等进程退出` 只看组长 pid 消失 ⇒ 组内忽略 TERM 的孙进程被留下并清账；PID 复用窗口里
-  还可能对无关进程组发 SIGKILL。修法：验「`pgid===pid` 成员数为 0」，清账前重做三重比对。
+- ~~**中断在工具执行期间被报成成功**~~ ✅ **已修**（24df79bc）：`被中断` 也吃 `input.signal?.aborted`，
+  让出等待路径不再报成 `waiting`。
+- ~~**孤儿收尸只验组长**~~ ✅ **已修**（见下「已修」段）：改成按 `pgid` 收、`组内成员` 为空才算干净，
+  并加安全门（绝不按组动**自己所在的组**）。
 - **`stop()` abort 抛错后的永久 running**：`挂完成` 在 `signal.aborted` 时不终结 ⇒ 僵尸条目占并发槽。
   （可达性依赖「真实 `abort()` 监听器抛错是否冒回调用方」，未实跑。）
 - **`restore` 的事件快照与 `fileIdentity` 非原子**（跨进程窗口里身份可比事件新 ⇒ 同 seq 双写不 fail loud）。
