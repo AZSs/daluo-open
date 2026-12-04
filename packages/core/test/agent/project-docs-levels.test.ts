@@ -484,3 +484,27 @@ describe('对抗测试回归', () => {
     expect(docs?.docs).toHaveLength(1)
   })
 })
+
+describe('排除模式锚点（AC-27）', () => {
+  it('[AC-27] ★ 从子目录启动：**/CLAUDE.md 也能排除祖先链的仓根文件', () => {
+    const fs = fakeFs({
+      '/repo/.git/HEAD': 'ref: refs/heads/main',
+      '/repo/CLAUDE.md': '仓根',
+      '/repo/apps/web/AGENTS.md': '子包',
+    }, { home: HOME, dirs: ['/repo/.git'] })
+    const docs = loadProjectDocs({ cwd: '/repo/apps/web', home: HOME, fs, excludes: ['**/CLAUDE.md'] })!
+    expect(docs.docs.map((d) => d.content)).toEqual(['子包'])
+  })
+
+  it('[AC-27] ★ 相对模式以工作区根为锚（不是 cwd）', () => {
+    const fs = fakeFs({
+      '/repo/.git/HEAD': 'ref: refs/heads/main',
+      '/repo/vendor/CLAUDE.md': 'vendor 根规范',
+      '/repo/vendor/web/AGENTS.md': 'web 规范',
+    }, { home: HOME, dirs: ['/repo/.git'] })
+    const docs = loadProjectDocs({
+      cwd: '/repo/vendor/web', home: HOME, fs, excludes: ['vendor/CLAUDE.md'],
+    })!
+    expect(docs.docs.map((d) => d.content)).toEqual(['web 规范'])
+  })
+})
