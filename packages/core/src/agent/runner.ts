@@ -694,7 +694,7 @@ export class AgentRunner {
     // registry.child()/restrict() 预留批5 异步 subagent 再接线）；annotate 串行落 start/report。
     // 子代理/工作流共享的 runSubagent：跑独立子会话（复用 this.run）。子 run 不 enableSubagent/enableWorkflow → 天然单层防递归。
     // sessionId 可注入（workflow 传规范名 workflowId/nodeId）；缺省 randomUUID 防并行同毫秒撞号。
-    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, 静默, onToolCall: 子进度, onToolResult: 子结果 }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; 静默?: boolean; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void }) => {
+    const runSubagent = ({ prompt, logFile, tools, sessionId, signal, messageInbox, roleModel, extraSystem, cwd, origin, 静默, onToolCall: 子进度, onToolResult: 子结果, onAwaitingHuman }: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<import('../session/event/schema.ts').AskOrigin, 'childSessionId' | 'parentSessionId'>; 静默?: boolean; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string; preview: string }) => void; onAwaitingHuman?: (waiting: boolean) => void }) => {
       // 子会话 id 只算**一次**：它同时是子 run 的 sessionId 与来源里的 childSessionId（两处必须同值）
       const 子会话 = sessionId ?? `sub-${randomUUID()}`
       // 归属（刀73）：谁在跑的事件，标签就用来源里那份「谁在问」的事实（角色名优先，其次派活那句话）
@@ -770,8 +770,42 @@ export class AgentRunner {
         // 子日志只有一句 fail-safe deny）。与团队成员那一支同一口径（下方 peer 装配的继承段）。
         // **后台（`静默`）不继承**（2026-11-25）：回合可能已结束，弹框没人看，也与「后台不冒事件」矛盾；
         // 对齐 claudecode `canShowPermissionPrompts=!isAsync` 与 codex `AskForApproval::Never`。
-        ...(静默 !== true && input.askUser ? { askUser: input.askUser } : {}),
-        ...(静默 !== true && input.askPermission ? { askPermission: input.askPermission } : {}),
+        /**
+         * **等人期间抑制停顿看门狗**（`2026-12-04` 外部审计 `agent-loop.md`）：前台子代理继承下面这两条
+         * 通道，而用户对着确认条思考时既没有 tool_call 也没有 tool_result ⇒ 外层看门狗会把这当成
+         * 「没有实质进展」并中止子代理（8 分钟就够连判 3 次）。`onAwaitingHuman` 是**我们自己发起的
+         * 询问**的进出通知——这是唯一能观测的「在等人」信号，不靠猜。
+         */
+        ...(静默 !== true && input.askUser
+          ? {
+            askUser:
+              onAwaitingHuman === undefined
+                ? input.askUser
+                : async (q: string): Promise<boolean> => {
+                  onAwaitingHuman(true)
+                  try {
+                    return await input.askUser!(q)
+                  } finally {
+                    onAwaitingHuman(false)
+                  }
+                },
+          }
+          : {}),
+        ...(静默 !== true && input.askPermission
+          ? {
+            askPermission:
+              onAwaitingHuman === undefined
+                ? input.askPermission
+                : async (req: Parameters<NonNullable<RunInput['askPermission']>>[0]) => {
+                  onAwaitingHuman(true)
+                  try {
+                    return await input.askPermission!(req)
+                  } finally {
+                    onAwaitingHuman(false)
+                  }
+                },
+          }
+          : {}),
         ...(静默 !== true && input.sessionGrants ? { sessionGrants: input.sessionGrants } : {}),
         // 来源：`origin` 里的 agentId/agentType/description/parentToolCallId 由**派它的那个工具**给出，
         // 而「子是谁 / 父是谁」只有这一层知道 ⇒ 在这里补全（不在工具里猜父会话 id）。

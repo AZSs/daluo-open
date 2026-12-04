@@ -3006,6 +3006,9 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - **中断自证**：`RunResult.endReason` 把结束那一步的 `reason` 带出来，`RunStopReason` 增 `'aborted'`，
   runner 据它出 `stopReason:'aborted'` 且优先于其它信号（`spec/scheduler.md` 演进节；判据
   `runner.test.ts`「请求期间被 abort」，撤回接线 `expected undefined to be 'aborted'`）。
+- **等人期间抑制停顿看门狗**：`runSubagent` 把父的 `askUser`/`askPermission` 包一层，进出调
+  `onAwaitingHuman`；子代理用计数转成 `suppressed`（`spec/stall-watchdog.md` 演进节；判据
+  `subagent-stall.test.ts`「正在等人 ⇒ 不判停顿」，撤回接线 `expected true to be false`）。
 
 **真但本轮不修（登记，不假装已堵）**：
 - `jsonl.ts:322` 短写不校验字节数 ✅ **已修**（见下「已修」段第三笔）：`写完全` 按 `bytesWritten` 补写，
@@ -3032,8 +3035,8 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 判据：`tracked-budget.test.ts` 新模式账用例（改前红）、真仓实测两本都在上限内；闸自检新增「模式账必能红」一道。
 
 **不成立 / 属实现选择**：守护审查按 root 缓存跨会话（无 TTL）——缓存键就是 root，跨会话命中是设计意图；
-停顿看门狗 `suppressed` 生产未接线——**不是缺口**：`spec/stall-watchdog.md:82-84` 早就写明「子代理里
-等待审批/输入没有可观察信号 ⇒ 不臆造」，而「长时间等模型」由阈值随输入规模放大来覆盖
-（`stall-watchdog.ts:60-69`：基础 90s、每 100k token 加 60s、上限 900s），不是靠抑制；
+（另：停顿看门狗 `suppressed` 那条我一度判成「不成立」——**判断错了**。我只 grep 了
+`tools/subagent.ts` 没看到询问通道，而前台子代理的询问是 `runner.ts:773` **继承**进来的。
+按「断言先取源」重查后确认审计成立，已按真实信号（我们自己发起的询问的进出）接线，见「已修」段。）
 `run-registry` 无界 Map——进程内运行态（`CLAUDE.md` 原则 1 豁免），进程死即灭。
 **未核实**：约 20 条我还没逐条读到对应源码，不写成结论。
