@@ -18,6 +18,7 @@ import {
   appendEvents,
   loadEventsDetailed,
   serializeEvent,
+  写完全,
 } from '../../../src/session/storage/jsonl.ts'
 import type { SessionEvent } from '../../../src/session/event/schema.ts'
 
@@ -60,10 +61,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         const n = 共享.账.写.length
         if (共享.故障.写前抛 === n) throw new Error('注入：写失败')
         if (共享.故障.零写 === n) return { bytesWritten: 0, buffer: '' }
-        if (共享.故障.短写 === n && typeof 实参[0] === 'string') {
-          // 只落一半（按字符切，与 Node 对 string 的分块语义同量级），并**如实**返回偏小的 bytesWritten
+        if (共享.故障.短写 === n) {
+          // 只落一半，并**如实**返回偏小的 bytesWritten（真机在磁盘满/被信号打断时就是这个形状）。
+          // 支持 Buffer（`写完全` 在 Buffer 上推进，见「字节/码元混用」那条判据）。
           const 全 = 实参[0]
-          const 半 = 全.slice(0, Math.max(1, Math.floor(全.length / 2)))
+          const 半 =
+            typeof 全 === 'string' ? 全.slice(0, Math.max(1, Math.floor(全.length / 2)))
+              : (全 as Buffer).subarray(0, Math.max(1, Math.floor((全 as Buffer).length / 2)))
           const r = (await 调用.apply(目标, [半, ...实参.slice(1)])) as { bytesWritten: number }
           return { bytesWritten: r.bytesWritten, buffer: 半 }
         }
@@ -338,5 +342,70 @@ describe('短写的反面：一个字节都写不下去 ⇒ 抛错并回滚（�
     await expect(appendEvents(文件, [事件2])).rejects.toThrow(/写入返回 0 字节/)
     expect(共享.账.截断, '必须走回滚').toBeGreaterThan(0)
     expect(await readFile(文件, 'utf8'), '回滚到写前的内容，一个字节都没多').toBe(写前)
+  })
+})
+
+/**
+ * 字节 / 码元混用（2026-12-04 第三轮对抗自查抓到的真 bug，出在上一笔修复里）。
+ *
+ * 第一版 `写完全` 是 `数据.slice(已写)` + `已写 += bytesWritten` —— 拿**字节数**当**UTF-16 码元**索引。
+ * 纯 ASCII 时两者相等，所以上一笔的两条判据全绿；一遇中文就静默丢尾巴。
+ *
+ * 判据**直接打 `写完全`**，用伪句柄把「落几个字节」钉死：走集成路径测不出来——`appendEvents` 的批次里
+ * 字节/码元的错位恰好可能自愈（首轮按码元切一半、`已写` 记成字节数，二者错位量刚好落回同一个字符边界），
+ * 实测旧实现在那条集成用例上是**绿**的，所以那层判据不能当数。
+ */
+describe('写完全：字节与码元不能用两把尺子', () => {
+  it('★ 含中文的数据短写后仍完整落盘（改前：按码元推进，尾巴丢失）', async () => {
+    const 数据 = '中文内容，一个字符三字节\n'
+    const 段: Buffer[] = []
+    let 轮 = 0
+    // 伪句柄：每次**按字节**只落一半（真机磁盘满时的形状），并如实返回 bytesWritten
+    const 句柄 = {
+      // 同时收 string 与 Buffer：旧实现传的是**按码元切**的字符串，要让它照样能跑，
+      // 这样红的原因才是「丢尾巴」，而不是「类型对不上」。
+      write: async (d: Buffer | string) => {
+        轮 += 1
+        const 全 = typeof d === 'string' ? Buffer.from(d, 'utf8') : Buffer.from(d)
+        const 半 = 全.subarray(0, Math.max(1, Math.floor(全.length / 2)))
+        段.push(Buffer.from(半)) // 按字节累积（真机也是字节串起来，不会替你按字符对齐）
+        return { bytesWritten: 半.length }
+      },
+    }
+    await 写完全(句柄 as never, 数据)
+    const 落 = Buffer.concat(段).toString('utf8')
+    expect(落, '一个字节都不许丢').toBe(数据)
+    expect(Buffer.byteLength(落)).toBe(Buffer.byteLength(数据))
+    expect(轮, '每次只落一半 ⇒ 必须多轮').toBeGreaterThan(1)
+  })
+})
+
+/**
+ * 短写修复**必须覆盖每一处落盘入口**（2026-12-04 第三轮对抗）。
+ *
+ * 上一笔只改了 `jsonl.ts` 的 `appendLines`，而 `log-io.ts` 的 `appendEventLine` 是**另一次**独立实现
+ * （记忆 / 工作区 / workflow 三类真相日志都走它），它同样把 `write` 的返回值丢掉了。
+ * 这条判据钉的就是「同一个病不许只治一半」。
+ */
+describe('appendEventLine：同一落盘纪律（短写不许报成功）', () => {
+  it('★ 短写后仍要写全整行，且不回滚', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'memory.jsonl')
+    const 行 = JSON.stringify({ seq: 1, 内容: '中文记忆条目' })
+    共享.故障.短写 = 1
+    await appendEventLine(文件, 行)
+    expect(await readFile(文件, 'utf8')).toBe(版本头 + 行)
+    expect(共享.账.截断, '短写不是失败').toBe(0)
+  })
+
+  it('★ write 返回 0 ⇒ 抛错并回滚（与 jsonl 同一条）', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'memory.jsonl')
+    await appendEventLine(文件, JSON.stringify({ seq: 1 }))
+    const 写前 = await readFile(文件, 'utf8')
+    共享.账.写 = []
+    共享.故障.零写 = 1
+    await expect(appendEventLine(文件, JSON.stringify({ seq: 2 }))).rejects.toThrow(/写入返回 0 字节/)
+    expect(await readFile(文件, 'utf8')).toBe(写前)
   })
 })

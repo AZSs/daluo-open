@@ -23,6 +23,7 @@ import {
   repairTornTailRecorded,
   type TornTailInfo,
   versionHeaderLine,
+  写完全,
 } from './jsonl.ts'
 import { requireRecord, stripBOM } from './jsonl-lines.ts'
 import { truncateForRollback } from './rollback.ts'
@@ -49,7 +50,10 @@ export async function appendEventLine(file: string, line: string): Promise<void>
       if (lastByte[0] !== 0x0a) payload += '\n'
     }
     写前 = before.size // 到这里才置位：只有真会写盘，才记「写前 size」给 finally 回滚
-    await handle.write(payload + line)
+    // **与 `jsonl.ts` 同一条落盘纪律**（2026-12-04 第三轮对抗）：这里此前也把 `write` 的返回值丢了，
+    // 于是「写半行」被当成成功、回滚不触发。记忆/工作区/workflow 三类日志都走这个入口，
+    // 三处真相一样会被静默写残。复用同一份 `写完全`，不再各写一份。
+    await 写完全(handle, payload + line)
     await handle.sync()
     success = true
   } finally {

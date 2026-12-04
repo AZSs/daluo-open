@@ -189,3 +189,21 @@ Node 的 `FileHandle.write(string)` 不替调用方重试，只把真实落了�
 
 **残余**：`sync()` 之后再崩（或盘在 fsync 时满）仍可能留下「数据在页缓存、没落盘」的窗口——那是
 `fsync` 语义本身的边界，不是这层能堵的；本仓另有 `DALUO_FSYNC=0` 的关断开关（`U-31`）。
+
+## 演进：短写修复覆盖每一处落盘入口 + 字节/码元同一把尺子（2026-12-04 第三轮对抗）
+
+上一节修的是 `jsonl.ts` 的 `appendLines`，第三轮对抗立刻打出两处：
+
+1. **只治了一半**：`log-io.ts` 的 `appendEventLine` 是**另一次独立实现**（记忆 / 工作区 / workflow
+   三类真相日志都走它），它同样把 `write` 的返回值丢了 ⇒ 半行当成功、回滚不触发。
+2. **字节/码元混用**（我上一笔自己写出来的 bug）：`写完全` 第一版是 `数据.slice(已写)` +
+   `已写 += bytesWritten` —— 拿**字节数**当 **UTF-16 码元**索引。纯 ASCII 时两者相等，所以上一笔的
+   判据全绿；一遇中文就静默丢尾巴（`"中文内容，一个字符三字节"` 只写出 `"中文内容，一"`）。
+
+**决定**：`写完全` 在 `Buffer` 上推进（`Buffer.from(数据,'utf8')` 之后 `length` 与 `bytesWritten`
+是同一把尺子）；`log-io.appendEventLine` 复用它，不再各写一份。
+
+**判据**：`写完全` 用**伪句柄**直接判（集成路径测不出来——实测旧实现在「含中文的事件行」那条集成用例上
+是绿的，字节/码元错位恰好落回字符边界，所以那层不能当数）；`appendEventLine` 两条（短写写全、0 字节抛错
+并回滚）。撤回实现 ⇒ `expected '中文内容，一' to be '中文内容，一个字符三字节\n'` /
+`expected '{"$daluoFormat":1}\n{"' to be …` / `promise resolved "undefined" instead of rejecting`。
