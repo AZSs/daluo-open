@@ -1,6 +1,6 @@
 {
   "name": "@daluo/cli",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "大罗 CLI — 真实 agent 会话入口",
   "type": "module",
   "bin": {

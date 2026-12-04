@@ -5,6 +5,34 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
+> 主体是 **CLI `--agent`**、**MCP SSE/WebSocket transport**，以及把插件 agents/MCP 的装配与对抗边界收口。
+> 含一处 **breaking**：模型调用入口的工具名 `read_file → read`、`write_file → write`（旧名在读侧归一，见 Changed）。
+
+### Added
+
+- **CLI `--agent <档名>`**：`daluo run/chat/tui` 启动时加载 user/project/plugin agent 档，应用模型、工具/MCP 收窄、技能、正文与子代理；未知/坏档/非法收窄统一 exit 42；`--agent=name` 与重复给也按输入错误处理。
+- **MCP legacy HTTP+SSE**：`transport:"sse"`（含 `sse-ide`），GET 流 + endpoint 事件 + POST JSON-RPC；插件 `.mcp.json` 同步支持。
+- **MCP WebSocket**：`transport:"ws"`，JSON-RPC over WebSocket；支持并发 id 配对、单条超时、server request 回 `-32601`。
+- **插件 agents/MCP 补强**：插件 agent 的 `subagents` 只允许同插件（按 `scope+plugin` 身份校验）；插件 MCP `effects` 由第三方自报时强制 `world`；插件诊断文本统一净化控制字符。
+
+### Changed
+
+- **[breaking] 工具名归一**：`read_file → read`、`write_file → write`。旧名在读侧（agent 档、hooks、模型调用入口）仍归一，但**按旧名直接调用/消费工具面的外部脚本需要改名**。
+- 模型调用入口跨 harness 的工具别名与大小写归一（`Read`/`Write` 等），并保留原始拼写用于留痕。
+- server `/chat` 的 agent 档 `model: inherit` 归一为“不覆盖”，不再把字面量 `inherit` 发给上游。
+- 插件 MCP 声明只在进程内装配一次；增删改 `.mcp.json` / manifest `mcpServers` **仅重启进程生效**（切根不重扫）。
+- 插件 agent 诊断文本在 loader/manager、skill、MCP、`/chat` 400 出口统一剥 C0/C1/DEL。
+
+### Fixed
+
+- TUI `buildSession` 漏拷 agent 字段，导致 `--agent` 的正文/技能/子代理静默失效。
+- 插件 agent 的 `subagents` 可跨 scope 引用 user/project 档（隐私/越权边界）已收紧；重复 `manifest.name` 后者整包跳过。
+- server agent 档的 `model: inherit`、TUI 的 agent 工具白名单、插件 MCP 的 `mcp: []` 收窄等回归。
+- 子进程 git 摘掉 `GIT_*` 定位变量，避免 pre-commit 钩子认错仓库。
+
+
 ## [0.5.0] - 2026-12-03
 
 > 主体是 **CC（Claude Code）插件兼容层**与**技能斜杠**，再加 serve 对外形态的一整套硬化（跨源 API 面、就绪探针、
