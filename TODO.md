@@ -3011,6 +3011,10 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - Anthropic `cachedTokens` 与 `promptTokens` 不是子集关系：计费、token 预算、压缩触发三处同源错，
   改动面横跨三处，需要一次专门的核对。
 
+**记账**：`spec/` 已顶到天花板（余量 173 字节），本轮两笔演进节按账本规则**显式上调 5.25MiB→5.3125MiB
+并留 note**（`scripts/tracked-budget.json`）；下一次再超应当清 `spec/*-history.md`（`web-ui-history.md`
+376KB、`agent-parity-roadmap-history.md` 256KB），不是继续放。
+
 **不成立 / 属实现选择**：守护审查按 root 缓存跨会话（无 TTL）——缓存键就是 root，跨会话命中是设计意图；
 `run-registry` 无界 Map——进程内运行态（`CLAUDE.md` 原则 1 豁免），进程死即灭。
 **未核实**：约 20 条我还没逐条读到对应源码，不写成结论。

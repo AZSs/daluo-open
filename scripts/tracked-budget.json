@@ -5,7 +5,7 @@
   },
   "scopes": {
     ".scratch/": 27262976,
-    "spec/": 5505024,
+    "spec/": 5570560,
     "TODO-archive/": 3145728
   },
   "notes": [
@@ -20,6 +20,10 @@
     {
       "date": "2026-11-29",
       "reason": "V-08 新增 spec/doc-retrieval.md 与对抗台账条目，spec/ 越线（上限 5.00MiB 已无余量，每份设计 spec 都会撞）。分项上限上调至 5.25MiB 并留 note；同时说明：上一笔同类上调随 6b2764cd 的回滚一并消失，本笔是重新登记。再涨应清 `*-history.md`，不是继续放。"
+    },
+    {
+      "date": "2026-12-04",
+      "reason": "U-39 两笔演进节（`spec/event-log.md` 的 restore 进写闸、`spec/orphan-reaper.md` 的按组收尸）把 spec/ 顶过 5.25MiB；实测余量只剩 173 字节，压到再短也放不下（这两节记录的是**判定变更**，不是可选说明）。本轮按账本规则「向上放要显式改这里并留 note」上调至 5.3125MiB（+64KiB）：**这是一次性入账，不是新的余量**——下一次再超，按上一笔 note 的裁口清 `spec/*-history.md`（当前 `web-ui-history.md` 376KB、`agent-parity-roadmap-history.md` 256KB），不是继续放。"
     }
   ]
 }
