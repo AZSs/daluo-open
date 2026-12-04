@@ -411,11 +411,25 @@ export function renderProjectDocsSection(docs: ProjectDocs): string {
    * 条件渲染之后，「只有团队文件」的仓输出与从前**逐字一致**（零回归是真的，不只是「加载结果等价」）。
    */
   const 有个人 = docs.docs.some((d) => d.source === 'project-agents-local' || d.source === 'project-claude-local')
-  const 顺序说明 = 有个人
-    ? '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md → 项目 AGENTS.local.md'
-      + ' → 项目 CLAUDE.local.md），互相冲突以后者为准；`.local.md` 是**使用者本机**的个人规范（不进 git），'
-      + '别把里面的偏好当成团队约定、也别在给别人看的产物里引用它。'
-    : '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。'
+  /**
+   * 四级化之后多出来的层（spec/project-docs.md）：只有**真的出现**这些来源时才换文案。
+   * 为什么条件渲染：没有它们的仓（绝大多数现存会话）必须与改动前**逐字一致**——静态前缀
+   * 白变一次会让所有提示词缓存失效（`M-01` 同款判据，`AC-18` 钉住）。
+   */
+  const 有新层 = docs.docs.some((d) =>
+    d.source === 'managed' || d.source === 'managed-rules' || d.source === 'user-rules'
+    || d.source === 'project-dot-claude' || d.source === 'project-rules' || d.source.startsWith('extra-'))
+  const 有个人说明 = '`.local.md` 是**使用者本机**的个人规范（不进 git），'
+    + '别把里面的偏好当成团队约定、也别在给别人看的产物里引用它。'
+  const 顺序说明 = 有新层
+    ? '多条之间**越靠后越具体**：Managed（机器政策）→ 用户级（`~/.claude/CLAUDE.md` 与 `~/.claude/rules`）'
+      + ' → 从仓根到当前目录逐层（`AGENTS.md` → `CLAUDE.md` → `.claude/CLAUDE.md` → `.claude/rules`）'
+      + ' → 各目录的个人 `AGENTS.local.md` / `CLAUDE.local.md` → 额外目录；互相冲突以后者为准。'
+      + (有个人 ? `；${有个人说明}` : '')
+    : 有个人
+      ? '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md → 项目 AGENTS.local.md'
+        + ' → 项目 CLAUDE.local.md），互相冲突以后者为准；' + 有个人说明
+      : '多条之间**越靠后越具体**（用户级 → 项目 AGENTS.md → 项目 CLAUDE.md），互相冲突以后者为准。'
   return [
     '项目规范（本工作区自带，**逐条遵守**）：',
     '下面是这个项目自己的规范文件。它们**优先于你的通用习惯**——与默认做法冲突时以它们为准；',

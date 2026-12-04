@@ -102,6 +102,8 @@ describe('runDoctorCommand', () => {
     const 全文 = r.out.join('\n')
     expect(全文).toContain('环境检查')
     expect(全文).toContain('日志落点')
+    // 项目规范（spec/project-docs.md 决策 13）：四级份数 + 排除/省略/不可读/截断
+    expect(全文).toContain('项目规范（四级）')
   })
 
   it('★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒）', async () => {

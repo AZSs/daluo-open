@@ -23,7 +23,7 @@ import type { IgnoredEventInfo, McpCallContext, Tool } from '@daluo/core'
 import type { MemoryStores } from '@daluo/memory'
 import { createTeamAssembly } from '@daluo/team'
 // 项目规范的读取是管道件 ⇒ 走内部面（spec/sdk-surface.md）
-import { globalSettingsFile, interruptedCallsReport, loadProjectDocs, projectDocsDisabled, 自动召回开着 } from '@daluo/core/internal'
+import { globalSettingsFile, interruptedCallsReport, loadProjectDocs, projectDocsDisabled, projectDocsOptions, loadSettingsSync, loadSettingsForProject, 自动召回开着 } from '@daluo/core/internal'
 import { 压缩设置读数, type 压缩设置来源 } from './compact-settings.ts'
 import { pricingFromSettings } from './usage.ts'
 
@@ -159,8 +159,16 @@ export function createRunAgentTool(deps: RunAgentDeps): Tool {
         invariants: deps.env.DALUO_INVARIANTS === '1', // 请求不变式检查（缺省关）
         // 项目规范：MCP 进来的 agent 也是在这个仓里干活，规矩同一份（读一次，进静态 system）
         ...(() => {
-          const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env })
-          return docs ? { projectDocs: docs } : {}
+          const 用户文件 = globalSettingsFile(undefined, { create: false })
+          const 规范选项 = projectDocsOptions({
+            用户设置: loadSettingsSync(用户文件),
+            合并设置: loadSettingsForProject(用户文件, deps.cwd),
+          })
+          const docs = loadProjectDocs({ cwd: deps.cwd, env: deps.env, ...规范选项 })
+          return {
+            ...(docs ? { projectDocs: docs } : {}),
+            ...(规范选项.excludes.length > 0 ? { projectDocsExcludes: 规范选项.excludes } : {}),
+          }
         })(),
         projectDocsDisabled: projectDocsDisabled(deps.env), // 同一份 env 算出的开关（子目录懒注入同开同关）
         ...(deps.memory && 自动召回开着(deps.env) ? { autoRecall: { store: deps.memory.projects, limit: 5, ...(deps.memory.authorization ? { authorization: deps.memory.authorization } : {}) } } : {}),

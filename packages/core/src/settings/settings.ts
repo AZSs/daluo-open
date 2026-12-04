@@ -59,6 +59,13 @@ export const SETTING_PERMISSION_READ_ROOTS = 'permission.readRoots'
  * 语义全在 `agent/permission-rules.ts` 的头注；这里只管键名（`SETTING_*` 常量与 schema 逐字一致）。
  */
 export const SETTING_PERMISSION_RULES = 'permission.rules'
+/** 项目规范的排除模式（`spec/project-docs.md` 决策 5；只作用 User/Project/Local）。 */
+export const SETTING_PROJECT_DOCS_EXCLUDES = 'projectDocs.excludes'
+/**
+ * `@include` 是否可读工作区之外的文件（`spec/project-docs.md` 决策 4）。
+ * **只认用户级设置**：项目级文件随仓库分发，放开它等于让仓库把本机文本读进 prompt。
+ */
+export const SETTING_PROJECT_DOCS_INCLUDE_EXTERNAL = 'projectDocs.includeExternal'
 /**
  * **追加的只读安全程序**（`P1-11`，2026-10-21）：`string[]`，如 `["jq", "fd", "tree"]`。
  *

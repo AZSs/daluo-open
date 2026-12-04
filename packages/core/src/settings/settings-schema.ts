@@ -108,6 +108,19 @@ export const 设置项们: readonly 设置项[] = [
     类型: 'string[]',
     说明: '显式允许读的额外根目录（绝对路径；**写仍拒**，本会话加的不进这里——spec/permission-response.md 刀64）',
   },
+  // ---- 项目规范（spec/project-docs.md）----
+  {
+    键: 'projectDocs.excludes',
+    类型: 'string[]',
+    说明:
+      '项目规范的排除模式（glob；只作用 User/Project/Local，Managed 永不排除；相对模式以 cwd 为锚——spec/project-docs.md 决策 5）',
+  },
+  {
+    键: 'projectDocs.includeExternal',
+    类型: 'boolean',
+    说明:
+      '是否允许 @include 读工作区之外的文件（**只认用户级设置**；项目级写同名键一律忽略——否则恶意仓可自授权读本机文本，spec/project-docs.md 决策 4）',
+  },
   {
     键: 'permission.rules',
     类型: 'object[]',

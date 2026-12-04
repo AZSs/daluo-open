@@ -134,10 +134,8 @@ export function samePath(a: string, b: string, fs: ProjectDocsFs): boolean {
  * glob 库不划算。语义刻意收窄（不支持花括号、字符类、扩展 glob），并在 spec 里写明。
  * 相对模式以 cwd 为锚；绝对模式按原样匹配。
  */
-export function globToRegExp(pattern: string, anchor: string): RegExp {
-  const p = pattern.replaceAll('\\', '/')
-  const absolute = p.startsWith('/')
-  const full = absolute ? p : `${anchor.replaceAll('\\', '/')}/${p.replace(/^\.\//, '')}`
+/** glob 主体 → 正则源码（`globToRegExp` 与相对匹配共用一份，防「两套 glob 语义」）。 */
+function compileGlob(full: string): string {
   let re = ''
   for (let i = 0; i < full.length; i++) {
     const ch = full[i]!
@@ -162,7 +160,20 @@ export function globToRegExp(pattern: string, anchor: string): RegExp {
     }
     re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   }
-  return new RegExp(`^${re}$`)
+  return re
+}
+
+export function globToRegExp(pattern: string, anchor: string): RegExp {
+  const p = pattern.replaceAll('\\', '/')
+  const absolute = p.startsWith('/')
+  const full = absolute ? p : `${anchor.replaceAll('\\', '/')}/${p.replace(/^\.\//, '')}`
+  return new RegExp(`^${compileGlob(full)}$`)
+}
+
+/** **相对** glob（条件规则的 `paths` 用）：匹配的是「相对基准目录的路径」。 */
+export function relativeGlobToRegExp(pattern: string): RegExp {
+  const p = pattern.replaceAll('\\', '/').replace(/^\.\//, '')
+  return new RegExp(`^${compileGlob(p)}$`)
 }
 
 /** 任一模式命中即排除。路径与模式两端都尝试 realpath 展开（macOS `/tmp → /private/tmp`）。 */
