@@ -106,6 +106,22 @@ describe('runDoctorCommand', () => {
     expect(全文).toContain('项目规范（四级）')
   })
 
+  it('[AC-23] ★ 项目规范一节：逐层份数 + 被排除条目点名', async () => {
+    const { cwd, configHome } = await world()
+    await writeFile(join(cwd, 'CLAUDE.md'), '仓规范\n', 'utf8')
+    await mkdir(configHome, { recursive: true })
+    await writeFile(
+      join(configHome, 'settings.json'),
+      JSON.stringify({ version: 1, values: { 'projectDocs.excludes': [join(cwd, 'CLAUDE.md')] } }),
+      'utf8',
+    )
+    const r = await run([], { cwd, configHome })
+    const 全文 = r.out.join('\n')
+    expect(全文).toContain('项目规范（四级）')
+    expect(全文).toContain('排除 1')
+    expect(全文).toContain(join(cwd, 'CLAUDE.md'))
+  })
+
   it('★ 只读：跑一遍，`cwd` 与配置根下**一个新条目都没建出来**（`.daluo/` 尤其不许冒）', async () => {
     const { root, cwd, configHome } = await world()
     // 前提自证：跑之前确实什么都没有
