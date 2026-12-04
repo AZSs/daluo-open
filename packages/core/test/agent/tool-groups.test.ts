@@ -293,6 +293,34 @@ describe('★ 校验抛错时已起的资源必须收口（2026-12-04 外部审�
   })
 })
 
+describe('★ 收口逐个试、原始错误不被盖掉（2026-12-04 第三轮对抗）', () => {
+  it('lsp.close() 抛错 ⇒ 仍照原样抛「工具组配错」，且不把 close 的错误当结果', async () => {
+    const { assembleTools } = await import('../../src/agent/assembly.ts')
+    let 关了 = 0
+    const lsp = {
+      tool: 文器('lsp_tool'),
+      probe: async () => '',
+      close: async () => {
+        关了 += 1
+        throw new Error('lsp close 炸了')
+      },
+    }
+    // 改前：`await lsp?.close()` 一抛就跳出收口，后面的 MCP/索引全不关，且抛出去的是 close 的错误——
+    // 调用方看到「lsp close 炸了」，根本不知道真正的原因是工具组配错。
+    await expect(
+      assembleTools({
+        cwd: process.cwd(),
+        env: { ...process.env, DALUO_TOOL_GROUPS: JSON.stringify({ g: ['nope_tool'] }) },
+        lsp,
+        enableMcp: false,
+        enableSessionIndex: false,
+        enableDocIndex: false,
+      }),
+    ).rejects.toThrow(/不存在的工具名/)
+    expect(关了, '收口仍然执行了').toBe(1)
+  })
+})
+
 describe('[P1-1] REPL 内层也受工具组门约束（executeCall 单一实现）', () => {
   it('★ 脚本里调未激活的 hidden_tool ⇒ 被拒，工具 run 零调用', async () => {
     process.env.DALUO_TOOL_GROUPS = JSON.stringify({ k: ['hidden_tool'] })
