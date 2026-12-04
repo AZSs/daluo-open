@@ -21,7 +21,7 @@ import { sessionWrittenPaths } from './session-files.ts'
 import type { ToolPreExecution, ToolExecution, ToolPostResult } from '../hooks/decision-points.ts'
 import { parametersToZod } from './tool-schema.ts'
 import { budgetTurn, resultLimitFromEnv, 结果展示预览 } from './tool-result-budget.ts'
-import { checkpointBeforeMutation } from '../workspace/mutation-checkpoint.ts'
+import { checkpointBeforeMutation, checkpointTurnStart } from '../workspace/mutation-checkpoint.ts'
 import { gateFileAccess, recordFileState, type ExpectedWriteStamp, type FileState, type ReadSlice } from './file-gate.ts'
 import { normalizePath } from './path-identity.ts'
 import { BUDGET_GUARD_STEP_ID } from './budget.ts'
@@ -726,7 +726,15 @@ export function createToolDispatchStep(config: {
       // 位置在打点之前：**同一个 seq 两处用**（① 快照记下自己对应的会话位置，`G3-14` 的消息级回退靠它对齐；
       // ② executeCall 的工具执行回执），不重复查一遍。
       const 出处 = new Map<string, { sessionId: string; seq: number }>()
+      // 顺手收集用户消息的 seq：**轮起点快照的位置**就是「发起这一轮的那条 `message/user`」
+      // （与 `server/turn-changes.ts` 的 `定位回合` 同一口径；会话开头没有用户消息 = 0）。
+      // 一次遍历拿两样，不为轮起点再 snapshot 一遍。
+      const 用户seq们: number[] = []
       for (const event of log.state.messages.length > 0 ? log.snapshot() : []) {
+        if (event.type === 'message/user') {
+          用户seq们.push(event.seq)
+          continue
+        }
         if (event.type !== 'message/assistant') continue
         for (const part of event.content) {
           if (part.type === 'tool-call') 出处.set(part.toolCallId, { sessionId: event.sessionId, seq: event.seq })
@@ -737,6 +745,25 @@ export function createToolDispatchStep(config: {
         .map((c) => 出处.get(c.toolCallId)?.seq)
         .filter((s): s is number => s !== undefined)
         .reduce<number | undefined>((min, s) => (min === undefined || s < min ? s : min), undefined)
+      /**
+       * **轮起点打点**（`spec/web-turn-changes.md` 演进节）：这一轮**第一次**跑工具之前，打一次**全树**点。
+       *
+       * 为什么与下面的「变更前」打点并存而不合并：那个只为文件类工具打（`paths` = 工具入参），
+       * 用处是消息级回退；而回合改动卡要的是「这一轮的时间窗」——bash 与子代理写的文件根本不在任何
+       * 工具入参里，只打 `paths` 等于没打（实测：一次审计会话 74 次工具调用、零次写工具 ⇒ 卡为空）。
+       * 两套点用不同后缀（`#turn=` / `#seq=`），回退链路按 `seq` 过滤，互不干扰。
+       *
+       * 位置在**所有工具之前**（含 bash）：`本轮key` = 本批之前最近的那条用户消息，与 `定位回合` 同口径。
+       * 同一轮只打一次（`checkpointTurnStart` 内部按 `会话#轮` 去重）；永不抛、可关、无 cwd 不猜。
+       */
+      await checkpointTurnStart({
+        cwd: ctx.workspace?.cwd,
+        env: process.env,
+        ...(出处.get(calls[0]!.toolCallId) !== undefined
+          ? { sessionId: 出处.get(calls[0]!.toolCallId)!.sessionId }
+          : {}),
+        turn: 本轮key(用户seq们, 本批seq),
+      })
       // 变更**前**打点（spec/workspace-rewind.md；P0-8 第二片）：这批要跑文件类工具就先把当前状态快照下来。
       // 位置在 executeCall **之前**是对的——打在之后就撤销不了这一次改动了（那时快照已含改后内容）。
       // 永不抛（引擎保证 + helper 再兜一层）；无 cwd / 关了 / 非文件类工具 → 静默 no-op，不打扰工具循环。
@@ -953,4 +980,22 @@ export function createToolDispatchStep(config: {
       return { next }
     },
   }
+}
+
+/**
+ * 这一轮的位置键（`web-turn-changes` 演进节）：**本批之前最近的一条用户消息**的 seq。
+ *
+ * 一条用户消息都没有 ⇒ `0`（会话开头、用户还没说话就先跑工具的那一轮）——与
+ * `server/turn-changes.ts` 的 `定位回合` 完全同一口径，服务端靠它把「轮起点快照」对到某一轮上。
+ * 用「严格早于本批」而不是「≤」：本批的 tool-call 一定在它自己的 assistant 消息之后，
+ * 而用户消息永远在 assistant 之前，两种写法结果相同——但 `<` 不会因为 seq 相等而把下一轮的
+ * 用户消息错认成这一轮的（seq 相等在现有事件序列里不会发生，这里是防御性的写法）。
+ */
+function 本轮key(用户seq们: readonly number[], 本批seq: number | undefined): number {
+  let 最大: number | undefined
+  for (const seq of 用户seq们) {
+    if (本批seq !== undefined && seq >= 本批seq) continue
+    if (最大 === undefined || seq > 最大) 最大 = seq
+  }
+  return 最大 ?? 0
 }

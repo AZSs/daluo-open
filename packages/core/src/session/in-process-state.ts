@@ -295,6 +295,14 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     why: 'TUI 整段消息区的行缓存（spec/tui.md 刀70；`WeakMap<readonly TuiEntry[], …>`）：键是 `entries` 数组引用，所以**滚动**（只改 `scrollTop`/`follow`）能一次命中、不再全量重折行——这是「AI 输出时滚一下 353ms」那一刀的修法。同样是纯派生缓存：删掉只是回到每帧重算，不进日志。',
   },
   {
+    file: 'packages/core/src/workspace/mutation-checkpoint.ts',
+    symbol: '已打点轮',
+    kind: 'cache',
+    why: '轮起点快照的去重缓存（`spec/web-turn-changes.md` 演进节；键 = `会话#轮`）：一次推理里同一轮会跑很多批工具，'
+      + '而轮起点只需要第一条。删掉它只是同轮多打几条 `#turn=` 快照（服务端取最早那条，结论不变）；'
+      + '有界 2000，进程死即灭，可从「快照里的 `#turn=`」重建，不是会话真相。`重置回合起点记录()` 是判据用的清表口。',
+  },
+  {
     file: 'packages/cli/src/tui/screen.ts',
     symbol: '屏幕缓存统计',
     kind: 'note',
