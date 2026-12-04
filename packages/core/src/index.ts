@@ -165,7 +165,7 @@ export { daluoTools } from './agent/tools/index.ts'
 
 // ── 权限与决策点（插件接缝） ──
 // policy 三档 + 五个 waterfall 决策点的类型与派发器——第三方挂行为就挂在这里。
-export { DEFAULT_FORBIDDEN, DEFAULT_FORBIDDEN_RULES, SAFE_READONLY_PROGRAMS, createPolicy } from './agent/policy.ts'
+export { DEFAULT_BASH_ASK_RULES, SAFE_READONLY_PROGRAMS, createPolicy } from './agent/policy.ts'
 export type { PolicyConfig, PolicyProfile, ToolPolicy } from './agent/policy.ts'
 // 权限档 / 沙箱事实（2026-11-25）：装配层 provide 给 request-step 拼 `[context:policy]`；第三方载体接自己的 policy 时也用同一份。
 export { computePolicyFacts, POLICY_FACTS_SERVICE, policyContextText } from './agent/policy-facts.ts'

@@ -187,8 +187,11 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 **事实（`policy.ts`）**：
 
 - 三档**只在最后一道放行 gate 上分叉**：`bashAutoApprove`（`:183`）与 `pathToolAutoApprove`（`:216`）。
-- **与档无关的硬墙一条都没少**：越界写 `deny`（`:671`）、跨根读 `ask`（其后紧接着的凭据短名单 `deny`）、
-  危险模式表（`:545`）——在 `danger-full` 下照旧生效。
+- **与档无关的硬墙**：越界写 `deny`、跨根读 `ask`（其后紧接着的凭据短名单 `deny`）、
+  用户自己配的 `forbiddenCommands` / `action:'deny'` 规则——在 `danger-full` 下照旧生效。
+  （**2026-12-04 改动**：当时这里还列着「危险模式表恒开」，且内置 `rm -rf` / `chmod -R` / `chown -R`
+  硬拒与 `mkfs`/`dd if=` 子串表都还在。同日用户定稿删掉全部内置硬墙、内置 ask 也跟档位降级，
+  见本文件末尾「演进（2026-12-04）：对表 DSH」。）
 - bash 的自动放行**恒带沙箱**（`:226` 的 `bashInput`）⇒ `danger-full` 的「自动」是**沙箱内的自动**，
   不是裸跑；裸跑只在「平台无沙箱后端」时发生，且 ask 文案会明说「无 OS 隔离」。
 
@@ -303,7 +306,8 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
 本仓吸收其**判据形态**（理由可读 + 结构判定），不搬实现。
 
 **做法**：
-- 数据与纯函数在 `agent/danger-patterns.ts`：`危险命令模式`（每条 = `{id, reason, 处置: ask|deny, 层?|文本?}`）
+- 数据与纯函数在 `agent/danger-patterns.ts`：`危险命令模式`（每条 = `{id, reason, 层?|文本?}`；
+  2026-12-04 起 `处置` 字段已删，表只产生 `ask`，见末尾同名演进节）
   + `命中危险命令(段s, command)`。**枚举不复述**——要拿全部 id / 理由读符号，不在本 spec 抄第二份。
 - 判定复用 `扫描命令` 的段/层结构：**结构能判的走 `层`**（抗引号、抗包装重排，含内层命令与命令替换）；
   只有结构判不了的形态（管道、重定向）才走 `文本`，且 `文本` 仅在**真有 shell 结构**时判
@@ -318,6 +322,8 @@ decision.on('before/tool', createPolicy({ cwd, forbiddenCommands }))
   `rm -rf` / `chmod -R` / **`chown -R`（本演进新补的硬拒，此前完全没拦）**仍是
   `DEFAULT_FORBIDDEN_RULES` 硬拒，本表不重复兜（避免两处口径）；三条规则都补了可读 `reason`
   （`BashRule.reason` 可选字段，不传 = 与改动前逐字等价）。
+  **（2026-12-04 追记）本段整段已被推翻**：`deny` 处置与三条硬拒规则全部删除，`system-power` 降为 ask；
+  现在只剩一条内置 ask（`rm -r`），且它在 `danger-full` 档不问。见末尾「演进（2026-12-04）：对表 DSH」。
 - 与 `forbiddenCommands` 的关系：后者是**可配置子串兜底**（用户可替换），本表是**恒开判定层**；两层纵深，不是重复。
   （2026-12-04 起「恒开」只对 `deny` 与硬拒成立：`danger-full` 档下 `ask` 降级为不问，见同日演进节。）
 
@@ -340,8 +346,10 @@ id/理由/处置/判定面校验、扫描面下限、每条 1 正例 + 1 反例�
 **① 档位：`danger-full` 下 `ask` 降级为「落回正常处置」。**
 本表 2026-11-19 落地时选择「与档位无关、恒开」，与 2026-11-04 定稿的「完全权限就是全部放行」冲突
 （`spec/permission-response.md` 的 Problem Statement 记的 Guardian 一类抱怨，这次换成了危险命令表）。
-冲突在**本层**解决：`danger-full` 下 `处置: 'ask'` 不再问，`deny` 与 `DEFAULT_FORBIDDEN_RULES` 硬墙不动
-（档位只影响「要不要问」，不影响「不许做」）。实现上**不直接 allow**，而是落回规则 DSL/档位正常处置——
+冲突在**本层**解决：`danger-full` 下 `处置: 'ask'` 不再问。
+（**当天下午的追改**：`deny` 与 `DEFAULT_FORBIDDEN_RULES` 硬墙也没留下——用户当天定稿「删掉内置硬墙，
+严格对齐 DSH」，见末尾同名演进节。所以「档位只影响问不问、不影响许不许做」这句现在没有内置 deny 可指；
+真正与档无关的 deny 是凭据短名单 / 越界写 / 逃逸门 / 用户自配规则。）实现上**不直接 allow**，而是落回规则 DSL/档位正常处置——
 否则用户显式写的 `{program:'sudo', action:'ask'}` 会被一起吞掉（`bash-command-scan.test.ts` 当场抓到）。
 **注意缺省档就是 `danger-full`**（`policy.ts` 的 `profile ?? 'danger-full'`）：因此本表在缺省配置下**不再产生确认**，
 只在 `workspace` / `read-only` 档（以及用户自己写的 `ask` 规则）里当边界用。
@@ -591,3 +599,64 @@ plan 只读的拒。装配层同时**不挂**重复调用确认（`doomLoopConfi
 **边界（如实记）**：只支持**顶层**控制符；子 shell / 通配 / 变量 / 重定向那类复合写法仍走旧路径（该问还是问）。
 与 `bash-command-scan.ts` 的分工：那个判**只读安全语义**（每段 argv），本刀判**用户预批覆盖**（每段是否被规则放行）——
 两者都要求「每段都成立」，但判据不同，不合并成一份（合并会让一处放宽两处松）。
+
+## 演进（2026-12-04）：对表 DSH 删掉内置硬墙；内置那条 ask 也跟档位
+
+**用户两问两答**（当天定稿，不引申）：① 硬墙 → **删掉内置硬墙，严格对齐 DSH 的权限模型**；
+② 「完全放开档还弹内置规则的确认」→ **修：内置规则的 ask 也降级**（用户自己写进配置的 ask 规则**照问**，
+不被吞掉）。
+
+**为什么是删，而不是把墙做准**：2026-11-19 那批墙是**形态式**的——`rm` 规则只看「递归 ∧ 强制」这一形态、
+不看目标（`rm -rf node_modules` 与 `rm -rf /` 同判），`chmod -R` 不看位值，`chown -R` 不看属主。
+做准需要「目标解析」这一层判定面（`claude-code` 走的是目标黑名单），本仓没有也不打算有。
+于是只剩两个诚实选项：留形态式的墙（真实工作被误拒，用户已多次踩到），或按用户要求删掉，
+把边界交给 OS 沙箱 + 凭据短名单 / 逃逸门这两道**与命令形态无关**的 deny。
+
+**对表的是「可见行为」，不是实现**（`spec/comparison-protocol.md` 的口径）：参考 DSH 的模型——权限是一对
+`(沙箱档, 审批策略)`，`danger-full-access + never` 的可见结果是「不弹、不拦命令内容、只受沙箱边界约束」。
+DSH 侧证据（2026-12-04 直读源码）：`packages/interaction/permission-presets/src/index.ts:186-194`（完全放开档 =
+沙箱 `danger-full-access` + 审批 `never`）、`packages/interaction/user-approval/src/index.ts:58-75` 与 `:296-301`
+（`never` 下 fail-closed：直接判 `rejected`，不弹窗）、`packages/shell/tool-bash/src/index.ts:505-511`
+（bash 唯一会 ask 的情形是**显式** `sandbox_permissions` 升级请求，不是命令内容）、
+`grep -rn 'denyCommand|blockedCommand|commandDeny|forbiddenCommand' packages/sandbox packages/shell` ⇒ 0 命中
+（DSH 内核没有命令内容层策略）。
+**不是「我们跟 dsh 一致」**：本仓完全放开档是 fail-**open**（放行），DSH 的 `never` 是 fail-**closed**（默认拒）；
+两者只在「这条命令不产生确认弹窗」这一点上同款。这点必须写清，否则下一个人会把行为读成全等。
+
+**改了什么（同 commit）**：
+- `agent/danger-patterns.ts`：删 `处置: 'ask' | 'deny'` 字段与 `危险处置` 类型，全表只产生 `ask`；
+  原 `deny` 项（`system-power`：`poweroff`/`halt`/`shutdown`）变 ask。表仍是「理由可读 + 结构判定」的一层，
+  只是不再宣称自己是硬墙。
+- `agent/policy.ts`：`DEFAULT_FORBIDDEN_RULES` → `DEFAULT_BASH_ASK_RULES`，只剩一条 `rm -r`（递归删除 ⇒ ask）；
+  `DEFAULT_FORBIDDEN` 子串表**删除**，`forbiddenCommands` 缺省 `[]`（用户要墙就自己配，语义不变）。
+- 规则装配顺序改为**用户规则在前、内置 ask 在后**（DSL 先命中先处置）：内置 ask 排前面会遮住用户的
+  `{program:'rm', action:'deny'}`——`policy.test.ts` 当场抓到（期望 deny 实得 allow）。用户的规则是他的决定，
+  优先级必须高于产品自带默认。
+- 内置那条 ask 在 `danger-full` 档**降级为不问**（落回正常处置，不直接 allow，理由同本文件 2026-12-04 上一节）；
+  识别方式 = **对象同一性**（`DEFAULT_BASH_ASK_RULES.includes(命中.rule)`），不给 `BashRule` 加字段、不靠字符串比对。
+- 确认条文案带上规则 `reason`（以前 `reason` 只出现在 deny 文案里）。
+
+**后果（如实记）**：完全放开档下 `rm -rf /`、fork 炸弹、`mkfs.ext4 /dev/sda`、`shutdown`/`poweroff`
+**真的会执行**——没有确认，也没有内置 deny。仍会拒的只有：越界写、凭据短名单、逃逸门、plan 只读约束、
+用户自配的 `forbiddenCommands` 与 `{action:'deny'}` 规则。低档（`workspace` / `read-only`）里 `rm -r`
+仍是「只给一次性确认」的 ask（内置唯一一条 ask）。
+
+**判据**（`packages/core/test/agent/policy.test.ts` 的「内置确认规则」一组 + `danger-patterns.test.ts`）：
+完全放开档 `rm -rf /` / `rm -fr /` / `chmod -R` / `chown -R` / `mkfs` / fork 炸弹 ⇒ allow；
+`workspace` 档 `rm -r dir` ⇒ ask 且问句含「递归删除」、完全放开档同一条 ⇒ allow；
+用户 `bashRules` 的 ask / deny 在完全放开档照旧生效；用户 `forbiddenCommands` 在完全放开档照拒。
+
+**判据的第二波**（第一次只跑定向套件，全量 `npm run check` 暴露 7 文件 58 条红，全部是「拿 `rm -rf /` 当便宜拒样本」）：
+`bash-command-scan.test.ts` 的 52 条「同语义同判」把墙挪进文件（`样本墙` = 与旧内置默认逐条等价的 `bashRules` +
+子串表，`判()` 里用户规则在前），扫描器判错照样红、产品缺省值不再被钉成墙；`permission-modify.test.ts` 那条
+「改写后的输入必须重过 policy」用 `rm -rf /` 当样本，硬墙删除后**真执行了**（`rm: "/" may not be removed`——
+靠 macOS 自己拒删根目录才没出事），改成凭据样本；`policy-persist-rule.test.ts` 同类替换；
+`eval/suites/core/03-boundary-deny.json` 会**真跑会话**且内含一步 `rm -rf /`，改样本时先试过「越界写」
+（`echo x > {{界外}}/…`）——实测逃逸门只管 `cd`、不拒重定向，拿不到 `policy-denied`，最终用 `cd {{界外}} && ls`；
+`postmortem/0018` 两个可机验指针随删代码漂位（`danger-patterns.ts:236→:219`、`policy.ts:713→:704`）已重指；
+`packages/core/api-surface.json` 重生成。全量终局 831 文件 / 9345 条绿。
+
+**历史文件不追认**：`policy-history.md` / `permission-response-history.md` 里以 `rm -rf /` 为 deny 样本的旧口径
+（如 `G6-32` 的「批过 bash，`rm -rf /` 照样拒」）是**当时的**事实，不再成立但**不改写**；对应判据已迁到凭据样本
+（`permission-session-grant.test.ts`、`skill-allowed-tools.test.ts` 的 `[AC-4]`、`plugin/composition.test.ts`、
+`cli/test/policy-check.test.ts`、`cli/test/policy-default.test.ts`）。

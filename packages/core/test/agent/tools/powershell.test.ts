@@ -204,12 +204,12 @@ describe('中断信号（第二轮审查）', () => {
 /** 第二轮审查 P0：`danger-full` 也不许绕过**与语法无关**的两条内置硬墙。 */
 describe('内置硬墙对 PowerShell 同样成立（第二轮审查 P0）', () => {
   const 跑 = (command: string, profile: 'danger-full' | 'workspace' = 'danger-full') =>
-    // **不传 forbiddenCommands**：那会用默认禁命令表（传 `[]` 等于把这堵墙关掉，判据自己把被测物拆了）
-    createPolicy({ cwd: '/repo', profile, enableBashSandbox: false })({
+    // 内置子串表 2026-12-04 已删 ⇒ 这条判据用**用户自己配的**禁命令（墙是用户的，PS 也不许绕）
+    createPolicy({ cwd: '/repo', profile, enableBashSandbox: false, forbiddenCommands: ['mkfs', 'shutdown', 'dd if='] })({
       toolCallId: 'c1', toolName: POWERSHELL, input: { command }, meta: { shell: true, readOnly: false } as never,
     })
 
-  it('★ 禁命令子串：全权档也拒（`rm -rf /` 这种与 shell 无关的死法）', () => {
+  it('★ 用户配置的禁命令子串：全权档也拒（`rm -rf /` 这种与 shell 无关的死法）', () => {
     for (const 命令 of ['mkfs.ext4 /dev/sda', 'shutdown /s /t 0', 'dd if=/dev/zero of=/dev/sda']) {
       const r = 跑(命令)
       expect(r.kind, 命令).toBe('deny')

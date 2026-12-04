@@ -38,9 +38,10 @@ async function assemble(): Promise<DecisionAssembly> {
 }
 
 describe('assembleDecisionContext（三入口共用的默认安全装配）', () => {
-  it('挂上后 bash 危险命令（rm -rf /）→ deny 拒绝', async () => {
+  it('挂上后 bash 凭据读（~/.ssh/id_rsa）→ deny 拒绝', async () => {
     const { ctx } = await assemble()
-    const out = await dispatchPreExecute(ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'rm -rf /' }, meta: metaOf('bash') })
+    // 内置危险命令硬墙 2026-12-04 已删（对表 DSH）；默认装配里仍会拒的是凭据与逃逸这两道。
+    const out = await dispatchPreExecute(ctx, { toolCallId: 'c', toolName: 'bash', input: { command: 'cat /home/u/.ssh/id_rsa' }, meta: metaOf('bash') })
     expect(out.kind).toBe('deny')
   })
 

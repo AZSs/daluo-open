@@ -35,7 +35,7 @@ function call(partial: Partial<ToolPreExecution> & { toolName: string }): ToolPr
 }
 
 const 政策 = (rules: readonly PermissionRule[], extra: Partial<PolicyConfig> = {}) =>
-  // `forbiddenCommands` 不传 ⇒ 用 DEFAULT_FORBIDDEN（「禁命令是硬墙」那条判据要的就是真缺省表）
+  // `forbiddenCommands` 不传 ⇒ 空（内置子串表 2026-12-04 已删；要墙的判据自己写进 extra）
   createPolicy({ cwd, enableBashSandbox: false, profile: 'workspace', rules, ...extra })
 
 afterEach(() => { setSandboxProbe(undefined) })
@@ -90,8 +90,11 @@ describe('allow 一侧：只在 `问()` 收口上，撬不动硬墙', () => {
     expect(out.kind).toBe('deny')
   })
 
-  it('★ 禁命令是硬墙：allow 规则撬不开它', () => {
-    const out = 政策([{ action: 'allow', tool: 'bash', prefix: 'mkfs.ext4' }])(call({ toolName: 'bash', input: { command: 'mkfs.ext4 /dev/sda' } }))
+  it('★ 禁命令是硬墙：allow 规则撬不开它（墙 = 用户配置的 forbiddenCommands）', () => {
+    // 内置子串表 2026-12-04 已删；这道墙现在只能由用户自己配（`forbiddenCommands`），
+    // 但它一旦存在，同样是「allow 规则撬不开」的 deny。
+    const out = 政策([{ action: 'allow', tool: 'bash', prefix: 'mkfs.ext4' }], { forbiddenCommands: ['mkfs'] })(
+      call({ toolName: 'bash', input: { command: 'mkfs.ext4 /dev/sda' } }))
     expect(out.kind).toBe('deny')
   })
 

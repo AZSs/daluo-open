@@ -25,7 +25,13 @@ export type PolicyProfile = 'read-only' | 'workspace' | 'danger-full'
 export interface PolicyConfig {
   /** 工具作用域：read/write 路径须在 cwd 内，bash 默认在此执行。 */
   cwd: string
-  /** bash 禁命令（子串匹配，命中即拒）；缺省用 DEFAULT_FORBIDDEN。 */
+  /**
+   * bash 禁命令（子串匹配，命中即拒）——**用户自己的墙**，缺省为空。
+   *
+   * 2026-12-04 起内置子串表（`mkfs` / `dd if=` / `shutdown` / `reboot` / fork 炸弹）删除：
+   * 用户定稿「对表 DSH」，而 DSH 的完全放开档不做任何命令内容判定（`spec/policy.md` 上游对照节）。
+   * 想留这道墙就自己写进来——那时它是**你的**策略，不是产品替你做的决定。
+   */
   forbiddenCommands?: string[]
   /** 放行 bash 时注入 OS 级 sandbox（spec/sandbox.md）：workspace 写白名单 + 禁网。 */
   enableBashSandbox?: boolean
@@ -121,34 +127,17 @@ export interface PolicyConfig {
 }
 
 /**
- * 危险命令 program 规则（**参数集合**语义，防参数重排）——DEFAULT_FORBIDDEN 里「带空格、参数可重排」
- * 危险项的规则化（spec/refactor-plan.md 回炉4；issue #49 起从「逐位」换成「集合」：
- * 子串 `rm -rf /` 防不住 `rm -rf --no-preserve-root /`，逐位防不住 `rm -r -f /` / `rm -Rf /`）。
- * 规则命中「任何递归强制删除 / 递归改权限」，不管目标与选项位置。
+ * **内置确认规则**（`spec/refactor-plan.md` 回炉4；issue #49 起参数从「逐位」换成**集合**语义，
+ * 于是 `rm -r -f /` / `rm -Rf /` / `-rf --no-preserve-root` 都命中）。
+ *
+ * **只剩一条，而且只有 `ask`**（2026-12-04 用户定稿「对表 DSH，删掉内置硬墙」）：递归删除
+ * （`rm -r dir`）删的是整棵目录、不可恢复，低档里问一句；完全放开档连这句也不问（见 bash 判定里的降级）。
+ * 原来的三条 `deny`（`rm -rf` / `chmod -R` / `chown -R`）**已删**：`rm -rf /` 在完全放开档现在与
+ * DSH 同款——沙箱不管就直接执行。要禁就自己写 `{program:'rm', action:'deny'}` 进 `bashRules`，
+ * 或写进 `forbiddenCommands`。
  */
-export const DEFAULT_FORBIDDEN_RULES: readonly BashRule[] = [
-  // rm 递归强制删除：递归 AND 强制 ⇒ deny（选项顺序/写法无关：-rf、-r -f、-Rf、--recursive --force、
-  // --no-preserve-root -rf）。放行 rm file、rm -f file（只有强制、没有递归）。
-  { program: 'rm', 参数集合: [['-r', '-R', '--recursive'], ['-f', '--force']], action: 'deny', reason: '递归强制删除（rm -rf）——不可恢复，且不区分目标' },
-  // 只有递归没有强制（rm -r dir）：常规但删的是整棵目录，ask 一次（issue #49 的判据）。
+export const DEFAULT_BASH_ASK_RULES: readonly BashRule[] = [
   { program: 'rm', 参数集合: [['-r', '-R', '--recursive']], action: 'ask', reason: '递归删除（rm -r）——目标是整棵目录，不可恢复' },
-  // chmod 递归改权限：chmod -R 777 /、chmod 777 -R /、chmod --recursive …；放行 chmod 644 file。
-  // **不认 `-r`**：`-r` 对 chmod 是「去掉读权限」，不是递归（此前被误当递归拒）。
-  { program: 'chmod', 参数集合: [['-R', '--recursive']], action: 'deny', reason: '递归改权限（chmod -R）——可能让系统/工作区失控' },
-  // chown 递归改所有权（2026-11-19，若存对比吸收 P0-8）：与 chmod -R 同危险面，此前**完全没拦**
-  { program: 'chown', 参数集合: [['-R', '--recursive']], action: 'deny', reason: '递归改所有权（chown -R）——可能让文件归属错乱' },
-]
-
-/**
- * 危险命令字符串兜底（子串匹配）——无空格重排空间 / 含元字符（DSL 分词不分词）的危险命令。
- * createPolicy 未显式传 forbiddenCommands 时兜底；program 规则化不了的项留这。
- */
-export const DEFAULT_FORBIDDEN = [
-  'mkfs', // mkfs.ext4 等变体（program 规则无法覆盖后缀变体）
-  'dd if=', // dd 前缀（BashRule.args 只精确匹配，无法表达前缀）
-  'shutdown',
-  'reboot',
-  ':(){:|:&};:', // fork 炸弹（含元字符，DSL 不分词，须字符串兜底）
 ]
 
 /** 只读安全命令（read-only/workspace profile 下自动放行，不打扰用户）。 */
@@ -343,7 +332,8 @@ function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[])
 }
 
 export function createPolicy(config: PolicyConfig): ToolPolicy {
-  const forbidden = config.forbiddenCommands ?? DEFAULT_FORBIDDEN
+  // 缺省**空**：内置子串墙已删（2026-12-04），只有用户显式配的才算禁命令。
+  const forbidden = config.forbiddenCommands ?? []
   const askPaths = config.ask?.paths ?? []
   const askCommands = config.ask?.commands ?? []
   /** 持久规则可以是函数（技能授权是 run 内动态的，见 `PolicyConfig.rules` 的注释）。 */
@@ -620,12 +610,15 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
     if (exec.toolName === POWERSHELL) {
       const 命令 = typeof (exec.input as { command?: unknown }).command === 'string' ? String((exec.input as { command: string }).command) : ''
       /**
-       * **内置硬墙对 PowerShell 同样成立**（第二轮审查 P0）：`danger-full` 档此前直接放行，于是
+       * **用户配置的禁命令对 PowerShell 同样成立**（第二轮审查 P0）：`danger-full` 档此前直接放行，于是
        * 「禁命令子串」与「凭据短名单」这两条**与语法无关**的墙被整体绕过——而它们恰恰不依赖 bash 分词。
        * （危险命令模式表依赖分词，PS 上无法可靠套用，故不在这里复制；那一条如实记为缺口。）
+       *
+       * 缺省 `forbiddenCommands` 为空（内置子串表已删，2026-12-04），所以这条循环现在只对**用户自己配的**
+       * 禁命令生效——那是用户明确要求的墙，PS 上同样不许绕过。
        */
       for (const bad of forbidden) {
-        if (命令.includes(bad)) return { kind: 'deny', reason: `命令被策略禁止（${bad}）：PowerShell 与 bash 同一条硬墙` }
+        if (命令.includes(bad)) return { kind: 'deny', reason: `命令被策略禁止（${bad}）：你配置的禁命令对 PowerShell 同样生效` }
       }
       if (疑似凭据文本(命令)) {
         return { kind: 'deny', reason: '拒绝读取凭据类路径：PowerShell 命令命中敏感短名单（需要凭证请走环境变量）' }
@@ -677,8 +670,10 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       }
       // 规则 DSL（token 前缀 first-match；**逐段 / 逐层 / 递归**——S-04：包装、复合、内层三种写法
       // 此前都因「program 取 tokens[0]」或「分词歧义即不命中」而绕过，见 spec/policy.md 演进节）。
-      // 默认危险规则兜底恒生效（deny 优先于自定义 DSL）：DEFAULT_FORBIDDEN_RULES 在前、自定义 bashRules 追加在后。
-      const rules = [...DEFAULT_FORBIDDEN_RULES, ...(config.bashRules ?? [])]
+      // **用户规则在前、内置确认规则在后**：DSL 是「先命中先处置」，内置那条 `rm -r` 的 ask
+      // 若排在前面，用户写的 `{program:'rm', action:'deny'}` 会被它遮住（`policy.test.ts` 当场抓到：
+      // 期望 deny 实得 allow）。用户的规则是他的决定，优先级必须高于产品自带的默认确认。
+      const rules = [...(config.bashRules ?? []), ...DEFAULT_BASH_ASK_RULES]
       const 命中 = 匹配规则段(rules, 段s)
       if (命中 !== undefined && 命中.rule.action === 'deny') {
         const 理由 = 命中.rule.reason
@@ -687,25 +682,21 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       /**
        * **危险命令模式表**（若存对比吸收 `P0-8`，spec/policy.md 演进）：恒开、带理由。
        *
-       * 位置为什么在「DSL deny 之后、其余处置之前」：① deny 是硬墙，必须先行；
+       * 位置为什么在「用户 deny 规则之后、其余处置之前」：① 用户 deny 是墙，必须先行；
        * ② 危险模式的 ask **不能被一条 allow 规则撬开**（提示 `sudo` 危险的是模式表，
        *   不是某条 `{program:'sudo', action:'allow'}`——否则用户一条误写的 allow 就把安全网撤了）。
-       * `处置: deny` 的模式（关机类）在这里直接拒；`ask` 的模式给「允许一次 / 改后批准 / 拒绝」，
+       * 本表**只产生 ask**（2026-12-04 起没有 deny 项）：给「允许一次 / 改后批准 / 拒绝」，
        * 不给「本会话总是允许」与「写进设置」（危险动作每次都要人看一眼，对齐若存「dangerous 只能仅本次」）。
        */
       const 危险 = 命中危险命令(段s, command)
       if (危险 !== undefined) {
-        if (危险.模式.处置 === 'deny') {
-          return { kind: 'deny', reason: `bash 命令被策略禁止：${危险.模式.reason}（id=${危险.模式.id}）` }
-        }
         /**
          * **完全放开档（danger-full）= 危险模式**（2026-12-04 用户定稿）。
          *
          * 现场：权限档明明写着「完全放开」，一条只在 heredoc 里出现 `curl … | sh` 的命令仍被追问，
          * 用户问「我都完全放开了，为啥还有弹窗」。这一档本就不放沙箱、不跑 Guardian（`spec/permission-response.md`
          * 2026-11-04 定稿「完全权限就是全部放行」），再留一道**关不掉**的确认 ⇒ 档位语义失真。
-         * 所以 `ask` 降级为放行；**`deny` 不受影响**（硬墙先于档位：关机 / `rm -rf` 这类仍直接拒）。
-         * 低档（workspace / read-only）照旧问——那里确认是真边界的一部分。
+         * 所以 `ask` 降级为放行。低档（workspace / read-only）照旧问——那里确认是真边界的一部分。
          *
          * **不在这里直接 allow**：那样会把这之后「用户显式写的 `{program:'sudo', action:'ask'}` 规则」
          * 一并吞掉（`bash-command-scan.test.ts` 当场抓到）。降级 = 落回正常处置，规则该问的仍问。
@@ -720,11 +711,26 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
         // 参数级排除（`G2-21`）：规则说「这个程序 allow」也不够 —— 还要**这一串 argv** 只读。
         // 命中危险参数就交回 undefined（= 无可谈的「只读安全命令」），于是落到档位判定（低档 ask）。
         const 参数干净 = 命中.段.层.every((argv) => 命中危险参数(命中.段.program, argv) === undefined)
-        if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined, 只读集)) {
-          // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
-          return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+        /**
+         * **内置 ask 也跟档位走**（2026-12-04 用户定稿，与危险模式表同一条口径）：
+         * `rm -r dir` 那条内置规则在完全放开档不再弹——否则「完全放开 = 不问」当场破功。
+         * **用户自己写的 ask 规则不受影响**：那是用户点名要的确认，降级等于替他撤掉。
+         * 认「内置」用**对象同一性**（装配时 `DEFAULT_BASH_ASK_RULES` 的元素直接进表，没有克隆）：
+         * 不往 `BashRule` 上加标记字段，DSL 契约不动。
+         */
+        const 内置ask降级 = 命中.rule.action === 'ask'
+          && DEFAULT_BASH_ASK_RULES.includes(命中.rule)
+          && getProfile() === 'danger-full'
+        // 降级 = 落回正常处置（继续往下走 askCommands / 档位 gate），与危险模式表的降级同款。
+        if (!内置ask降级) {
+          if (命中.rule.action === 'ask' || !bashAutoApprove(getProfile(), config, 参数干净 ? 命中.段.program : undefined, 只读集)) {
+            // ask 带上注入后的 input（允许后 bash 仍有 cwd/sandbox）
+            // 理由进确认条（`reason` 就是为「让人看懂为什么」写的；以前只出现在 deny 文案里）
+            const 规则理由 = 命中.rule.reason !== undefined ? `：${命中.rule.reason}` : ''
+            return 问(`bash 需用户确认（规则 ${命中.rule.program} action=${命中.rule.action}${规则理由}）：${command}${bareRunCaveat(config)}`, bashInput(input, config, 基点), { 可会话记忆: true, 风险档: 'medium', 受沙箱保护: true })
+          }
+          return { kind: 'allow', input: bashInput(input, config, 基点) }
         }
-        return { kind: 'allow', input: bashInput(input, config, 基点) }
       }
       // ask 规则（子串）
       for (const c of askCommands) {

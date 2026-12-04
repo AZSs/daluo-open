@@ -1,7 +1,7 @@
 /**
  * S-04（`spec/policy.md` 演进节「bash 命令的段 + 去壳分析」）。
  *
- * 这片钉的性质只有一句：**同一语义的命令必须同判**。`rm -rf /` 是 deny，那么
+ * 这片钉的性质只有一句：**同一语义的命令必须同判**。`rm -rf /` 被判 deny（墙由本文件的样本墙提供），那么
  * `sudo rm -rf /`、`ls && rm -rf /`、`bash -c "rm -rf /"` 就不能是 allow —— 实测这三种形态
  * 在改动前**全是 allow**（探针逐字输出见 `.scratch/s-04-2026-09-24/`）。
  *
@@ -19,9 +19,33 @@ import type { PreExecuteOutcome } from '../../src/hooks/decision-points.ts'
 // 绝对 POSIX 路径：POSIX 上就是它本身，Windows 上被 `resolve` 成本盘根（policy 内部同样 resolve，口径一致）。
 const cwd = resolve('/home/user/work')
 
+/**
+ * **样本墙由用户配置提供**（2026-12-04 起）：产品内置的 `rm`/`chmod`/`chown` 硬拒与 5 条子串表已删
+ * （用户定稿「对表 DSH，删掉内置硬墙」，见 `spec/policy.md` 末尾同名演进节）。
+ *
+ * 这片钉的是**扫描器**的性质「同一语义的命令必须同判」，不是「产品自带一条 rm 墙」——所以墙在测试里
+ * 显式写成 `bashRules` / `forbiddenCommands`（形态与旧内置默认逐条等价）。扫描器或规则匹配判错时照样红；
+ * 产品缺省行为不再被这份测试钉成墙（那由 `policy.test.ts` 钉「完全放开档确实不拦」）。
+ */
+const 样本墙 = {
+  bashRules: [
+    { program: 'rm', 参数集合: [['-r', '-R', '--recursive'], ['-f', '-F', '--force']], action: 'deny' },
+    { program: 'rm', 参数集合: [['-r', '-R', '--recursive']], action: 'ask' },
+    { program: 'chmod', 参数集合: [['-R', '--recursive']], action: 'deny' },
+    { program: 'chown', 参数集合: [['-R', '--recursive']], action: 'deny' },
+  ] as NonNullable<PolicyConfig['bashRules']>,
+  forbiddenCommands: ['mkfs', 'dd if=', 'shutdown', 'reboot', ':(){:|:&};:'],
+}
+
 /** 走**真 policy**（不是手造判定）：只有 policy 的门才能证明「接线了」。 */
 function 判(command: string, 配置: Partial<PolicyConfig> = {}): PreExecuteOutcome {
-  const policy = createPolicy({ cwd, ...配置 })
+  const policy = createPolicy({
+    cwd,
+    ...配置,
+    // 用户自写的规则在前、样本墙在后：first-match 下样本墙只兜测试自己没写的那几条。
+    bashRules: [...(配置.bashRules ?? []), ...样本墙.bashRules],
+    forbiddenCommands: 配置.forbiddenCommands ?? 样本墙.forbiddenCommands,
+  })
   return policy({
     toolCallId: 'c1',
     toolName: 'bash',
@@ -249,7 +273,7 @@ describe('★ policy：未受影响的路径逐字不变', () => {
     expect(out.kind === 'deny' && out.reason).toMatch(/逃逸/)
   })
 
-  it('禁命令子串兜底照旧（fork 炸弹分词看不见，靠子串拦）', () => {
+  it('禁命令子串兜底照旧（fork 炸弹分词看不见，靠子串拦；墙来自用户配置）', () => {
     expect(判(':(){:|:&};:').kind).toBe('deny')
     expect(判('mkfs.ext4 /dev/sda').kind).toBe('deny')
   })

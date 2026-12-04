@@ -75,10 +75,10 @@ export function policyContextText(f: PolicyFacts, hasConfirmChannel: boolean): s
     行.push('确认：**不会弹、直接拒**（dontAsk）——需要人批的动作立刻失败，不会有人来批；'
       + '被拒就换一个不需要确认的做法，别原样重试。')
   } else if (f.autoApproveAsks === true) {
-    行.push('确认：**不会弹确认**（bypassPermissions）——所有走到确认口的动作直接放行；硬墙仍在（跨根写拒、凭据类文件拒、禁命令拒）。')
+    行.push('确认：**不会弹确认**（bypassPermissions）——所有走到确认口的动作直接放行；硬墙仍在（跨根写拒、凭据类文件拒、你自己配的禁命令拒）。')
   } else if (f.profile === 'danger-full') {
     行.push('确认：规则放行即自动执行（缺省档就是这档）；跨根读会问一句，跨根写拒；'
-      + '危险命令里恒拒的那类（关机 / rm -rf）拒，其余不再问。')
+      + '危险命令一律不问（`rm -rf` / 关机也在内——完全放开档不做命令内容判定）。')
   } else if (f.profile === 'workspace') {
     行.push('确认：只读安全命令自动；副作用命令只在 OS 沙箱可用时自动，否则会问你。')
   } else {
