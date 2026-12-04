@@ -1259,9 +1259,16 @@ export class AgentRunner {
       pendingReminders: [],
     }
     const 调度结果 = await scheduler.run(log, stepCtx)
-    // 请求期间被中断（`2026-12-04` 外部审计 `agent-loop.md`）：`request-step` 在 catch 里返回
-    // `reason:'aborted'`，调度器此前只认 `next`、把它丢了 ⇒ 中断与「空回复」在 RunOutput 上同形。
-    const 被中断 = 调度结果.endReason === 'aborted'
+    /**
+     * 被中断 = ①请求 catch 里给出的 `reason:'aborted'`，**或** ②信号本身已中止。
+     *
+     * ①是 `2026-12-04` 外部审计 `agent-loop.md` 那条的接线（调度器此前只认 `next`、把 `reason` 丢了）。
+     * ②是第三轮对抗补的：`reason` **只在 `request-step` 的 LLM catch 里产出**，中断落在别处就没有它——
+     * 尤其 `task_wait` 让出那条：工具在等人时被 abort，`task-list` 如实返回 pending，
+     * wait step 给 `reason:'waiting'`（**成功档，CLI 退出码 0**）⇒ 用户按了停却被记成「主动让出」。
+     * 判据：`runner.test.ts`「abort 落在让出等待的路径上也要自证」。
+     */
+    const 被中断 = 调度结果.endReason === 'aborted' || input.signal?.aborted === true
 
     /**
      * **turn 边界段**（run 主循环之后的收尾编排）：目前是自动记忆提取。
