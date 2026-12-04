@@ -21,6 +21,21 @@ describe('tracked 体积闸（issue #72）', () => {
     expect(问题.find((p) => p.kind === 'scope-over')?.scope).toBe('.scratch/')
   })
 
+  it('★ 模式账：`spec/*-history.md` 单独一本账，不再算进 `spec/` 正文', () => {
+    const 账本: 体积账本 = {
+      redline: { totalBytes: 1_000_000 },
+      scopes: { 'spec/': 100 },
+      patterns: { 'spec/*-history.md': 50 },
+    }
+    // 正文 80 + history 40：正文在 100 内、history 在 50 内 ⇒ 两本都过（history **不**算进正文那本）
+    expect(判定体积([{ 路径: 'spec/a.md', bytes: 80 }, { 路径: 'spec/x-history.md', bytes: 40 }], 账本)).toEqual([])
+    // history 再加 20 ⇒ 只报模式账，不连带正文账
+    const 问题 = 判定体积([{ 路径: 'spec/a.md', bytes: 80 }, { 路径: 'spec/x-history.md', bytes: 60 }], 账本)
+    expect(问题.map((p) => [p.kind, p.scope])).toEqual([['pattern-over', 'spec/*-history.md']])
+    // 别的目录的同名文件不算（`*` 只在同一层内展开）
+    expect(判定体积([{ 路径: 'packages/core/x-history.md', bytes: 60 }], 账本)).toEqual([])
+  })
+
   it('★ 真实仓：当前 tracked 体积在账本上限内（上限只降不升）', () => {
     const 仓根 = join(import.meta.dirname, '..', '..', '..', '..')
     const 账本 = JSON.parse(readFileSync(join(仓根, 'scripts', 'tracked-budget.json'), 'utf8')) as 体积账本

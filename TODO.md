@@ -3011,9 +3011,14 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - Anthropic `cachedTokens` 与 `promptTokens` 不是子集关系：计费、token 预算、压缩触发三处同源错，
   改动面横跨三处，需要一次专门的核对。
 
-**记账**：`spec/` 已顶到天花板（余量 173 字节），本轮两笔演进节按账本规则**显式上调 5.25MiB→5.3125MiB
-并留 note**（`scripts/tracked-budget.json`）；下一次再超应当清 `spec/*-history.md`（`web-ui-history.md`
-376KB、`agent-parity-roadmap-history.md` 256KB），不是继续放。
+**记账：`spec/` 改成两本账**（同一笔里做完）。上一轮两笔演进节把 `spec/` 顶过 5.25MiB，先按规则上调到
+5.3125MiB 并留 note；随即按用户「spec 该咋办，全删掉？」的讨论改成**分账**：`scopes['spec/']` 只算正文
+（3.40MiB，实测 3.32MiB / 201 件），`patterns['spec/*-history.md']` 单列一本（2.00MiB，实测 1.93MiB / 99 件），
+命中模式的文件**不再计入** `scopes`。规则：模式账**只降不升**，超了只能合并或删已被推翻的段落
+（先看 `web-ui-history.md` 367KB 与 `agent-parity-roadmap-history.md` 250KB，两个占 history 的 32%）。
+**不采纳「全删 spec」**：`check-spec-scenarios` 的清单里 30+ 份是闸的输入、108 份正文引用 `*-history.md`
+（删了「断言先取源」就没了落点），且删工作树文件不减 `.git` pack —— 该管的是分账口径，不是删文件。
+判据：`tracked-budget.test.ts` 新模式账用例（改前红）、真仓实测两本都在上限内；闸自检新增「模式账必能红」一道。
 
 **不成立 / 属实现选择**：守护审查按 root 缓存跨会话（无 TTL）——缓存键就是 root，跨会话命中是设计意图；
 `run-registry` 无界 Map——进程内运行态（`CLAUDE.md` 原则 1 豁免），进程死即灭。
