@@ -92,3 +92,17 @@ registry 有 `clearFinished()`）——长驻进程（TUI/serve）里 `task_list
 **边界（如实记）**：清理只动进程内表，不写日志（运行态豁免）；跨进程续跑本就不支持（registry 进程死即灭）。
 
 **测试**：`async-agent.test.ts`（10 个终态 + 1 个运行中：清理后终态全消失、运行中保留）。
+
+## 演进：`stop()` 先 abort、成了才写状态（2026-12-04，外部审计 `session-runtime.md`）
+
+**问题**：原顺序是 `task.status = 'stopped'` → `task.finishedAt` → `controller?.abort()`。`abort()` 会
+**同步**跑监听器（子代理 LLM 请求的 abort 处理就在里面），监听器抛错 ⇒ 异常冒到 `stop()` 的调用方，
+而状态已经写成 `stopped`：任务其实还在烧 LLM 调用，却已经不是 running 了 —— `prune()` 会把它连同
+`controllers` / `inbox` 一起删掉，之后再没有任何手段能停它。
+
+**决定**：`abort()` 放前面并 try 住；没 abort 成功就**不声称停过**（回 `stopped: false`，状态留 `running`），
+调用方据此自己决定重试还是上报。状态是「已停」的承诺，不能靠先写后办来兑现。
+
+**判据**：`async-agent.test.ts`「abort 抛错 ⇒ 不许先把状态改成 stopped」——用 `adoptInFlight` 注入的
+controller 当缝隙（那是工厂里唯一能从外部给 controller 的入口），撤回源码 ⇒
+`expected [Function] to not throw an error but 'Error: 注入：abort 监听器抛错' was thrown`。

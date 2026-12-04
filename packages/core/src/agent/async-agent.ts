@@ -285,9 +285,20 @@ export class AsyncAgentRegistry {
     const task = this.tasks.get(agentId)
     const controller = this.controllers.get(agentId)
     if (!task || task.status !== 'running') return { stopped: false }
+    /**
+     * **先 abort、成了才写状态**（`2026-12-04` 外部审计 `session-runtime.md`）。反过来的顺序有两个病：
+     * `abort()` 会同步跑监听器（LLM fetch 的 abort 处理就在里面），监听器抛错 ⇒ 异常冒到调用方，
+     * 而 `status` 已经写成 `stopped` —— 任务其实还在烧 LLM 调用，却已经不是 running 了：`prune`
+     * 会把它连同 `controllers`/`inbox` 一起删掉，之后再没有任何手段能停它。
+     * 现在的语义：没 abort 成功就**不声称停过**，如实回 `stopped: false`，状态留 `running`。
+     */
+    try {
+      controller?.abort() // 真 abort：打断子代理 request step 的 LLM 调用
+    } catch {
+      return { stopped: false }
+    }
     task.status = 'stopped'
     task.finishedAt = new Date().toISOString()
-    controller?.abort() // 真 abort：打断子代理 request step 的 LLM 调用
     return { stopped: true }
   }
 

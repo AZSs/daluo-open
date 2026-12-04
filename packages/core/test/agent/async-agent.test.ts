@@ -67,6 +67,22 @@ describe('AsyncAgentRegistry（进程内运行态）', () => {
     expect(reg.get(agentId)!.reply).toBeUndefined()
   })
 
+  it('★ abort 抛错 ⇒ 不许先把状态改成 stopped（2026-12-04 审计 `session-runtime.md`）', () => {
+    const reg = asyncAgentRegistry()
+    // `adoptInFlight` 吃**注入的** controller —— 正好拿来造一个 abort 会抛的（abort 监听器里抛就会这样）
+    const 坏 = {
+      signal: new AbortController().signal,
+      abort: () => {
+        throw new Error('注入：abort 监听器抛错')
+      },
+    } as unknown as AbortController
+    reg.adoptInFlight({ agentId: 'bad-1', logFile: '/tmp/bad-1.jsonl', controller: 坏, run: new Promise(() => {}) })
+    // 改前：状态先被写成 stopped，再 abort 抛出来 ⇒ 任务其实还在跑，却已经「不是 running 了」
+    // （`prune` 会把它连同 controller/inbox 一起删掉，而它仍在烧 LLM 调用）
+    expect(() => reg.stop('bad-1')).not.toThrow()
+    expect(reg.get('bad-1')!.status, 'abort 没成功就不许声称停了').toBe('running')
+  })
+
   it('不存在 agentId → undefined；stop 不存在 → stopped:false', () => {
     const reg = asyncAgentRegistry()
     expect(reg.get('agent-999')).toBeUndefined()
