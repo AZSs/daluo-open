@@ -73,6 +73,74 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
    * ★ 阈值**按任务规模推导**（`P0-03` 第一件：静默阈值不得低于合法等待）。
    * 判据看的是**真路径**：文案里的阈值必须与推导值一致——只写个纯函数没人用等于没做。
    */
+  it('★ 正在等人（询问挂起）⇒ 不判停顿；人答完才重新计时（2026-12-04 审计 `agent-loop.md`）', async () => {
+    const dir = await tempDir()
+    let 已结束 = false
+    let 收到信号: AbortSignal | undefined
+    let 答人!: () => void
+    const 人答 = new Promise<void>((res) => {
+      答人 = res
+    })
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧, // noLivenessMs 30 / consecutive 1：不抑制的话 30ms 就判死
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal, onAwaitingHuman }) => {
+        收到信号 = signal
+        // 模拟「继承了 askUser，人正在看确认条」：告诉看门狗我在等人，然后挂住
+        onAwaitingHuman?.(true)
+        await new Promise<void>((_res, rej) => {
+          const 中止 = () => rej(new Error('aborted'))
+          if (signal?.aborted === true) return 中止()
+          signal?.addEventListener('abort', 中止, { once: true })
+          // 人答完 = 询问返回：runner 的包装在 `finally` 里调 `false` ⇒ 解除抑制、重新计时。
+          // 中止监听器**保留**，所以「解除后照旧被判死」这条也一并钉住。
+          void 人答.then(() => {
+            已结束 = true
+            onAwaitingHuman?.(false)
+          })
+        })
+        return { reply: '不该到中止', logFile: 'x', sessionId: 'x' }
+      },
+    })
+    const 跑 = tool.run({ task: '要人批一下' })
+    // 等人期间跑满 5 倍阈值：若抑制没接上，30ms 就判死并中止
+    await new Promise((r) => setTimeout(r, 150))
+    expect(收到信号!.aborted, '人在看确认条时不该被判成「卡住」').toBe(false)
+    expect(已结束).toBe(false)
+    答人() // 人答完 ⇒ 解除抑制 ⇒ 后面照常计时
+    const r = await 跑
+    expect(收到信号!.aborted, '答完之后没有进展，仍要判死（抑制不是永久豁免）').toBe(true)
+    expect(r.kind).toBe('error')
+  }, 20_000)
+
+  it('★ 「在等人」的抑制有上界：超时后恢复判死（否则永不 settle 的 askUser 会让看门狗永久失效）', async () => {
+    const dir = await tempDir()
+    let 收到信号: AbortSignal | undefined
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧, // noLivenessMs 30 / consecutive 1
+      stallSuppressionMaxMs: 80, // 判据把上界压到 80ms
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal, onAwaitingHuman }) => {
+        收到信号 = signal
+        // 宿主**永不 settle**（用户关掉界面 / 通道挂死）：这就是审计点的那条形状
+        onAwaitingHuman?.(true)
+        await new Promise<void>((_res, rej) => {
+          if (signal?.aborted === true) return rej(new Error('aborted'))
+          signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true })
+        })
+        return { reply: '不该到这里', logFile: 'x', sessionId: 'x' }
+      },
+    })
+    const r = await tool.run({ task: '要人批一下' })
+    // 改前：抑制永久生效 ⇒ 这条 run 永远不返回（也就永远不判死）
+    expect(收到信号!.aborted, '超过抑制上界后必须恢复判死').toBe(true)
+    expect(r.kind).toBe('error')
+  }, 20_000)
+
   it('★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）', async () => {
     const dir = await tempDir()
     /** 极小配置：基础 40ms + 每桶 40ms（每 10 token 一桶）+ 0 重试窗 ⇒ 3 桶封顶 = 160ms。 */

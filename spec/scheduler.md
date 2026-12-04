@@ -222,5 +222,18 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 **判据**：`runner.test.ts`「请求期间被 abort ⇒ `stopReason='aborted'`」——fetch 挂起直到 abort，撤回
 runner 接线 ⇒ `expected undefined to be 'aborted'`。
 
-**边界（如实记）**：本轮只接通**已知信号**（LLM 请求期间的中断）。`Scheduler.run` 的 step 之间仍无取消门、
-`tool-dispatch` 一批工具仍会全部跑完——那是 `spec/session-runtime` 侧另一条审计项，未在此修。
+**边界（如实记）**：`Scheduler.run` 的 step 之间仍无取消门、`tool-dispatch` 一批工具仍会全部跑完——
+那是 `spec/session-runtime` 侧另一条审计项，未在此修。
+
+### 补：中断判据还要直接读信号（同日第三轮对抗）
+
+上面那笔只认 `endReason === 'aborted'`，而 `reason` **只在 `request-step` 的 LLM catch 里产出**。
+中断落在别处就没有它，最典型的是 `task_wait` 让出：工具在等人时被 abort，`task-list` 如实返回 pending，
+`wait` step 给出 `reason:'waiting'` —— 那是**成功档**（`STOP_REASON_EXIT_CODES.waiting = 0`），
+于是「用户按了停」被记成「主动让出本轮」，退出码 0。
+
+**决定**：`被中断 = endReason === 'aborted' || input.signal?.aborted === true`。信号是这一轮唯一不会撒谎的
+事实（`边界段` 早就在用它跳过自动记忆提取）。优先级不变：中断仍排在其它所有 stopReason 之前。
+
+**判据**：`runner.test.ts`「abort 落在让出等待的路径上也要自证」——工具返回让出标记并在返回前 abort，
+改前 `expected 'waiting' to be 'aborted'`，改后 10/10。

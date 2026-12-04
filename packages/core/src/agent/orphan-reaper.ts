@@ -13,6 +13,7 @@
  * 账本是**旁路**（`<cwd>/.daluo/processes.jsonl`，append-only）：记不上**不打断**起任务（起任务才是主流程），
  * 收尸失败**不抛**（下次启动再试）。它是「我们起过什么」的备忘，不是真相 —— 缺了它只是不收，不会杀错。
  */
+import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 
 import { 原子写文件 } from './tools/atomic-write.ts'
@@ -20,7 +21,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { 读进程信息 } from './proc-info.ts'
-import { 杀进程组, 进程组宽限毫秒 } from './process-group.ts'
+import { 杀pid, 进程组宽限毫秒 } from './process-group.ts'
 import { safeSideChannel } from '../session/storage/side-channel.ts'
 
 export interface 子进程记录 {
@@ -112,13 +113,90 @@ async function 读账本(文件: string): Promise<{ 记录s: 子进程记录[]; 
  * 判定三条全过才杀（见文件头）；杀法是**先 TERM 再 KILL**（宽限期给进程自己收尾的机会）。
  * 返回值里 `保留` 的那些**留在账本里**，下次启动再看。
  */
-/** 等一个 pid 从进程表里消失（`毫秒` 上限；返回「是否真的不在」）。 */
-async function 等进程退出(pid: number, 毫秒: number): Promise<boolean> {
+/** 一个 pid 现在属于哪个**进程组**（POSIX `ps -o pgid=`；取不到 → `undefined`）。 */
+export function 读进程组号(pid: number): number | undefined {
+  let 出: string
+  try {
+    出 = execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8', timeout: 3000 })
+  } catch {
+    return undefined
+  }
+  const n = Number(出.trim())
+  return Number.isInteger(n) && n > 0 ? n : undefined
+}
+
+/** 某个进程组里**还活着**的 pid 列表（`ps -Ao pid=,pgid=`；取不到 → `undefined`，调用方据此退化）。 */
+export function 组内成员(pgid: number): number[] | undefined {
+  let 出: string
+  try {
+    出 = execFileSync('ps', ['-Ao', 'pid=,pgid='], { encoding: 'utf8', timeout: 5000 })
+  } catch {
+    return undefined
+  }
+  const 名单: number[] = []
+  for (const 行 of 出.split('\n')) {
+    const [pid列, pgid列] = 行.trim().split(/\s+/)
+    if (pid列 === undefined || pgid列 === undefined) continue
+    if (Number(pgid列) === pgid) 名单.push(Number(pid列))
+  }
+  return 名单
+}
+
+/**
+ * 这一批记录能不能按**进程组**收（`2026-12-04` 第三轮对抗）。
+ *
+ * **安全门**（比功能更要紧）：`pgid` 等于**本进程自己所在的组**时，`kill(-pgid)` 会把 daluo/测试进程一起收掉。
+ * 所以只要命中下面任一条就**退回只杀单个 pid**（宁可收不干净，也不许误杀自己）：
+ * - 取不到 pgid（非 POSIX / ps 不可用）；
+ * - pgid 就是本进程的组；
+ * - pgid 等于本进程 pid（自己就是组长）。
+ */
+export function 安全门(pgid: number | undefined, 自己的组: number | undefined): boolean {
+  // **不知道自己属于哪个组时，必须拒绝按组收**（2026-12-04 第四轮对抗打出的洞）：第一版是
+  // `自己的组 === undefined || 自己的组 !== pgid` —— 取不到自己的组号就**放行**，而「不知道」正意味着
+  // 无法排除「pgid 就是我们自己的组」，那一发 `kill(-pgid)` 会把 daluo/测试进程连同收掉。
+  // 安全门的默认值只能是**否**。
+  if (pgid === undefined) return false
+  if (pgid === process.pid) return false
+  if (自己的组 === undefined) return false
+  return 自己的组 !== pgid
+}
+
+export function 组收安全(pgid: number | undefined): pgid is number {
+  return 安全门(pgid, 读进程组号(process.pid))
+}
+
+/**
+ * 等**整个组**收干净：记录的那个 pid 消失，**且** `pgid` 里没有别的成员了
+ * （旧版只看记录 pid 一个，于是「组长死了、组里忽略 TERM 的孙进程还活着」会被当成收掉并清账）。
+ */
+export function 组收干净(本人没了: boolean, 成员: readonly number[] | undefined, 按组: boolean): boolean {
+  if (!本人没了) return false
+  // 不能按组验 ⇒ 只能以「本 pid 没了」为准（残余如实记在 spec 里）
+  if (!按组) return true
+  // 成员查不到（ps 不可用）⇒ 同样退化成「本 pid 没了」：宁可不收，也不许拿不准的消息当收干净
+  if (成员 === undefined) return true
+  return 成员.length === 0
+}
+
+async function 等组退出(pid: number, pgid: number | undefined, 毫秒: number): Promise<boolean> {
   const 截止 = Date.now() + 毫秒
+  const 按组 = 组收安全(pgid)
   for (;;) {
-    if (读进程信息(pid) === undefined) return true
+    const 本人没了 = 读进程信息(pid) === undefined
+    const 成员 = 本人没了 && 按组 && pgid !== undefined ? 组内成员(pgid) : undefined
+    if (组收干净(本人没了, 成员, 按组)) return true
     if (Date.now() >= 截止) return false
     await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+/** 杀一个**进程组**（安全门在外面把关；这里只负责发信号，清不掉不抛）。 */
+function 杀组(pgid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, signal)
+  } catch {
+    /* 组已经空了 */
   }
 }
 
@@ -167,10 +245,23 @@ export async function 收孤儿(
      * 退掉才是真收掉，忽略 `SIGTERM` 的进程则明明还活着、账却已经删了 ⇒ 下次启动再也不收它，
      * 它会一直占着端口直到机器重启。现在**只认「已经不在」**：KILL 之后仍在就留在账本里并出声。
      */
-    杀进程组(记录.pid, 'SIGTERM')
-    if (!(await 等进程退出(记录.pid, 进程组宽限毫秒))) {
-      杀进程组(记录.pid, 'SIGKILL')
-      if (!(await 等进程退出(记录.pid, 进程组宽限毫秒))) {
+    // 组号在**杀之前**取：组长一死就查不到了（而我们要等的正是「组里还有没有别人」）
+    const pgid = 读进程组号(记录.pid)
+    const 按组 = 组收安全(pgid)
+    /**
+     * **按组时只用 `杀组(pgid)`，不再调 `杀进程组(记录.pid)`**（第四轮对抗打出的第二个洞）：
+     * `杀进程组` 内部先 `kill(-pid)` —— 若账本里的 pid 恰好是**我们自己所在组的组长**
+     * （detached 失效、账本被手工改坏等异常），那一发就直接打到自己的组，安全门拦得住 `杀组`
+     * 却拦不住它。不按组时用 `杀pid`（只发那一个），同样不碰 `-pid`。
+     */
+    const 发 = (signal: NodeJS.Signals): void => {
+      if (按组) 杀组(pgid, signal)
+      else 杀pid(记录.pid, signal)
+    }
+    发('SIGTERM')
+    if (!(await 等组退出(记录.pid, pgid, 进程组宽限毫秒))) {
+      发('SIGKILL')
+      if (!(await 等组退出(记录.pid, pgid, 进程组宽限毫秒))) {
         报告.保留.push({ pid: 记录.pid, 原因: `TERM→KILL 之后仍在（可能被更高权限持有）—— 账留着，下次再收` })
         留下.push(记录)
         continue

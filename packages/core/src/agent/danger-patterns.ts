@@ -110,10 +110,24 @@ export const 危险命令模式: readonly 危险模式[] = [
     reason: '强制推送（git push --force）——可能覆盖远端历史',
     // 短选项簇也要认（`-uf` / `-fu` 是强制推送的常见写法；`git clean -fdx` 早已用同一个判据）；
     // 长选项 `--force` / `--force-with-lease` 同样是重写远端历史。
-    层: (程序, 参数) =>
-      程序 === 'git' &&
-      参数[0] === 'push' &&
-      (短选项含(参数.slice(1), 'f') || 参数.slice(1).some((a) => /^--force(-with-lease)?$/.test(a))),
+    /**
+     * 2026-12-04 第三轮对抗补：原来只认「`push` 恰好是第一个参数」，于是
+     * `git -c k=v push -f` / `git --no-pager push -f`（全局选项在前）整条漏判；
+     * `--force-with-lease=origin:main`（带远端参数）与 `git push origin +main`（`+refspec`
+     * 同样是强制推送）也漏。
+     */
+    层: (程序, 参数) => {
+      if (程序 !== 'git') return false
+      const 位置 = 参数.indexOf('push')
+      if (位置 < 0) return false
+      const 之后 = 参数.slice(位置 + 1)
+      return (
+        短选项含(之后, 'f') ||
+        之后.some((a) => /^--force(-with-lease)?(=.*)?$/.test(a)) ||
+        // `+refspec`：`git push origin +main` 就是强制推那个 ref
+        之后.some((a) => a.startsWith('+'))
+      )
+    },
   },
   {
     id: 'git-reset-hard',
@@ -149,7 +163,13 @@ export const 危险命令模式: readonly 危险模式[] = [
   {
     id: 'remote-pipe-shell',
     reason: '下载内容直接管道给 shell（curl|sh）——执行的东西不可审阅',
-    文本: /(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b/,
+    /**
+     * 2026-12-04 第三轮对抗补三种等价写法：
+     * - `|&`（stderr 一起进管道，`curl x |& sh` 与 `| sh` 执行效果一样）；
+     * - 进程替换 `> >(sh)` / `<(…)`（`curl x > >(sh)` 等于把下载内容喂给 sh）；
+     * - 中间带换行的写法本来就能被 `\s` 覆盖。
+     */
+    文本: /(?:curl|wget)\b[^\n|;]*\|&?\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b|(?:curl|wget)\b[^\n|;]*[<>]\s*\(\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b/,
   },
   {
     id: 'write-etc',
