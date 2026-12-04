@@ -104,6 +104,10 @@ daluo 此前**完全没有**这两块，而上游普遍有：
 
 ### 6. 项目规范文件进静态 system（`AGENTS.md` / `CLAUDE.md`，2026-09-21）
 
+> **后续演进**：本节是「仓根五处固定位置」的初版设计。四级化（Managed / User / Project / Local、
+> rules 目录、`@include`、排除模式、额外目录、条件规则、去重与总预算）的设计与验收场景见
+> `spec/project-docs.md`；本节与它冲突时以后者为准。
+
 **缺口**：daluo 此前**完全不读**项目级指令文件。后果不是理论问题——在一个有 **26KB `CLAUDE.md` +
 1.8KB `AGENTS.md` + 两份 design-rule（30KB/19KB）** 的仓里，它按自己的通用习惯改代码，而那个项目的
 闸（`.githooks/pre-push`）**只查 build/test、不查规范** ⇒ 违规**静默通过**。
