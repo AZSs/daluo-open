@@ -134,6 +134,7 @@
 | `U-34` | **执行计划常驻输入卡上方**（用户实测：计划卡在流开头，活动一多就滚走，看不到跑到第几步也没法边看边补话） | P1 | 小 | ✅ 2026-12-04（`components/PlanCard.tsx` 抽出 `PlanCard`/`PlanBar`：流内卡保留为**历史**、输入卡上方常驻条为**实时进度**；收起一行「当前步骤 + N/M」点开全表；两处读同一份 `todo/update` fold 投影，不另立状态；`packages/web/test/planCard.test.ts` 4/4，变异「当前步骤取法」⇒ 2 条真红 EXIT=1；`spec/web-ui.md` 决策 91） |
 
 | `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置、`deny` 硬墙不动；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
+| `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2845,3 +2846,47 @@ MCP（含插件 server）、skills（未知 42）、prompt（extraSystem）、su
 **验证**：`danger-patterns.test.ts` 新增 3 条 heredoc 判据（修前/修后探针日志入库）；`policy.test.ts` 危险命令一组拆两档
 （danger-full 放行 ask 类、workspace 保留原用例）；`packages/core` 全套 **7830 passed**；变异 A（匹配改回原文）1 failed
 EXIT=1、变异 B（撤掉档位降级）1 failed EXIT=1；六段复盘 `postmortem/0018-danger-table-vs-full-access.md`。
+### `U-36` 回合改动卡认不出 bash / 子代理写的文件 ✅ 已完成（2026-12-04）
+
+**现象**（用户两张截图）：daluo 暗色界面一次审计会话跑完，回合末尾只有「✓ 已完成」，**没有任何文件改动卡**；
+参照界面同一位置有「已编辑 6 个文件 `+35 −6`」。用户问「为什么这里不展示修改的文件」。
+
+**根因是口径，不是没做**（`TurnChangesCard` 在 `v0.6.0` 就有）：
+- 该会话 `74` 次 `tool/intent`、**零次** `write`/`edit`/`multiedit`——报告全是 18 个 `subagent` 与几十条 `bash` 写的；
+- 自动打点也只认文件类工具 ⇒ 这个工程连 `.daluo/snapshots/` 都没建 ⇒ `listCheckpoints` 返回 0 ⇒
+  服务端 `ok:false` ⇒ 页面按「如实不画卡」静默收场（设计如此，但那个「如实」在这里就等于「明明改了说没改」）。
+
+**落地**（`spec/web-turn-changes.md` 演进节）：
+- `workspace/snapshot.ts`：新增 `#turn=<用户 seq>` 后缀（`checkpointLabelWithTurn` / `checkpointTurnOf` /
+  `CheckpointInfo.turn`），`createCheckpoint` 收 `turn` 与 `allowEmpty`（树没变也落一格——上一轮没改文件是常态，
+  不落这一格这一轮就没有基线）；`checkpointLabelOf` 剥到不动为止（两种后缀共存也剥干净）；
+- `workspace/mutation-checkpoint.ts`：`checkpointTurnStart`（**全树**、每 `会话#轮` 一次、永不抛、可关、
+  无 cwd 不猜、**说不清哪一轮就不打**）；
+- `agent/tool-dispatch.ts`：每批在 `checkpointBeforeMutation` 之前调一次，`本轮key` = 本批之前最近的用户消息 seq
+  （与 `定位回合` 同口径）；bash 独占的批照样打；
+- `server/turn-changes.ts`：有轮起点 ⇒ 整段**全量 diff**（bash / 子代理改的都算），窗口下界 = **本会话**下一个轮起点
+  （子代理的轮号会与父会话撞，必须按本会话轮键过滤），无下一个则到当前工作区；没有轮起点 ⇒ 逐字退回旧口径；
+- **两个影子仓（`SnapshotStore`）**：轮起点的树是**全树**，与 `#seq=` 的点**物理隔离**——
+  `mutation`（`shadow.git`，回退链路）与 `turn`（`shadow-turn.git`，本卡）。这条不是洁癖：
+  回退的恢复是整树 `git checkout <hash> -- .`，混在一个仓里它会把全树快照收录的**所有**路径写回去，
+  实测把躺在 cwd 里的会话日志从 `46379` 字节截断回 `20592` 字节（`revert-plan.test.ts`
+  「回退不许改源日志一个字节」当场红，`revert-message` 也红）；隔离后回退链路与 `v0.6.0` 逐字节相同，
+  撤销也按 `before库` 回同一个仓。
+
+**为什么不用 `#seq=` 冒充**：两者锚是两条不同消息（assistant / user），而 `session/revert.ts` 按 `seq` 过滤——
+轮起点冒充 `seq` 会让「没改文件的一轮」被判成「有快照的改动轮」。
+
+**验证**：`packages/core/test/session/revert-plan.test.ts` 5/5 + `revert-message.test.ts` 10/10（库隔离之后复跑，
+回退链路没被轮起点污染）；`packages/core/test/workspace/turn-start-checkpoint.test.ts` 6/6（拼解边界 / 两种后缀都剥 /
+`createCheckpoint({turn})` 带出 `turn` 且不冒充 `seq` / 全树入树 / 同轮去重换轮换会话再打 / 关掉·无 cwd·说不清轮
+三个 no-op）；`packages/core/test/agent/turn-checkpoint-e2e.test.ts` 1/1（真 runner + 真 dispatch 跑只有 bash 的一轮
+⇒ 恰一条 `#turn=`、位置 = 用户消息 seq、且该轮**零条 `#seq=`**）；`packages/server/test/turn-changes.test.ts` 10/10
+（新增 5 条：零写工具全靠 bash ⇒ 卡含真增删 / 子代理写的算发起的这一轮 / 有轮起点但无净改动不画空卡 /
+旧口径兼容不追溯 / 撤销回到轮起点：改的恢复、新建的删掉）。变异两条都真红：**A** dispatch 不调 `checkpointTurnStart` ⇒ core e2e 1 failed EXIT=1；**B** 服务端忽略轮起点 ⇒ server 3 failed EXIT=1。
+
+**边界（如实记）**：① 窗口内**不是这一轮工具**造成的改动（用户在编辑器里改了、别的会话改了）也会算进这一轮——
+与「最后一轮 = 查询时刻工作区」同一类漂移，可惜可接受：宁可多算让人看见 diff，不可少算到「改了说没改」；
+② 每轮一次全树点已实测（空改动 ~85ms、首次建索引一次性 ~2.7s/2900 文件）；
+③ 本轮**没做真机截图验收**——web 侧无 playwright，判据是 server 投影 + core 端到端，观感要用户重开桌面端看；
+④ 两个影子仓各占一份磁盘（`shadow.git` + `shadow-turn.git`）：`snapshotCost` 与 `daluo rewind ls` 仍只报回退库，
+看不到卡片库的体积——这是已知的可见面缺口，不假装它不存在。

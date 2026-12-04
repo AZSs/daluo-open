@@ -69,6 +69,15 @@ export interface CheckpointInfo {
    * 没有它，用户只能「回到某个我不认识 hash 的文件状态」——说不出「回到第 N 条消息的文件状态」。
    */
   seq?: number
+  /**
+   * 这个快照是**哪一轮的起点**（`web-turn-changes` 演进节）——由 label 的 `#turn=<n>` 后缀解析，
+   * n = 发起该轮的用户消息 seq（会话开头没有用户消息 = 0），与 `定位回合` 的 `key` 同一口径。
+   *
+   * 与 `seq` 分工不同、**不互替**：`seq` 是「承载这条 tool-call 的 assistant 消息」（只有文件类工具
+   * 才会打），`turn` 是「这一轮从哪一刻开始」（任何工具批的第一批都打）。回合改动卡按 `turn` 对齐，
+   * 于是 bash / 子代理改的文件也落在这一轮的窗口里。
+   */
+  turn?: number
 }
 
 /** label 里的会话位置后缀（**唯一的写法**：只有这里拼、只有 `checkpointSeqOf` 解）。 */
@@ -88,16 +97,40 @@ export function checkpointSeqOf(label: string): number | undefined {
 }
 
 /**
+ * label 里的**轮起点**后缀（`web-turn-changes` 演进节；**唯一写法**：只有这里拼、只有 `checkpointTurnOf` 解）。
+ *
+ * 与 `#seq=` 分开两个后缀，而不是复用 `#seq=`：两者的锚根本不同（一个是 assistant 消息、
+ * 一个是用户消息），混用一个后缀就得靠 label 文本猜语义——回退链路（`session/revert.ts`）按
+ * `seq` 过滤，轮起点若冒充 `seq` 会被当成「这一轮改过文件」，把没有改动的一轮也说成有。
+ */
+export function checkpointLabelWithTurn(label: string, turn: number): string {
+  return `${label}  #turn=${turn}`
+}
+
+/** 从 label 解出轮起点（没有后缀 ⇒ `undefined`）。位置定义 = 发起该轮的 `message/user` 的 seq。 */
+export function checkpointTurnOf(label: string): number | undefined {
+  const m = /(?:^|\s)#turn=(\d+)\s*$/.exec(label)
+  return m === null ? undefined : Number(m[1])
+}
+
+/**
  * label 的**展示形态**：去掉会话位置后缀（`seq` 已经是独立字段，展示时别把同一件事打两遍）。
  *
- * 剥的规则与 `checkpointSeqOf` 是**同一个锚**（都认 `#seq=<n>` 结尾）：判据里有一条把两者对齐
- * （`checkpointLabelOf('x  #seq=3') === 'x'` 且 `checkpointSeqOf` 仍解出 3），否则一处改了另一处不跟，
- * 就会出现「解得出位置、但列表里那串后缀抹不掉」的半修状态。
+ * 剥的规则与 `checkpointSeqOf` / `checkpointTurnOf` 是**同一个锚**（都认 `<空白>#<键>=<n>` 结尾）：
+ * 判据里有一条把三者对齐（`checkpointLabelOf('x  #seq=3') === 'x'` 且 `checkpointSeqOf` 仍解出 3），
+ * 否则一处改了另一处不跟，就会出现「解得出位置、但列表里那串后缀抹不掉」的半修状态。
  */
 export function checkpointLabelOf(label: string): string {
-  // 后缀前**至少一个空白**（与 `checkpointSeqOf` 同锚）：不带空白时 `\s*` 会少剥一个空格，
+  // 后缀前**至少一个空白**（与解后缀同锚）：不带空白时 `\s*` 会少剥一个空格，
   // 留下 `'cp1 '` 这种尾随空白的标签——判据里那条 `toEqual(['cp2','cp1'])` 当场抓过。
-  return label.replace(/\s+#seq=\d+\s*$/, '')
+  // 两种后缀**互不包含**（`#seq=` 不会被 `#turn=` 那条匹配到，反之亦然），故顺序无关；
+  // 但极端情形下两者可以同时存在（同一份 label 既标消息位置又标轮起点），所以**剥到不动为止**。
+  let 剥 = label
+  for (;;) {
+    const 下一次 = 剥.replace(/\s+#(?:seq|turn)=\d+\s*$/, '')
+    if (下一次 === 剥) return 剥
+    剥 = 下一次
+  }
 }
 
 export interface RestoreResult {
@@ -142,20 +175,38 @@ async function runGit(args: readonly string[], opts: { cwd: string; env?: NodeJS
 }
 
 /**
+ * 快照**库**：两个物理隔离的影子仓库，防两种提交的**树语义**互相污染。
+ *
+ * - `mutation`（缺省）：回退链路用（`#seq=`）。只装**文件类工具改过的路径**，`restoreCheckpoint`
+ *   的整树 checkout 因此**只可能**写到这些路径上——这是 `spec/workspace-rewind.md` 的口径。
+ * - `turn`：回合改动卡用（`#turn=`）。**全树**快照，只用来量「这一轮变了什么」，**从不**被 restore。
+ *
+ * 为什么不放一个仓里靠 label 区分：提交的树是**整棵**的 ⇒ 混在一起时，回退的整树 checkout 会把
+ * 全树快照收录的**所有**路径一起写回去。实测（2026-12-04）：会话日志就躺在 cwd 里、被全树快照收录，
+ * 回退一次把日志截断回旧长度，`revert-plan` / `revert-message` 两条判据当场红。隔离之后
+ * 回退链路看到的仓库与 v0.6.0 逐字节相同，而卡片读自己那一份。
+ */
+export type SnapshotStore = 'mutation' | 'turn'
+
+/**
  * 影子仓库目录（`DALUO_SNAPSHOT_DIR` 可把它挪到 workspace 之外，GitHub issue #8）。
  *
  * `env` 缺省走**进程环境**：与下面那些 git 调用「不给 `env` 就继承进程环境」是同一个口径——
  * 不能出现「git 用进程 env、目录却不看它」这种半截行为。**不读项目 `.env`**（理由见
  * `project-paths.ts` 的 `resolveSnapshotDir`）。
  */
-function 影子目录(cwd: string, env?: NodeJS.ProcessEnv): string {
-  return shadowGitDirOf(cwd, resolveSnapshotDir(env ?? process.env))
+function 影子目录(cwd: string, env?: NodeJS.ProcessEnv, 库: SnapshotStore = 'mutation'): string {
+  const 回退库 = shadowGitDirOf(cwd, resolveSnapshotDir(env ?? process.env))
+  if (库 === 'mutation') return 回退库
+  return 回退库.endsWith('shadow.git')
+    ? `${回退库.slice(0, -'shadow.git'.length)}shadow-turn.git`
+    : `${回退库}-turn`
 }
 
 /** 影子仓库的公共前缀（所有 git 调用都走它，防某处漏加而落到用户 `.git`）。 */
-function shadowArgs(cwd: string, env: NodeJS.ProcessEnv | undefined, rest: readonly string[]): string[] {
+function shadowArgs(cwd: string, env: NodeJS.ProcessEnv | undefined, rest: readonly string[], 库: SnapshotStore = 'mutation'): string[] {
   return [
-    `--git-dir=${影子目录(cwd, env)}`,
+    `--git-dir=${影子目录(cwd, env, 库)}`,
     `--work-tree=${cwd}`,
     // 身份与环境隔离：不读用户 git config 的 hook/签名，也不因缺 user.name 而失败
     '-c', 'user.name=daluo',
@@ -167,13 +218,13 @@ function shadowArgs(cwd: string, env: NodeJS.ProcessEnv | undefined, rest: reado
 }
 
 /** 懒建影子仓库。`git init` **幂等**（已存在时只打印 Reinitialized），故不必先探——少一次 git 往返。 */
-async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function ensureShadowRepo(cwd: string, env?: NodeJS.ProcessEnv, 库: SnapshotStore = 'mutation'): Promise<string | undefined> {
   try {
-    await mkdir(影子目录(cwd, env), { recursive: true })
+    await mkdir(影子目录(cwd, env, 库), { recursive: true })
   } catch (error) {
     return `无法创建影子仓库目录：${error instanceof Error ? error.message : String(error)}`
   }
-  const 影子 = 影子目录(cwd, env)
+  const 影子 = 影子目录(cwd, env, 库)
   const init = await runGit([`--git-dir=${影子}`, 'init', '--quiet'], { cwd, ...(env ? { env } : {}) })
   if (!init.ok) return `git init 失败：${init.stderr.trim()}`
   // 影子仓库自己的 `info/exclude`：`.daluo/` 永远不进快照（影子仓库通常就住在这里面）。
@@ -197,15 +248,37 @@ async function createCheckpointLocked(input: {
   paths?: readonly string[]
   /** 这个快照对应会话的哪一刻（`G3-14`；缺省不带后缀 —— 手工打点/既有调用方行为逐字不变）。 */
   seq?: number
+  /**
+   * 这个快照是**哪一轮的起点**（`web-turn-changes` 演进节；缺省不带后缀）。
+   *
+   * 语义上「轮起点」不需要 `seq`（那是消息位置），`checkpointTurnStart` 只传 `turn`。
+   * 两者同时给也允许（label 两个后缀都带），只是当前没有调用方这么用。
+   */
+  turn?: number
   /** 注入环境（判据用；不给走进程 env）。 */
   env?: NodeJS.ProcessEnv
   /** 体积上限（缺省 `SNAPSHOT_MAX_FILE_BYTES`）。 */
   maxFileBytes?: number
+  /**
+   * 树没变也**照样落一个提交**（`web-turn-changes` 演进节）。
+   *
+   * 缺省 `false` = 既有行为（没变就 `unchanged`、不产生提交）。轮起点必须开这一个：
+   * 轮起点的用途是**当基线**，而「上一轮没改过文件 ⇒ 这一轮的起点树与上一轮相同」是常态——
+   * 这时若静默不提交，这一轮就**没有基线**，bash 写的文件又回到「认领不到」的老问题。
+   * 用 `--allow-empty` 落提交：树内容与父提交相同（`restore`/`diff` 都照常可用），
+   * 只是让「这一轮从这里开始」这件事在时间线上有一格位置。
+   */
+  allowEmpty?: boolean
+  /** 落到哪个库（缺省 `mutation` = 回退链路；轮起点传 `turn`，见 `SnapshotStore`）。 */
+  库?: SnapshotStore
 }): Promise<CheckpointResult> {
   const { cwd } = input
-  const label = input.seq === undefined ? input.label : checkpointLabelWithSeq(input.label, input.seq)
+  const 库: SnapshotStore = input.库 ?? 'mutation'
+  const 带seq = input.seq === undefined ? input.label : checkpointLabelWithSeq(input.label, input.seq)
+  const label = input.turn === undefined ? 带seq : checkpointLabelWithTurn(带seq, input.turn)
   const env = input.env
   const cap = input.maxFileBytes ?? SNAPSHOT_MAX_FILE_BYTES
+  const shadowArgsOf = (rest: readonly string[]): string[] => shadowArgs(cwd, env, rest, 库)
 
   // `paths: []` 的语义是「**这批没有任何目标**」，不是「退化成全树」——调用方显式给了空集就该 no-op。
   // （不写这条时，`scope` 的 fallback 会把它变成 `['.']`，把「明确不快照」误当成「快照一切」。）
@@ -213,7 +286,7 @@ async function createCheckpointLocked(input: {
     return { ok: true, unchanged: true, files: 0 }
   }
 
-  const repoProblem = await ensureShadowRepo(cwd, env)
+  const repoProblem = await ensureShadowRepo(cwd, env, 库)
   if (repoProblem !== undefined) return { ok: false, reason: repoProblem }
 
   const skipped: { path: string; reason: string }[] = []
@@ -251,7 +324,7 @@ async function createCheckpointLocked(input: {
   }
   // 先看这一批候选文件的大小（`ls-files -o -m` 拿未跟踪 + 已改；`--exclude-standard` 尊重用户 .gitignore）
   const listed = await runGit(
-    shadowArgs(cwd, env, ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
+    shadowArgsOf( ['ls-files', '-o', '-m', '-z', '--exclude-standard', '--', ...scope, ':(exclude).daluo']),
     { cwd, ...(env ? { env } : {}) },
   )
   if (!listed.ok) return { ok: false, reason: `遍历文件失败：${listed.stderr.trim()}` }
@@ -276,26 +349,29 @@ async function createCheckpointLocked(input: {
   // 已跟踪但工作区已删的路径**保留**（要如实记录删除）。
   let 范围 = scope
   if (input.paths !== undefined && input.paths.length > 0) {
-    const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...scope]), { cwd, ...(env ? { env } : {}) })
+    const tracked = await runGit(shadowArgsOf( ['ls-files', '-z', '--', ...scope]), { cwd, ...(env ? { env } : {}) })
     const 已跟踪 = new Set(tracked.ok ? tracked.stdout.split('\0').filter((p) => p !== '') : [])
     // 归一路径后「一个都不剩」= 这些路径**还不存在**（`write` 新建文件时打点在写之前）：
     // 没有 before 内容可快照，这是正常的 `unchanged`（界外路径已在上面单独出声，不混进这里）。
     范围 = scope.filter((rel) => 已跟踪.has(rel) || existsSync(join(cwd, rel)))
     if (范围.length === 0) return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
   }
-  const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...范围, ...excludes]), { cwd, ...(env ? { env } : {}) })
+  const add = await runGit(shadowArgsOf( ['add', '-A', '--', ...范围, ...excludes]), { cwd, ...(env ? { env } : {}) })
   if (!add.ok) return { ok: false, reason: `git add 失败：${add.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
 
-  const staged = await runGit(shadowArgs(cwd, env, ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
+  const staged = await runGit(shadowArgsOf( ['diff', '--cached', '--name-only', '-z']), { cwd, ...(env ? { env } : {}) })
   if (!staged.ok) return { ok: false, reason: `git diff 失败：${staged.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
   const stagedFiles = staged.stdout.split('\0').filter((p) => p !== '')
-  if (stagedFiles.length === 0) {
+  if (stagedFiles.length === 0 && input.allowEmpty !== true) {
     return { ok: true, unchanged: true, files: 0, ...(skipped.length ? { skipped } : {}) }
   }
 
-  const commit = await runGit(shadowArgs(cwd, env, ['commit', '--quiet', '-m', label]), { cwd, ...(env ? { env } : {}) })
+  const commit = await runGit(
+    shadowArgsOf( ['commit', '--quiet', ...(stagedFiles.length === 0 ? ['--allow-empty'] : []), '-m', label]),
+    { cwd, ...(env ? { env } : {}) },
+  )
   if (!commit.ok) return { ok: false, reason: `git commit 失败：${commit.stderr.trim()}`, ...(skipped.length ? { skipped } : {}) }
-  const hash = await runGit(shadowArgs(cwd, env, ['rev-parse', 'HEAD']), { cwd, ...(env ? { env } : {}) })
+  const hash = await runGit(shadowArgsOf( ['rev-parse', 'HEAD']), { cwd, ...(env ? { env } : {}) })
   return {
     ok: true,
     ...(hash.ok ? { checkpoint: hash.stdout.trim() } : {}),
@@ -383,10 +459,14 @@ export async function listCheckpoints(input: {
   env?: NodeJS.ProcessEnv
   /** 额外算每个快照的改动文件数（宿主面用；人读的 `rewind ls` 不开）。 */
   withFiles?: boolean
+  /** 读哪个库（缺省 `mutation`；回合改动卡读 `turn`）。 */
+  库?: SnapshotStore
 }): Promise<{ ok: boolean; checkpoints: CheckpointInfo[]; dir: string; reason?: string }> {
   const { cwd, env } = input
-  const dir = 影子目录(cwd, env)
+  const 库: SnapshotStore = input.库 ?? 'mutation'
+  const dir = 影子目录(cwd, env, 库)
   const limit = input.limit ?? 50
+  const shadowArgsOf = (rest: readonly string[]): string[] => shadowArgs(cwd, env, rest, 库)
   const withFiles = input.withFiles === true
   /**
    * 一次 git 往返拿全部（「每个快照再跑一次 diff-tree」在 50 条时就是 50 次进程，宿主轮询会疼）。
@@ -395,7 +475,7 @@ export async function listCheckpoints(input: {
   // `\x01` 前缀**两种档都加**：解析是一个循环，头行与文件行只靠它区分——第一版只给
   // withFiles 档加前缀，于是普通档的每一行都被当成「文件行」丢掉，列表恒空（判据当场抓住）。
   const log = await runGit(
-    shadowArgs(cwd, env, [
+    shadowArgsOf( [
       'log', `-n${limit}`,
       ...(withFiles ? ['--numstat'] : []),
       '--format=%x01%H%x09%cI%x09%s',
@@ -420,7 +500,13 @@ export async function listCheckpoints(input: {
       const [hash = '', ts = '', ...rest] = line.slice(1).split('\t')
       const label = rest.join('\t')
       const seq = checkpointSeqOf(label)
-      checkpoints.push({ hash, ts, label, ...(seq !== undefined ? { seq } : {}), ...(withFiles ? { files: 0 } : {}) })
+      const turn = checkpointTurnOf(label)
+      checkpoints.push({
+        hash, ts, label,
+        ...(seq !== undefined ? { seq } : {}),
+        ...(turn !== undefined ? { turn } : {}),
+        ...(withFiles ? { files: 0 } : {}),
+      })
       continue
     }
     // 文件行（`12\t0\tpath` 或 `-\t-\t附件`）：只数行数，**不改**已 push 的条目引用
@@ -441,11 +527,18 @@ async function restoreCheckpointLocked(input: {
   /** 只恢复这个相对路径（缺省整树）。 */
   path?: string
   env?: NodeJS.ProcessEnv
+  /**
+   * 从哪个库恢复（缺省 `mutation`）。
+   *
+   * 回退链路（`session/revert.ts`）只用 `mutation`；回合卡的「撤销最后一轮」用的是**轮起点**
+   * 快照（`turn` 库），它的哈希在回退库里不存在——认错了库会得到 `pathspec did not match`。
+   */
+  库?: SnapshotStore
 }): Promise<RestoreResult> {
   const { cwd, checkpoint, env } = input
   const target = input.path === undefined || input.path === '' ? '.' : input.path
   const out = await runGit(
-    shadowArgs(cwd, env, ['checkout', checkpoint, '--', target]),
+    shadowArgs(cwd, env, ['checkout', checkpoint, '--', target], input.库 ?? 'mutation'),
     { cwd, ...(env ? { env } : {}) },
   )
   return out.ok
@@ -529,11 +622,15 @@ export async function diffSnapshots(input: {
   /** 只看这些路径；**空数组 = 明确没有路径**（返回空结果，不退化成全树）。 */
   paths?: readonly string[]
   env?: NodeJS.ProcessEnv
+  /** 读哪个库（缺省 `mutation`；回合改动卡读 `turn`）。 */
+  库?: SnapshotStore
 }): Promise<SnapshotDiffResult> {
   const { cwd, env } = input
+  const 库: SnapshotStore = input.库 ?? 'mutation'
   if (input.paths !== undefined && input.paths.length === 0) return { ok: true, files: [] }
   const 运行env = env ?? process.env
   const 路径参数 = input.paths === undefined ? [] : ['--', ...input.paths]
+  const shadowArgsOf = (rest: readonly string[]): string[] => shadowArgs(cwd, env, rest, 库)
 
   const 收集 = async (numstat: GitOutcome, nameStatus: GitOutcome): Promise<SnapshotDiffResult> => {
     if (!numstat.ok) return { ok: false, files: [], reason: numstat.stderr.trim() || 'git diff 失败' }
@@ -558,8 +655,8 @@ export async function diffSnapshots(input: {
   }
 
   if (input.to !== undefined) {
-    const numstat = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--numstat', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
-    const nameStatus = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--name-status', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
+    const numstat = await runGit(shadowArgsOf( ['-c', 'core.quotepath=false', 'diff', '--numstat', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
+    const nameStatus = await runGit(shadowArgsOf( ['-c', 'core.quotepath=false', 'diff', '--name-status', '--no-renames', input.from, input.to, ...路径参数]), { cwd, ...(env ? { env } : {}) })
     return 收集(numstat, nameStatus)
   }
 
@@ -578,17 +675,17 @@ export async function diffSnapshots(input: {
       // 被 .gitignore 忽略、又没进过任何快照的文件**加不进临时 index**（git add 会直接报错）：
       // 先按「已跟踪 or 未跟踪但没被忽略」过滤——与打点侧 `--exclude-standard` 同一口径，
       // 这类文件本来就不在任何快照里，撤不回去，也就不该出现在卡片的 +/− 里。
-      const tracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
-      const untracked = await runGit(shadowArgs(cwd, env, ['ls-files', '-o', '--exclude-standard', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
+      const tracked = await runGit(shadowArgsOf( ['ls-files', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
+      const untracked = await runGit(shadowArgsOf( ['ls-files', '-o', '--exclude-standard', '-z', '--', ...input.paths]), { cwd, ...(env ? { env } : {}) })
       const 可入 = new Set([...(tracked.ok ? tracked.stdout.split('\0') : []), ...(untracked.ok ? untracked.stdout.split('\0') : [])].filter((p) => p !== ''))
       范围 = input.paths.filter((p) => 可入.has(p))
       if (范围.length === 0) return { ok: true, files: [] }
     }
-    const add = await runGit(shadowArgs(cwd, env, ['add', '-A', '--', ...范围]), { cwd, env: 带临时index })
+    const add = await runGit(shadowArgsOf( ['add', '-A', '--', ...范围]), { cwd, env: 带临时index })
     // `git add` 失败时不要静默：这里返回 ok:false，调用方（回合卡）如实不显示数字
     if (!add.ok) return { ok: false, files: [], reason: add.stderr.trim() || 'git add 失败' }
-    const numstat = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--numstat', input.from, ...路径参数]), { cwd, env: 带临时index })
-    const nameStatus = await runGit(shadowArgs(cwd, env, ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--name-status', input.from, ...路径参数]), { cwd, env: 带临时index })
+    const numstat = await runGit(shadowArgsOf( ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--numstat', input.from, ...路径参数]), { cwd, env: 带临时index })
+    const nameStatus = await runGit(shadowArgsOf( ['-c', 'core.quotepath=false', 'diff', '--cached', '--no-renames', '--name-status', input.from, ...路径参数]), { cwd, env: 带临时index })
     return 收集(numstat, nameStatus)
   } finally {
     await rm(临时, { force: true }).catch(() => undefined)
@@ -602,7 +699,7 @@ export async function diffSnapshots(input: {
  * 取舍（排队 vs 拒绝、键为什么是影子仓库路径、进程内边界）见 `keyed-serial.ts` 的说明。
  */
 export function createCheckpoint(input: Parameters<typeof createCheckpointLocked>[0]): Promise<CheckpointResult> {
-  return byKey(影子目录(input.cwd, input.env), () => createCheckpointLocked(input))
+  return byKey(影子目录(input.cwd, input.env, input.库), () => createCheckpointLocked(input))
 }
 
 /**
@@ -613,5 +710,5 @@ export function createCheckpoint(input: Parameters<typeof createCheckpointLocked
  * 或一次 `ok:false`（如实报出，不出声也不算丢东西）。
  */
 export function restoreCheckpoint(input: Parameters<typeof restoreCheckpointLocked>[0]): Promise<RestoreResult> {
-  return byKey(影子目录(input.cwd, input.env), () => restoreCheckpointLocked(input))
+  return byKey(影子目录(input.cwd, input.env, input.库), () => restoreCheckpointLocked(input))
 }

@@ -137,6 +137,8 @@ export interface TurnChangesResult {
 interface 内部回合改动 {
   readonly 回合: 回合定位
   readonly before: string
+  /** `before` 在**哪个库**里（撤销时得回同一个库 checkout，认错库 = `pathspec did not match`）。 */
+  readonly before库: 'mutation' | 'turn'
   readonly files: readonly TurnChangeFile[]
 }
 
@@ -144,22 +146,56 @@ interface 内部回合改动 {
 async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolean; 改动们: 内部回合改动[]; lastKey: number; checkpointCount: number; reason?: string }> {
   const 回合们 = 定位回合(view)
   const lastKey = 回合们.length === 0 ? -1 : 回合们[回合们.length - 1]?.key ?? -1
-  const 快照 = await listCheckpoints({ cwd, limit: 1000 })
-  if (!快照.ok) return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: 快照.reason ?? '没有文件快照（DALUO_SNAPSHOT=off，或快照目录写不进去）' }
+  /**
+   * **两个库分开读**（`SnapshotStore`）：回退库装 `#seq=`（只装文件类工具的路径），轮起点库存
+   * `#turn=`（全树）。物理隔离的理由见 `workspace/snapshot.ts` 的 `SnapshotStore`——
+   * 混在一个库里，回退的整树 checkout 会把全树快照收录的所有路径写回去。
+   */
+  const 回退快照 = await listCheckpoints({ cwd, limit: 1000 })
+  if (!回退快照.ok) return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: 回退快照.reason ?? '没有文件快照（DALUO_SNAPSHOT=off，或快照目录写不进去）' }
+  const 轮起点快照 = await listCheckpoints({ cwd, limit: 1000, 库: 'turn' })
+  // 轮起点库读不了 ⇒ 如实说不出话（旧口径还能算，但「bash 改的文件」这一档会漏——宁可报不出，不报错数）
+  if (!轮起点快照.ok) return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: 轮起点快照.reason ?? '轮起点快照不可用' }
   /**
    * **一条快照都没有 ⇒ 算不出改动**（不是「0 改动」）：净改动要拿 before 基线去 diff，
    * 没有基线就没有数字。`listCheckpoints` 把「还没有快照」归成正常空态（issue #38，CLI 那面不报错），
    * 所以这里必须自己判空——否则会落进下面的「快照里没有会话位置」分支，返回 `ok: true` 加一句
    * 关于「旧快照/手工打点」的解释，而真实原因是「压根没打过点」。
    */
-  if (快照.checkpoints.length === 0) {
-    return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: '还没有任何快照（这个项目还没打过点：带写工具跑一轮会自动打点）' }
+  if (回退快照.checkpoints.length === 0 && 轮起点快照.checkpoints.length === 0) {
+    return { ok: false, 改动们: [], lastKey, checkpointCount: 0, reason: '还没有任何快照（这个项目还没打过点：跑一轮工具就会自动打点）' }
   }
-  const 带seq = 快照.checkpoints.filter((cp) => cp.seq !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
-  if (带seq.length === 0) return { ok: true, 改动们: [], lastKey, checkpointCount: 0, reason: '快照里没有会话位置（旧快照 / 手工打点），算不出属于哪一轮' }
+  const 带seq = 回退快照.checkpoints.filter((cp) => cp.seq !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  /**
+   * **轮起点**（`#turn=`，`spec/web-turn-changes.md` 演进节）：按「这一轮从哪一刻开始」对齐。
+   * 有它就**不**再看 `文件路径们`（那是旧口径的路径白名单），于是 bash / 子代理改的文件也算进来。
+   */
+  const 带turn = 轮起点快照.checkpoints.filter((cp) => cp.turn !== undefined).sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0))
+  if (带seq.length === 0 && 带turn.length === 0) {
+    return { ok: true, 改动们: [], lastKey, checkpointCount: 0, reason: '快照里没有会话位置（旧快照 / 手工打点），算不出属于哪一轮' }
+  }
+  /** 本会话的轮键集合：只认**这些**轮起点（子代理会话的轮号与父会话会撞（都从 0/1 起），不能拿来当边界）。 */
+  const 本会话轮键 = new Set(回合们.map((r) => r.key))
 
   const 改动们: 内部回合改动[] = []
   for (const 回合 of 回合们) {
+    const 起点 = 带turn.find((cp) => cp.turn === 回合.key)
+    if (起点 !== undefined) {
+      // 窗口的下界 = **本会话**下一个轮起点（没有下一个 ⇒ 到当前工作区，含未跟踪的新文件）
+      const 下一 = 带turn.find((cp) => (cp.turn ?? 0) > 回合.key && 本会话轮键.has(cp.turn ?? -1))
+      const 全量 = await diffSnapshots({ cwd, 库: 'turn', from: 起点.hash, ...(下一 !== undefined ? { to: 下一.hash } : {}) })
+      if (!全量.ok) continue // 如实不显示，而不是报 0
+      const 全量文件: TurnChangeFile[] = 全量.files.map((f) => ({
+        path: f.path,
+        added: f.added,
+        removed: f.removed,
+        status: f.status,
+        ...(f.binary === true ? { binary: true } : {}),
+      }))
+      if (全量文件.length === 0 && 回合.被拒数 === 0) continue
+      改动们.push({ 回合, before: 起点.hash, before库: 'turn', files: 全量文件 })
+      continue
+    }
     if (回合.文件路径们.length === 0) continue
     const before = 带seq.find((cp) => (cp.seq ?? 0) >= 回合.首个助手seq && (cp.seq ?? 0) <= 回合.最后助手seq)
     if (before === undefined) continue // 这一轮没有自动打点（快照关/工具没走 dispatch）⇒ 不编数字
@@ -181,9 +217,9 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
       ...(f.binary === true ? { binary: true } : {}),
     }))
     if (files.length === 0 && 回合.被拒数 === 0) continue
-    改动们.push({ 回合, before: before.hash, files })
+    改动们.push({ 回合, before: before.hash, before库: 'mutation', files })
   }
-  return { ok: true, 改动们, lastKey, checkpointCount: 带seq.length }
+  return { ok: true, 改动们, lastKey, checkpointCount: 回退快照.checkpoints.length + 轮起点快照.checkpoints.length }
 }
 
 /** 给页面用的整份结果（不含 before 快照 hash）。 */
@@ -243,7 +279,7 @@ export async function undoLastTurn(input: { cwd: string; view: ThreadView; key: 
       }
       continue
     }
-    const 恢复 = await restoreCheckpoint({ cwd, checkpoint: 目标.before, path: file.path })
+    const 恢复 = await restoreCheckpoint({ cwd, checkpoint: 目标.before, path: file.path, 库: 目标.before库 })
     if (!恢复.ok) return { ok: false, restored, removed, reason: `恢复 ${file.path} 失败：${恢复.reason ?? '未知原因'}` }
     restored.push(file.path)
   }
