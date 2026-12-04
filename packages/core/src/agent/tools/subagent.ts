@@ -107,7 +107,12 @@ export function resolveSubagentRoles(input: {
 
 export interface SubagentDeps {
   /** 跑子代理（装配方注入 AgentRunner 复用——独立 session/EventLog，工具不 self-spawn 防环）。sessionId 可注入（规范名）。signal = 外部取消。messageInbox = 运行中续写消息邮箱。llm/extraSystem = R9 角色的模型与 persona。origin = 子运行发起的权限请求的来源（「谁在问」这一半，见 `spec/permission-provenance.md`）。 */
-  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>; /** **后台**子代理：事件不外发给父（刀73，理由见 runner 的转发处）。 */ 静默?: boolean; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
+  runSubagent: (input: { prompt: string; logFile: string; tools?: readonly Tool[]; sessionId?: string; signal?: AbortSignal; messageInbox?: () => InboxMessage | undefined; roleModel?: string; extraSystem?: string; cwd?: string; origin?: Omit<AskOrigin, 'childSessionId' | 'parentSessionId'>; /** **后台**子代理：事件不外发给父（刀73，理由见 runner 的转发处）。 */ 静默?: boolean; /**
+         * **正在等人**（`2026-12-04` 外部审计 `agent-loop.md`）：前台子代理继承 `askUser`/`askPermission`
+         * （`runner.ts:773`），用户对着确认条思考时既没有 tool_call 也没有 tool_result ⇒ 停顿看门狗
+         * 会把它判成「没有实质进展」并中止。本回调由 runner 在我们发起的询问进出时各调一次，
+         * 看门狗据此抑制（抑制时**不消耗任何计数器**，见 `stall-watchdog.ts`）。
+         */ onAwaitingHuman?: (waiting: boolean) => void; onToolCall?: (event: { toolCallId: string; toolName: string; summary: string }) => void; onToolResult?: (event: { toolCallId: string; toolName: string; ok: boolean; summary: string }) => void }) => Promise<RunOutput>
   /** 向主会话落 subagent 事件（装配方注入：补 sessionId/seq/ts + promise chain 串行化，防并行 tool-call 撞 seq）。 */
   annotate: (event: EventBody) => Promise<void>
   /** 子代理可用工具全集（缺省纯文本；装配方传主代理工具集，工具 run 内可按 input.tools 子集过滤）。 */
@@ -167,6 +172,11 @@ function watchdogFor(
   task: string,
   /** 收提示的槽：调用方（工具）决定写进 output 还是外发。 */
   onNotice: (text: string) => void,
+  /**
+   * **抑制判据**（`2026-12-04` 外部审计 `agent-loop.md`）：为真时判一次**不动任何计数器**——
+   * 「等人在看确认条」期间时间在走，但这不是「它卡住了」。只有前台子代理需要（后台不继承询问通道）。
+   */
+  等人中?: () => boolean,
 ): { signal: AbortSignal; watchdog: ReturnType<typeof createStallWatchdog>; 阈值: string } {
   const controller = new AbortController()
   const signal = outerSignal === undefined ? controller.signal : AbortSignal.any([outerSignal, controller.signal])
@@ -188,6 +198,7 @@ function watchdogFor(
   const 阈值文案 = `阈值 ${推导.ms >= 1000 ? `${Math.round(推导.ms / 1000)}s` : `${推导.ms}ms`}（${推导.parts.map((p) => p.label).join(' + ')}${推导.basis === 'floor' ? '；输入规模未知' : ''}）`
   const watchdog = createStallWatchdog({
     limits: 限额,
+    ...(等人中 !== undefined ? { suppressed: 等人中 } : {}),
     onStall: (info) => {
       const text = `子代理已 ${Math.round(info.silentForMs / 1000)}s 没有实质进展（第 ${info.notice} 次判定；${阈值文案}）`
       onNotice(text)
@@ -444,7 +455,9 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
         // **`P1-b` 起看门狗不再合并父级信号**：父级中断的语义从「杀掉子代理」改成「交接给后台继续」；
         // 看门狗自己的中止仍照旧（卡死判死是真中止）。
         看门狗提示 = []
-        前台 = watchdogFor(deps, undefined, task, (t) => 看门狗提示.push(t))
+        // 「正在等人」的计数：询问可能并发/嵌套，用计数而不是布尔（进出各一次，回 0 才解除抑制）。
+        const 等人计 = { n: 0 }
+        前台 = watchdogFor(deps, undefined, task, (t) => 看门狗提示.push(t), () => 等人计.n > 0)
         /** 交接后 `subagent_stop` 用的控制器：与看门狗一起构成子运行的信号链。 */
         const 交接控制器 = new AbortController()
         const 子信号 = AbortSignal.any([前台.signal, 交接控制器.signal])
@@ -456,6 +469,11 @@ export function createSubagentTool(deps: SubagentDeps): Tool {
           signal: 子信号,
           onToolCall: () => 前台!.watchdog.progress(),
           onToolResult: () => 前台!.watchdog.progress(),
+          // 前台继承询问通道 ⇒ 询问进出的这段时间要抑制看门狗（后台 `静默` 不继承，用不着传）。
+          onAwaitingHuman: (waiting) => {
+            等人计.n += waiting ? 1 : -1
+            if (等人计.n < 0) 等人计.n = 0
+          },
           ...(隔离路径 !== undefined ? { cwd: 隔离路径 } : {}),
           ...角色传参,
           origin,
