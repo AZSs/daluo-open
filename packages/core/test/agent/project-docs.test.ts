@@ -11,7 +11,7 @@ import { assembleSystemPrompt, renderProjectDocsSection } from '../../src/agent/
 import { AgentRunner } from '../../src/agent/runner.ts'
 import { LlmClient } from '../../src/llm/client.ts'
 import { Context } from '@daluo/cordis'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 /**
  * 项目规范文件（spec/system-prompt.md 决策 6）。
@@ -47,8 +47,15 @@ describe('loadProjectDocs（纯函数）', () => {
     expect(docs?.docs.map((d) => d.content))
       .toEqual(['用户级偏好', '项目 AGENTS 约定', '项目主规范', '我的本机偏好', '我的另一份本机偏好'])
     // 顺序判据绑在「靠后的更具体」这条口径上：不只是数组顺序，也是注入文案里写明的优先级
-    expect(projectDocCandidates({ cwd: CWD, home: HOME }).map((c) => c.source))
-      .toEqual(['user', 'project-agents', 'project-claude', 'project-agents-local', 'project-claude-local'])
+    const cands = projectDocCandidates({ cwd: CWD, home: HOME })
+    expect(cands.slice(0, 2).map((c) => c.source), 'Managed 恒在最前').toEqual(['managed', 'managed-rules'])
+    expect(cands[2]?.source).toBe('user')
+    // 同一目录内六处的顺序（只看 cwd 这一组；祖先链上的同名候选另测）
+    const under = cands.filter((c) => c.path.startsWith(`${CWD}${sep}`)).map((c) => c.source)
+    expect(under).toEqual([
+      'project-agents', 'project-claude', 'project-dot-claude', 'project-rules',
+      'project-agents-local', 'project-claude-local',
+    ])
   })
 
   /**

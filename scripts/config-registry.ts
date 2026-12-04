@@ -94,6 +94,11 @@ export const 旋钮们: readonly 旋钮记载[] = [
   { 名: 'DALUO_MCP_TRUST_ANNOTATIONS', 用途: '是否采信**所有** MCP server 自报的 `annotations.readOnlyHint`（开了 = 信任所有配进来的 server；只放宽到只读，external 门照旧）；写 1 开', 缺省: '关（不设 = 不采信；坏值 fail loud）', 落点: 'spec/mcp-client.md' },
 
   { 名: 'DALUO_DOC_INDEX', 用途: '文档检索派生索引开关（`docs_search`；`off` 时回落扫描）', 缺省: '开（`off` 关）', 落点: 'spec/doc-retrieval.md' },
+  { 名: 'DALUO_DOCS_LOCAL', 用途: '项目规范的本机个人层（`*.local.md`）开关', 缺省: '开（`off` 关）', 落点: 'spec/project-docs.md' },
+  { 名: 'DALUO_DOCS_MAX_CHARS', 用途: '项目规范合计字符预算（超限按加载顺序整份省略，Managed 豁免）', 缺省: '120000', 落点: 'spec/project-docs.md' },
+  { 名: 'DALUO_DOCS_PROJECT', 用途: '项目规范的 Project 层开关', 缺省: '开（`off` 关）', 落点: 'spec/project-docs.md' },
+  { 名: 'DALUO_DOCS_USER', 用途: '项目规范的 User 层开关', 缺省: '开（`off` 关）', 落点: 'spec/project-docs.md' },
+  { 名: 'DALUO_MANAGED_DIR', 用途: 'Managed 规范目录覆盖（只服务测试与受管打包，不改变「恒加载、免排除」语义）', 缺省: '按平台约定', 落点: 'spec/project-docs.md' },
   { 名: 'DALUO_PLAN_MODE', 用途: '计划模式缺省档（off/auto/always）', 缺省: 'auto（改动型 + 大工作区才进）', 落点: 'spec/plan-mode.md' },
   { 名: 'DALUO_PLUGIN_LOAD_TIMEOUT_MS', 用途: '插件单条目加载超时 ms（0 = 关闭）', 缺省: '10000（上限 300000）', 落点: 'spec/plugin-system.md' },
   { 名: 'DALUO_PLUGINS', 用途: '插件路径清单', 缺省: '空', 落点: 'spec/plugin-system.md', 默认关的子系统: true },
