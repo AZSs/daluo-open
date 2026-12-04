@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { WINDOWS_已知差异, 能打这个目标 } from '../src/packaging.ts'
+import { macBundleInfo, WINDOWS_已知差异, 能打这个目标 } from '../src/packaging.ts'
 
 /**
  * **[AC-56] 打包目标只能在同平台打（`D-21`）**：Electron 运行时是**按平台分发**的二进制
@@ -30,6 +30,15 @@ describe('[AC-55] 打包目标 × 平台', () => {
     }
     expect(能打这个目标('win', 'linux').ok).toBe(false)
     expect(能打这个目标('mac', 'linux').ok).toBe(false)
+  })
+
+  it('[AC-55] ★ macOS Info.plist 的产品版本来自 desktop manifest，不是 Electron 版本', () => {
+    const m = Object.fromEntries(macBundleInfo('0.6.0'))
+    expect(m.CFBundleDisplayName).toBe('大罗')
+    expect(m.CFBundleIdentifier).toBe('com.daluo.desktop')
+    expect(m.CFBundleShortVersionString).toBe('0.6.0')
+    expect(m.CFBundleVersion).toBe('0.6.0')
+    expect(() => macBundleInfo('45.5')).toThrow(/semver/)
   })
 
   it('★ Windows 的已知差异要写全（SmartScreen / 无 Dock / 菜单栏 / 沙箱 / 路径与 pty）', () => {

@@ -47,6 +47,23 @@ export function 能打这个目标(目标: 打包目标, 平台: 打包平台): 
 }
 
 /**
+ * macOS 包要写进 Info.plist 的产品字段。
+ *
+ * Electron 模板自带的 `CFBundleShortVersionString` 是 **Electron 的版本**（例如 45.5.0）；
+ * 不覆盖就会出现「关于页 45.5.0、产物叫 0.6.0」的谎。版本只从 desktop manifest 取。
+ */
+export function macBundleInfo(version: string): readonly (readonly [string, string])[] {
+  if (!/^\d+\.\d+\.\d+(?:[-+].*)?$/.test(version)) throw new Error(`桌面版本不是合法 semver：${version}`)
+  return [
+    ['CFBundleDisplayName', '大罗'],
+    ['CFBundleName', '大罗'],
+    ['CFBundleIdentifier', 'com.daluo.desktop'],
+    ['CFBundleShortVersionString', version],
+    ['CFBundleVersion', version],
+  ] as const
+}
+
+/**
  * Windows 包的**已知差异**（打包产物旁边要写清，用户才不会以为坏了）。
  *
  * 这些不是"待修"，是**平台事实**：Windows 没有 Dock、菜单栏在窗口里、未签名的 exe 会被 SmartScreen 拦。
