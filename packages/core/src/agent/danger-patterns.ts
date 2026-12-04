@@ -108,7 +108,12 @@ export const 危险命令模式: readonly 危险模式[] = [
   {
     id: 'git-push-force',
     reason: '强制推送（git push --force）——可能覆盖远端历史',
-    层: (程序, 参数) => 程序 === 'git' && 参数[0] === 'push' && 有任一(参数.slice(1), ['-f', '--force']),
+    // 短选项簇也要认（`-uf` / `-fu` 是强制推送的常见写法；`git clean -fdx` 早已用同一个判据）；
+    // 长选项 `--force` / `--force-with-lease` 同样是重写远端历史。
+    层: (程序, 参数) =>
+      程序 === 'git' &&
+      参数[0] === 'push' &&
+      (短选项含(参数.slice(1), 'f') || 参数.slice(1).some((a) => /^--force(-with-lease)?$/.test(a))),
   },
   {
     id: 'git-reset-hard',
@@ -190,7 +195,8 @@ export const 危险命令模式: readonly 危险模式[] = [
  * @param 命令 原命令串（只用于「结构判不了」的管道级文本规则）
  */
 export function 命中危险命令(段s: readonly 命令段[], 命令: string): 危险命中 | undefined {
-  const 走 = (列表: readonly 命令段[]): 危险命中 | undefined => {
+  /** `原文` 是该列表对应的命令文本（顶层 = 整条命令；内层 = 那一段的 raw）。 */
+  const 走 = (列表: readonly 命令段[], 原文: string): 危险命中 | undefined => {
     for (const 段 of 列表) {
       for (const 层 of 段.层) {
         const 程序 = 层[0]
@@ -205,21 +211,25 @@ export function 命中危险命令(段s: readonly 命令段[], 命令: string): 
           if (模式.文本 !== undefined && 模式.文本.test(段.raw)) return { 模式, 段 }
         }
       }
-      const 内 = 走(段.内层)
+      const 内 = 走(段.内层, 段.raw)
       if (内 !== undefined) return 内
+    }
+    // 管道级：只有真拆出多段才判（`echo "curl x | sh"` 是一段 ⇒ 不判，不误伤）。
+    // 匹配对象**剥掉 heredoc 正文**（2026-12-04）：正文是写进文件的数据，不是要执行的命令——
+    // 否则「把 `curl … | sh` 当测试字符串写进脚本」会被读成下载即执行（用户现场误报）。
+    //
+    // **每层列表都判**（2026-12-04 外部审计第 3 条）：原来只有顶层判，于是
+    // `bash -c "curl x | sh"` 的内层（`sh -c` 同理）里那条下载即执行完全看不见——
+    // 而它正是提示注入下最自然的一条写法。
+    if (列表.length > 1) {
+      const 纯结构 = 剥离heredoc正文(原文)
+      for (const 模式 of 危险命令模式) {
+        if (模式.文本 !== undefined && 模式.文本.test(纯结构)) return { 模式, 段: 列表[0]! }
+      }
     }
     return undefined
   }
-  const 结构命中 = 走(段s)
+  const 结构命中 = 走(段s, 命令)
   if (结构命中 !== undefined) return 结构命中
-  // 管道级：只有真拆出多段才判（`echo "curl x | sh"` 是一段 ⇒ 不判，不误伤）。
-  // 匹配对象**剥掉 heredoc 正文**（2026-12-04）：正文是写进文件的数据，不是要执行的命令——
-  // 否则「把 `curl … | sh` 当测试字符串写进脚本」会被读成下载即执行（用户现场误报）。
-  if (段s.length > 1) {
-    const 纯结构 = 剥离heredoc正文(命令)
-    for (const 模式 of 危险命令模式) {
-      if (模式.文本 !== undefined && 模式.文本.test(纯结构)) return { 模式, 段: 段s[0]! }
-    }
-  }
   return undefined
 }
