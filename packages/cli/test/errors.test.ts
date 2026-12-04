@@ -236,10 +236,16 @@ describe('exitCodeForStopReason（对齐 claudecode headless 的终态退出码�
     const 成功档 = Object.entries(STOP_REASON_EXIT_CODES).filter(([, code]) => code === 0).map(([reason]) => reason)
     // `waiting`（P2 回合让出）是**成功收尾**：后台任务还在跑，宿主按 stopReason 决定何时继续，不是失败。
     expect(成功档.sort()).toEqual(['plan-submitted', 'waiting'])
-    // 「非 0」那侧只允许两档：通用失败 `1` 与轮数超限 `53`。冒出别的码 = 有人加了未登记的口径。
-    const 允许的非零码 = new Set([1, 53])
+    // 「非 0」那侧只允许这些**已登记**的档：通用失败 `1`、轮数超限 `53`、用户中断 `130`
+    // （`EXIT.interrupted`，码表里本来就有它、`classifyCliError` 的 `interrupted` 也走它）。
+    // 冒出别的码 = 有人加了未登记的口径。
+    //
+    // `aborted`（2026-12-04，外部审计 `agent-loop.md`）归 `130` 而不是 `1`：中断不是「它坏了」，
+    // 脚本该能把它与失败分开。改前这一档不存在 ⇒ `stopReason` 是 `undefined` ⇒
+    // `exitCodeForStopReason` 回 **0**，也就是「用户按了停」被报成**成功**。
+    const 允许的非零码 = new Set([1, 53, 130])
     for (const [reason, code] of Object.entries(STOP_REASON_EXIT_CODES)) {
-      expect(code === 0 || 允许的非零码.has(code), `${reason} 的退出码 ${code} 不在允许集合 {0,1,53} 内`).toBe(true)
+      expect(code === 0 || 允许的非零码.has(code), `${reason} 的退出码 ${code} 不在允许集合 {0,1,53,130} 内`).toBe(true)
     }
   })
 })

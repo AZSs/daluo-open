@@ -83,3 +83,9 @@ export type RunStopReason =
    * 「要不要重试一个可能已部分执行的动作」由人决定（`--resolve-unknown` 显式确认）。
    */
   | 'unknown-outcome'
+  /**
+   * **请求期间被中断**（`2026-12-04` 外部审计 `agent-loop.md`）：用户 Ctrl+C / 宿主 abort 落在 LLM
+   * 请求期间。改前这一轮与「模型答了个空」在 `RunOutput` 上完全一样（`reply:''` + `stopReason:undefined`），
+   * 编排器/评测会把中断记成完成。CLI/TUI/acp 各自用自己的 signal 兜过这一层，但**核心产物本身在撒谎**。
+   */
+  | 'aborted'

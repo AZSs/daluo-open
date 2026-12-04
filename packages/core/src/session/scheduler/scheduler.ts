@@ -221,6 +221,12 @@ export interface RunResult {
   endedAt: StepId
   /** 共执行了多少步。 */
   steps: number
+  /**
+   * 结束那一步给的 `reason`（`2026-12-04`）。**调度器不认识这些原因**，但也不能把它丢掉：
+   * `end` 是「停」而不是「停得对」，`request-step` 因外部 abort 返回 `reason='aborted'` 时，
+   * 丢掉它等于把「用户中断」与「模型答了个空」压成同一件事（外部审计 `agent-loop.md`）。
+   */
+  endReason?: string
 }
 
 /**
@@ -266,7 +272,9 @@ export class Scheduler {
         throw new Error(`Scheduler: outcome 指向未注册 step '${current}'`)
       }
       const outcome = await step.run(ctx, log)
-      if (outcome.next === 'end') return { endedAt: current, steps: count }
+      if (outcome.next === 'end') {
+        return { endedAt: current, steps: count, ...(outcome.reason !== undefined ? { endReason: outcome.reason } : {}) }
+      }
       current = outcome.next
     }
   }
