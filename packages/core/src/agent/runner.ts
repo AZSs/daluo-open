@@ -276,6 +276,11 @@ export interface RunInput {
    * 不传 = 未声明 ⇒ request-step 落回 `process.env`（旧行为，零回归）。
    */
   projectDocsDisabled?: boolean
+  /**
+   * 项目规范的排除模式（`spec/project-docs.md` 决策 5）：装配方从设置算好传进来，
+   * 条件规则按它过滤候选——core 不读设置文件。
+   */
+  projectDocsExcludes?: readonly string[]
   /** 本次会话附加系统指令（per-run，如角色/约束；经 system-prompt 组装 task 段）。 */
   extraSystem?: string
   /**
@@ -729,6 +734,7 @@ export class AgentRunner {
         ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
         // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
         ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
+        ...(input.projectDocsExcludes !== undefined ? { projectDocsExcludes: input.projectDocsExcludes } : {}),
         // 人格核心继承（同 projectDocs）：人格 agent 派的子代理仍是同一个人格，而不是退回编程 agent。
         ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
         // 记忆归属继承（同人格口径）：子代理写的记忆仍归这个人格，而不是公共记忆。
@@ -855,6 +861,7 @@ export class AgentRunner {
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 子运行继承项目规范（同 toolResultsDir）
             // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
             ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
+            ...(input.projectDocsExcludes !== undefined ? { projectDocsExcludes: input.projectDocsExcludes } : {}),
             // 人格核心继承（同 projectDocs）：验证者看到的是同一个人格，不是缺省编程 agent。
             ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
             // 记忆归属继承（同人格口径）。
@@ -994,6 +1001,7 @@ export class AgentRunner {
             ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}),
             // 规范注入开关随会话继承（控制面全链传递：子运行不许回退到 process.env 再猜一次）
             ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
+            ...(input.projectDocsExcludes !== undefined ? { projectDocsExcludes: input.projectDocsExcludes } : {}),
             // 人格核心继承（同 projectDocs，master 人格线）：成员与 Lead 是同一个人格（能力面一致，spec 决策 15）。
             ...(input.coreSystem ? { coreSystem: input.coreSystem } : {}),
             // 人格记忆归属继承：成员写的记忆带同一个人格签名，否则成员与 Lead 的记忆互相不可见。
@@ -1207,6 +1215,7 @@ export class AgentRunner {
       ...(input.projectDocs ? { projectDocs: input.projectDocs } : {}), // 项目规范进 ctx（request-step 组装静态 system 用）
       // 规范注入开关的**生效值**同路带进 ctx：子目录懒注入与根规范必须同开同关（否则控制面只关一半）
       ...(input.projectDocsDisabled !== undefined ? { projectDocsDisabled: input.projectDocsDisabled } : {}),
+      ...(input.projectDocsExcludes !== undefined ? { projectDocsExcludes: input.projectDocsExcludes } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       // 缺省即接**持久队列**的 steering 项（宿主零接线就有 mid-turn steer）；显式传入则覆盖
       messageInbox: input.messageInbox ?? (() => {

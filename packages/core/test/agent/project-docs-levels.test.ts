@@ -11,6 +11,9 @@ import {
   type ProjectDocsFs,
 } from '../../src/agent/project-docs.ts'
 import { dirname, join } from 'node:path'
+import { projectDocsOptions } from '../../src/agent/project-docs-config.ts'
+import { renderProjectDocsSection } from '../../src/agent/system-prompt.ts'
+import { nestedDocParts } from '../../src/agent/nested-docs.ts'
 
 interface FakeOptions {
   platform?: 'macos' | 'windows' | 'linux'
@@ -369,5 +372,57 @@ describe('@include / 排除 / 额外目录 / worktree', () => {
     })
     const docs = loadProjectDocs({ cwd: wtRoot, home: HOME, fs })!
     expect(docs.docs.map((d) => d.content)).toEqual(['主仓个人', 'worktree 团队', 'worktree 个人'])
+  })
+})
+
+describe('设置接线 / 渲染 / 注入路径划界', () => {
+  it('[AC-10] ★ includeExternal 只认用户级设置：项目级写同名键无效', () => {
+    const 空 = { version: 1, values: {}, extra: {} }
+    const 用户开 = { version: 1, values: { 'projectDocs.includeExternal': true }, extra: {} }
+    const 项目开 = { version: 1, values: { 'projectDocs.includeExternal': true }, extra: {} }
+    expect(projectDocsOptions({ 用户设置: 空, 合并设置: 项目开 }).includeExternal).toBe(false)
+    expect(projectDocsOptions({ 用户设置: 用户开, 合并设置: 项目开 }).includeExternal).toBe(true)
+  })
+
+  it('排除模式与额外目录吃合并设置（readRoots 复用为额外目录）', () => {
+    const 合并 = {
+      version: 1,
+      values: { 'projectDocs.excludes': ['/repo/vendor/**'], 'permission.readRoots': ['/other'] },
+      extra: {},
+    }
+    const o = projectDocsOptions({ 合并设置: 合并 })
+    expect(o.excludes).toEqual(['/repo/vendor/**'])
+    expect(o.additionalDocDirs).toEqual(['/other'])
+  })
+
+  it('[AC-18] ★ 出现 Managed 时顺序说明点明机器政策；没有新层时文案不变', () => {
+    const fs = fakeFs({ '/managed/CLAUDE.md': '政策', '/repo/CLAUDE.md': '项目' }, { home: HOME })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs, env: { DALUO_MANAGED_DIR: '/managed' } })!
+    const 渲染 = renderProjectDocsSection(docs)
+    expect(渲染).toContain('Managed（机器政策）')
+    expect(渲染).toContain('优先于你的通用习惯')
+
+    const 旧 = loadProjectDocs({ cwd: '/repo', home: HOME, fs: fakeFs({ '/repo/AGENTS.md': 'x' }, { home: HOME }) })!
+    expect(renderProjectDocsSection(旧)).toContain('用户级 → 项目 AGENTS.md → 项目 CLAUDE.md')
+    expect(renderProjectDocsSection(旧)).not.toContain('Managed（机器政策）')
+  })
+
+  it('[AC-21] ★ 祖先链常驻与懒注入不重复：仓根只出现在常驻，子包只出现在懒注入', () => {
+    const fs = fakeFs({
+      '/repo/CLAUDE.md': '根规范',
+      '/repo/apps/web/CLAUDE.md': '子包规范',
+    }, { home: HOME })
+    const 常驻 = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
+    expect(常驻.docs.map((d) => d.path)).toEqual(['/repo/CLAUDE.md'])
+
+    const 懒 = nestedDocParts({
+      cwd: '/repo',
+      calls: [{ toolName: 'read', input: { path: '/repo/apps/web/x.ts' }, output: { content: 'ok' } }],
+      // 懒注入有自己的读口（`read`），与加载器的 `fs` seam 是两条注入口：这里显式喂
+      read: (p: string) => ({ '/repo/apps/web/CLAUDE.md': '子包规范', '/repo/CLAUDE.md': '根规范' } as Record<string, string>)[p] ?? null,
+    })
+    const 懒文本 = 懒.map((p) => p.text).join('\n')
+    expect(懒文本).toContain('/repo/apps/web/CLAUDE.md')
+    expect(懒文本).not.toContain('/repo/CLAUDE.md\n')
   })
 })

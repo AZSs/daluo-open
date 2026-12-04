@@ -45,6 +45,7 @@ import { assembleSystemPrompt } from './system-prompt.ts'
 import { buildContextBlock, contextNotePart, shouldInjectContext, type ContextPart } from './context-block.ts'
 import { contextPressureBand, contextPressureEnabled, contextPressurePart } from './context-pressure.ts'
 import { nestedDocParts } from './nested-docs.ts'
+import { conditionalDocParts } from './project-docs-conditional.ts'
 import { backgroundNoticeParts } from './background-notice.ts'
 import { backgroundRegistry } from './background.ts'
 import { currentHost } from './host-scope.ts'
@@ -304,11 +305,20 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         // 与根规范**同一个开关**：优先用装配方算好的生效值；只有未声明时才落回 process.env
         const 规范关 = ctx.projectDocsDisabled ?? projectDocsDisabled(process.env)
         if (ctx.workspace?.cwd !== undefined && !规范关) {
+          const 调用们 = [...log.state.toolCalls.values()]
           parts.push(...nestedDocParts({
             cwd: ctx.workspace.cwd,
-            calls: [...log.state.toolCalls.values()],
+            calls: 调用们,
             // 相对路径只在「没切过目录」时才按根解析。判据是 **seq 有没有出现过**（切过就跳过），
             // 不是「当前值是否等于根」——后者在 `working_directory reset` 之后会被误判成没切过。
+            ...(log.state.workingDirectorySeq !== undefined ? { 切过目录: true } : {}),
+          }))
+          // 条件规则（spec/project-docs.md 决策 9）：按**读写触碰**的路径匹配 frontmatter `paths`。
+          // 与嵌套规范同处动态块、排在记忆之前（同一套前缀去重不变量）。
+          parts.push(...conditionalDocParts({
+            cwd: ctx.workspace.cwd,
+            calls: 调用们,
+            ...(ctx.projectDocsExcludes !== undefined ? { excludes: ctx.projectDocsExcludes } : {}),
             ...(log.state.workingDirectorySeq !== undefined ? { 切过目录: true } : {}),
           }))
         }

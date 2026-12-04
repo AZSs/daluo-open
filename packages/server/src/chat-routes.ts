@@ -60,7 +60,10 @@ import {
   interruptedCallsReport,
   loadProjectDocs,
   projectDocsDisabled,
+  projectDocsOptions,
   loadSettings,
+  loadSettingsForProject,
+  loadSettingsSync,
   SKILL,
   type AskChannel,
   type DiagnosticsProbeFn,
@@ -687,8 +690,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             // （spec/system-prompt.md 决策 6）。**每个 run 现读一次**：文件改了下一轮就生效——
             // 规范是「用户正在写的东西」，比「进程启动那一刻的快照」更符合预期（代价是每次 ≤5 次文件读：用户级 + 项目四份）。
             ...(() => {
-              const docs = loadProjectDocs({ cwd: deps.root(), env: 配置env })
-              return docs ? { projectDocs: docs } : {}
+              const 用户文件 = globalSettingsFile(deps.configDir())
+              const 规范选项 = projectDocsOptions({
+                用户设置: loadSettingsSync(用户文件),
+                合并设置: loadSettingsForProject(用户文件, deps.root()),
+              })
+              const docs = loadProjectDocs({ cwd: deps.root(), env: 配置env, ...规范选项 })
+              return {
+                ...(docs ? { projectDocs: docs } : {}),
+                ...(规范选项.excludes.length > 0 ? { projectDocsExcludes: 规范选项.excludes } : {}),
+              }
             })(),
             // 规范注入开关的生效值：**用同一份 配置env 算**（不读 process.env——那是另一个来源，
             // 两处各读一份会让「根规范关了、子目录还在注入」这种控制面半开关重新出现）

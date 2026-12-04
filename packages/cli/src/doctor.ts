@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url'
 
 import {
   globalMemoryFile, globalSettingsFile, globalWorkspaceRegistryFile,
+  loadProjectDocs, loadSettingsForProject, loadSettingsSync,
+  projectDocsDisabled, projectDocsOptions,
   projectMemoryFile, projectWorkflowsFile, sandboxAvailability, sessionsDirOf, userConfigDir,
 } from '@daluo/core/internal'
 import { 是会话日志名 } from '@daluo/core/internal'
@@ -411,6 +413,34 @@ export async function runDoctorCommand(argv: string[], io: DoctorCommandIO): Pro
   io.out('日志落点')
   for (const l of collectLogLocations(ctx)) {
     io.out(`  ${l.label.padEnd(20)} ${l.path}（${l.exists ? '存在' : '缺失'}）`)
+  }
+
+  // 项目规范（spec/project-docs.md 决策 13）：**只读**——设置与规范都按 `create: false` 读。
+  io.out('项目规范（四级）')
+  if (projectDocsDisabled(ctx.processEnv)) {
+    io.out('  已关闭（DALUO_PROJECT_DOCS=off）')
+  } else {
+    const 用户文件 = globalSettingsFile(ctx.configHome, { create: false })
+    const 选项 = projectDocsOptions({
+      用户设置: loadSettingsSync(用户文件),
+      合并设置: loadSettingsForProject(用户文件, ctx.cwd),
+    })
+    const docs = loadProjectDocs({ cwd: ctx.cwd, home: undefined, env: ctx.processEnv, ...选项 })
+    if (docs === undefined) {
+      io.out('  未读到任何规范')
+    } else {
+      const r = docs.report
+      io.out(`  注入 ${docs.docs.length} 份 / ${r?.totalChars ?? 0} 字符：Managed ${r?.layers.managed ?? 0}`
+        + ` · User ${r?.layers.user ?? 0} · Project ${r?.layers.project ?? 0}`
+        + ` · Local ${r?.layers.local ?? 0} · 额外 ${r?.layers.extra ?? 0}`)
+      const 列 = (名: string, 项: readonly string[]): void => {
+        if (项.length > 0) io.out(`  ${名} ${项.length}：${项.join('、')}`)
+      }
+      列('排除', r?.excluded ?? [])
+      列('预算省略', r?.omitted ?? [])
+      列('不可读', r?.unreadable ?? [])
+      列('截断', (r?.truncated ?? []).map((t) => `${t.path}（${t.chars} 字符）`))
+    }
   }
 
   return checks.some((c) => c.status === 'fail') ? EXIT.error : EXIT.ok

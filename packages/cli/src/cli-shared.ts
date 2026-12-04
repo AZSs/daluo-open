@@ -21,7 +21,7 @@ import {
 } from '@daluo/core'
 // 内部实现面：项目规范的读取是**管道件**（不是 SDK 契约），故走 internal（spec/sdk-surface.md）
 import type { SessionCompactBudget } from '@daluo/core'
-import { loadProjectDocs, projectDocsDisabled } from '@daluo/core/internal'
+import { loadProjectDocs, projectDocsDisabled, projectDocsOptions } from '@daluo/core/internal'
 import type { PricingTable, ProjectDocs } from '@daluo/core/internal'
 // 内部实现面（管道件）——不是 SDK 契约，故走 `@daluo/core/internal`（spec/sdk-surface.md）
 import {
@@ -788,8 +788,14 @@ export async function setupSession(input: {
     // 项目规范（spec/system-prompt.md 决策 6）：会话建立时读一次（cwd + HOME 五处候选，
     // `DALUO_PROJECT_DOCS=off` 可关）。读文件放这里而**不放 core**——core 不做环境 IO。
     ...(() => {
-      const docs = loadProjectDocs({ cwd, env })
-      return docs ? { projectDocs: docs } : {}
+      // 设置面（spec/project-docs.md 决策 4/5/6）：排除模式与额外目录吃**合并**设置，
+      // 外部 include 的授权只吃**用户级**（项目级同名键在 projectDocsOptions 里被忽略）。
+      const 规范选项 = projectDocsOptions({ 用户设置: loadSettingsSync(设置文件), 合并设置: 设置 })
+      const docs = loadProjectDocs({ cwd, env, ...规范选项 })
+      return {
+        ...(docs ? { projectDocs: docs } : {}),
+        ...(规范选项.excludes.length > 0 ? { projectDocsExcludes: 规范选项.excludes } : {}),
+      }
     })(),
     // 开关的生效值跟着一起给（同一个 env 算出来）——入口若只递 `projectDocs`，
     // 子目录懒注入会自己再读一遍 process.env，两者可能一个开一个关

@@ -129,6 +129,8 @@ export interface StepContext {
    * 控制面就只关了一半（2026-11-25 第二轮独立审查指出）。缺省（undefined）= 未声明，落回 `process.env`。
    */
   projectDocsDisabled?: boolean
+  /** 项目规范排除模式（条件规则按它过滤候选；装配方从设置算好）。 */
+  projectDocsExcludes?: readonly string[]
   /** 外部取消信号（子代理 stop 真 abort——spec/async-subagent.md）：request step 检查，LLM 调用 abort。 */
   signal?: AbortSignal
   /** 运行中续写消息邮箱（spec/async-subagent.md）：request step 每轮 request 前取一条，append 为 user 消息。 */
