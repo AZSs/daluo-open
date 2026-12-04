@@ -450,6 +450,13 @@ function 取命令替换(raw: string): string[] {
   const n = raw.length
   let i = 0
   let single = false
+  /**
+   * **双引号也是引号状态**（`2026-12-04` 第三轮对抗实测的绕过）：旧实现只跟单引号，于是
+   * `echo "don't $(poweroff)"` 里那个撇号把状态翻成「单引号中」，其后整段 `$(…)` 再也不被摊开
+   * ⇒ 危险表看不见 `poweroff`。而在真 shell 里，双引号里的 `'` 就是个普通字符。
+   * 双引号的另一个作用：里面的替换**照常执行**，所以这里只把 `'` 变成字面量，不跳过替换。
+   */
+  let double = false
   while (i < n) {
     const c = raw[i]!
     if (c === '\\') {
@@ -461,7 +468,13 @@ function 取命令替换(raw: string): string[] {
       i += 1
       continue
     }
-    if (c === "'") {
+    if (c === '"') {
+      double = !double
+      i += 1
+      continue
+    }
+    // 双引号里：只有 `'` 被当成字面量（不翻状态），替换与反引号照旧往下走
+    if (!double && c === "'") {
       single = true
       i += 1
       continue
