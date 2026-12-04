@@ -118,6 +118,9 @@ realpath 展开。**注释与实现漂移一处**：文件头说「被包含文�
 - AC-21：假设 cwd 是仓根且本会话读了 `apps/web/x.ts`，当构建请求，则该子目录的规范只出现一次（来自懒注入），仓根规范只出现一次（来自常驻）。
 - AC-22：假设 `DALUO_PROJECT_DOCS=off`，当加载，则四级全部不注入；当 `DALUO_DOCS_LOCAL=off` 时，只有两份个人文件消失。
 - AC-23：假设加载过程中有文件被排除、被省略、读不了、被截断，当运行诊断命令，则输出逐层份数与这四类条目的路径。
+- AC-24：假设工作区内的软链接指向工作区外的文件，当加载（`@include` 目标或直接候选文件都算），则未授权时该内容不注入，且路径进报告。
+- AC-25：假设 `rules` 文件带 frontmatter `paths`，当启动加载，则它不出现在静态结果里（只由触碰路径时的条件通道注入）。
+- AC-26：假设一个规范文件 `@include` 了超过上限的文件数，当加载，则只处理到上限，不再继续展开，剩余候选进报告。
 
 ## Implementation Decisions
 
@@ -151,6 +154,10 @@ Managed 只受总闸影响，不受三档设置源开关与排除模式影响。
 外部包含**只认用户级与 Managed 级设置**（键 `projectDocs.includeExternal`）；项目级设置里的同名键
 一律忽略——否则一个恶意仓库可以自己授权，把 `@~/.aws/credentials` 这类文本读进 prompt。
 
+**判界必须用真实路径**：字面路径在界内、`realpath` 在界外（仓库提交一个指向 `/etc/passwd` 的软链接）
+同样算外部；直接候选文件与 `rules` 目录也在同一条判界里（它们不是 include，但泄漏面相同）。
+Managed/User 两层不受此判界约束——它们的目录本来就在工作区外。
+
 ### 5. 排除模式
 
 设置键 `projectDocs.excludes`（`string[]`，picomatch，`dot: true`）。只作用于 User / Project / Local；
@@ -177,9 +184,14 @@ Managed 永不排除。模式与文件路径两端都按 realpath 展开。排�
 的 Project → rules → Local），Managed 永不省略。省略项逐份点名（路径 + 原因），不静默丢。
 Managed 自身超预算时全量注入、其余全省略，并声明「预算不足」。
 
+**扇出上限**：单次加载最多处理 `MAX_DOCS_PER_LOAD`（默认 200）份文件，包含 `@include` 展开；
+超出的候选进报告 `omitted`。预算裁剪发生在读盘**之后**，所以没有这道上限时，一个仓库可控的
+`CLAUDE.md` 用几百条 include 就能在裁剪前把整棵树读进内存。
+
 ### 9. 条件规则
 
-rules 文件可用 frontmatter `paths`（glob 数组）声明适用路径；启动只加载无条件组。条件组在会话内按
+rules 文件可用 frontmatter `paths`（glob 数组）声明适用路径；启动只加载无条件组——
+带 `paths` 的文件在静态加载时**跳过**（含 frontmatter 原文也不进 system），只走下面的条件通道。条件组在会话内按
 触碰路径匹配后注入：`Project` 的 base 是 `.claude` 所在目录，Managed/User 的 base 是 cwd；匹配用
 ignore 语义。触发集合 = 本会话成功读取**或写入**过的路径——与 nested-docs 的「只读触发」刻意不同：
 规则管的是「该怎么改」，改之前就该知道。

@@ -179,10 +179,10 @@ describe('四级加载（以注入式文件系统为准）', () => {
 
   it('软链接指向同一文件时只注入一次（真实路径登记）', () => {
     const fs = fakeFs({
-      '/real/shared.md': '同一份',
+      '/repo/real/shared.md': '同一份',
     }, {
       home: HOME,
-      symlinks: { '/repo/AGENTS.md': '/real/shared.md', '/repo/CLAUDE.md': '/real/shared.md' },
+      symlinks: { '/repo/AGENTS.md': '/repo/real/shared.md', '/repo/CLAUDE.md': '/repo/real/shared.md' },
     })
     const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
     expect(docs.docs).toHaveLength(1)
@@ -424,5 +424,63 @@ describe('设置接线 / 渲染 / 注入路径划界', () => {
     const 懒文本 = 懒.map((p) => p.text).join('\n')
     expect(懒文本).toContain('/repo/apps/web/CLAUDE.md')
     expect(懒文本).not.toContain('/repo/CLAUDE.md\n')
+  })
+})
+
+describe('对抗测试回归', () => {
+  it('[AC-24] ★ include 经工作区内软链接指向外部：未授权不读', () => {
+    const fs = fakeFs({
+      '/repo/.git/HEAD': 'ref: refs/heads/main',
+      '/repo/CLAUDE.md': '@./link.md',
+      '/outside/secret.md': 'SECRET',
+    }, { home: HOME, symlinks: { '/repo/link.md': '/outside/secret.md' } })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
+    expect(docs.docs.map((d) => d.content)).toEqual(['@./link.md'])
+    expect(docs.docs.some((d) => d.content.includes('SECRET'))).toBe(false)
+  })
+
+  it('[AC-24] ★ 直接候选是软链接指向外部：不读，路径进报告', () => {
+    const fs = fakeFs({
+      '/repo/.git/HEAD': 'ref: refs/heads/main',
+      '/outside/secret.md': 'SECRET',
+    }, { home: HOME, symlinks: { '/repo/CLAUDE.md': '/outside/secret.md' } })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
+    expect(docs.docs).toEqual([])
+    expect(docs.report?.excluded).toEqual(['/repo/CLAUDE.md'])
+  })
+
+  it('[AC-25] ★ 带 paths 的条件规则启动时不进静态（只留无条件组）', () => {
+    const fs = fakeFs({
+      '/repo/CLAUDE.md': '主',
+      '/repo/.claude/rules/c.md': '---\npaths:\n  - src/**\n---\n条件规则',
+      '/repo/.claude/rules/plain.md': '无条件规则',
+    }, { home: HOME })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs })!
+    expect(docs.docs.map((d) => d.content)).toEqual(['主', '无条件规则'])
+  })
+
+  it('[AC-26] ★ include 扇出有上限，不会无界读取', () => {
+    const files: Record<string, string> = {
+      '/repo/CLAUDE.md': Array.from({ length: 300 }, (_, i) => `@./f${i}.md`).join('\n'),
+    }
+    for (let i = 0; i < 300; i++) files[`/repo/f${i}.md`] = `f${i}`
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs: fakeFs(files, { home: HOME }) })!
+    expect(docs.docs.length).toBeLessThanOrEqual(200)
+  })
+
+  it('submodule 的 .git 不当 worktree：超级仓规范不被跳过', () => {
+    const fs = fakeFs({
+      '/main/CLAUDE.md': '超级仓',
+      '/main/sub/CLAUDE.md': '子模块',
+      '/main/sub/.git': 'gitdir: ../.git/modules/sub\n',
+    }, { home: HOME, dirs: ['/main/.git', '/main/.git/modules', '/main/.git/modules/sub'] })
+    const docs = loadProjectDocs({ cwd: '/main/sub', home: HOME, fs })!
+    expect(docs.docs.map((d) => d.content)).toContain('超级仓')
+  })
+
+  it('病态 glob 不抛错也不命中', () => {
+    const fs = fakeFs({ '/repo/CLAUDE.md': 'x' }, { home: HOME })
+    const docs = loadProjectDocs({ cwd: '/repo', home: HOME, fs, excludes: ['*'.repeat(1000)] })
+    expect(docs?.docs).toHaveLength(1)
   })
 })

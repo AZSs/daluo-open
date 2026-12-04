@@ -61,6 +61,7 @@ describe('四级装配：从子目录启动', () => {
     const root = await tempDir()
     const web = join(root, 'apps', 'web')
     await mkdir(join(root, '.claude', 'rules'), { recursive: true })
+    await mkdir(join(root, '.git'), { recursive: true }) // 判界基准 = git 根（非 git 时退化成 cwd）
     await mkdir(web, { recursive: true })
     await writeFile(join(root, 'CLAUDE.md'), '仓根规范\n', 'utf8')
     await writeFile(join(root, '.claude', 'rules', 'r.md'), '仓根规则\n', 'utf8')

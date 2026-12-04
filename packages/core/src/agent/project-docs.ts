@@ -19,6 +19,7 @@
  * 只告警、并且**新增总预算**（上游只记总量日志、不裁剪）。
  */
 import { homedir } from 'node:os'
+import { parseRuleFrontmatter } from './project-docs-frontmatter.ts'
 import { dirname, join, resolve, sep } from 'node:path'
 
 import {
@@ -40,6 +41,14 @@ export const MAX_PROJECT_DOCS_TOTAL_CHARS = 120_000
 export const MAX_INCLUDE_DEPTH = 5
 /** `rules` 目录递归深度上限（防病态目录）。 */
 export const MAX_RULES_DEPTH = 5
+/**
+ * 一次加载最多处理多少份文件（**扇出上限**）。
+ *
+ * 为什么需要：`@include` 是仓库可控的递归，深度有 5 层但**宽度没有上界**——一个仓根文件的
+ * 几百条 include 会在预算裁剪之前就把整棵树读进内存（对抗测试 P1）。上限按份计，超出的候选
+ * 进报告 `omitted`，不静默丢。
+ */
+export const MAX_DOCS_PER_LOAD = 200
 /** 允许被 `@include` 的文本扩展名（防止把图片/PDF 读进 prompt）。 */
 export const TEXT_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.md', '.txt', '.text', '.json', '.yaml', '.yml', '.toml', '.xml', '.csv',
@@ -302,15 +311,21 @@ export function detectWorkspaceRoot(cwd: string, fs: ProjectDocsFs): string {
   return resolve(cwd)
 }
 
+function 目录前缀(dir: string, fs: ProjectDocsFs): string {
+  const d = resolve(dir)
+  // 根目录拼 `${root}${sep}` 会得到 `//`，任何路径都不以它开头（对抗测试 P2 抓到）
+  return samePath(d, fs.root(), fs) ? d : `${d}${sep}`
+}
+
 function workspaceContains(workspaceRoot: string, path: string, fs: ProjectDocsFs): boolean {
-  const a = `${resolve(workspaceRoot)}${sep}`
+  const a = 目录前缀(workspaceRoot, fs)
   const b = `${resolve(path)}`
   return fs.platform() === 'windows' ? b.toLowerCase().startsWith(a.toLowerCase()) : b.startsWith(a)
 }
 
 /** 路径是否在目录之下（不含目录自身）。 */
 function isUnder(path: string, dir: string, fs: ProjectDocsFs): boolean {
-  const a = `${resolve(dir)}${sep}`
+  const a = 目录前缀(dir, fs)
   const b = `${resolve(path)}`
   return fs.platform() === 'windows' ? b.toLowerCase().startsWith(a.toLowerCase()) : b.startsWith(a)
 }
@@ -340,6 +355,9 @@ export function nestedWorktree(cwd: string, fs: ProjectDocsFs): { worktree: stri
   const m = /gitdir:\s*(.+)/.exec(raw)
   if (m === null) return undefined
   const gitdir = resolve(repo, m[1]!.trim())
+  // 只认 `<main>/.git/worktrees/<name>` 形态；submodule 的 `../.git/modules/<n>` 不是 worktree
+  // （把它当 worktree 会把「超级仓根」算成主仓，进而跳过超级仓的入库规范——对抗测试 P2）。
+  if (!/[\\/]worktrees[\\/]/.test(gitdir)) return undefined
   // <main>/.git/worktrees/<name> → 主仓根是往上三层
   const canonical = dirname(dirname(dirname(gitdir)))
   if (canonical === repo) return undefined
@@ -356,7 +374,10 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
   const fs = input.fs ?? (input.read ? readOnlyFs(input.read, input.platform ?? detectPlatform()) : nodeProjectDocsFs())
   const platform = input.platform ?? fs.platform()
   const home = input.home ?? fs.home()
-  const workspaceRoot = detectWorkspaceRoot(input.cwd, fs)
+  // 判界基准也走 realpath：macOS `/var → /private/var` 这类系统软链接会让「真实路径在界内」
+  // 被误判成界外（装配 E2E 在 tmpdir 上当场抓到）
+  const 词法根 = detectWorkspaceRoot(input.cwd, fs)
+  const workspaceRoot = fs.realpath(词法根) ?? 词法根
   const excludes = input.excludes ?? []
   const includeExternal = input.includeExternal === true
   const maxTotal = input.maxTotalChars ?? docsTotalBudget(env)
@@ -377,10 +398,26 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
     }
   }
 
+  /** 只有这几层受「工作区边界」约束：Managed/User 目录本来就在工作区外。 */
+  const 需判界 = (layer: ProjectDocLayer): boolean => layer === 'project' || layer === 'local' || layer === 'extra'
+
   const processFile = (file: string, source: ProjectDocSource, layer: ProjectDocLayer, depth: number, parent?: string): void => {
     if (depth >= MAX_INCLUDE_DEPTH) return
+    if (docs.length >= MAX_DOCS_PER_LOAD) return
     const norm = normalizeDocPath(file, fs)
     if (seen.has(norm)) return
+    /**
+     * **软链接越界**（对抗测试 P0）：字面路径在工作区内、真实目标在工作区外时，未授权一律不读。
+     * 上一版只比 `resolve()` 的字面前缀，仓库提交一个 `CLAUDE.md -> ~/.ssh/config`（或 include 一个
+     * 指向外部的软链接）就能把本机文件读进 prompt。判界与读取必须是**同一个真实路径**。
+     */
+    if (!includeExternal && 需判界(layer)) {
+      const real = fs.realpath(file)
+      if (real !== null && !samePath(real, resolve(file), fs) && !workspaceContains(workspaceRoot, real, fs)) {
+        if (fs.lstat(file) !== null) report.excluded.push(file)
+        return
+      }
+    }
     if (layer !== 'managed' && matchesExcludes(file, excludes, fs, input.cwd)) {
       // 只把**真实存在**的被排除项记进报告（候选路径天然包含不存在的祖先目录）
       if (fs.lstat(file) !== null) report.excluded.push(file)
@@ -421,6 +458,12 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
 
   const processRulesDir = (dir: string, source: ProjectDocSource, layer: ProjectDocLayer, depth: number): void => {
     if (depth > MAX_RULES_DEPTH) return
+    if (docs.length >= MAX_DOCS_PER_LOAD) return
+    // rules 目录本身是软链接时同样判界（同一个越界面）
+    if (!includeExternal && 需判界(layer)) {
+      const realDir = fs.realpath(dir)
+      if (realDir !== null && !samePath(realDir, resolve(dir), fs) && !workspaceContains(workspaceRoot, realDir, fs)) return
+    }
     const norm = normalizeDocPath(dir, fs)
     if (visitedRuleDirs.has(norm)) return
     visitedRuleDirs.add(norm)
@@ -435,6 +478,13 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
       if (info.isDirectory) {
         processRulesDir(child, source, layer, depth + 1)
       } else if (info.isFile && entry.name.toLowerCase().endsWith('.md')) {
+        /**
+         * **条件规则不在启动时加载**（`spec/project-docs.md` 决策 9 / 对抗测试 P1）：
+         * 带 frontmatter `paths` 的规则只在触碰匹配路径时进动态块；启动时整份塞进静态 system
+         * 会同时违反「只加载无条件组」和「静态前缀字节稳定」。
+         */
+        const raw = fs.readFile(child)
+        if (raw !== null && parseRuleFrontmatter(raw) !== undefined) continue
         processFile(child, source, layer, 0)
       }
     }
@@ -444,6 +494,10 @@ export function loadProjectDocs(input: ProjectDocsInput): ProjectDocs | undefine
     cwd: input.cwd, home, env, fs, platform,
     ...(input.additionalDocDirs !== undefined ? { additionalDocDirs: input.additionalDocDirs } : {}),
   })) {
+    if (docs.length >= MAX_DOCS_PER_LOAD) {
+      report.omitted.push(cand.path)
+      continue
+    }
     if (cand.kind === 'rules') processRulesDir(cand.path, cand.source, cand.layer, 0)
     else processFile(cand.path, cand.source, cand.layer, 0)
   }

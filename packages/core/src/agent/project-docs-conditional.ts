@@ -11,6 +11,10 @@
  */
 import { join, relative, resolve } from 'node:path'
 
+import { parseRuleFrontmatter } from './project-docs-frontmatter.ts'
+
+export { parseRuleFrontmatter } from './project-docs-frontmatter.ts'
+
 import { MAX_CONTEXT_BLOCK_CHARS, type ContextPart } from './context-block.ts'
 import { READ_FILE, WRITE_FILE, EDIT } from './tools/names.ts'
 import {
@@ -39,52 +43,6 @@ function 成功(output: unknown): boolean {
   if (output === undefined) return false
   if (typeof output === 'object' && output !== null && 'error' in output) return false
   return true
-}
-
-/**
- * 解析 frontmatter 的 `paths`（支持行内 `[a, b]` 与块列表两种写法）。
- * **没有 `paths` ⇒ undefined**：那是无条件规则，启动时已经整份加载过，这里不该重复。
- */
-export function parseRuleFrontmatter(raw: string): { globs: string[]; body: string } | undefined {
-  const text = raw.replaceAll('\r\n', '\n')
-  if (!text.startsWith('---\n')) return undefined
-  const end = text.indexOf('\n---', 4)
-  if (end < 0) return undefined
-  const head = text.slice(4, end)
-  const afterFrame = text.indexOf('\n', end + 1)
-  const body = afterFrame < 0 ? '' : text.slice(afterFrame + 1)
-
-  const globs: string[] = []
-  let collecting = false
-  for (const line of head.split('\n')) {
-    const inline = /^paths\s*:\s*(.*)$/.exec(line)
-    if (inline !== null) {
-      const value = inline[1]!.trim()
-      if (value.startsWith('[')) {
-        for (const item of value.replace(/^\[|\]$/g, '').split(',')) {
-          const v = item.trim().replace(/^['"]|['"]$/g, '')
-          if (v !== '') globs.push(v)
-        }
-        collecting = false
-      } else if (value === '') {
-        collecting = true
-      } else {
-        globs.push(value.replace(/^['"]|['"]$/g, ''))
-        collecting = false
-      }
-      continue
-    }
-    if (collecting) {
-      const item = /^\s*-\s+(.*)$/.exec(line)
-      if (item !== null) {
-        const v = item[1]!.trim().replace(/^['"]|['"]$/g, '')
-        if (v !== '') globs.push(v)
-        continue
-      }
-      if (/^\S/.test(line)) collecting = false
-    }
-  }
-  return globs.length > 0 ? { globs, body } : undefined
 }
 
 interface RuleDir {

@@ -163,17 +163,31 @@ function compileGlob(full: string): string {
   return re
 }
 
+/** 病态模式护栏：超长或非法正则一律「永不命中」，不让一条设置/规则把整个加载弄崩。 */
+const 永不命中 = /^(?!)$/
+const MAX_GLOB_CHARS = 512
+
 export function globToRegExp(pattern: string, anchor: string): RegExp {
   const p = pattern.replaceAll('\\', '/')
+  if (p.length > MAX_GLOB_CHARS) return 永不命中
   const absolute = p.startsWith('/')
   const full = absolute ? p : `${anchor.replaceAll('\\', '/')}/${p.replace(/^\.\//, '')}`
-  return new RegExp(`^${compileGlob(full)}$`)
+  try {
+    return new RegExp(`^${compileGlob(full)}$`)
+  } catch {
+    return 永不命中
+  }
 }
 
 /** **相对** glob（条件规则的 `paths` 用）：匹配的是「相对基准目录的路径」。 */
 export function relativeGlobToRegExp(pattern: string): RegExp {
   const p = pattern.replaceAll('\\', '/').replace(/^\.\//, '')
-  return new RegExp(`^${compileGlob(p)}$`)
+  if (p.length > MAX_GLOB_CHARS) return 永不命中
+  try {
+    return new RegExp(`^${compileGlob(p)}$`)
+  } catch {
+    return 永不命中
+  }
 }
 
 /** 任一模式命中即排除。路径与模式两端都尝试 realpath 展开（macOS `/tmp → /private/tmp`）。 */
