@@ -27,6 +27,10 @@ interface 故障 {
   写前抛?: number
   /** `write` **落盘之后**抛（用来验「回滚真的把字节撤了」）。 */
   写后抛?: number
+  /** 第 n 次 `write` **只落一半字节**并如实返回偏小的 `bytesWritten`（模拟磁盘满/被信号打断）。 */
+  短写?: number
+  /** 第 n 次 `write` 一个字节都不落、返回 `bytesWritten: 0`（磁盘真满了）。 */
+  零写?: number
   同步?: number
   状态?: number
   截断?: number
@@ -38,6 +42,8 @@ const 共享 = vi.hoisted(() => ({
   故障: {} as {
     写前抛?: number
     写后抛?: number
+    短写?: number
+    零写?: number
     同步?: number
     状态?: number
     截断?: number
@@ -53,6 +59,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         共享.账.写.push(String(实参[0]))
         const n = 共享.账.写.length
         if (共享.故障.写前抛 === n) throw new Error('注入：写失败')
+        if (共享.故障.零写 === n) return { bytesWritten: 0, buffer: '' }
+        if (共享.故障.短写 === n && typeof 实参[0] === 'string') {
+          // 只落一半（按字符切，与 Node 对 string 的分块语义同量级），并**如实**返回偏小的 bytesWritten
+          const 全 = 实参[0]
+          const 半 = 全.slice(0, Math.max(1, Math.floor(全.length / 2)))
+          const r = (await 调用.apply(目标, [半, ...实参.slice(1)])) as { bytesWritten: number }
+          return { bytesWritten: r.bytesWritten, buffer: 半 }
+        }
         const r = await 调用.apply(目标, 实参)
         if (共享.故障.写后抛 === n) throw new Error('注入：写失败')
         return r
@@ -284,5 +298,45 @@ describe('读侧容忍边界：两条读路径逐条一致（防漂移）', () =
     expect(甲).toBe('抛:corrupt')
     expect(乙).toBe('抛:corrupt')
     expect(甲).toBe(乙)
+  })
+})
+
+/**
+ * 短写（2026-12-04 外部只读审计 `session-truth.md` 第 1 条）。
+ *
+ * `handle.write` 的返回值原来**被整个丢掉**：`await handle.write(payload)` 之后直接 `sync()` +
+ * `success = true`。而 POSIX 的 `write(2)` 允许**少写**（磁盘满、被信号打断、写入量超过单次上限），
+ * Node 不替调用方重试 —— 于是「写了一半」被当成「写成功」：残行进了日志，回滚也不触发，
+ * 下次加载才发现末行是半截，而那时**已经没法恢复那一行**。
+ *
+ * 这条用例让第 1 次 write 只落一半字节并**如实**返回偏小的 `bytesWritten`（真机的形状），
+ * 断言：① 整批内容最终完整落盘（循环补齐）；② 不误触回滚。
+ */
+describe('短写：按返回值补写，不把「写了一半」当成功', () => {
+  it('★ 第 1 次 write 只落一半 ⇒ 继续写完，文件内容完整、不回滚', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'events.jsonl')
+    共享.故障.短写 = 1
+    await appendEvents(文件, [事件1])
+    const 文本 = await readFile(文件, 'utf8')
+    // 版本头 + 完整事件行都在（改前：只剩前半截，且被当成成功）
+    expect(文本).toBe(版本头 + serializeEvent(事件1))
+    expect(共享.账.截断, '短写不是失败，不该走回滚').toBe(0)
+    const 回读 = await loadEventsDetailed(文件)
+    expect(回读.events.map((e) => e.seq)).toEqual([1])
+  })
+})
+
+describe('短写的反面：一个字节都写不下去 ⇒ 抛错并回滚（不许静默成功）', () => {
+  it('★ write 返回 0 ⇒ 抛错、回滚截断、文件里没有半截行', async () => {
+    const dir = await tempDir()
+    const 文件 = join(dir, 'events.jsonl')
+    await appendEvents(文件, [事件1])
+    const 写前 = await readFile(文件, 'utf8')
+    共享.账.写 = [] // 故障按「第 n 次 write」计数，这里重新起算
+    共享.故障.零写 = 1
+    await expect(appendEvents(文件, [事件2])).rejects.toThrow(/写入返回 0 字节/)
+    expect(共享.账.截断, '必须走回滚').toBeGreaterThan(0)
+    expect(await readFile(文件, 'utf8'), '回滚到写前的内容，一个字节都没多').toBe(写前)
   })
 })
