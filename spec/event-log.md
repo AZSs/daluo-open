@@ -124,6 +124,17 @@ async append(event: SessionEvent): Promise<void>
 > #14 按实例分键的裁定**已被本条取代**，成因、实测形状、判据与 4 个变异见
 > `event-log-history.md`（同名小节）。
 
+## 演进：`restore` 进写闸 + 锁内取身份（2026-12-04，外部审计 `session-truth.md` 第 2、3 条）
+
+`append` 走按路径分键的写闸，`restore` 的「读事件 → 截残行 → 取身份」却在闸外：并发写者刚 `fsync`
+的事件可能被截断按旧行号切掉（静默丢事件）；读事件与取身份之间的写入还让新实例拿着旧身份接手新内容。
+
+**决定**：磁盘段整段进 `byKey(队列键(file))`（与 `append` 同闸同键），身份在**截断之后**取；
+`byKey` 可重入，服务端「闸内 `restore`」的形状不变。判据：`event-log.test.ts` 两条（持闸期间排队、
+残行修复后仍可续写），撤回源码 ⇒ `1 failed | 40 passed`。
+
+**残余**：写者若在残行修复之前 `append` 成功，修复仍会连它一起截——要首尾指纹比对才堵住，见 `U-39`。
+
 ## 演进：`tool/intent` 与 `tool/result` 的配对校验对齐（issue #67，2026-11-19）
 
 **问题**：`append` 对 `tool/result` 有「找不到对应 tool-call 就拒收」的前置校验，对 `tool/intent` 没有；
