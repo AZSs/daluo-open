@@ -166,7 +166,20 @@ function 单条命中(rule: PermissionRule, 事实: 规则事实): boolean {
   // 那会让 `deny Write` 在 `write` 调用上静默不命中 —— 而 deny 是拦在一切自动放行之前的最后一道。
   if (rule.tool !== '*' && !同一个工具(rule.tool, 事实.toolName)) return false
   if (rule.prefix === undefined) return true
-  if (事实.meta?.shell === true) return shell前缀命中((事实.input as { command?: unknown } | undefined)?.command, rule.prefix)
+  if (事实.meta?.shell === true) {
+    const command = (事实.input as { command?: unknown } | undefined)?.command
+    if (shell前缀命中(command, rule.prefix)) return true
+    /**
+     * **deny 要穿透包装**（2026-12-04 对抗实测）：`sudo rm x` / `env A=1 rm x` / `xargs rm x` /
+     * `bash -c "rm x"` 在旧实现上全部放行——用户写下的墙因为套了一层包装就失效。
+     * 只对 deny 做（allow 剥包装 = 放宽权限）；判不准时退化成子串（deny 宁严不松）。
+     */
+    if (rule.action !== 'deny' || typeof command !== 'string' || command.trim() === '') return false
+    const 整 = tokenizeCommand(command)
+    const 前缀 = tokenizeCommand(rule.prefix)
+    if (!整.ok || !前缀.ok) return command.includes(rule.prefix)
+    return deny穿透命中(整.tokens, 前缀.tokens)
+  }
   if (事实.meta?.pathScoped === true) {
     const 路径s = 提取路径(事实.input)
     if (路径s.length === 0) return false
@@ -208,6 +221,98 @@ export type 段授权 =
  * 为什么是「粗」：`splitSegments` 不做元字符校验，`cat x > /etc/f` 会切出 `cat` 与 ` /etc/f`；
  * 对 deny 来说这已经够用（多判几条 deny 只会更严，不会更松）。
  */
+/**
+ * 包装程序：把「真正要跑的程序」包在后面的那些（提权 / 环境注入 / 间接执行）。
+ *
+ * 值 = **吃一个参数**的选项（`sudo -u root rm x` 里的 `-u`）——剥的时候要连着值一起丢，
+ * 否则剩下的 `root` 会被当成程序名，`rm` 这条 deny 就落空了。
+ */
+const 包装程序: Readonly<Record<string, readonly string[]>> = {
+  sudo: ['-u', '-g', '-p', '-C', '-U', '-c', '-r', '-t', '-h', '-D', '-R', '-T'],
+  doas: ['-u', '-C'],
+  env: ['-u', '-C', '-S'],
+  nice: ['-n', '--adjustment'],
+  ionice: ['-c', '-n', '-p', '-P', '-u'],
+  time: [],
+  nohup: [],
+  command: [],
+  exec: [],
+  builtin: [],
+  xargs: ['-n', '-P', '-I', '-L', '-s', '-E', '-d', '-a', '--delimiter', '--max-args', '--max-procs', '--replace'],
+}
+
+/** shell 系解释器（`bash -c "…"` 的内层命令要单独判）。 */
+const shell解释器: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash', 'fish', 'ash', 'ksh'])
+
+/**
+ * 剥掉包装层，返回最内层要跑的 argv（`sudo -u root env A=1 rm x` → `['rm','x']`）。
+ *
+ * 有界（4 轮）：`sudo sudo sudo …` 这种嵌套不该被无限剥下去。
+ * 只剩包装、没有里层（`sudo -l`）时原样返回——它没有「要跑的程序」，不该凭空匹配出别的规则。
+ */
+function 剥包装(tokens: readonly string[]): string[] {
+  let 剩 = [...tokens]
+  for (let 轮 = 0; 轮 < 4; 轮++) {
+    const 头 = 剩[0]
+    if (头 === undefined) return 剩
+    const 程序 = basename(头)
+    const 带值 = 包装程序[程序]
+    if (带值 === undefined) return 剩
+    let i = 1
+    while (i < 剩.length) {
+      const a = 剩[i]!
+      // `env FOO=1 cmd` 的赋值是环境，不是程序
+      if (程序 === 'env' && /^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) { i++; continue }
+      if (a === '--') { i++; break }
+      if (!a.startsWith('-')) break
+      const 名 = a.includes('=') ? a.slice(0, a.indexOf('=')) : a
+      i += 带值.includes(名) && !a.includes('=') ? 2 : 1
+    }
+    if (i >= 剩.length) return 剩
+    剩 = 剩.slice(i)
+  }
+  return 剩
+}
+
+/** shell 解释器里 `-c` 后面那条命令串（没有 `-c` 就没有内层：`bash script.sh` 跑的是文件）。 */
+function shell内层(tokens: readonly string[]): string | undefined {
+  const 头 = tokens[0]
+  if (头 === undefined || !shell解释器.has(basename(头))) return undefined
+  for (let i = 1; i < tokens.length; i++) {
+    const a = tokens[i]!
+    if (!a.startsWith('-')) break
+    // `-c` / `-lc` / `-ec` / `--command`：短选项簇里带 c 就是要跑内层命令
+    const 是c = a === '--command' || /^-[A-Za-z]*c[A-Za-z]*$/.test(a)
+    if (是c) return tokens.slice(i + 1).join(' ')
+  }
+  return undefined
+}
+
+function 前缀命中(tokens: readonly string[], 前缀: readonly string[]): boolean {
+  if (前缀.length === 0 || tokens.length < 前缀.length) return false
+  return 前缀.every((t, i) => tokens[i] === t)
+}
+
+/**
+ * deny 前缀是否命中——**穿透包装与 shell 内层**（2026-12-04 对抗实测）。
+ *
+ * 实测的绕过：用户写了 `{action:'deny', prefix:'rm'}`，`sudo rm x` / `env A=1 rm x` /
+ * `xargs rm x` / `bash -c "rm x"` 全部 allow——因为旧实现只拿 `tokens[0]` 比前缀。
+ * 用户写下的墙不该因为套了一层包装就失效。
+ *
+ * **只用于 deny**（宁严不松的同一调子）：allow 侧仍走严格前缀，剥包装去放行等于放宽权限。
+ */
+function deny穿透命中(tokens: readonly string[], 前缀: readonly string[], 深度 = 0): boolean {
+  const 剥 = 剥包装(tokens)
+  if (前缀命中(剥, 前缀)) return true
+  if (深度 >= 2) return false
+  const 内层命令 = shell内层(剥)
+  if (内层命令 === undefined) return false
+  const 分 = tokenizeCommand(内层命令)
+  if (!分.ok) return 内层命令.includes(前缀.join(' '))
+  return deny穿透命中(分.tokens, 前缀, 深度 + 1)
+}
+
 export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事实): PermissionRule | undefined {
   if (事实.meta?.shell !== true) return undefined
   const command = (事实.input as { command?: unknown } | undefined)?.command
@@ -226,7 +331,9 @@ export function 粗扫deny(rules: readonly PermissionRule[], 事实: 规则事�
         if (干净.includes(rule.prefix!)) return rule
         continue
       }
-      if (前缀.tokens.every((t, i) => 整.tokens[i] === t)) return rule
+      if (前缀命中(整.tokens, 前缀.tokens)) return rule
+      // 包装/`shell -c` 内层：只有 deny 走这里（见 `deny穿透命中` 的文件头）
+      if (deny穿透命中(整.tokens, 前缀.tokens)) return rule
     }
     void 段事实
   }

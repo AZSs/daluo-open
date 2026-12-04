@@ -136,6 +136,7 @@
 | `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置（当时 `deny` 硬墙未动，**同日被 `U-37` 推翻**）；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
 | `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
+| `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2937,3 +2938,33 @@ EXIT=1、变异 B（撤掉档位降级）1 failed EXIT=1；六段复盘 `postmor
 这是「对表 DSH」的直接后果，不是漏做；仍会拒的是越界写 / 凭据短名单 / 逃逸门 / plan 只读 / 用户自配规则。
 本仓完全放开档是 fail-**open**，DSH 的 `approval: 'never'` 是 fail-**closed**，两者只在「不弹窗」这一点同款
 （口径与源码证据见 `spec/policy.md` 末尾同名演进节，不写「与 dsh 一致」）。
+
+### `U-38` 对抗测试：`.env` 信任边界 + deny 穿透包装 ✅ 已完成（2026-12-04）
+
+**性质**：用户问「启动 claudecode 的对抗性测试，不过 daluo 是运行在沙箱里，沙箱里应该没有啥危险操作吧」——
+前提只对一半（OS 层 seatbelt 只否认写，**读全开、网络全开、无进程上限**），于是对 `U-37` 删墙后的权限模型
+做了一轮纯判定探针（`createPolicy` 打纯决策，不执行任何命令）。
+
+**修了两条**（用户选「P0 + P1」）：
+- **P0 信任边界**：`项目ENV禁设` 补 `DALUO_SKILL_ROOTS` / `DALUO_PLUGINS` / `DALUO_PLUGINS_FILE` /
+  `DALUO_MCP_SERVERS` / `DALUO_LSP_SERVERS` / `DALUO_COMPUTER_USE` / `DALUO_SANDBOX_NETWORK`；
+  `skillRootsFromEnv` 独立拒「宽到罩住家目录」的根（`/`、家目录、家目录祖先），丢弃时 stderr 出声。
+  链：`.env` 一行 `/` ⇒ `readOnlyRoots=['/']` ⇒ 凭据判定的「界内继续」把家目录下一切放行 ⇒ `read ~/.ssh/id_rsa` allow。
+- **P1 deny 穿透**：`单条命中` 的 deny 侧剥包装层（`sudo`/`doas`/`env`/`nice`/`nohup`/`time`/`command`/`exec`/
+  `builtin`/`xargs`，带值选项连值一起丢，有界 4 轮）并递归钻进 `bash/sh/zsh -c` 内层（深度 ≤ 2）。
+  **只对 deny**：allow 侧仍严格前缀（剥包装去放行 = 放宽权限）。
+
+**判据**：`packages/core/test/agent/permission-rules.test.ts`「deny 必须穿透包装」（9 正 + 4 反）、
+`packages/core/test/skill/skill-roots-env.test.ts`（3 宽根 + 1 正常根）、
+`packages/cli/test/project-env.test.ts`「仓库 .env 不能扩大能力面」（2 条）。**先红**：修前 5 条断言级红
+（`sudo rm x`、`bash -c "rm x"`、`/` 根、`.env` 两条），修后全绿；相关套件 16 文件 247 条绿。
+**探针复跑**（`npx tsx .scratch/adv/probe-policy.ts` / `probe-envchain.ts`）：B 五条全部 deny，
+env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
+
+**已知未修（范围外，如实记）**：凭据墙仍是字符串启发式——`dd if=$HOME/.ssh/id_rsa`、`tar -C ~ -cf - .ssh`、
+`node -e 'readFileSync(...)'` 仍 allow；`~/.git-credentials` 不在名单；`$(which rm) -rf dir` 绕过 `rm -r` 的 ask；
+逃逸门看不见 `bash -c "cd /tmp && ls"` 的内层。另：**静态假设被实测反驳一条**（`cat ~/.??h/id_rsa` 不绕过，
+`id_rsa` 文件名本身在名单里），记进 `postmortem/0019` 防后人按错误结论去改。
+
+**边界**：完全放开档下危险命令仍会真执行（`U-37` 的直接后果）；本轮修的是「我们自己声明过的墙」，
+不是把 `danger-full` 变成 fail-closed。
