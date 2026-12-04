@@ -115,6 +115,32 @@ describe('★ 子代理停顿看门狗（G5-15 之一）', () => {
     expect(r.kind).toBe('error')
   }, 20_000)
 
+  it('★ 「在等人」的抑制有上界：超时后恢复判死（否则永不 settle 的 askUser 会让看门狗永久失效）', async () => {
+    const dir = await tempDir()
+    let 收到信号: AbortSignal | undefined
+    const tool = createSubagentTool({
+      cwd: dir,
+      stallLimits: 紧, // noLivenessMs 30 / consecutive 1
+      stallSuppressionMaxMs: 80, // 判据把上界压到 80ms
+      annotate: async () => {},
+      subagentTools: [],
+      runSubagent: async ({ signal, onAwaitingHuman }) => {
+        收到信号 = signal
+        // 宿主**永不 settle**（用户关掉界面 / 通道挂死）：这就是审计点的那条形状
+        onAwaitingHuman?.(true)
+        await new Promise<void>((_res, rej) => {
+          if (signal?.aborted === true) return rej(new Error('aborted'))
+          signal?.addEventListener('abort', () => rej(new Error('aborted')), { once: true })
+        })
+        return { reply: '不该到这里', logFile: 'x', sessionId: 'x' }
+      },
+    })
+    const r = await tool.run({ task: '要人批一下' })
+    // 改前：抑制永久生效 ⇒ 这条 run 永远不返回（也就永远不判死）
+    expect(收到信号!.aborted, '超过抑制上界后必须恢复判死').toBe(true)
+    expect(r.kind).toBe('error')
+  }, 20_000)
+
   it('★ 任务越大 ⇒ 判死阈值越长（大任务不再被小阈值误杀；文案里带推导）', async () => {
     const dir = await tempDir()
     /** 极小配置：基础 40ms + 每桶 40ms（每 10 token 一桶）+ 0 重试窗 ⇒ 3 桶封顶 = 160ms。 */
