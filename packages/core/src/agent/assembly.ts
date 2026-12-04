@@ -189,12 +189,24 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
      */
     ...(搜索端点 === undefined ? [] : [createWebSearchTool({ url: 搜索端点, ...(env.DALUO_WEB_SEARCH_KEY?.trim() ? { key: env.DALUO_WEB_SEARCH_KEY.trim() } : {}) })]),
   ]
-  /** 收口：装配出来的资源只在这里关一次（成功路径由调用方 `close()`，失败路径由下面的 catch）。 */
-  const 收口 = async (): Promise<void> => {
-    await lsp?.close()
-    mcp?.close()
-    sessionIndex?.close()
-    docIndex?.close()
+  /**
+   * 收口：装配出来的资源只在这里关一次（成功路径由调用方 `close()`，失败路径由下面的 catch）。
+   *
+   * **每个资源各 try 一次**（`2026-12-04` 第三轮对抗）：第一版是顺序 `await`，`lsp.close()` 一抛，
+   * 后面的 MCP 子进程与两个索引**全都不关**——而本函数存在的理由恰恰是「别漏关」。而且它会把
+   * 那个 close 的错误冒出去，把调用方真正关心的原始错误（比如「工具组写了不存在的工具名」）盖掉。
+   * 现在：全都试一遍，正常路径抛第一个错；失败路径把 close 的错误整个吞掉（原始错误更重要）。
+   */
+  const 收口 = async (吞错 = false): Promise<void> => {
+    let 首个错: unknown
+    for (const 关 of [async () => lsp?.close(), () => mcp?.close(), () => sessionIndex?.close(), () => docIndex?.close()]) {
+      try {
+        await 关()
+      } catch (错误) {
+        首个错 ??= 错误
+      }
+    }
+    if (!吞错 && 首个错 !== undefined) throw 首个错
   }
   /**
    * 工具组声明**只在全量装配目录校验一次**（`V-07` P0）：组值里写了不存在的工具名在启动时 fail loud；
@@ -209,13 +221,13 @@ export async function assembleTools(input: AssembleToolsInput): Promise<ToolAsse
   try {
     校验工具组目录(env.DALUO_TOOL_GROUPS, tools.map((t) => t.name))
   } catch (错误) {
-    await 收口()
+    await 收口(true) // 收口自己的错误吞掉：原始错误（工具组配错）才是调用方要知道的
     throw 错误
   }
   return {
     tools,
     ...(lsp ? { probe: lsp.probe } : {}),
     ...(sessionIndex ? { sessionIndex } : {}),
-    close: 收口,
+    close: () => 收口(),
   }
 }
