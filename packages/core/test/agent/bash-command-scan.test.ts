@@ -118,8 +118,10 @@ describe('扫描命令：「参数是命令」的程序产出内层段', () => {
     expect(段.内层[0]!.内层[0]!.program, '第二层也展开').toBe('rm')
   })
 
-  it('★ 深度有界：到上限不再展开（残余，spec 边界节已记）', () => {
-    expect(扫描命令('xargs rm -rf', 2)[0]!.内层, '已到上限').toEqual([])
+  it('★ 深度有界：到上限不再展开（残余，spec 边界节已记）——上限已抬到 6（2026-12-04 审计）', () => {
+    expect(扫描命令('xargs rm -rf', 6)[0]!.内层, '已到上限').toEqual([])
+    // 上限之内照常展开：这是本次改动的实质（3 层 bash -c 必须抠到 rm）
+    expect(扫描命令('xargs rm -rf', 2)[0]!.内层.map((s) => s.program)).toEqual(['rm'])
   })
 
   it('不带 `-c` 的 shell 调用没有内层（`bash script.sh` 跑的是文件不是字符串）', () => {
@@ -235,6 +237,27 @@ describe('★ policy：只读档的自动放行——去壳/分段拿白名单�
     expect(判('tail -n 10 log', 只读).kind).toBe('allow')
     // 双横线之后是**操作数**：`--pre` 在这里是搜索词，不是旗标。
     expect(判('rg -- --pre .', 只读).kind).toBe('allow')
+  })
+})
+
+describe('包装链 / 内层脚本的深度（2026-12-04 外部审计打出的缺口）', () => {
+  it('★ 三个以上包装层也看得见真程序（原上限 2 ⇒ program=env，规则与危险模式双双失明）', () => {
+    expect(扫描命令('env env env rm -r x')[0]!.program).toBe('rm')
+    expect(扫描命令('busybox env env sudo rm -r x')[0]!.program).toBe('rm')
+    // 内层命令同样穿透：xargs 里的三层 env 后面才是真程序
+    expect(扫描命令('xargs env env env rm -r x')[0]!.内层.map((s) => s.program)).toEqual(['rm'])
+  })
+
+  it('★ 三层 bash -c 嵌套：内层脚本仍被抠出来（原内层深 2 ⇒ 第 3 层不可见）', () => {
+    const 段 = 扫描命令(`bash -c 'bash -c "bash -c \'rm -r x\'"'`)[0]!
+    const 全 = (s: typeof 段): string[] => [s.program ?? '?', ...s.内层.flatMap(全)]
+    expect(全(段)).toContain('rm')
+  })
+
+  it('★ 剥不干净就不算安全（16 层以上包装 ⇒ 不可自动放行，不假装它是只读）', () => {
+    const 段 = 扫描命令(`${'env '.repeat(20)}cat x`)[0]!
+    expect(段.动态, '解析不完的段必须标动态').toBe(true)
+    expect(可自动放行段(段, SAFE_READONLY_PROGRAMS)).toBe(false)
   })
 })
 

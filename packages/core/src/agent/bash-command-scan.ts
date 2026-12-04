@@ -126,14 +126,25 @@ const 解释器: Readonly<Record<string, 解释器规格>> = {
 /** 参数是命令的程序：其参数里藏着**下一条命令**，危险判定必须递归进去。 */
 const 参数即命令 = new Set([...Object.keys(解释器), 'xargs', 'find', 'eval'])
 
-/** 内层命令的递归上限（对齐参考的 `wrapperDepth > 2 → undefined`）。 */
-const 内层最大深度 = 2
+/**
+ * 内层命令的递归上限（`bash -c 'bash -c "…"'` 属于同一族绕过，别只抠一层）。
+ *
+ * 2026-12-04 外部审计（`agent-dispatch.md` 第 1 条）实测：`内层最大深度 = 2` 时从第 3 层起
+ * 不再抠内层脚本，`bash -c 'bash -c "bash -c \"rm -rf x\""'` 的删除命令完全不可见。
+ */
+const 内层最大深度 = 6
 
 /** 命令替换（`$(…)`/反引号）的抽取深度上限——与内层命令同一条「递归有界」纪律。 */
-const 子shell最大深度 = 2
+const 子shell最大深度 = 4
 
-/** 包装链的剥离上限（`sudo env sudo …` 不许无限剥）。 */
-const 包装最大层数 = 2
+/**
+ * 包装链的剥离上限（`sudo env sudo …` 不许无限剥）。
+ *
+ * **这个数不是判据**：剥到剥不动为止，只有真到上限还没剥完时才放弃（并标成「不可自动放行」，
+ * 见 `剥包装` 的 `剥不干净`）。2026-12-04 实测：原值 2 时 `env env env rm -rf x` 解出的
+ * program 是 `env`，`DEFAULT_FORBIDDEN_RULES` 的递归删除与 `sudo` 提权确认双双失明。
+ */
+const 包装最大层数 = 16
 
 /** 取一个计数位（`timeout` 的时长、`nice` 的增量）：可选后缀 `s/m/h/d`。 */
 const 数值 = /^\d+(?:\.\d+)?[smhd]?$/
@@ -237,20 +248,27 @@ function 跳赋值(tokens: readonly string[]): string[] {
   return tokens.slice(i)
 }
 
-/** 逐层剥包装（有界），返回由外到内的各层 argv 与"是否经了提权包装"。 */
-function 剥包装(tokens: readonly string[]): { 层: string[][]; 提权: boolean } {
+/**
+ * 逐层剥包装（剥到剥不动为止），返回由外到内的各层 argv 与"是否经了提权包装"。
+ *
+ * `剥不干净` = 真到 `包装最大层数` 还没剥完（十几个包装套一条命令）。这种段**不自动放行**：
+ * 既然解析不出来就别当它是安全的——宁可问人，也别把一个没看清的命令当只读。
+ */
+function 剥包装(tokens: readonly string[]): { 层: string[][]; 提权: boolean; 剥不干净: boolean } {
   const 层: string[][] = [[...tokens]]
   let 提权 = false
   let cur = 跳赋值(tokens)
   if (cur.length !== tokens.length) 层.push(cur)
-  for (let depth = 0; depth < 包装最大层数; depth += 1) {
+  let depth = 0
+  for (; depth < 包装最大层数; depth += 1) {
     const r = 剥一层(cur)
     if (r === undefined) break
     提权 = 提权 || r.提权
     cur = 跳赋值(r.剩余)
     层.push(cur)
   }
-  return { 层, 提权 }
+  const 剥不干净 = depth >= 包装最大层数 && 剥一层(cur) !== undefined
+  return { 层, 提权, 剥不干净 }
 }
 
 /** 该段是否有「动态词」（重定向/变量/通配/命令替换）——有则不可自动放行。 */
@@ -656,7 +674,7 @@ export function 扫描命令(command: string, 深度 = 0): 命令段[] {
     if (raw === '') continue
     const tokens = 段分词(raw)
     if (tokens.length === 0) continue
-    const { 层, 提权 } = 剥包装(tokens)
+    const { 层, 提权, 剥不干净 } = 剥包装(tokens)
     const 末层 = 层[层.length - 1]!
     const program = 末层[0]
     const 内层 =
@@ -671,7 +689,8 @@ export function 扫描命令(command: string, 深度 = 0): 命令段[] {
       深度 < 子shell最大深度
         ? 取命令替换(raw).flatMap((脚本) => 扫描命令(脚本, 深度 + 1).map((s) => ({ ...s, 子shell: true })))
         : []
-    out.push({ raw, 层, program, 提权, 动态: 有动态词(tokens), 内层: [...内层, ...子shell内层] })
+    // 剥不干净 ⇒ 按动态词处理（不可自动放行）：解析不出来的命令不能算安全。
+    out.push({ raw, 层, program, 提权, 动态: 剥不干净 || 有动态词(tokens), 内层: [...内层, ...子shell内层] })
   }
   return out
 }
