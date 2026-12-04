@@ -60,6 +60,35 @@ async function 造孤儿(cwd: string): Promise<{ pid: number; command: string }>
   throw new Error(`没能造出孤儿（pid ${pid} 的 ppid 不是 1）`)
 }
 
+/**
+ * 造一个**忽略 SIGTERM** 的真孤儿：内层 shell 先 `trap '' TERM` 再 `exec sleep`——
+ * **被忽略的信号处置跨 `exec` 保留**（POSIX），所以 exec 之后的 sleep 也忽略 TERM。
+ * 用来钉「发完信号就算收掉」那个病：改前账被删了、进程还活着，下次启动再也不收它。
+ */
+async function 造顽固孤儿(cwd: string): Promise<{ pid: number; command: string }> {
+  const sh = spawn('/bin/sh', ['-c', "sh -c 'trap \"\" TERM; exec sleep 98770' & echo $!"], {
+    cwd,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  const pid = await new Promise<number>((resolve, reject) => {
+    let buf = ''
+    sh.stdout.on('data', (d: Buffer) => {
+      buf += String(d)
+      const m = /(\d+)/.exec(buf)
+      if (m) resolve(Number(m[1]))
+    })
+    sh.on('error', reject)
+  })
+  活着的.push(pid)
+  for (let i = 0; i < 50; i += 1) {
+    const 信息 = 读进程信息(pid)
+    // 等两件事：被 re-parent 到 init，且 `exec` 已经把它换成 sleep（否则记下的是内层 shell 的命令行）
+    if (信息?.ppid === 1 && 信息.command.startsWith('sleep')) return { pid, command: 信息.command }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  throw new Error(`没能造出顽固孤儿（pid ${pid} 的 ppid 不是 1，或 exec 还没发生）`)
+}
+
 const 是活的 = (pid: number): boolean => 读进程信息(pid) !== undefined
 const posix = it.skipIf(process.platform === 'win32')
 
@@ -118,6 +147,19 @@ describe('孤儿收尸（G2-47）', () => {
     expect(报告.收掉的).toEqual([])
     expect(报告.保留[0]?.原因).toContain('父进程还在')
     expect(是活的(子.pid!)).toBe(true)
+  })
+
+  posix('★ 忽略 SIGTERM 的孤儿 ⇒ 宽限后 SIGKILL 补刀、**真死了才算收掉**（2026-12-04 审计）', async () => {
+    const cwd = tempDir()
+    const { pid, command } = await 造顽固孤儿(cwd)
+    const 账本 = 孤儿账本路径(cwd)
+    writeFileSync(账本, `${JSON.stringify({ pid, command, cwd, startedAt: new Date().toISOString() })}\n`, 'utf8')
+
+    const 报告 = await 收孤儿(cwd)
+    expect(报告.保留, '不忽略 TERM 的进程走不到这里').toEqual([])
+    expect(报告.收掉的.map((r) => r.pid), 'KILL 之后确认不在，才算收掉').toEqual([pid])
+    expect(是活的(pid), '改前：发完 TERM 就删账，进程其实还活着').toBe(false)
+    expect(readFileSync(账本, 'utf8'), '收干净了才清账').toBe('')
   })
 
   posix('★ 进程早就不在了 ⇒ 只清账、不报收掉；干跑只报告不动手', async () => {

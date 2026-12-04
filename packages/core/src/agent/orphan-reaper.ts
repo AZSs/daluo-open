@@ -20,6 +20,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { 读进程信息 } from './proc-info.ts'
+import { 杀进程组, 进程组宽限毫秒 } from './process-group.ts'
 import { safeSideChannel } from '../session/storage/side-channel.ts'
 
 export interface 子进程记录 {
@@ -111,6 +112,16 @@ async function 读账本(文件: string): Promise<{ 记录s: 子进程记录[]; 
  * 判定三条全过才杀（见文件头）；杀法是**先 TERM 再 KILL**（宽限期给进程自己收尾的机会）。
  * 返回值里 `保留` 的那些**留在账本里**，下次启动再看。
  */
+/** 等一个 pid 从进程表里消失（`毫秒` 上限；返回「是否真的不在」）。 */
+async function 等进程退出(pid: number, 毫秒: number): Promise<boolean> {
+  const 截止 = Date.now() + 毫秒
+  for (;;) {
+    if (读进程信息(pid) === undefined) return true
+    if (Date.now() >= 截止) return false
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
 export async function 收孤儿(
   cwd: string,
   opts: { 干跑?: boolean; on收?: (行: string) => void } = {},
@@ -146,10 +157,24 @@ export async function 收孤儿(
       留下.push(记录)
       continue
     }
-    try {
-      process.kill(记录.pid, 'SIGTERM')
-    } catch {
-      /* 恰好在这几毫秒里退了 ⇒ 当成收掉了 */
+    /**
+     * **按进程组收、并 TERM → 宽限 → KILL**（`2026-12-04` 外部审计 `session-truth.md` 第 4 条）：
+     * 后台任务是 `detached: true` 起的（`background.ts:141`），记录里的 pid 就是**组长**——只对它
+     * `process.kill(pid)` 会留下孙进程（`npm test` 的 worker 树、命令里自己 `&` 的件），它们随即
+     * 被 re-parent 到 init，再没有任何一层知道它们。前台/后台的既有纪律见 `process-group.ts:22`。
+     *
+     * 第二处改正：原来**发完信号就算收掉**（`catch` 里还注释「当成收掉了」）——恰好在这几毫秒里
+     * 退掉才是真收掉，忽略 `SIGTERM` 的进程则明明还活着、账却已经删了 ⇒ 下次启动再也不收它，
+     * 它会一直占着端口直到机器重启。现在**只认「已经不在」**：KILL 之后仍在就留在账本里并出声。
+     */
+    杀进程组(记录.pid, 'SIGTERM')
+    if (!(await 等进程退出(记录.pid, 进程组宽限毫秒))) {
+      杀进程组(记录.pid, 'SIGKILL')
+      if (!(await 等进程退出(记录.pid, 进程组宽限毫秒))) {
+        报告.保留.push({ pid: 记录.pid, 原因: `TERM→KILL 之后仍在（可能被更高权限持有）—— 账留着，下次再收` })
+        留下.push(记录)
+        continue
+      }
     }
     报告.收掉的.push({ pid: 记录.pid, command: 记录.command, ...(记录.taskId !== undefined ? { taskId: 记录.taskId } : {}) })
     opts.on收?.(`[daluo] 收掉上次遗留的孤儿进程 pid ${记录.pid}（${记录.command}${记录.taskId !== undefined ? `，${记录.taskId}` : ''}）`)
