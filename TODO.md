@@ -137,7 +137,7 @@
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
 | `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
 | `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（两轮对抗：`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`；第二轮补 `规范根`（realpath+resolve）挡变形/软链、包装表改形态表挡 `su -c`/`chroot`/`script -c`/`timeout`；第三轮据外部审计补「前置赋值不剥 ⇒ `FOO=1 git push` 绕过」；第四轮据同一批审计修命令扫描面：剥壳层数 2→剥不动为止（`env env env rm -r x` 原来解出 `env`）、内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道） |
-| `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、孤儿收尸只杀单 pid + 失败也删账、`async-agent.stop()` 先置 stopped 再 abort、守护审查按 root 缓存跨会话（无 TTL）、`assembly.ts:194` 工具组校验在 MCP 启动之后（抛错漏 `close`）、停顿看门狗 `suppressed` 生产未接线、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`stopReason` 丢 `aborted`、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
+| `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、孤儿收尸只杀单 pid + 失败也删账、`async-agent.stop()` 先置 stopped 再 abort、守护审查按 root 缓存跨会话（无 TTL）、停顿看门狗 `suppressed` 生产未接线、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`stopReason` 丢 `aborted`、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2999,6 +2999,8 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
   现在按 `bytesWritten` 补写、`0` 字节即抛并走 `truncateForRollback`（`spec/jsonl-io-discipline.md` 演进节；
   判据 `jsonl-io-discipline.test.ts` 两条，撤回源码 `2 failed | 17 passed`）。
 - `收孤儿`：按进程组 `TERM`→宽限→`KILL`，**只认进程表里真消失**才清账（`spec/orphan-reaper.md` 演进节）。
+- `assembleTools` 收口：目录校验失败时先把已起的 MCP/索引/LSP 收掉再 rethrow（`spec/tool-groups.md`
+  演进节；判据 `tool-groups.test.ts`「校验失败 ⇒ LSP 被 close」，撤回源码 `expected +0 to be 1`）。
 
 **真但本轮不修（登记，不假装已堵）**：
 - `jsonl.ts:322` 短写不校验字节数 ✅ **已修**（见下「已修」段第三笔）：`写完全` 按 `bytesWritten` 补写，
@@ -3007,7 +3009,8 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
   现成正确实现见 `tools/process-group.ts:96-101` 与 `tools/background.ts:339-357`。
 - `async-agent.ts:284` 先置 `status='stopped'` 再 `abort()`：abort 抛错时状态已改（顺序应反过来）。
 - `assembly.ts:194` 工具组目录校验在 MCP 启动（`~:139`）与索引打开（`:147-149`）**之后**才抛，
-  于是 `close()`（`:199-204`）在抛错路径上不可达 ⇒ 泄漏句柄。修法：校验提到启动之前。
+  于是 `close()`（`:199-204`）在抛错路径上不可达 ⇒ 泄漏句柄。✅ **已修**（见下「已修」段）：收口抽成
+  `收口()`，校验包 try、抛前先收再 rethrow（这条**提前不了**——组值可写 MCP 工具名）。
 - `subagent.ts:189` 是 `createStallWatchdog` 唯一生产调用点、没传 `suppressed`：停顿检测在子代理
   长时间等模型时可能误报（需要先确认 `suppressed` 的契约再接线）。
 - `revert` 只看最近 50 个快照（超出即不可回退，静默）；`fork` 建日志用 `wx` 与 `create` 语义重叠；
