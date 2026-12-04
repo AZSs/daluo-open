@@ -31,7 +31,9 @@ import { promisify } from 'node:util'
 import { 仓根 as 默认仓根, 闸们, type 闸记载 } from './gate-registry.ts'
 
 /** 注册表下限：低于它就是闸门失效（空集上的「三向一致」是真命题）。 */
-export const MIN_注册表 = 28 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-11-27 加 check:test-cleanup 27 → 28：
+export const MIN_注册表 = 29 // 棘轮：每加一道闸就抬一档；**只在闸退役时下调**（2026-12-04 加 check:principles 28 → 29：
+// 五条架构原则此前只有散文 —— 「协议字面量漏出 llm 层」与「未建项没写触发条件」都没有机械阻力，见 `scripts/check-principles.ts`；
+// 2026-11-27 加 check:test-cleanup 27 → 28：
 // `ENOTEMPTY` 是**一类**：74 个「起子进程 + 递归删」的测试都暴露在同一个竞态下，
 // 已在 4 个文件上先后刷红，见 `scripts/check-test-cleanup.ts`；
 // 2026-11-27 加 check:desktop-parity 26 → 27：
