@@ -50,7 +50,12 @@ async function walk(dir: string, out: string[] = []): Promise<string[]> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
     // 跳过目录**按目录名**判：`!p.includes('/test/')` 在 Windows 上永远匹配不上（路径用反斜杠）
     // → 测试文件被一并扫描 → 闸门在 Windows 上恒红（CI windows 阻塞项就是这么红的）。
-    if (e.name === 'node_modules' || e.name === 'dist' || e.name === 'test') continue
+    // `release` 与 `dist` 同口径：桌面打包产物（`.gitignore` 的 `release/`，`scripts/build-desktop.ts`
+    // 写出的 `.app`）里是**压缩后的另一个时间点的包**，既不是源码也不会进 git —— 扫它只让
+    // 「本地打过包」的机器恒红（2026-12-04 实测：`大罗.app/.../ui-web/assets/index-*.js` 里一条
+    // minify 后的 `report_findings` 让 `npm run check` 失败，而源码里该名早已走 `names.ts` 常量；
+    // 该产物 486MB，顺带省掉每次全量扫描的 IO）。
+    if (e.name === 'node_modules' || e.name === 'dist' || e.name === 'release' || e.name === 'test') continue
     const p = join(dir, e.name)
     if (e.isDirectory()) await walk(p, out)
     // `.js` 也要收（2026-09-21）：页面 JS 从 TS 模板字面量改成**真资源文件** `ui/page.js` 之后，

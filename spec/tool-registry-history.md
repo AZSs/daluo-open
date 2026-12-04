@@ -66,6 +66,12 @@ mkfifo /tmp/fifo-probe/pipe1 && node -e "await readFile('/tmp/fifo-probe/pipe1',
 1. **工具名位置**（任何工具名）不得出现字面量：`toolName ===/!==`、`available(...)`、`tools.get(...)`、`.name ===/!==`。
 2. **无歧义工具名**不得作为字符串字面量出现（跳过 import/export 说明符与注释）。
 
+**扫描面（2026-12-04 补记）**：`packages/**` 下所有 `.ts` / `.js`，跳过 `node_modules` / `dist` / `test`
+与桌面打包产物 `release/`（`.gitignore:75` 的 `release/`，`scripts/build-desktop.ts` 写出的 `.app`）。
+理由：里面是**压缩后的另一个时间点的包**，既不是源码也不会进 git；实测
+`packages/desktop/release/大罗.app/.../ui-web/assets/index-*.js` 里一条 minify 后的 `report_findings`
+就让「本地打过包」的机器 `npm run check` 恒红，而源码里该名早已走 `names.ts` 常量。
+
 **判据 2 为什么只覆盖「无歧义」子集（诚实标注）**：`bash`（也是 shell 路径 / `TaskKind`）、`edit`（也是
 fileAccess op / team action）、`grep`/`glob`（也是命令行与 rg flag）、`goal`/`subagent`/`workflow`/`skill`
 （也是 capability 值与事件类型前缀）、`lsp`（也是协议名）——字面量闸对这些**必然误报**，故只对
