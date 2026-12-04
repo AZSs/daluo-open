@@ -1224,7 +1224,10 @@ export class AgentRunner {
       repeatTracker: new RepeatCallTracker(),
       pendingReminders: [],
     }
-    await scheduler.run(log, stepCtx)
+    const 调度结果 = await scheduler.run(log, stepCtx)
+    // 请求期间被中断（`2026-12-04` 外部审计 `agent-loop.md`）：`request-step` 在 catch 里返回
+    // `reason:'aborted'`，调度器此前只认 `next`、把它丢了 ⇒ 中断与「空回复」在 RunOutput 上同形。
+    const 被中断 = 调度结果.endReason === 'aborted'
 
     /**
      * **turn 边界段**（run 主循环之后的收尾编排）：目前是自动记忆提取。
@@ -1323,9 +1326,14 @@ export class AgentRunner {
     const conclusionReason: RunStopReason | undefined = conclusion
       ? TURN_CONCLUSION_STOP_REASONS[conclusion.toolName]
       : undefined
+    // **中断最优先**：用户/宿主中止是本轮所有其它信号的解释（没跑完的闸、没表态的目标都只是后果），
+    // 报成别的会把「人按了停」误归因成「它自己坏了」。
+    const abortedStopReason: RunStopReason | undefined = 被中断 ? 'aborted' : undefined
     const stopReason: RunStopReason | undefined =
-      compactionStopReason ?? budgetStop ?? repeatStopReason ?? planStopReason ?? (stepCtx.waitStop ? 'waiting' : undefined) ?? conclusionReason ?? incompleteStop
-    const notice = compactionStop
+      abortedStopReason ?? compactionStopReason ?? budgetStop ?? repeatStopReason ?? planStopReason ?? (stepCtx.waitStop ? 'waiting' : undefined) ?? conclusionReason ?? incompleteStop
+    const notice = 被中断
+      ? ''
+      : compactionStop
       ? describeCompactionStop(compactionStop)
       : budgetStop ? describeBudgetStop(budgetStop, budgetState!)
         : repeatStop ? describeRepeatStop(repeatStop)

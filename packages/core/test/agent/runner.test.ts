@@ -53,6 +53,36 @@ describe('AgentRunner.run', () => {
     await decision.fiber.dispose()
   })
 
+  it('★ 请求期间被 abort ⇒ stopReason=\'aborted\'，不与「模型答了个空」混淆（2026-12-04 审计 `agent-loop.md`）', async () => {
+    const logFile = await tempLogFile()
+    const runner = new AgentRunner()
+    const decision = new Context()
+    const ac = new AbortController()
+    // fetch 挂着不返回，直到我们 abort —— 模拟「请求期间按了中断」
+    const fetchMock = (async (_url: unknown, init: { signal?: AbortSignal }) =>
+      await new Promise((_res, rej) => {
+        init.signal?.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+      })) as unknown as typeof fetch
+    const 跑 = runner.run({
+      prompt: 'hi',
+      sessionId: 's1',
+      logFile,
+      llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'deepseek-v4-flash' }, fetchMock),
+      decision,
+      signal: ac.signal,
+    })
+    // 等请求真发出去再中断
+    for (let i = 0; i < 50; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+      if ((await EventLog.restore(logFile)).snapshot().some((e) => e.type === 'prompt/system')) break
+    }
+    ac.abort()
+    const out = await 跑
+    // 改前：stopReason 是 undefined —— 与「模型回了个空的」完全无法区分，编排器/评测会把中断记成完成
+    expect(out.stopReason, '中断必须自证').toBe('aborted')
+    await decision.fiber.dispose()
+  })
+
   it('回复 = fold 态最后 assistant 文本', async () => {
     const runner = new AgentRunner()
     const decision = new Context()

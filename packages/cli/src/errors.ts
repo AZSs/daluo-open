@@ -323,6 +323,10 @@ export const STOP_REASON_EXIT_CODES: Readonly<Record<RunStopReason, number>> = {
   waiting: EXIT.ok,
   // 「超出轮数限制」单列（G9-03）：脚本要能把它与「网络挂了」那种通用失败分开。
   'budget-turns': EXIT.turnLimit,
+  // 用户中断（`aborted`）：语义与 `EXIT.interrupted`（128+SIGINT）同一档——按了停不是「它坏了」。
+  // 改前这一档根本不存在（run 被中断时 stopReason 是 undefined），CLI 各入口靠自己的 signal 兜；
+  // 现在核心产物自证了，退出码也跟上（2026-12-04，外部审计 `agent-loop.md`）。
+  aborted: EXIT.interrupted,
   // 以下都是「这次没干完」，但没有更细的对外契约 ⇒ 统一走通用失败档
   'budget-tokens': EXIT.error,
   // 成本上限（G7-31）同样归「没干完」的通用档：没有更细的对外契约，未来要单列再加。

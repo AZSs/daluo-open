@@ -202,3 +202,25 @@ textLoop 检测是纯函数（给定 assistant 消息序列判断重复）；ove
 超时带 pending + `daluoWait.yield` 且 `yield:false` 不带标记；不存在/无在跑/省略 task；
 **runner 接线**：首轮 `task_wait` 超时 ⇒ `stopReason:'waiting'`（记 reply 说明），后台任务完成后
 再跑一轮 ⇒ `task_list` 结果里能取到 `WAITDONE`、同一会话两条 user 事件（上下文不丢）。
+
+## 演进：调度器不再吞掉 outcome 的 `reason`（中断要能自证，2026-12-04，外部审计 `agent-loop.md`）
+
+**问题**：`request-step` 在 LLM 请求期间撞上外部 abort 时返回 `{ next: 'end', reason: 'aborted' }`，
+而 `Scheduler.run` 只认 `next`，把 `reason` 丢了。`end` 只说明「停」，不说明「停得对」——于是
+`RunOutput` 上「用户中断」与「模型答了个空」完全同形（`reply:''` + `stopReason:undefined`）：
+直接调 `run()` 的库/headless 调用方无法区分，编排器与评测会把中断记成完成。CLI/TUI/acp 各自用
+**自己的** signal 兜了这一层，但核心产物本身在撒谎。
+
+**决定**：
+- `RunResult` 增 `endReason?: string`——调度器**不认识**这些原因（它们是 step 的词汇），但把结束那一步
+  的原话带出来，不替调用方解释；
+- `RunStopReason` 增 `'aborted'`；
+- runner 据 `endReason === 'aborted'` 出 `stopReason:'aborted'`，且**优先于其它所有信号**：中止是本轮
+  其它信号（没跑完的闸、没表态的目标）的解释，报成别的会把「人按了停」误归因成「它自己坏了」；
+  `notice` 留空（中断不是故障，不追加「未完成」文案）。
+
+**判据**：`runner.test.ts`「请求期间被 abort ⇒ `stopReason='aborted'`」——fetch 挂起直到 abort，撤回
+runner 接线 ⇒ `expected undefined to be 'aborted'`。
+
+**边界（如实记）**：本轮只接通**已知信号**（LLM 请求期间的中断）。`Scheduler.run` 的 step 之间仍无取消门、
+`tool-dispatch` 一批工具仍会全部跑完——那是 `spec/session-runtime` 侧另一条审计项，未在此修。
