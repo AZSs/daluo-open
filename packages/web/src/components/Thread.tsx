@@ -17,6 +17,7 @@ import { 折叠可见, 变化量文案 } from '../toolFold.ts'
 import { 这一条在跑, 是否收尾中, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 import { FindingsCard, 发现们Of } from './FindingsCard.tsx'
+import { PlanCard } from './PlanCard.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -625,25 +626,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
 
       {view.planMode ? <div className="thread-note">计划模式：只读分析中，不会改文件</div> : null}
 
-      {view.todos.length === 0 ? null : (
-        <div className="plan">
-          <div className="plan-head">
-            <span className="g">◆</span>
-            <span>执行计划</span>
-            <span className="badge chip">{done} / {view.todos.length}</span>
-          </div>
-          <ul className="plan-list">
-            {view.todos.map((todo) => (
-              <li key={todo.id} className={todo.status === 'completed' ? 'done' : todo.status === 'in_progress' ? 'doing' : undefined}>
-                <span className={todo.status === 'in_progress' ? 'tick g g-accent' : 'tick g'}>
-                  {todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '◌' : ''}
-                </span>
-                {todo.content}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <PlanCard todos={view.todos} />
 
       {(() => {
         const 毫秒 = (ts: string | undefined): number | undefined => {

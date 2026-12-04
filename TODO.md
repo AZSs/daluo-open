@@ -131,6 +131,7 @@
 | `L-03` | 多租户服务（重开 `G9-43`） | P3 | 大 | ⏳ 排在 V 批之后 |
 | `L-04` | MCP / Skill Hub | P3 | 中-大 | ⏳ 排在 V 批之后 |
 | `C-01` | 代码整理：`grep-glob.ts` 的 `nodeGrep` 兜底抽 `grep-fallback.ts`（可选，按职责分层，非按行数） | P3 | 小 | ⬜ 待定（见下方详情） |
+| `U-34` | **执行计划常驻输入卡上方**（用户实测：计划卡在流开头，活动一多就滚走，看不到跑到第几步也没法边看边补话） | P1 | 小 | ✅ 2026-12-04（`components/PlanCard.tsx` 抽出 `PlanCard`/`PlanBar`：流内卡保留为**历史**、输入卡上方常驻条为**实时进度**；收起一行「当前步骤 + N/M」点开全表；两处读同一份 `todo/update` fold 投影，不另立状态；`packages/web/test/planCard.test.ts` 4/4，变异「当前步骤取法」⇒ 2 条真红 EXIT=1；`spec/web-ui.md` 决策 91） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2793,3 +2794,30 @@ MCP（含插件 server）、skills（未知 42）、prompt（extraSystem）、su
 （`--agent=`/重复）等问题；修复后 CLI 定向 6 条 + session-setup 2 条全绿。
 **测试**：`cli-agent-e2e.test.ts` AC-1..4（含 TUI 真子进程、`tools:"*"`、inherit、`--agent=`/重复）；
 `session-setup.test.ts` 装配/未知档。全量 `npm run check`：9301 passed / 7 skipped（含 TUI 真子进程；本次跑绿）。spec/cli-agent.md 已绑进场景闸（AC-1..8 各有测试引用）；AC-2 chat 半边、AC-7 子代理归属仍待补强。
+
+### `U-34` 执行计划常驻输入卡上方 ✅ 已完成（2026-12-04）
+
+**现象**（用户截图）：活跃会话里「◆ 执行计划」卡停在**流的最开头**，下面压着 30+ 条思考/工具行，
+`运行中 · 1510s` 在底部输入框上方——计划与输入框之间隔着整屏历史，「边跑边看着第几步补话」做不到。
+
+**根因**：这张卡不是面板，是**流内的一段渲染**——`todo_write` 每次全表替换后追加 `todo/update` 事件，
+`Thread.tsx` 从 `view.todos`（fold 投影）渲染卡片，位置固定在目标条之后、消息之前；它随流一起滚动，
+**没有常驻位**。右栏也没有计划入口（`TaskPanels` / `Dock` 都无 todos）。落点是照 dsh 原型抄的
+（`packages/web/prototype/index.html` 里同一张卡），dsh 同样只放在流内。
+
+**落地**（`spec/web-ui.md` 决策 91）：
+
+- `packages/web/src/components/PlanCard.tsx`：抽出 `PlanCard`（流内卡 = **历史**，回看/分叉时它是那段流的一部分）
+  与 `PlanBar`（输入卡上方常驻条 = **实时进度**）。收起 = 一行「当前步骤 + `N/M`」，点开是全表；
+  当前步骤取 `in_progress`，没有则首条 `pending`，全完成显示「全部完成」。
+- `ConversationView.tsx`：`PlanBar` 挂在 `.composer-wrap` 里 `GoalBar` 之下、`PermissionBar` 之上——
+  与「运行中 · Ns」「排队消息」「待确认」同一条带，隔着输入框就能看、能讨论。
+- **不另立状态**：两处读同一份 `view.todos`（`todo/update` 的 fold 投影，三原则第一条），刷新/轮询自动一致。
+- 样式：`app-panels.css` 的 `.plan-bar*`（与 `.goal-bar` / `.qdock` 同宽 812px，几条带左右不错开）。
+
+**判据**：`packages/web/test/planCard.test.ts` 4/4（卡的三类行、条的空清单/收起只一行、当前步骤取法、
+全完成文案）；`npm run typecheck` 0；`npm run build -w @daluo/web` 通过；`packages/web` 57 文件 348 条全绿；
+变异「当前步骤取法」⇒ 2 条真红 EXIT=1。
+
+**边界（如实记）**：① 条上只放一条当前步骤，全表要点开（常驻条不占版面）；② 不做「点某一步直接改」
+（改计划仍走 agent 的 `todo_write`）；③ 本轮**没做真机截图验收**——判据是 DOM 断言 + 构建，观感待看图确认。
