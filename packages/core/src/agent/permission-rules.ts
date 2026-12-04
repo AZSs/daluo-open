@@ -290,7 +290,10 @@ const shell解释器: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash'
  */
 function 剥包装(tokens: readonly string[]): { 剩: string[]; 命令串?: string } {
   let 剩 = [...tokens]
-  for (let 轮 = 0; 轮 < 4; 轮++) {
+  for (let 轮 = 0; 轮 < 5; 轮++) {
+    // 前置赋值（`GIT_TERMINAL_PROMPT=0 git push`）：赋值不是程序名。不剥的话「前面挂一个环境变量」
+    // 就能让 deny 规则整条失明——这是最便宜的一种绕过，也是审计里点名的同族形态。
+    while (剩.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(剩[0]!)) 剩 = 剩.slice(1)
     const 头 = 剩[0]
     if (头 === undefined) return { 剩 }
     const 程序 = basename(头)

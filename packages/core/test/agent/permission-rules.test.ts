@@ -364,6 +364,12 @@ describe('deny 必须穿透包装（2026-12-04 对抗实测：sudo / env / xargs
     ]) {
       expect(拒(c), `应命中 deny：${c}`).toBeDefined()
     }
+    // 前置赋值不是程序名：`GIT_TERMINAL_PROMPT=0 git push` 这类「挂个环境变量免得交互」的常见写法
+    // 在第三轮核对里仍能整条绕过 deny（2026-12-04）
+    for (const c of ['GIT_TERMINAL_PROMPT=0 rm x', 'A=1 B=2 rm x', 'A=$(date) rm x']) {
+      expect(拒(c), `前置赋值应命中 deny：${c}`).toBeDefined()
+    }
+    expect(拒('A=1'), '纯赋值不跑命令').toBeUndefined()
     // `su root` 本身不跑命令（没有 -c）：不该被剥出一个不存在的内层程序
     expect(拒('su root'), 'su 不带 -c').toBeUndefined()
     expect(拒('su -c "ls x"'), 'su -c 内层不是 rm').toBeUndefined()
