@@ -1,17 +1,18 @@
 /**
- * DALUO_MCP_SERVERS 环境解析（spec/mcp-client.md 演进）：JSON 数组，stdio + http 混合多 server。
+ * DALUO_MCP_SERVERS 环境解析（spec/mcp-client.md 演进）：JSON 数组，stdio + http + sse 混合多 server。
  * 与 lsp/env.ts 的「整段放弃」**有意识区分**：多 server 语义下一条坏不应杀全——逐条校验，
  * 坏项进 issues（产品 helper warn 跳过），好项保留。env 缺省/坏 JSON/非数组 → undefined（特性关）。
- * item：{ name(必填, ^[A-Za-z0-9_-]{1,32}$), transport?('stdio'|'http', 缺省 stdio),
+ * item：{ name(必填, ^[A-Za-z0-9_-]{1,32}$), transport?('stdio'|'http'|'sse', 缺省 stdio),
  *         stdio→command(必填); http→url(必填 http(s)); headers?, timeoutMs?, effects? }。未知键忽略。
  * `effects`（副作用档，spec/mcp-client.md 演进节）：`none|local|world`，**缺省 world（fail-closed）**——
  * 没声明能力的 server 按「可能动世界」处理；非法值进 issues（与其他字段同一处置）。
  */
 import type { McpServerConfig } from './client.ts'
 import type { McpHttpConfig } from './http.ts'
+import type { McpSseConfig } from './sse.ts'
 
 /** env 声明的某条 MCP server（合法项，校验后产物）。 */
-export type McpEnvServer = McpServerConfig | McpHttpConfig
+export type McpEnvServer = McpServerConfig | McpHttpConfig | McpSseConfig
 
 export interface McpEnvIssue {
   index: number
@@ -58,12 +59,13 @@ export function parseMcpServersEnv(
       seen.add(name)
     }
 
-    const transport = it.transport === undefined ? 'stdio' : it.transport
+    const rawTransport = it.transport === undefined ? 'stdio' : it.transport
+    const transport = rawTransport === 'sse-ide' ? 'sse' : rawTransport
     const hasCommand = typeof it.command === 'string' && it.command.trim() !== ''
     const hasUrl = typeof it.url === 'string' && it.url.trim() !== ''
-    if (transport !== 'stdio' && transport !== 'http') return pushIssue(`transport 未知：${String(it.transport)}`)
+    if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') return pushIssue(`transport 未知：${String(it.transport)}`)
     if (hasCommand && hasUrl) return pushIssue('command 与 url 同时提供（须二选一）')
-    if (hasUrl && transport !== 'http') return pushIssue('给 url 但 transport 非 http')
+    if (hasUrl && transport !== 'http' && transport !== 'sse') return pushIssue('给 url 但 transport 非 http/sse')
     if (hasCommand && transport !== 'stdio') return pushIssue('给 command 但 transport 非 stdio')
     // 副作用档：缺省 world（见 McpToolEffects）；给了非法值就按坏项处置（不静默当缺省）
     let effects: 'none' | 'local' | 'world' | undefined
@@ -80,6 +82,21 @@ export function parseMcpServersEnv(
     }
     if (typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0) {
       common.timeoutMs = it.timeoutMs
+    }
+    if (transport === 'sse') {
+      const url = it.url as string
+      if (!/^https?:\/\//i.test(url)) return pushIssue(`sse url 非法（须 http(s)://）：${url}`)
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return pushIssue('sse url 含控制字符')
+      reserveName()
+      servers.push({
+        transport: 'sse',
+        url,
+        ...common,
+        ...(typeof it.headers === 'object' && it.headers !== null
+          ? { headers: it.headers as Record<string, string> }
+          : {}),
+      })
+      return
     }
     if (transport === 'http') {
       const url = it.url as string
