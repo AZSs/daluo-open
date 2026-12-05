@@ -316,7 +316,23 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
     expect(r.issues.some((i) => i.reason.includes('effects'))).toBe(true)
   })
 
-  it('[AC-6] ★ manifest string/array、sse/ws/sdk、坏 server：逐条 issue，只跳过该条', async () => {
+  it('[AC-2] ★ 插件 .mcp.json 的 sse/sse-ide 映射为 sse，不再报不支持', async () => {
+    const 根 = await 临时目录()
+    const 包 = await 建包(根, 'p', 'cc', 'p')
+    await 写(join(包, '.mcp.json'), JSON.stringify({
+      mcpServers: {
+        s: { type: 'sse', url: 'https://x/sse', headers: { Authorization: 'Bearer t' } },
+        ide: { type: 'sse-ide', url: 'https://x/ide' },
+      },
+    }))
+    const r = pluginMcpServers(根, { env: {} })
+    const by = new Map(r.servers.map((x) => [x.serverName, x]))
+    expect((by.get('s') as any)?.transport).toBe('sse')
+    expect((by.get('ide') as any)?.transport).toBe('sse')
+    expect(r.issues).toEqual([])
+  })
+
+  it('[AC-6] ★ manifest string/array、ws/sdk、坏 server：逐条 issue，只跳过该条', async () => {
     const 根 = await 临时目录()
     const 包 = await 建包(根, 'p', 'cc', 'p', {
       mcpServers: { good: { command: 'node' }, bad: {} },
@@ -328,7 +344,7 @@ describe('插件 MCP：来源/映射/按 manifest 形状分流（AC-4/AC-5/AC-6�
       },
     }))
     const r = pluginMcpServers(根, { env: {} })
-    expect(r.servers.map((s) => s.serverName)).toEqual(['good'])
+    expect(r.servers.map((s) => s.serverName)).toEqual(['sse', 'good'])
     expect(r.issues.some((i) => i.source.includes('manifest') && i.reason.includes('缺 command'))).toBe(true)
     expect(r.issues.some((i) => i.source.includes('.mcp.json') && i.reason.includes('不支持'))).toBe(true)
   })

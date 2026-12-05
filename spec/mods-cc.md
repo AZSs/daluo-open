@@ -124,7 +124,7 @@ CC 的 `Box/Text/...` 是函数（`children` 在 props 里），转成大罗的�
 | **commands** | **已支持** | `commands/*.md` 进命令面（AC-35）；`$ARGUMENTS` / `$1..$9` 展开后经 `$.prompt.fill+submit` 交付 |
 | **hooks** | **已支持** | `hooks.json modules`（AC-4）与 classic shell hooks（AC-14）都已接；未服务事件加载时告警 |
 | **agents** | **已支持（server /chat）** | 插件 `agents/` 以 `<plugin>:<path>` 命名空间进 profile roots；CLI/run/tui 暂无 `--agent` 入口（另立一项） |
-| **MCP** | **已支持（stdio/http）** | 插件 `.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象）按 manifest 形状分流优先级；显式 `DALUO_MCP_SERVERS` 胜；sse/ws/sdk 不支持 |
+| **MCP** | **已支持（stdio/http/sse）** | 插件 `.mcp.json`（包裹/扁平）+ manifest `mcpServers`（对象）按 manifest 形状分流优先级；显式 `DALUO_MCP_SERVERS` 胜；sse/sse-ide 支持，ws/sdk 不支持 |
 
 ## 真机证据：插件包内 skills（2026-12-02）
 

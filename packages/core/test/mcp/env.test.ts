@@ -37,6 +37,26 @@ describe('parseMcpServersEnv', () => {
     expect(b.timeoutMs).toBe(5000)
   })
 
+  it('[AC-1] ★ sse：http url + headers + timeout 透传；sse-ide 归一为 sse', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
+      { name: 's', transport: 'sse', url: 'https://x/sse', headers: { Authorization: 'Bearer t' }, timeoutMs: 7000 },
+      { name: 'ide', transport: 'sse-ide', url: 'https://x/ide' },
+    ]) })!
+    expect(out.issues).toEqual([])
+    expect(out.servers[0]).toMatchObject({ transport: 'sse', url: 'https://x/sse', headers: { Authorization: 'Bearer t' }, timeoutMs: 7000 })
+    expect((out.servers[1] as { transport: string }).transport).toBe('sse')
+  })
+
+  it('[AC-1] sse 缺 url / 非 http(s) / 带 command ⇒ 逐条 issue', () => {
+    const out = parseMcpServersEnv({ DALUO_MCP_SERVERS: JSON.stringify([
+      { name: 'a', transport: 'sse' },
+      { name: 'b', transport: 'sse', url: 'ftp://x' },
+      { name: 'c', transport: 'sse', url: 'https://x', command: 'nope' },
+    ]) })!
+    expect(out.servers).toEqual([])
+    expect(out.issues.map((i) => i.reason).join('|')).toMatch(/sse 缺合法 url|url 非法|二选一/)
+  })
+
   it('逐条：坏项进 issues、好项保留（一条坏不杀全）', () => {
     const out = parseMcpServersEnv({
       DALUO_MCP_SERVERS: JSON.stringify([

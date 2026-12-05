@@ -53,8 +53,8 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { reason: 'server 声明不是对象' }
   const it = raw as Record<string, unknown>
   const type = typeof it.type === 'string' ? it.type : typeof it.transport === 'string' ? it.transport : undefined
-  if (type === 'sse' || type === 'sse-ide' || type === 'ws' || type === 'sdk') {
-    return { reason: `transport ${type} 不支持（大罗只支持 stdio/http）` }
+  if (type === 'ws' || type === 'sdk') {
+    return { reason: `transport ${type} 不支持（大罗只支持 stdio/http/sse）` }
   }
   const timeoutMs = typeof it.timeoutMs === 'number' && Number.isFinite(it.timeoutMs) && it.timeoutMs > 0
     ? { timeoutMs: it.timeoutMs }
@@ -66,7 +66,23 @@ function 映射一条(name: string, raw: unknown): { server?: McpEnvServer; reas
   }
   const effects: { effects?: McpToolEffects } = {}
   const url = typeof it.url === 'string' ? it.url : undefined
-  const isHttp = type === 'http' || url !== undefined
+  const isSse = type === 'sse' || type === 'sse-ide'
+  const isHttp = type === 'http' || (url !== undefined && !isSse)
+  if (isSse) {
+    if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'sse 缺合法 url（须 http(s)://）' }
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'sse url 含控制字符' }
+    const headers = 字符串表(it.headers)
+    return {
+      server: {
+        transport: 'sse',
+        serverName: name,
+        url,
+        ...(headers === undefined ? {} : { headers }),
+        ...timeoutMs,
+        ...effects,
+      },
+    }
+  }
   if (isHttp) {
     if (url === undefined || !/^https?:\/\//i.test(url)) return { reason: 'http 缺合法 url（须 http(s)://）' }
     if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return { reason: 'http url 含控制字符' }
