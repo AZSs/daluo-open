@@ -36,6 +36,7 @@ export * from './session/writer-lock.ts'
 export * from './session/log-ref.ts'
 export * from './session/agent-session.ts'
 export * from './workspace/snapshot.ts'
+export * from './workspace/runaway-path.ts'
 export * from './workspace/worktree.ts'
 export * from './workspace/dir-size.ts'
 // 未识别的 `DALUO_*` 环境变量（issue #45）：CLI 四处入口用它出声，名单是注册表的生成物

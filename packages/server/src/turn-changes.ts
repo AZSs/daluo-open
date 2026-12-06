@@ -31,6 +31,7 @@ import {
   EDIT,
   MULTIEDIT,
   WRITE_FILE,
+  像跑偏的绝对路径,
   规范工具名,
 } from '@daluo/core/internal'
 
@@ -161,6 +162,23 @@ export function 本轮该算的文件(
     return !input.用过写工具 && f.binary !== true
   })
 }
+/**
+ * 这一轮**不算改动**的路径（纯函数，判据直接测它）。
+ *
+ * 两把筛子：
+ * - 决策 99：当前被 `.gitignore` 忽略的路径（构建产物、安装包暂存、截图）—— 忽略语义由调用方先问 git；
+ * - 决策 104：**跑偏的绝对路径**（工作区根上的 `C：Usersadmin…done` 那种）。宿主绝对路径被拼进 POSIX
+ *   壳的命令串后，反斜杠被吃掉、整条路径塌成一个相对文件名落地，MSYS 再把非法冒号换成全角 —— 它不是
+ *   「这一轮改了项目的什么」，而是「某条命令把路径写坏了」。既不该进卡的数字，也不该进撤销清单
+ *   （撤销会把它按「本轮新建」删掉 —— 删对了文件，但理由不对：它压根不属于这一轮）。
+ */
+export function 剔除不算改动的路径(
+  files: readonly TurnChangeFile[],
+  被忽略: ReadonlySet<string>,
+): TurnChangeFile[] {
+  return files.filter((f) => !被忽略.has(f.path) && !像跑偏的绝对路径(f.path))
+}
+
 export interface TurnChangeTurn {
   /** 与 thread 投影的 key 对齐：发起这一轮的用户消息 seq（0 = 会话开头没有用户消息的那一轮）。 */
   readonly key: number
@@ -311,8 +329,8 @@ async function 内部计算(cwd: string, view: ThreadView, session?: string): Pr
    */
   const 被忽略 = await 被忽略的路径({ cwd, paths: 改动们.flatMap((项) => 项.files.map((f) => f.path)) })
   const 过滤后 = 改动们
-    .map((项) => ({ ...项, files: 项.files.filter((f) => !被忽略.has(f.path)) }))
-    // 被忽略的路径全剔掉之后这一轮就没内容了 ⇒ 与「零改动」同待遇：不画空卡（除非有被拒，那要说）
+    .map((项) => ({ ...项, files: 剔除不算改动的路径(项.files, 被忽略) }))
+    // 不算改动的路径全剔掉之后这一轮就没内容了 ⇒ 与「零改动」同待遇：不画空卡（除非有被拒，那要说）
     .filter((项) => 项.files.length > 0 || 项.回合.被拒数 > 0)
   return { ok: true, 改动们: 过滤后, lastKey, checkpointCount: 回退快照.checkpoints.length + 轮起点快照.checkpoints.length }
 }
