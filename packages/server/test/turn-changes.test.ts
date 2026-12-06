@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { createCheckpoint, type ThreadView } from '@daluo/core/internal'
 
-import { computeTurnChanges, undoLastTurn, 定位回合, 本轮该算的文件 } from '../src/turn-changes.ts'
+import { computeTurnChanges, undoLastTurn, 定位回合, 本轮该算的文件, 剔除不算改动的路径 } from '../src/turn-changes.ts'
 
 /**
  * 回合文件改动卡的服务端口径（`spec/web-turn-changes.md`）：
@@ -494,6 +494,42 @@ describe('会话归属（决策 102）', () => {
     // A 只算自己那条窗口里的 a.txt（不能被 B 的终点带走 c.txt，也不能被 B 的起点当基线）
     expect(A.turns.map((t) => [t.key, t.files.map((f) => f.path)])).toEqual([[2, ['a.txt']]])
     expect(B.turns.map((t) => [t.key, t.files.map((f) => f.path)])).toEqual([[2, ['c.txt']]])
+  })
+})
+
+
+/**
+ * 决策 104（2026-12-06，用户：「后台临时目录 GC 有时会在工作区根吐垃圾文件 … 会进回合卡也一起修掉」）：
+ * **跑偏的绝对路径不算改动**。形状 = 单段 + 盘符冒号开头（`C：Usersadmin…done`）；成因见
+ * `core/src/workspace/runaway-path.ts` 文件头：宿主绝对路径被拼进 POSIX 壳命令，反斜杠被吃掉、
+ * 冒号被 MSYS 换成全角，文件落在工作区根。
+ */
+describe('跑偏的绝对路径不算改动（决策 104）', () => {
+  it('★ 工作区根上那个垃圾文件不进卡、也不并进 +/−（判据是形状，不是后缀）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    const 起点 = await createCheckpoint({ cwd, label: '回合开始', turn: 1, allowEmpty: true, 库: 'turn' })
+    expect(起点.ok).toBe(true)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n') // 这一轮真改的
+    // 事故原样：某条命令把 `C:\Users\admin\AppData\Local\Temp\daluo-bg-gc-xxxx\done` 拼进了壳
+    await writeFile(join(cwd, 'C：UsersadminAppDataLocalTempdaluo-bg-gc-NMLgvVdone'), 'x\n')
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'npm test' })] }])
+    const 结果 = await computeTurnChanges({ cwd, view })
+    expect(结果.turns.map((t) => t.files.map((f) => f.path))).toEqual([['a.txt']])
+    expect(结果.turns[0]?.added, '垃圾文件不许并进 +/−').toBe(1)
+  })
+
+  it('★ 两把筛子各管一摊：形状判据不看 .gitignore，忽略判据不看形状（互不顶替）', () => {
+    const 忽略 = new Set(['build/out.pak'])
+    const 留下 = 剔除不算改动的路径(
+      [
+        { path: 'a.txt', added: 1, removed: 0, status: 'M' },
+        { path: 'build/out.pak', added: 3, removed: 0, status: 'A' },
+        { path: 'C：UsersadminAppDataLocalTempdaluodone', added: 0, removed: 0, status: 'A' },
+      ],
+      忽略,
+    )
+    expect(留下.map((f) => f.path)).toEqual(['a.txt'])
   })
 })
 

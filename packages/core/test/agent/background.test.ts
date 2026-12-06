@@ -92,10 +92,22 @@ describe('BackgroundRegistry（进程内运行态）', () => {
     const marker = join(dir, 'done')
     try {
       const reg = backgroundRegistry()
-      const { taskId } = reg.spawn(`sleep 0.4 && touch ${marker}`)
+      /**
+       * **命令里不许拼宿主绝对路径**（决策 104 的真凶就在这一行）：Windows 上 `C:\Users\…\done` 进了
+       * POSIX 壳，反斜杠被转义吃掉、冒号被 MSYS 换成全角 `：`，文件就落到子进程 cwd（= 工作区根），
+       * 名字长成 `C：Usersadmin…done`，还会被回合卡算成「这一轮新建的文件」。
+       * 传 `cwd` + 相对名，两边都干净：壳只看到 `done`，判据仍用 Node 侧的 `marker`。
+       */
+      /**
+       * **窗口必须比宽限期长得多**（决策 104 顺带修好的假绿）：Windows 上 `taskkill /T` 不带 `/F` 对控制台程序
+       * 是**空转**（实测退出码 128「can only be terminated forcefully」），真正的收掉发生在
+       * `进程组宽限毫秒`（250ms）之后的 `/F`。原来只 `sleep 0.4` + 等 700ms：TERM 空转的 150ms 里孙进程
+       * 完全跑得完，机器一忙就翻红。现在给它 1.2 秒、等 1.5 秒 —— 「若杀不进子树，touch 一定已经执行」。
+       */
+      const { taskId } = reg.spawn('sleep 1.2 && touch done', { cwd: dir })
       await new Promise((r) => setTimeout(r, 100)) // 等孙进程 sleep 出生
       expect(reg.stop(taskId).stopped).toBe(true)
-      await new Promise((r) => setTimeout(r, 700)) // > sleep 0.4——若孙进程残留，touch 会执行
+      await new Promise((r) => setTimeout(r, 1500)) // > sleep 1.2——若孙进程残留，touch 会执行
       expect(existsSync(marker)).toBe(false) // 孙进程被杀，未执行 touch
     } finally {
       await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
