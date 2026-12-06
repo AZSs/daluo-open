@@ -215,6 +215,27 @@ describe('视觉能力位：**每模型**声明（spec/mcp-client.md 决议节�
     expect(env.DALUO_LLM_VISION).toBe('1')
     expect('DALUO_LLM_VISION_MODELS' in env, '条目没写就不进表（缺省 = 让兜底说话）').toBe(false)
   })
+
+  /**
+   * 决策 92（2026-12-06）：面板写的是 `inputTypes` 新位（两格勾选），`vision` 只读不写。
+   * 两条写法必须编成**同一张表**——否则面板勾完「图片」在 CLI 那条路上不生效，
+   * 而「两处规则」正是本仓反复咬人的老毛病（`resolveLlmEnv` 是逐键枚举的，漏一处就是空壳）。
+   */
+  it('★ 新位 inputTypes 含 image ⇒ 与旧位 vision:true 编成同一张表', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { models: [{ name: 'see', inputTypes: ['text', 'image'] }, { name: 'blind', inputTypes: ['text'] }] })
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env.DALUO_LLM_VISION_MODELS).toBe('see=1,blind=0')
+  })
+
+  it('★ 新位压过旧位（同一条目两个都写了 ⇒ 以 inputTypes 为准）', async () => {
+    const cwd = await tempDir()
+    const configHome = await tempDir()
+    await 存(configHome, { models: [{ name: 'm-cfg', vision: true, inputTypes: ['text'] }] })
+    const env = await resolveLlmEnv({ cwd, processEnv: {}, configHome })
+    expect(env.DALUO_LLM_VISION_MODELS, '面板的显式选择赢：不能因为旧位还写着 true 就发图').toBe('m-cfg=0')
+  })
 })
 
 describe('生成参数走凭证同链（spec/llm-transport.md「请求体生成参数」演进节，G7-03）', () => {

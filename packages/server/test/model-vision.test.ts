@@ -65,6 +65,9 @@ async function startServer(): Promise<Handle> {
       { id: 'pv-txt', name: '文本', baseUrl: 'https://txt.test/v1', apiKey: 'k2', models: [{ name: 't-model', vision: false }] },
       // 丙：只有提供方级兜底 —— 没声明的模型随它「能看图」
       { id: 'pv-fb', name: '兜底', baseUrl: 'https://fb.test/v1', apiKey: 'k3', vision: true, models: [{ name: 'f-model' }] },
+      // 丁 / 戊：面板「输入类型」两格写的新位 `inputTypes`（决策 92）——发送闸必须认它
+      { id: 'pv-new', name: '新位', baseUrl: 'https://new.test/v1', apiKey: 'k4', models: [{ name: 'n-model', inputTypes: ['text', 'image'] }] },
+      { id: 'pv-over', name: '新位覆盖', baseUrl: 'https://over.test/v1', apiKey: 'k5', vision: true, models: [{ name: 'o-model', inputTypes: ['text'] }] },
     ],
     activeProviderId: 'pv-img',
   })
@@ -137,6 +140,36 @@ describe('/models：当前模型支不支持图片（spec/web-ui.md 模块 16 �
       const catalog = await get(h, '/models?session=sf.jsonl')
       expect(catalog.current).toBe('f-model')
       expect(catalog.currentVision, '提供方级 vision:true 兜底').toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 30_000)
+
+  /**
+   * 决策 92（2026-12-06）：面板的「输入类型」两格写的是 `inputTypes` 新位。
+   * 这一条钉的是**面板勾完就有真效果**——发送闸（`currentVision`）认的正是这一位。
+   */
+  it('★ 面板写的新位 inputTypes 含 image ⇒ currentVision:true（勾完就能发图）', async () => {
+    const h = await startServer()
+    try {
+      await 建会话(h, 'sn.jsonl')
+      const switched = await post(h, '/session-model', { session: 'sn.jsonl', model: 'n-model', provider: 'pv-new' })
+      expect(switched.status).toBe(200)
+      const catalog = await get(h, '/models?session=sn.jsonl')
+      expect(catalog.currentVision, 'inputTypes: ["text","image"]').toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 30_000)
+
+  it('★ 面板把「图片」取消（只剩文本）⇒ 压过提供方的 vision:true，currentVision:false', async () => {
+    const h = await startServer()
+    try {
+      await 建会话(h, 'so.jsonl')
+      const switched = await post(h, '/session-model', { session: 'so.jsonl', model: 'o-model', provider: 'pv-over' })
+      expect(switched.status).toBe(200)
+      const catalog = await get(h, '/models?session=so.jsonl')
+      expect(catalog.currentVision, '显式声明赢过提供方兜底').toBe(false)
     } finally {
       await h.close()
     }

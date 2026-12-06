@@ -134,6 +134,96 @@ describe('模型清单：读得回、密钥只写不读', () => {
   })
 })
 
+/**
+ * 决策 92（2026-12-06 用户报「模型编辑框不支持设置读取图片」）：模型行多了「输入类型」，
+ * 落盘位是 `inputTypes`（新位），旧位 `vision` 仍读。这一组钉的是**面板与配置文件之间的往返**——
+ * 页面拿到的行里必须带着这些位，否则整表回传时它们会被静默抹掉（那就是这次报障的真身：
+ * 用「获取模型」并入清单后，模型级的 `vision` / `charsPerToken` 全没了）。
+ */
+describe('模型行往返：整表回传不许抹掉输入类型 / 旧位 vision / 每 token 字数', () => {
+  it('★ GET /provider 回 `inputTypes` 与旧位 `vision` 与 `charsPerToken`（页面不回就一定会被抹）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    await saveUserConfig(configFilePath(cfg), {
+      providers: [{
+        id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:15721',
+        models: [
+          { name: '看图的', inputTypes: ['text', 'image'] },
+          { name: '老配置', vision: true },
+          { name: '带字数', charsPerToken: '1.5' },
+        ],
+      }],
+      activeProviderId: 'p1',
+    })
+    const h = await startServer(dir, cfg)
+    try {
+      const p = (await provider(h)).body.providers as Record<string, unknown>[]
+      expect(p[0]!['models']).toEqual([
+        { name: '看图的', contextWindowTokens: '', enabled: true, inputTypes: ['text', 'image'] },
+        { name: '老配置', contextWindowTokens: '', enabled: true, vision: true },
+        { name: '带字数', contextWindowTokens: '', enabled: true, charsPerToken: '1.5' },
+      ])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ POST /provider 把读到的那行原样回传 ⇒ 三位都还在（整表替换不该吃掉没编辑的字段）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    await saveUserConfig(configFilePath(cfg), {
+      providers: [{
+        id: 'p1', name: '本地', baseUrl: 'http://127.0.0.1:15721',
+        models: [
+          { name: '看图的', inputTypes: ['text', 'image'] },
+          { name: '老配置', vision: true },
+          { name: '带字数', charsPerToken: '1.5' },
+        ],
+      }],
+      activeProviderId: 'p1',
+    })
+    const h = await startServer(dir, cfg)
+    try {
+      const 读 = (await provider(h)).body.providers as Record<string, unknown>[]
+      const 行 = 读[0]!['models']
+      // 页面「保存」的写法：整表回传（这里是原样）
+      const 存 = await provider(h, { id: 'p1', baseUrl: 'http://127.0.0.1:15721', models: 行 })
+      expect(存.status).toBe(200)
+      // 再从**配置文件**读（不只看响应）：真落盘了才算
+      const 落盘 = JSON.parse(await readFile(configFilePath(cfg), 'utf8')) as {
+        providers: { models: { name: string; inputTypes?: string[]; vision?: boolean; charsPerToken?: string }[] }[]
+      }
+      const 模型 = 落盘.providers[0]!.models
+      expect(模型.find((m) => m.name === '看图的')?.inputTypes).toEqual(['text', 'image'])
+      expect(模型.find((m) => m.name === '老配置')?.vision).toBe(true)
+      expect(模型.find((m) => m.name === '带字数')?.charsPerToken).toBe('1.5')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 面板改「输入类型」：只回一行也能写进去，且回读是规范序（文本在前、去重）', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cfg = join(home, '.config', 'daluo')
+    await mkdir(cfg, { recursive: true })
+    const h = await startServer(dir, cfg)
+    try {
+      const 建 = await provider(h, { name: '本地', baseUrl: 'http://127.0.0.1:15721', models: [{ name: 'm' }] })
+      const id = (建.body.providers as { id: string }[])[0]!.id
+      await provider(h, { id, baseUrl: 'http://127.0.0.1:15721', models: [{ name: 'm', inputTypes: ['image', 'text', 'image'] }] })
+      const p = (await provider(h)).body.providers as Record<string, unknown>[]
+      expect(p[0]!['models']).toEqual([{ name: 'm', contextWindowTokens: '', enabled: true, inputTypes: ['text', 'image'] }])
+    } finally {
+      await h.close()
+    }
+  })
+})
+
 describe('提供方开关：关掉的不许被设为当前，当前那条不许被关', () => {
   it('★ activate 一条已关闭的 ⇒ 409（开关要真挡住，否则只是装饰）', async () => {
     const dir = await tempDir()

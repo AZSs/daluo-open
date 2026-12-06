@@ -456,10 +456,19 @@ export function saveSettings(patch: Partial<Pick<SettingsValues, 'theme' | 'font
   return 请求<SettingsData>('/settings', JSON_POST(patch))
 }
 
+/** 模型条目能声明的输入类型（`spec/web-ui.md` 决策 92；与 core 的 `ModelInputType` 同值域）。 */
+export type ModelInputType = 'text' | 'image'
+
 export interface ProviderModelData {
   readonly name: string
   readonly contextWindowTokens?: string | number
   readonly enabled?: boolean
+  /** 旧位（2026-12-06 前）：`true/false` = 这个模型能不能看图；新写入走 `inputTypes`。 */
+  readonly vision?: boolean
+  /** 输入类型声明（`text`/`image`，至少一种）；缺省 = 继承提供方。 */
+  readonly inputTypes?: readonly ModelInputType[]
+  /** token 密度（面板不编辑，但**必须原样回传**——整表替换，少回就丢）。 */
+  readonly charsPerToken?: string
 }
 
 export interface ProviderData {
@@ -470,6 +479,8 @@ export interface ProviderData {
   readonly contextWindowTokens?: string | number
   readonly models: readonly ProviderModelData[]
   readonly enabled: boolean
+  /** 提供方级视觉兜底（模型行没显式声明时随它）；缺省不声明 = 不发图。 */
+  readonly vision?: boolean
   readonly apiKeySet: boolean
   readonly apiKeyHint: string
 }
