@@ -218,6 +218,7 @@ export const 必需场景的spec: readonly { spec: string; 测试: readonly stri
       'packages/desktop/test/remote-selfcheck.test.ts',
       'packages/desktop/test/packaging.test.ts',
       'packages/desktop/test/win-pack.test.ts',
+      'packages/desktop/test/tray.test.ts',
       'packages/web/test/toolSummary.test.ts',
       'packages/web/test/toolSummaryRow.test.ts',
       'packages/web/test/systemNudge.test.ts',
