@@ -17,6 +17,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { 去注释 } from '../packages/core/test/support/source-scan.ts'
 
@@ -144,4 +145,11 @@ function main(): void {
   process.stdout.write(`✓ 测试清理闸通过：${String(文件们.length)} 个测试文件里，${String(危险文件.length)} 个「起进程+递归删」的全部带重试\n`)
 }
 
-if (import.meta.url === `file://${process.argv[1] ?? ''}`) main()
+/**
+ * 只在**被直接执行**时跑闸（判据要 `import` 本模块拿纯函数）。
+ * 用 `pathToFileURL` 比绝对 URL 比较——按 `file://${argv[1]}` 或 `new URL(argv[1],'file:')` 拼在 Windows 上恒假
+ * （argv[1] 是 `D:\...`，拼出来是 `file://D:\...` / `d:/...`，而 `import.meta.url` 是 `file:///D:/...`），
+ * 那会让 `npm run check:xxx` 在 Windows 上**静默什么都不做**、退出码照样 0——
+ * 2026-12-06 `check:gates` 一次抓到 8 个闸都是这个形状（它们全被判「塞了违规样本却拿到 0」）。
+ */
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) main()

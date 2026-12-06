@@ -78,6 +78,19 @@ export function 相对导入(文本: string, 文件名 = 'x.ts'): string[] {
 }
 
 /**
+ * 路径比较前先统一分隔符。
+ *
+ * **为什么需要**（Windows 上这条闸曾经整条失效，2026-12-06 修）：前缀是用 `/` 拼的，而
+ * `node:path.resolve` 在 Windows 上给的是 `\`，`p.startsWith(前缀)` 于是**每条相对导入都判成越界**⇒
+ * 闭包只剩入口 1 个文件，闸以 exit 2（「闸失效」）收场。当时的表现是 `npm run check` 在 Windows 上必红，
+ * 而不是报了哪条违规——**闸坏掉时它不会告诉你它是坏的**，只会在你看不到的地方放行。
+ * 统一成 `/` 只影响比较，真实路径仍用原值（`existsSync` 那边两种分隔符都吃）。
+ */
+function 同路径(p: string): string {
+  return p.replace(/\\/gu, '/')
+}
+
+/**
  * 解析一个相对说明符到实际文件。
  *
  * - 容忍不带扩展名（`./a`）与 TS 的 ESM 写法（`./a.js` 实际指 `a.ts`，NodeNext 的常见约定）；
@@ -89,9 +102,9 @@ export function 解到文件(基点: string, 说明符: string, 根: string): st
   const 变体 = [候选, `${候选}.ts`, `${候选}.tsx`, join(候选, 'index.ts'), join(候选, 'index.tsx')]
   // `./a.js` → `./a.ts`（NodeNext 写法）
   if (候选.endsWith('.js')) 变体.push(`${候选.slice(0, -3)}.ts`, `${候选.slice(0, -3)}.tsx`)
-  const 前缀 = 根.endsWith('/') ? 根 : `${根}/`
+  const 前缀 = 同路径(根.endsWith('/') ? 根 : `${根}/`)
   for (const p of 变体) {
-    if (p !== 根 && !p.startsWith(前缀)) continue
+    if (同路径(p) !== 同路径(根) && !同路径(p).startsWith(前缀)) continue
     if (existsSync(p) && statSync(p).isFile()) return p
   }
   return undefined
@@ -102,8 +115,8 @@ export function 解析到根之外(基点: string, 说明符: string, 根: strin
   const 候选 = resolve(dirname(基点), 说明符)
   const 变体 = [候选, `${候选}.ts`, `${候选}.tsx`, join(候选, 'index.ts'), join(候选, 'index.tsx')]
   if (候选.endsWith('.js')) 变体.push(`${候选.slice(0, -3)}.ts`, `${候选.slice(0, -3)}.tsx`)
-  const 前缀 = 根.endsWith('/') ? 根 : `${根}/`
-  return 变体.some((p) => !p.startsWith(前缀) && existsSync(p) && statSync(p).isFile())
+  const 前缀 = 同路径(根.endsWith('/') ? 根 : `${根}/`)
+  return 变体.some((p) => !同路径(p).startsWith(前缀) && existsSync(p) && statSync(p).isFile())
 }
 
 export interface 闭包结果 {
