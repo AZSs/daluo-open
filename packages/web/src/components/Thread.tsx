@@ -390,7 +390,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
             />
           ) : null}
           <div className="ai-actions">
-            <button className="msg-tool icon-only" title="复制回答（markdown 原文）" aria-label="复制回答" onClick={() => { void 复制回答() }}>
+            <button className="msg-tool icon-only" title="复制回答正文（markdown 原文；不含思考、命令与改动卡）" aria-label="复制回答" onClick={() => { void 复制回答() }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5" /><path d="M5 15V5.5A2.5 2.5 0 0 1 7.5 3H17" /></svg>
             </button>
             {分叉 === null || 分叉 === undefined || onFork === undefined ? null : (
