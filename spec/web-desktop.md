@@ -65,7 +65,7 @@
 | 上下文占用环 / 用量统计 | `packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx:80` | 已有：`/tokens` + usage 记账（`ContextMeter` 等价物在 `EnvBar.tsx`） | **呈现** |
 | 系统提示 / 上下文注入 / 压缩行 | `packages/client/ui-chat/src/client/chat/SystemPromptRow.tsx`、同目录 `ContextInjectionRow.tsx`、`CompactionItem.tsx` | 已有：`compaction/summary` 事件 + `[context:*]` 动态块 | **呈现** |
 | 错误 / 重试 / 超长卡片 | `packages/client/ui-chat/src/client/chat/MessageItem.tsx` | 已有：retry/fallback/超时分类 + 结果预算（`spec/result-budget.md`） | **呈现** |
-| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | 已有：前端回合窗口（`visible` + 载入更早）+ **服务端读位**（`/read-position` → `read-positions.json`，`D-17`）；像素级滚动不存（渲染态，换载体就指错）| **呈现**（依赖分页 API） |
+| 历史分页与滚动恢复 | `packages/client/ui-chat/src/client/chat/TurnNavigator.tsx` | 缺（前置：前端回合窗口已于 2026-12-06 撤掉 —— `spec/web-ui-history.md` 决策 93「历史一律全量渲染」；服务端读位 `/read-position` → `read-positions.json`（`D-17`）在位但网页无消费者；要对齐 dsh 的「载入更早」须先定**虚拟滚动**口径：按视口挂载，不是把内容藏起来；像素级滚动不存，那是渲染态）| 待定（先有虚拟滚动） |
 | 会话日志导出 | `packages/session-query/session-log-export/src/index.ts:43`（`/api/session.export`） | 已有：`GET /sessions/export`（JSONL 唯一真相直出） | **呈现** + 打包 |
 
 ### 3. 工具调用与审批

@@ -153,8 +153,6 @@ export function TeammateChat({ session, name, onClose }: TeammateChatProps) {
                   error={null}
                   liveText=""
                   liveDropped={0}
-                  visible={data.child.thread.total}
-                  onLoadEarlier={() => undefined}
                   onRetry={() => undefined}
                   onBack={onClose}
                   questions={[]}

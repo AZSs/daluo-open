@@ -26,9 +26,6 @@ interface ThreadProps {
   readonly liveText: string
   /** 本轮被丢弃的增量帧数（issue #69：>0 时提示「以最终消息为准」）。 */
   readonly liveDropped?: number
-  /** 已展示的回合数（历史分页 = 往前多露几条，见 spec 的边界）。 */
-  readonly visible: number
-  readonly onLoadEarlier: () => void
   readonly onRetry: () => void
   readonly onBack: () => void
   /** 结构化提问：内联在消息流（审批卡在输入卡旁，见 `PermissionBar`）。 */
@@ -415,8 +412,8 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
   )
 }
 
-/** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 历史分页 + 载入/失败/空态。 */
-export function Thread({ view, loading, error, liveText, liveDropped = 0, visible, onLoadEarlier, onRetry, onBack, questions, expired, onAnswer, busy, 运行快照, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ThreadProps) {
+/** 会话流：真 thread（`/thread` 投影）+ 流式文本 + 载入/失败/空态。 */
+export function Thread({ view, loading, error, liveText, liveDropped = 0, onRetry, onBack, questions, expired, onAnswer, busy, 运行快照, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ThreadProps) {
   /**
    * 没给快照时退回「会话没在跑 + 空集合」：所有 `state==='running'` 的调用显示「中断」。
    * **绝不**退回会话级 `busy`——那正是 `U-33` P1-1 修掉的错（旧悬挂调用会被新的一轮复活）。
@@ -507,7 +504,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
     元素.classList.add('msg-flash')
     const id = window.setTimeout(() => { 元素.classList.remove('msg-flash') }, 2200)
     return () => { window.clearTimeout(id) }
-  }, [focusSeq, view, visible])
+  }, [focusSeq, view])
 
   if (loading && view === null) {
     return (
@@ -541,9 +538,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
   if (view === null) return null
   // 上下文注入块**不展示**（用户 2026-11-03 定稿）：它在会话流里只是噪音；
   // 原始注入内容仍可由日志/轨迹追溯，投影里也不丢（`source==='context'` 的回合仍保留在 `/thread`）。
-  const turns = view.turns.filter((turn) => turn.source !== 'context')
-  const hidden = Math.max(0, turns.length - visible)
-  const shown = hidden === 0 ? turns : turns.slice(hidden)
+  const shown = view.turns.filter((turn) => turn.source !== 'context')
   /** 最后一个可见块是助手吗（决定流式尾巴要不要重复画头像/名字）——`D-28`。 */
   const 末块是助手 = 分块(shown).at(-1)?.kind === 'assistant'
   /** 末尾助手块的耗时（日志时间戳算出来）；进度行「已完成 · 用时 N 秒」用它。 */
@@ -596,7 +591,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           : 末尾耗时 === undefined ? { 模式: '完成' } : { 模式: '完成', 毫秒: 末尾耗时 }
   const done = view.todos.filter((todo) => todo.status === 'completed').length
 
-  if (turns.length === 0 && liveText === '') {
+  if (shown.length === 0 && liveText === '') {
     return <div className="thread-empty">这个会话还没有消息——在下面输入一句话开始。</div>
   }
 
@@ -616,13 +611,6 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, visibl
           )}
         </div>
       )}
-
-      {hidden > 0 ? (
-        <div className="load-earlier">
-          <button className="btn" onClick={onLoadEarlier}>载入更早的 {hidden} 条</button>
-          <span className="muted">更早的记录已折叠（{hidden} 条）</span>
-        </div>
-      ) : null}
 
       {view.planMode ? <div className="thread-note">计划模式：只读分析中，不会改文件</div> : null}
 
