@@ -141,6 +141,7 @@
 | `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（两轮对抗：`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`；第二轮补 `规范根`（realpath+resolve）挡变形/软链、包装表改形态表挡 `su -c`/`chroot`/`script -c`/`timeout`；第三轮据外部审计补「前置赋值不剥 ⇒ `FOO=1 git push` 绕过」；第四轮据同一批审计修命令扫描面：剥壳层数 2→剥不动为止（`env env env rm -r x` 原来解出 `env`）、内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道） |
 | `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、守护审查按 root 缓存跨会话（无 TTL）、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
 | `U-40` | **第三轮对抗（Claude Code 双探针）**：判定面 + 真相面各派一个子代理静态对抗，主代理逐条回核并补跑探针 | P1 | 中 | 🚧 2026-12-04（**已修 5 笔**：`log-io` 短写 + `写完全` 字节/码元混用、`收口` 顺序 await、deny 不看命令替换、替换的引号状态机、强推/管道等价写法；**驳掉 2 条**：`\rm` 与 `$(shutdown …)` 都不成立；**待办**：中断在工具执行期被报成成功、孤儿收尸只验组长、`stop()` 僵尸、`restore` 非原子、抑制无上界、两套 deny 深度不一致、工具组归一配置被丢） |
+| `U-41` | **Windows 上命令输出恒空（bash / powershell 同时变瞎）**（用户实测：`exit 3` 退出码回得来、`printf … > file` 内容正确，工具结果却恒为 `(无输出)`；后台任务同样空 ⇒ 模型无法跑测试、看 `git status`、读日志） | P0 | 小 | ✅ 2026-12-06（根因：`spawn` 的 `detached: true` 在 Windows 走 `DETACHED_PROCESS`，**控制台程序**（`powershell.exe`、`C:\Windows\System32\bash.exe`＝WSL bash）拿不到可用 std 句柄 ⇒ 管道收不到字节、退出码照回；桌面端从 Explorer 起 PATH 先撞 System32 ⇒ 两条 shell 工具同时瞎。改法 `detached: process.platform !== 'win32'` + win32 `windowsHide`（`process-group.ts:165` / `background.ts:148`）；Windows 收树本走 `taskkill /PID /T`，孤儿纪律未退。判据 `packages/core/test/agent/shell-output.test.ts` 3 条（我本轮复跑 3/3 绿，1.19s），变异改回 `detached: true` ⇒ 2 条真红；真跑对照：修复前 `(无输出)` / `（没有输出，退出码 0）`，修复后 `bash-中文ok` / `ps-中文ok`；`spec/bash-background.md:127` 演进节；桌面端 `81690033` 重打 0.6.2 含此修；`postmortem/0020`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -2997,6 +2998,12 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 **边界**：完全放开档下危险命令仍会真执行（`U-37` 的直接后果）；本轮修的是「我们自己声明过的墙」，
 不是把 `danger-full` 变成 fail-closed。
 
+**记录更正（2026-12-06）**：`postmortem/0019:43` 原来那条证据指向 `.scratch/adv/REPORT.md`，
+但该文件**从未入库**（`git ls-files .scratch/adv` 只有 `round3/*`，`git log --all -- 该路径` 为空）、
+且已被工作树清理 ⇒ 复盘语料机检变红、`npm run check` 跟着红（pre-commit 会拦掉所有提交）。
+经用户定，把那**一个**标记改记为「证据缺失」并注明原因；结论（四条读侧绕过）已在本节「已知未修」里逐字列出，
+不依赖那份报告。教训同 `spec/postmortem.md` 决策 1：证据要拷进 `postmortem/logs/` 随篇入库，别留在 `.scratch/`。
+
 #### `U-38` 第二轮（同日，修完再打一遍）
 
 第一轮的修法被自己的探针绕开两处，补好并复跑 0 红：
@@ -3102,3 +3109,31 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 - **「等人」抑制无上界**：裸 `askUser` 永不 settle ⇒ 看门狗永久失效（内置通道有 5 分钟超时能兜）。
 - **两套 deny 深度不一致**：`permission-rules` 剥 5 层包装 / 2 层 `bash -c`，而扫描面是 16/6。
 - **工具组归一配置被丢**：`assembly.ts:210` 丢弃校验后的归一配置，`runner.ts:689` 用 `process.env` 重解析。
+
+### `U-41` Windows 上命令输出恒空（bash / powershell 同时变瞎）✅ 已修（2026-12-06）
+
+**报障形态**（用户贴来的会话报告，我在本机复现同一形态）：命令确实执行，但工具结果里一个字都没有——
+`exit 3` 退出码原样回来（进程起了、码也透传了），`printf 'probe-ok\n' > .daluo/probe-shell.txt`
+写出的文件内容正确，可 `printf 'OUT'; printf 'ERR' >&2` 的工具结果就是 `(无输出)`；后台任务
+`printf 'BGOK\n'` 也空；powershell 回 `（没有输出，退出码 0）`。后果是模型只剩「读文件 + 猜退出码」，
+跑测试、看 `git status`、读日志全失效。
+
+**根因**：`spawn(..., { detached: true })` 在 Windows 走 `DETACHED_PROCESS`，控制台程序在这种进程里
+拿不到可用的 std 句柄 ⇒ 管道永远收不到字节，退出码照回。原生 `node.exe` 与 Git 的 MSYS bash 不受影响，
+所以「从 Git Bash 跑 CLI」看着正常；打包好的桌面端从 Explorer 起，PATH 里 `C:\Windows\system32` 在 Git 前面，
+`bash.exe` 解析成 **WSL 的 bash** ⇒ 两条 shell 工具同时变瞎（本机 `where bash.exe` 正好对上）。
+
+**改法**：`78d5ab57` —— `前台执行`（`process-group.ts:165`）与后台 registry（`background.ts:148`）的 spawn
+改成 `detached: process.platform !== 'win32'`，win32 顺带 `windowsHide: true`（`DETACHED_PROCESS` 原来
+每条命令开一个 console，一闪一个黑框）。Windows 收树本来走 `taskkill /PID <pid> /T`（按父链，与 detached 无关）
+⇒「超时/中断不留孤儿」一分没退；POSIX 侧逐字不变。
+
+**判据与证据**：`packages/core/test/agent/shell-output.test.ts` 3 条（成功路径有输出 / 非零退出时已产生的输出
+跟着 error 回来 / 后台任务 `task.output` 有内容）。本轮复跑 `npx vitest run packages/core/test/agent/shell-output.test.ts`
+→ **3 passed（1.19s）**；提交里记的变异「改回 `detached: true` ⇒ 前两条真红」；真跑对照：修复前
+`(无输出)` / `（没有输出，退出码 0）`，修复后 `bash-中文ok` / `ps-中文ok`。`spec/bash-background.md:127`
+有演进节；桌面端 `81690033` 重打 0.6.2 把此修打进安装包；复盘见 `postmortem/0020`。
+
+**如实记（残余，不假装已堵）**：① Windows 上孤儿账本仍只能顺「还连着的」父链收（没有 `ps` 做子孙快照）；
+② 终端面板那条 spawn 仍 `detached: true`（它的 SIGINT/杀组语义依赖进程组）；
+③ 本条是**用户踩到之后**才修的，按 `spec/postmortem.md` 补齐了 `postmortem/0020`。
