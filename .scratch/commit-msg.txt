@@ -1,0 +1,9 @@
+web: 顶栏照 dsh 改成分段控件「应用 / 编辑」（决策 103）
+
+- TopBar 去掉会话标题与「就绪」chip（标题在左栏与页签里已有两处，运行中由 ComposerStatus 说）
+- 左侧换成分段控件：应用 = 只看会话，编辑 = 右栏文件面板展开；52px → 36px 细带
+- 两态真源是右栏：编辑 = dockOpen && 当前页签 === files；Dock 新增 onTabKind 上报，
+  用户点右栏「变更」时顶栏自己灭回「应用」
+- Dock 新增 filesSignal：顶栏点「编辑」就切/建文件页签
+- 判据：topBarHandlers.test.ts 7/7（新增 3 条）；spec 账本 + 演进节
+- bump desktop 0.6.15（已重打 NSIS 并覆盖安装，CDP 实测两态与右栏同步）

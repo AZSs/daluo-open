@@ -33,6 +33,10 @@ interface DockProps {
   readonly onToggle: () => void
   /** 每次自增 = 「打开变更页签」请求（回合改动卡的「查看变更」）；0/不变 = 不动作。 */
   readonly changesSignal?: number
+  /** 每次自增 = 「打开文件页签」请求（决策 103：顶栏分段控件选「编辑」）；0/不变 = 不动作。 */
+  readonly filesSignal?: number
+  /** 激活页签的**类型**上报（顶栏据此判断「编辑」是否亮着）；类型名是内部概念，只以字符串给出。 */
+  readonly onTabKind?: (kind: string) => void
   /** 活动工作区根（App 从 sessions 的 active 组取；预览端点只收相对路径，`/git` 的 facts 在非 git 项目里没有 root）。 */
   readonly workspaceRoot?: string
   /** 工具卡「看文件」的一次性请求（issue #89）：切到「文件」页签并让预览定位行。 */
@@ -245,7 +249,7 @@ function DockStart({
  * 所以这里是一个单栏的**动态页签**面板：`+` 选类型新增、页签上 `×` 关闭（关最后一个 = 收起右栏）。
  * 页签列表与激活项记 localStorage（坏值回落缺省三页签）。
  */
-export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot, inConversation = false }: DockProps) {
+export function Dock({ collapsed, onToggle, changesSignal, filesSignal, onTabKind, openFileSignal = null, onOpenTrajectory, onOpenPalette, session = null, onOpenSession, workspaceRoot, inConversation = false }: DockProps) {
   const [页签s, set页签s] = useState<readonly 页签[]>(() => 读取页签s())
   const [激活id, set激活id] = useState<string>(() => {
     const 存 = 读取激活()
@@ -300,6 +304,8 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
 
   const 激活页签 = 页签s.find((页签) => 页签.id === 激活id) ?? 页签s[0]
   const tab: 页签类型 = 激活页签?.type ?? 'files'
+  // 把当前页签类型报给 App：顶栏「应用 / 编辑」的亮灭就靠它（决策 103）。
+  useEffect(() => { onTabKind?.(tab) }, [tab, onTabKind])
 
   const 落盘页签 = useCallback((next: readonly 页签[], active: string | null): void => {
     set页签s(next)
@@ -351,6 +357,12 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
     if ((changesSignal ?? 0) > 0) 切到类型('diff')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changesSignal])
+
+  // 顶栏分段控件选「编辑」：只切/建文件页签；展开由 App 的 setDockOpen 负责（与上一条同一套分工）。
+  useEffect(() => {
+    if ((filesSignal ?? 0) > 0) 切到类型('files')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filesSignal])
 
   const drag = useRef<{ startX: number; startW: number } | null>(null)
   const floatDrag = useRef<{ dx: number; dy: number } | null>(null)

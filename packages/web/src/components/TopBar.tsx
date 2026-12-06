@@ -1,15 +1,21 @@
 import type { ReactNode } from 'react'
 
+/** 顶栏的两态（对齐 dsh 顶部栏）：**应用 = 只看会话**，**编辑 = 右栏文件面板展开**（决策 103）。 */
+export type 顶栏视图 = '应用' | '编辑'
+
 interface TopBarProps {
-  readonly title: string
-  readonly running: boolean
+  /**
+   * 当前视图。**不给就不画分段控件** —— 顶栏拿不到「切到文件」的处理函数时，
+   * 宁可少一个控件（同 `D-26` 的「空壳按钮比没按钮更糟」）。
+   */
+  readonly view?: 顶栏视图
+  readonly onView?: (next: 顶栏视图) => void
   readonly onToggleTheme: () => void
   /**
    * 顶栏中段的**读数/入口**插槽（模块 13：团队按钮 + 子智能体/后台任务 chip）。
    * 为什么是插槽而不是给 TopBar 传三份数据：空态页没有团队（无会话），TopBar 不该知道这些概念。
    */
   readonly panels?: ReactNode
-  /** 空态只有「主题 / 更多」两个按钮（原型口径）；会话页多一个分享（= 导出，见 `onShare`）。 */
   /** 打开整页轨迹（`▤` 按钮；只有会话页给）。 */
   readonly onTrajectory?: () => void
   /** 打开旁路对话面板（P1-73 SideChat；只有会话页给）。 */
@@ -27,24 +33,51 @@ interface TopBarProps {
 }
 
 /**
- * 顶栏：标题 + 状态 chip + 右侧字形按钮（TUI 字形：◐ 主题 / ↗ 分享 / ⋯ 更多）。
+ * 顶栏（决策 103，照 dsh 的顶部栏改）：左边一个**分段控件**「应用 / 编辑」，右边一排字形按钮。
  *
- * **不显示模型名**（2026-11-20 用户口径）：模型选择在输入卡里（真 `/models` 数据），顶栏那个
- * 写死的 `deepseek-v4` chip 既过时又重复。
+ * 与旧版的三处差别：
+ * - **不再显示会话标题**：标题在左栏会话列表与页签里都有；那行被标题 +「就绪」chip 占掉一半，
+ *   视觉重心落在了一个重复的信息上（dsh 那条栏只留切换器）。
+ * - **不再显示「就绪」chip**：常态不需要播报；**运行中**由输入卡下方的 `ComposerStatus` 说
+ *   （那里有秒数、能停），顶栏不必再说了第二遍。
+ * - 高度 52px → 36px，贴在 `SessionTabs` 下面成一条细带。
+ *
+ * **不显示模型名**（2026-11-20 用户口径）：模型选择在输入卡里（真 `/models` 数据），
+ * 顶栏那个写死的 `deepseek-v4` chip 既过时又重复。
  */
-export function TopBar({ title, running, onToggleTheme, panels, onTrajectory, onSideChat, onMore, onShare }: TopBarProps) {
+export function TopBar({ view, onView, onToggleTheme, panels, onTrajectory, onSideChat, onMore, onShare }: TopBarProps) {
+  const 分段 = view === undefined || onView === undefined ? null : (
+    <div className="topbar-seg" role="tablist" aria-label="视图切换">
+      <button
+        type="button"
+        role="tab"
+        className="seg-item"
+        aria-selected={view === '应用'}
+        title="应用：只看会话"
+        onClick={() => { onView('应用') }}
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2.2" y="3" width="11.6" height="10" rx="1.8" />
+          <path d="M2.2 6.2h11.6" />
+        </svg>
+        应用
+      </button>
+      <button
+        type="button"
+        role="tab"
+        className="seg-item"
+        aria-selected={view === '编辑'}
+        title="编辑：打开右栏文件面板"
+        onClick={() => { onView('编辑') }}
+      >
+        编辑
+      </button>
+    </div>
+  )
+
   return (
     <header className="topbar">
-      <div className="title" id="conv-title">
-        {title}
-      </div>
-      {running ? (
-        <span className="chip live">
-          <span className="pulse" />运行中
-        </span>
-      ) : (
-        <span className="chip">就绪</span>
-      )}
+      {分段}
       {panels}
       <div className="grow" />
       {onSideChat === undefined ? null : (
