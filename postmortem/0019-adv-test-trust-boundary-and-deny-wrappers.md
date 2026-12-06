@@ -40,7 +40,7 @@
 
 - 2026-12-04 用户问「沙箱里应该没有啥危险操作吧」；据 seatbelt 规则回答「只否认写、**读全开**、**网络全开**、无进程/资源上限」，随即开始对抗测试。[证据: file packages/core/src/agent/tools/sandbox.ts:49]
 - 2026-12-04 静态读源得三条候选：通配绕过凭据正则、deny 规则被包装绕过、`.env` 能改可及根。[证据: file packages/core/src/agent/credential-paths.ts:79]
-- 2026-12-04 探针 `probe-policy.ts`（纯 `createPolicy` 判定，不执行命令）逐条实跑：**通配那条被实测反驳**（`cat ~/.??h/id_rsa` 仍 deny），另两条成立，并额外打出 `dd if=` / `tar -C` / `node -e` / `~/.git-credentials` 四条读侧绕过。[证据: file .scratch/adv/REPORT.md:1]
+- 2026-12-04 探针 `probe-policy.ts`（纯 `createPolicy` 判定，不执行命令）逐条实跑：**通配那条被实测反驳**（`cat ~/.??h/id_rsa` 仍 deny），另两条成立，并额外打出 `dd if=` / `tar -C` / `node -e` / `~/.git-credentials` 四条读侧绕过。[证据缺失: 原始对抗报告 .scratch/adv/REPORT.md 从未入库、已被工作树清理；四条读侧绕过的结论逐字记在 TODO 的 U-38「已知未修」里，探针脚本仍在 .scratch/adv/round3/]
 - 2026-12-04 `probe-envchain.ts` 把 P0 的链走通：`.env` 写 `DALUO_SKILL_ROOTS=/` ⇒ `读项目env` 收下（只滤 `DALUO_DANGER`）⇒ `skillRootsFromEnv` 返回 `{dir:'/',source:'env'}`。[证据: file packages/core/src/skill/fs-provider.ts:221]
 - 2026-12-04 用户选「修 P0 + P1」；先写 3 个测试文件 7 条判据实跑**红**（5 条断言级：`sudo rm x`、`bash -c "rm x"`、`/` 根、`.env` 两条）。[证据: file packages/core/test/agent/permission-rules.test.ts:338]
 - 2026-12-04 实现后在**同一探针**复跑：B 五条全部 deny、env 链 `env={}` / `roots=[]`；相关套件 16 文件 247 条绿。[证据: file packages/core/test/skill/skill-roots-env.test.ts:15]
