@@ -18,11 +18,13 @@ import { PlanBar } from './PlanCard.tsx'
 import { AttachmentDropOverlay, useFileDrop } from './AttachmentDrop.tsx'
 import { QueueDock } from './QueueDock.tsx'
 import { Thread } from './Thread.tsx'
-import { TopBar } from './TopBar.tsx'
+import { TopBar, type 顶栏视图 } from './TopBar.tsx'
 import { TeammateChat } from './TeammateChat.tsx'
 
 interface ConversationViewProps {
-  readonly title: string
+  /** 顶栏分段控件的当前视图（决策 103）；不给就不画分段控件。 */
+  readonly view?: 顶栏视图
+  readonly onView?: (next: 顶栏视图) => void
   /** 会话日志名（`/answer` 的路径门参数）；null = 还没选中会话。 */
   readonly session: string | null
   readonly thread: ThreadState
@@ -52,7 +54,7 @@ interface ConversationViewProps {
 }
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
-export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onExport, onMore, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
+export function ConversationView({ view, onView, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onExport, onMore, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   /**
@@ -297,8 +299,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   return (
     <div className="view" style={{ display: 'flex' }} {...drop.handlers}>
       <TopBar
-        title={title}
-        running={busy}
+        {...(view === undefined ? {} : { view })}
+        {...(onView === undefined ? {} : { onView })}
         {...(onExport === undefined ? {} : { onShare: onExport })}
         {...(onMore === undefined ? {} : { onMore })}
         onToggleTheme={onToggleTheme}

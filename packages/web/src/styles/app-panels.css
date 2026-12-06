@@ -179,7 +179,6 @@
    样式与 `prototype/module13-team-tasks.html` 一致；类名加 `tp-` 前缀避免与既有皮肤碰撞。 */
 .view { position: relative; }
 /* 顶栏在读数变多后要**先截标题、不折行**（原型：标题单行省略，chip 各自不折） */
-.topbar .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .topbar .chip, .topbar .tp-team-btn { flex: 0 0 auto; white-space: nowrap; }
 
 /* 顶栏读数 */

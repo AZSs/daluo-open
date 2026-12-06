@@ -12,6 +12,7 @@ import type { SearchHitData } from './searchApi.ts'
 import { 分叉锚在之前, 重试去向 } from './retrySend.ts'
 import { CommandPalette } from './components/CommandPalette.tsx'
 import { ConversationView } from './components/ConversationView.tsx'
+import type { 顶栏视图 } from './components/TopBar.tsx'
 import { Dock } from './components/Dock.tsx'
 import { EmptyView } from './components/EmptyView.tsx'
 import { ForkDoneDialog, type ForkDoneInfo } from './components/ForkDoneDialog.tsx'
@@ -65,6 +66,25 @@ export function App() {
   const [sideChatOpen, setSideChatOpen] = useState(false)
   // 回合改动卡「查看变更」：自增一次 = 打开右栏并切到「变更」页签（Dock 监听这个信号）
   const [changesSignal, setChangesSignal] = useState(0)
+  // 顶栏「编辑」：自增一次 = 打开右栏并切到「文件」页签（决策 103；Dock 监听这个信号）
+  const [filesSignal, setFilesSignal] = useState(0)
+  /** 右栏当前页签类型（Dock 上报）。顶栏「应用 / 编辑」的亮灭由「右栏是否开着且停在『文件』」决定。 */
+  const [dockKind, setDockKind] = useState('files')
+  /**
+   * 顶栏两态（决策 103）：**编辑 = 右栏开着且停在「文件」**，其余都算「应用」（只看会话）。
+   * 为什么不另立一个模式变量：右栏的开合与当前页签才是真源，多一个变量迟早对不上
+   * （用户点右栏的「变更」页签时，顶栏必须自己跟着灭）。
+   */
+  const 顶栏选中: 顶栏视图 = dockOpen && dockKind === 'files' ? '编辑' : '应用'
+  const 切顶栏视图 = useCallback((next: 顶栏视图): void => {
+    if (next === '编辑') {
+      setDockOpen(true)
+      setFilesSignal((value) => value + 1)
+      return
+    }
+    // 「应用」= 收起右栏，回到只看会话（页签不关，再展开还在）
+    setDockOpen(false)
+  }, [])
   /** 工具卡「看文件」：带路径+行号的一次性打开请求（Dock 监听并切到「文件」页签；issue #89）。 */
   const [openFileSignal, setOpenFileSignal] = useState<{ readonly path: string; readonly line: number; readonly rel?: string; readonly nonce: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
@@ -541,7 +561,8 @@ export function App() {
         {view === 'conv' ? (
           <ConversationView
             key={activeName ?? 'none'}
-            title={title}
+            view={顶栏选中}
+            onView={切顶栏视图}
             session={activeName}
             thread={thread}
             onToggleTheme={toggleTheme}
@@ -578,6 +599,8 @@ export function App() {
           />
         ) : (
           <EmptyView
+            view={顶栏选中}
+            onView={切顶栏视图}
             onToggleTheme={toggleTheme}
             onSend={(text, images, planMode) => { void sendFromEmpty(text, images, planMode) }}
           />
@@ -591,6 +614,8 @@ export function App() {
         collapsed={!dockOpen}
         inConversation={view === 'conv'}
         changesSignal={changesSignal}
+        filesSignal={filesSignal}
+        onTabKind={setDockKind}
         openFileSignal={openFileSignal}
         workspaceRoot={groups.find((group) => group.active)?.root ?? groups[0]?.root ?? ''}
         onToggle={() => setDockOpen((open) => !open)}
