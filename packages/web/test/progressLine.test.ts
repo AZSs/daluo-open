@@ -35,8 +35,6 @@ const 画 = (busy: boolean, liveText = '', view: ThreadData = 视图(), 运行�
       error: null,
       liveText,
       ...(运行快照 === undefined ? {} : { 运行快照 }),
-      visible: 2,
-      onLoadEarlier: () => undefined,
       onRetry: () => undefined,
       onBack: () => undefined,
       questions: [],
@@ -95,8 +93,8 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
     const 终止 = { ...视图(), aborted: { seq: 11, ts: '2026-11-28T10:00:09.000Z', reason: 'app-exit' as const } }
     const html = renderToStaticMarkup(
       createElement(Thread, {
-        view: 终止, loading: false, error: null, liveText: '', visible: 2,
-        onLoadEarlier: () => undefined, onRetry: () => undefined, onBack: () => undefined,
+        view: 终止, loading: false, error: null, liveText: '',
+        onRetry: () => undefined, onBack: () => undefined,
         questions: [], expired: [], onAnswer: async () => undefined, busy: false,
       }),
     )
@@ -110,8 +108,8 @@ describe('[AC-66] 进度行：运行时与收尾同位同高', () => {
     const 无时刻 = { ...视图(), turns: [{ ...用户(5, ''), ts: undefined }, { ...助手(10, ''), ts: undefined }] } as ThreadData
     const html = renderToStaticMarkup(
       createElement(Thread, {
-        view: 无时刻, loading: false, error: null, liveText: '', visible: 2,
-        onLoadEarlier: () => undefined, onRetry: () => undefined, onBack: () => undefined,
+        view: 无时刻, loading: false, error: null, liveText: '',
+        onRetry: () => undefined, onBack: () => undefined,
         questions: [], expired: [], onAnswer: async () => undefined, busy: false,
       }),
     )

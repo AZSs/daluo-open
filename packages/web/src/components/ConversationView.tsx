@@ -4,8 +4,6 @@ import { answerAsk, fetchRunning, setSessionProfile, type AnswerBody, type Threa
 import { goalAction, setPlanMode } from '../goalApi.ts'
 import { 解析目标命令 } from '../goalCommand.ts'
 import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionInput.ts'
-import { fetchReadPosition, saveReadPosition } from '../api.ts'
-import { 值得上报, 恢复可见数, 该上报, 锚点seq } from '../readPosition.ts'
 import { useTaskPanels } from '../useTaskPanels.ts'
 import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
@@ -51,9 +49,6 @@ interface ConversationViewProps {
   /** 模块 22：搜索命中跳转带的 seq（Thread 滚到那条并高亮）。 */
   readonly focusSeq?: number
 }
-
-/** 历史分页的步长：一次多露 12 个回合（原型 02 的「载入更早的 40 条」按条数展示，这里按回合）。 */
-const 页大小 = 12
 
 /** 会话页：顶栏 + 真会话流（`/thread` 投影 + `/events` 跟随）+ 输入卡 + 断线/失败/载入态。 */
 export function ConversationView({ title, session, thread, onToggleTheme, onSend, onStop, onBack, onTrajectory, onSideChat, onExport, onMore, onViewChanges, onOpenFile, onFork, onReanswer, focusSeq }: ConversationViewProps) {
@@ -104,45 +99,6 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [阶段, set阶段] = useState<'model' | 'tools' | 'post' | undefined>(undefined)
   const [seconds, setSeconds] = useState(0)
   const busy = sending || running
-  const [visible, setVisible] = useState(页大小)
-  /**
-   * **读位**（`D-17`）：进会话时从服务端取回「上次读到哪儿」并恢复可见回合数；
-   * 用户展开更早/切会话时**节流上报**回去（服务端存，换机器跟着走）。
-   * 只在**值变了**且**过了节流间隔**才发 —— 停着不动不许一直 POST。
-   */
-  const 上次上报 = useRef<{ 毫秒: number; 位: { seq: number; visible: number } | null }>({ 毫秒: 0, 位: null })
-  useEffect(() => {
-    if (session === null || session === '') return
-    let 作废 = false
-    void fetchReadPosition(session)
-      .then((r) => {
-        if (作废 || r.position === null) return
-        setVisible((当前) => 恢复可见数(r.position, thread.view?.turns.length ?? 0, 页大小) ?? 当前)
-      })
-      .catch(() => {
-        // 取不到读位只影响「记不记得住上次」——不该让会话打不开
-      })
-    return () => { 作废 = true }
-  }, [session, thread.view?.turns.length])
-  useEffect(() => {
-    if (session === null || session === '') return
-    const 回合们 = thread.view?.turns ?? []
-    const 锚 = 锚点seq(回合们.map((t) => t.seq), visible)
-    if (锚 === null) return
-    const 现在 = { seq: 锚, visible }
-    const 状态 = 上次上报.current
-    if (!值得上报(状态.位, 现在) || !该上报(状态.毫秒, Date.now())) return
-    上次上报.current = { 毫秒: Date.now(), 位: 现在 }
-    void saveReadPosition(session, 现在.seq, 现在.visible).catch(() => {
-      // 上报失败不打扰用户；下次值变时会再试
-    })
-  }, [session, visible, thread.view?.turns])
-  // 模块 22：搜索命中可能落在「还没加载的早期回合」——先把窗口放到全量，再让 Thread 滚过去。
-  useEffect(() => {
-    const 数据 = thread.view
-    if (focusSeq === undefined || 数据 === null) return
-    setVisible((current) => Math.max(current, 数据.turns.length))
-  }, [focusSeq, thread.view])
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
   const [profileError, setProfileError] = useState<string | null>(null)
@@ -394,8 +350,6 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
             error={thread.error}
             liveText={thread.liveText}
             liveDropped={thread.liveDropped}
-            visible={visible}
-            onLoadEarlier={() => { setVisible((value) => value + 页大小) }}
             onRetry={() => { void thread.reload() }}
             onBack={onBack}
             questions={questions}

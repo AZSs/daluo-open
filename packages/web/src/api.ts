@@ -821,21 +821,6 @@ export function clearFinishedTasks(): Promise<{ readonly cleared: number }> {
   return 请求('/tasks/clear', JSON_POST({}))
 }
 
-/** 读位（`D-17`）：这条会话上次读到哪儿。`null` = 没记过。 */
-export interface ReadPositionData {
-  readonly seq: number
-  readonly visible: number
-  readonly at: string
-}
-
-export function fetchReadPosition(session: string): Promise<{ readonly position: ReadPositionData | null }> {
-  return 请求(`/read-position?session=${encodeURIComponent(session)}`)
-}
-
-export function saveReadPosition(session: string, seq: number, visible: number): Promise<{ readonly ok: boolean }> {
-  return 请求('/read-position', JSON_POST({ session, seq, visible }))
-}
-
 /** 定时提醒（`D-16`）：到点**只提醒、不自动跑**。 */
 export interface ReminderData {
   readonly id: string
