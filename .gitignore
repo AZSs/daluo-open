@@ -58,6 +58,12 @@ opencode.json
 .workbuddy/
 workspace.json
 
+# 桌面安装包的暂存目录（每份约 500MB：app/ 的 node_modules + electron 的 win-unpacked）——2026-12-06
+# 事故：它们没被忽略，于是「变更」面板报 500 个改动、回合卡报「已编辑 353 个文件」（全是 .scratch/win-0xx/**），
+# 用户追问「daluo 一次不可能有这么多变更」。产物没有入库价值，堵在入口，别靠记得手删。
+.scratch/win-*/
+.scratch/win-installer/
+
 # 仓外大目录（本地链接；scratch 数据不进 git，也不进任何树扫描）
 .scratch/dsh-latest
 .scratch/planD

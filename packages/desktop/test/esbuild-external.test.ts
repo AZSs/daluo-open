@@ -25,4 +25,19 @@ describe('桌面宿主 bundle 的外部依赖', () => {
     expect(src).toContain("join(产物, 'node_modules'")
     expect(src).toContain('@esbuild/')
   })
+
+  /**
+   * **拷进去还不够，还得在 manifest 里声明**（决策 28，2026-12-06 实测事故）。
+   *
+   * electron-builder 按 manifest 的生产依赖树裁剪 `node_modules`：清单里没声明的包会被当
+   * devDependency 删掉。原来写的是 `dependencies: {}` ⇒ `dist/node_modules/esbuild` 在 NSIS 包里
+   * 消失 ⇒ 装完卡在启动页，宿主抛 `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'`。
+   * 绿色目录（整目录拷）不受影响，所以只有安装包坏 —— 这条判据守的就是那个缝隙。
+   */
+  it('★ 产物 manifest 把 esbuild 与平台包声明成生产依赖', () => {
+    const src = readFileSync(new URL('../../../scripts/build-desktop.ts', import.meta.url), 'utf8')
+    expect(src).not.toContain('dependencies: {},')
+    expect(src).toMatch(/dependencies: \{ esbuild: esbuild版本/)
+    expect(src).toContain('[平台包]: esbuild版本')
+  })
 })

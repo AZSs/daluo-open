@@ -58,6 +58,16 @@ function 路径们Of(input: unknown): string[] {
   return out
 }
 
+/** 某一轮的入参路径规范化成工作区相对路径的集合（决策 98 的归因凭据）。 */
+function 相对路径集(cwd: string, 回合: 回合定位): Set<string> {
+  const out = new Set<string>()
+  for (const p of 回合.文件路径们) {
+    const rel = 规范路径(cwd, p)
+    if (rel !== undefined) out.add(rel)
+  }
+  return out
+}
+
 /** 把 thread 投影切成「轮」，并定位每轮的工具改文件动作（纯函数，判据直接测它）。 */
 export function 定位回合(view: ThreadView): 回合定位[] {
   const out: 回合定位[] = []
@@ -111,6 +121,32 @@ export interface TurnChangeFile {
   readonly binary?: boolean
 }
 
+/**
+ * **这一轮到底该报哪些文件**（`spec/web-turn-changes.md` 决策 98，2026-12-06 用户「只算本次的改动」）。
+ *
+ * 症状：一张卡写着「已编辑 353 个文件 +101768 −5599」，展开全是 `.scratch/win-0xx/*.png`「二进制」——
+ * 那是这一轮**自己的 bash 命令**铺出来的安装包暂存目录：工作树确实变了，但没人「编辑」过它们。
+ * 全量 diff 的口径分不清「工具改的文件」与「命令吐的产物」，于是产物把卡淹了。
+ *
+ * 口径（三条，够用且说得清）：
+ * - **已有文件的改动（M/D）照旧全算**：bash 重定向、格式化、子代理改都进来（2026-12-04 的承诺，不倒退）；
+ * - **新出现的文件（A）只算本轮工具写过的路径**：`write` / `edit` / `multiedit` 的入参就是归因凭据；
+ *   `cp -r` / 构建器 / 截图脚本吐出来的新文件没有这份凭据，不进卡；
+ * - **例外：这一轮压根没用过写工具**（审计轮、父会话只调子代理）⇒ 新文件全算，否则那种轮次会变成一张空卡
+ *   （2026-12-04 的老抱怨）。此时**仍然排除二进制**：不可数的产物不该冒充文件改动。
+ *
+ * 顺带修好撤销：`undoable` 与撤销清单都走这份结果，产物不会再被「撤销本轮」删掉。
+ */
+export function 本轮该算的文件(
+  files: readonly TurnChangeFile[],
+  input: { readonly 工具路径: ReadonlySet<string>; readonly 用过写工具: boolean },
+): TurnChangeFile[] {
+  return files.filter((f) => {
+    if (f.status !== 'A') return true
+    if (input.工具路径.has(f.path)) return true
+    return !input.用过写工具 && f.binary !== true
+  })
+}
 export interface TurnChangeTurn {
   /** 与 thread 投影的 key 对齐：发起这一轮的用户消息 seq（0 = 会话开头没有用户消息的那一轮）。 */
   readonly key: number
@@ -185,13 +221,15 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
       const 下一 = 带turn.find((cp) => (cp.turn ?? 0) > 回合.key && 本会话轮键.has(cp.turn ?? -1))
       const 全量 = await diffSnapshots({ cwd, 库: 'turn', from: 起点.hash, ...(下一 !== undefined ? { to: 下一.hash } : {}) })
       if (!全量.ok) continue // 如实不显示，而不是报 0
-      const 全量文件: TurnChangeFile[] = 全量.files.map((f) => ({
+      const 原样: TurnChangeFile[] = 全量.files.map((f) => ({
         path: f.path,
         added: f.added,
         removed: f.removed,
         status: f.status,
         ...(f.binary === true ? { binary: true } : {}),
       }))
+      // 决策 98：全量 diff 会把这一轮自己命令吐的产物也算进来 ⇒ 新文件要能归因到工具（见函数注释）
+      const 全量文件 = 本轮该算的文件(原样, { 工具路径: 相对路径集(cwd, 回合), 用过写工具: 回合.文件路径们.length > 0 })
       if (全量文件.length === 0 && 回合.被拒数 === 0) continue
       改动们.push({ 回合, before: 起点.hash, before库: 'turn', files: 全量文件 })
       continue
