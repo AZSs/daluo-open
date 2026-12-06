@@ -123,3 +123,42 @@ stopped；`shutdown` 等真退出），`bash-background.test.ts`（`task_stop` �
 
 **边界（如实记）**：通知只在**下一次请求**发生——如果之后不再发请求，模型就不会看到它（这是「请求边界」的定义，
 不是遗漏）；`task_list` 仍是读全量输出的入口，本刀没有替代它。
+
+## 演进：**命令的输出不许凭空消失** —— Windows 上别用 `detached`（`U-41`，2026-12-06 用户报障）
+
+**症状**（用户贴来的一份会话报告，原话）：「bash / powershell 工具在当前机器上 stdout/stderr 恒为空，
+但命令确实在执行」。证据链齐得可怕：`exit 3` 退出码回得来，`printf 'probe-ok\n' > ./.daluo/probe-shell.txt`
+文件内容正确，可 `printf 'OUT'; printf 'ERR' >&2` 的工具结果就是**空**；后台任务 `printf 'BGOK\n'`
+同样空。模型于是只能读文件、猜退出码，`git status` / 跑测试 / 读日志全部失效。
+
+**根因不在 shell、不在解码、也不在模型**：`spawn(..., { detached: true })` 在 Windows 走
+`DETACHED_PROCESS`，而**控制台程序**在这种进程里拿不到可用的 std 句柄 —— `powershell.exe -Command
+'Write-Output hello'`、`C:\Windows\System32\bash.exe -c 'printf ok'`（WSL 的 bash）**输出全空**，
+退出码却照回。原生 `node.exe` 与 Git 的 MSYS bash 不受影响，于是这个洞的表现很挑环境：
+从 Git Bash 里跑 CLI 一切正常，**从 Explorer 起的桌面端** PATH 先撞上 `C:\Windows\system32`
+⇒ `bash.exe` 解析成 WSL bash ⇒ 两条 shell 工具**同时变瞎**（本机就是这样，`where bash.exe` 现对得上）。
+
+**改法**（两处，各一行）：`前台执行`（`packages/core/src/agent/process-group.ts`）与后台 registry
+（`packages/core/src/agent/background.ts`）的 spawn 从 `detached: true` 改成
+**`detached: process.platform !== 'win32'`**，win32 顺带 `windowsHide: true`（原来 `DETACHED_PROCESS`
+会为每条命令新开一个 console，一闪一个黑框）。
+
+**为什么这一改是安全的**：Windows 收树从来不用进程组 —— `杀进程组` 在 win32 分支走
+`taskkill /PID <pid> /T`（按父链遍历，与 detached 无关），所以「超时/中断不留孤儿」这条纪律一分没退。
+POSIX 侧完全不变（`kill(-pid)` 那一套照旧）。
+
+**判据**：`packages/core/test/agent/shell-output.test.ts` 3 条（成功路径 stdout 有内容 / 非零退出时
+已产生的输出跟着 error 回来 / 后台任务 `task.output` 有内容）。**变异验证**：把两处改回 `detached: true`
+⇒ 前两条真红（EXIT=1），恢复即绿。
+
+**真跑证据**（本机，PATH 换成机器的默认 PATH，即桌面端的情形）：
+`bash.exe` 解析到 `C:\Windows\System32\bash.exe`；修复前 bash 工具回 `(无输出)`、
+powershell 回 `（没有输出，退出码 0）`；修复后两者都回 `bash-中文ok` / `ps-中文ok`（中文也对）。
+
+**边界（如实记）**：
+1. **孤儿账本在 Windows 上仍然是「父链还在才收得干净」**：`子孙pid快照` 依赖 `ps`（win32 没有）⇒ 快照为空，
+   `taskkill /T` 只能顺着**还连着的**父链收。shell 先死、命令自己 `&` 出去的件，Windows 上没法找回来
+   （POSIX 有 `ps` 快照兜底）。这一条与本次改动无关，是既有的平台残余。
+2. **终端面板那条 spawn 没动**：`packages/terminal` 的管道档仍写 `detached: true`，但它自己的
+   SIGINT/杀组语义依赖进程组，且 Windows 上它本来就靠 PTY 或不可用；要改得连 killing 路径一起改，
+   属于另一件事（别顺手改）。

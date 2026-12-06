@@ -138,7 +138,15 @@ export class BackgroundRegistry {
        * stdout/stderr 显式 `pipe`（`接上` 靠它们收输出）。
        */
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true, // 独立进程组——stop 时杀整个进程组（含孙进程：npm/test 构建树）
+      /**
+       * **独立进程组——但 Windows 除外**（`U-41`，2026-12-06）：`detached: true` 在 Windows 会以
+       * `DETACHED_PROCESS` 起子进程，**控制台程序**（`powershell.exe`、WSL 的 `bash.exe`）的
+       * stdout/stderr 在管道上**恒为空**（命令真跑、退出码真回、就是没有输出）⇒ 后台任务永远
+       * 「跑着但没输出」。Windows 收树走 `taskkill /T`（见 `杀进程组`），不需要进程组。
+       * 判据：`packages/core/test/agent/shell-output.test.ts`。
+       */
+      detached: process.platform !== 'win32',
+      ...(process.platform === 'win32' ? { windowsHide: true } : {}),
     })
     this.接上(task, child, { command, cwd: opts.cwd, launch })
     return { taskId }

@@ -147,7 +147,23 @@ export function 前台执行(
     const child = spawn(file, [...args], {
       env: opts.env,
       ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-      detached: true, // 自成进程组：超时/中断时才能按组收（G2-46）
+      /**
+       * **Windows 上不许 `detached`**（`U-41`，2026-12-06 用户报障「stdout/stderr 恒为空」）。
+       *
+       * `detached: true` 在 Windows 走 `DETACHED_PROCESS`，**控制台程序**在这种进程里拿不到可用的
+       * std 句柄：实测 `powershell.exe -Command 'Write-Output hello'`、
+       * `C:\Windows\System32\bash.exe -c 'printf ok'`（WSL 的 bash）**输出全空** ——
+       * 而命令真跑了、退出码真回、重定向写的文件内容也对。原生 `node.exe` 与 Git 的 MSYS bash
+       * 不受影响，所以这个洞只在「PATH 落到 WSL bash」或「用 powershell 工具」时露出来 ——
+       * 打包好的桌面端从 Explorer 起，PATH 里 `C:\Windows\system32` 在 Git 前面，
+       * 于是**两条 shell 工具同时变瞎**（模型只能靠读文件、看退出码猜）。
+       *
+       * 而 Windows 收树**压根不靠进程组**：{@link 杀进程组} 在 win32 走 `taskkill /PID <pid> /T`
+       * （按父链遍历，与 detached 无关）。detached 在这里一分钱好处没有，只有这个副作用。
+       * `windowsHide` 顺手把「命令一闪一个黑框」也去掉（`DETACHED_PROCESS` 会新开一个 console）。
+       */
+      detached: process.platform !== 'win32',
+      ...(process.platform === 'win32' ? { windowsHide: true } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''

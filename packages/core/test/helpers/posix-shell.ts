@@ -4,9 +4,10 @@
  * 产品在 Windows 上按 PATH 找 `bash.exe`（`packages/core/src/agent/tools/shell.ts:8-11`，口径是
  * Git for Windows/MSYS）。若 PATH 落到 **WSL 的 bash**：普通前台调用能跑，但
  * ①每次启动慢 ~3s（`waitFor(…, 3000)` 级别的等待直接超时）；
- * ②`detached` 起进程时 **stdout 收不到**（后台任务、沙箱内命令都走这条路）。
- * 于是「真 spawn 一个 shell 拿输出」类用例在这台机器上不可能成立——那是**机器条件**，不是被测行为，
- * 应如实跳过（装了 Git Bash 的 Windows 探针通过，照跑）；macOS/Linux 恒跑。
+ * ②原先「`detached` 起进程时 **stdout 收不到**」——**这一条 2026-12-06 已修**（`U-41`：
+ * Windows 上不再 `detached`，见 `spec/bash-background.md` 演进节），现在输出回得来，但 ① 仍在。
+ * 于是「真 spawn 一个 shell 拿输出」类用例在这台机器上仍不适合照跑——那是**机器条件**（启动延迟），
+ * 不是被测行为，应如实跳过（装了 Git Bash 的 Windows 探针通过，照跑）；macOS/Linux 恒跑。
  *
  * 判据 = Git for Windows 的固定安装路径存在（见 `GIT_BASH_CANDIDATES`）。不用「spawn 一次看壳报什么」：
  * 那种探针在负载/hook 环境下会翻转，跳过门就不可复现了。
