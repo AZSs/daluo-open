@@ -7,7 +7,7 @@ import { editQueued, enqueueInput, removeQueued, steerQueued } from '../sessionI
 import { useTaskPanels } from '../useTaskPanels.ts'
 import type { PanelKind } from '../taskPanels.ts'
 import type { ThreadState } from '../useThread.ts'
-import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
+import { PermissionBar, PinnedQuestions, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
 import { ComposerStatus } from './ComposerStatus.tsx'
@@ -371,6 +371,8 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         {permission === undefined ? null : (
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}
+        {/* 提问卡也钉在这一带（决策 95）：审批与提问都挡着这一轮，离输入卡一样远 */}
+        <PinnedQuestions asks={questions} onAnswer={应答} />
 
         {session === null ? null : (
           <QueueDock

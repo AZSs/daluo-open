@@ -124,7 +124,7 @@ export function PermissionBar({ ask, count, onAnswer }: AnswerProps & { readonly
   )
 }
 
-/** 结构化提问卡：**内联在消息流**（属于这一轮对话，不挡输入）。 */
+/** 结构化提问卡（可交互的那一份）：**钉在输入卡上方**，见 `PinnedQuestions` / 决策 95。 */
 export function QuestionCard({ ask, onAnswer }: AnswerProps & { readonly ask: AskData }) {
   const [selected, setSelected] = useState<readonly string[]>([])
   const [free, setFree] = useState('')
@@ -186,6 +186,29 @@ export function QuestionCard({ ask, onAnswer }: AnswerProps & { readonly ask: As
           <span className="muted">Enter 提交</span>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * 提问卡钉在输入卡上方（`spec/web-ui.md` 决策 95）。
+ *
+ * 原来提问卡只画在消息流末尾。截图现场：一轮跑了 161 秒，提问卡早被正文顶到几十屏之前，
+ * 用户得往上翻着答、答完再翻回来——卡片和输入卡被长正文隔开。审批卡（`PermissionBar`）本来就是
+ * 贴输入卡的，而提问同样**挡着这一轮**，位置没有理由不一样。
+ *
+ * 口径（对齐决策 91 计划条）：**可交互的卡只有一份**，就在这里；流里原位置留一行灰字占位
+ * （`Thread` 的 `.ask-moved`）说明它搬去哪了——两份能点的卡各自维护选中态，只会互相打架。
+ * 多条 pending 时先画第一条 + 「还有 N 条待你回答」，与 `PermissionBar` 的 `count` 同口径。
+ * `key={ask.id}`：答完第一条后下一条顶上来时必须换实例，否则多选残留会串到新问题上。
+ */
+export function PinnedQuestions({ asks, onAnswer }: AnswerProps & { readonly asks: readonly AskData[] }) {
+  const 当前 = asks[0]
+  if (当前 === undefined) return null
+  return (
+    <div className="ask-pinned">
+      <QuestionCard key={当前.id} ask={当前} onAnswer={onAnswer} />
+      {asks.length > 1 ? <div className="ask-pinned-more">还有 {asks.length - 1} 条待你回答</div> : null}
     </div>
   )
 }

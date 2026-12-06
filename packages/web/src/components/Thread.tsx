@@ -8,7 +8,7 @@ import { renderMarkdown } from '../markdown.tsx'
 import { assistantAnchor, canFork } from '../sessionAdmin.ts'
 import { 分块, 回合收尾 } from '../threadGroups.ts'
 import { pathOfInput } from '../openFile.ts'
-import { ExpiredAskCard, QuestionCard, type ExpiredAsk } from './AskCards.tsx'
+import { ExpiredAskCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
 import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
@@ -28,7 +28,7 @@ interface ThreadProps {
   readonly liveDropped?: number
   readonly onRetry: () => void
   readonly onBack: () => void
-  /** 结构化提问：内联在消息流（审批卡在输入卡旁，见 `PermissionBar`）。 */
+  /** 待答的结构化提问：流里只画占位，真卡钉在输入卡上方（决策 95，`PinnedQuestions`）。 */
   readonly questions: readonly AskData[]
   /** 过期/失效的确认：留在流里可追溯。 */
   readonly expired: readonly ExpiredAsk[]
@@ -783,7 +783,18 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, onRetr
         </div>
       )}
 
-      {questions.map((ask) => <QuestionCard ask={ask} key={ask.id} onAnswer={onAnswer} />)}
+      {/*
+        **提问卡搬去了输入卡上方**（决策 95）：可交互的那一份在 `PinnedQuestions`（ConversationView）。
+        流里原位置只留一行灰字占位——历史看得出"这里问过"，但不会出现第二份能点的卡。
+      */}
+      {questions.map((ask) => (
+        <div className="ask-moved" key={ask.id}>
+          <span className="g">?</span>
+          需要你回答
+          <span className="q">{ask.question}</span>
+          <span className="to">已固定到输入框上方</span>
+        </div>
+      ))}
       {expired.map((record) => <ExpiredAskCard record={record} key={`${record.id}-${String(record.atMs)}`} />)}
 
     </>
