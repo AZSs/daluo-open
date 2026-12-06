@@ -82,6 +82,16 @@ export const 接线点们: readonly 接线点[] = [
     必须含: ['clearInterval(轮询)', '托盘?.destroy()'],
   },
   {
+    文件: 'packages/desktop/src/main.ts',
+    为什么: '托盘**两个平台**都建 + 收进托盘要说一声（`决策 27` / AC-75）：只剩 macOS 那一支时，Windows 上关窗又把在跑的回合掐了',
+    必须含: ["process.platform === 'darwin' || process.platform === 'win32'", '收进托盘要说一声({'],
+  },
+  {
+    文件: 'packages/desktop/src/main.ts',
+    为什么: 'Windows 的通知/分组要 AppUserModelID（不设时 `new Notification` 不弹或顶着 electron.app 的名字）',
+    必须含: ["app.setAppUserModelId('com.daluo.desktop')"],
+  },
+  {
     文件: 'packages/desktop/src/preload.ts',
     为什么: '最小桥：只暴露这四个（多一个就是多一条特权面）',
     必须含: ['contextBridge.exposeInMainWorld', 'pickDirectory', 'pathForFile', '拖入路径'],

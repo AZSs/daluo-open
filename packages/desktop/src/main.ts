@@ -29,6 +29,7 @@ import { 造远程Host } from './remote-host.ts'
 import { 检查清单权限, 读远程清单, type 远程条目 } from './remotes.ts'
 import { 借编号, 还编号, 解析分区登记, 序列化分区登记, type 分区登记 } from './partitions.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
+import { 托盘图标规格, 托盘菜单, 收进托盘文案, 收进托盘要说一声, 用得上菜单栏标题 } from './tray.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
 import { 壳资源, webUiDir } from './paths.ts'
@@ -156,6 +157,13 @@ if (!app.requestSingleInstanceLock()) {
 
 async function 启动(): Promise<void> {
   await app.whenReady()
+
+  /**
+   * **Windows 的通知要靠 AppUserModelID**（`决策 27`）：不设的话 `new Notification` 在那边
+   * 要么不弹、要么以 `electron.app.…` 的名字出现 —— 而「收进托盘说一声」「任务完成」都靠它。
+   * 与打包出来的 `appId`（`com.daluo.desktop`）同一个值，任务栏分组才对得上。
+   */
+  if (process.platform === 'win32') app.setAppUserModelId('com.daluo.desktop')
 
   const 仓库根 = join(__dirname, '..', '..', '..') // dist → desktop → packages → 仓根
   // **按文件系统判定打包态**，不用 `app.isPackaged`：手工组装 .app 时（二进制仍叫 Electron）
@@ -550,6 +558,18 @@ async function 启动(): Promise<void> {
     if (关窗该怎么做({ 有托盘: 托盘 !== null, 正在退出 }) === '隐藏') {
       event.preventDefault()
       主窗口.hide()
+      /**
+       * **Windows 上要说一声**（`决策 27`）：那边托盘图标常被折进溢出区，
+       * 而「关窗 = 退出」是 Windows 用户的老经验 —— 不说一句，用户会以为应用已经关了、
+       * 甚至再启动一次。每次进程只说一次（每回关窗都弹就成了噪音）。
+       */
+      if (收进托盘要说一声({ 平台: process.platform, 本次进程已说过: 收进托盘说过了 })) {
+        收进托盘说过了 = true
+        const 文 = 收进托盘文案()
+        const n = new Notification({ title: 文.title, body: 文.body })
+        n.on('click', 显示主窗口)
+        n.show()
+      }
       return
     }
     if (允许关闭) return
@@ -720,18 +740,25 @@ async function 启动(): Promise<void> {
     }
   }
 
-  /** 托盘图标：拿 App 图标缩到菜单栏尺寸，并标成 template（macOS 会用 alpha 当遮罩、跟随明暗）。 */
+  /**
+   * **托盘图标**（`D-08`，`决策 27` 起两个平台都建）：拿 App 图标缩到托盘区尺寸。
+   * macOS 标 template（用 alpha 当遮罩跟随明暗）；Windows **不能**标 —— 模板图在那边是一片黑，
+   * 而托盘底色不一定是浅色。尺寸/模板由 `tray.ts` 的纯函数按平台给。
+   */
   const 造托盘图标 = (): Electron.NativeImage => {
+    const 规格 = 托盘图标规格(process.platform)
     const 图 = nativeImage.createFromPath(资源.图标Png)
     if (图.isEmpty()) return 图
-    const 小 = 图.resize({ width: 18, height: 18 })
-    小.setTemplateImage(true)
+    const 小 = 图.resize({ width: 规格.尺寸, height: 规格.尺寸 })
+    if (规格.模板) 小.setTemplateImage(true)
     return 小
   }
   const 建托盘 = (): void => {
     try {
       托盘 = new Tray(造托盘图标())
       托盘.on('click', 显示主窗口)
+      // Windows 上双击托盘也回窗口（那边的习惯操作；macOS 双击不会被触发成两条路径）
+      托盘.on('double-click', 显示主窗口)
       刷新托盘(现场空())
     } catch {
       // 造不出托盘不是致命：退回「关窗即退出」的老行为，但别让整个应用起不来
@@ -741,18 +768,31 @@ async function 启动(): Promise<void> {
   const 现场空 = (): 现场 => ({ 在跑回合: 0, 等审批: 0, 任务: [] })
   let 上一刻: 现场 = 现场空()
   let 未查看完成 = 0
+  /** 「收进托盘」的提示**每次进程只说一次**（`决策 27`：每回关窗都弹就成了噪音）。 */
+  let 收进托盘说过了 = false
   const 刷新托盘 = (现在: 现场): void => {
     if (托盘 === null) return
     托盘.setToolTip(托盘标题(现在))
-    // macOS 菜单栏能放文字，但放多了挤；只放"要人管"的那两个数
-    托盘.setTitle(现在.在跑回合 === 0 && 现在.等审批 === 0 ? '' : 托盘标题(现在).replace('大罗 · ', ''))
-    托盘.setContextMenu(Menu.buildFromTemplate([
-      { label: '显示主窗口', click: 显示主窗口 },
-      { type: 'separator' },
-      { label: `在跑 ${String(现在.在跑回合)} 个 · 待审批 ${String(现在.等审批)} 个`, enabled: false },
-      { type: 'separator' },
-      { label: '退出大罗', click: () => { app.quit() } },
-    ] as Parameters<typeof Menu.buildFromTemplate>[0]))
+    // `Tray.setTitle` 是 macOS 专属 API；Windows 的托盘图标下面没有文字位，调它是白调
+    if (用得上菜单栏标题(process.platform)) {
+      // macOS 菜单栏能放文字，但放多了挤；只放"要人管"的那两个数
+      托盘.setTitle(现在.在跑回合 === 0 && 现在.等审批 === 0 ? '' : 托盘标题(现在).replace('大罗 · ', ''))
+    }
+    const 动作: Record<string, () => void> = {
+      显示主窗口,
+      退出: () => { app.quit() },
+    }
+    托盘.setContextMenu(Menu.buildFromTemplate(
+      托盘菜单(现在).map((项) => {
+        if (项.分隔 === true) return { type: 'separator' as const }
+        const 回调 = 项.动作 === undefined ? undefined : 动作[项.动作]
+        return {
+          label: 项.标签 ?? '',
+          enabled: 项.禁用 !== true,
+          ...(回调 === undefined ? {} : { click: 回调 }),
+        }
+      }) as Parameters<typeof Menu.buildFromTemplate>[0],
+    ))
   }
   const 刷徽标 = (现在: 现场): void => {
     const n = 徽标数字(现在, 未查看完成)
@@ -802,7 +842,13 @@ async function 启动(): Promise<void> {
     })()
   }
 
-  if (process.platform === 'darwin') {
+  /**
+   * **托盘两个平台都建**（`决策 27`）：macOS 是菜单栏常驻，Windows 是通知区图标。
+   * 只在 macOS 建的那版有个说不通的后果 —— 同一份代码，macOS 关窗 = 收进托盘（活儿继续跑），
+   * Windows 关窗 = 退出进程（活儿被掐），而 `D-08` 的整个理由就是「别把长任务掐死」。
+   * 轮询跟着托盘走（没有托盘就没有地方显示现场，也就不必轮询）。
+   */
+  if (process.platform === 'darwin' || process.platform === 'win32') {
     建托盘()
     if (托盘 !== null) {
       轮询 = setInterval(一分钟一轮, 1500)

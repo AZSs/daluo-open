@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { buildDesktop } from './build-desktop.ts'
+import { runNpm } from './npm-run.ts'
 
 const 仓根 = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -35,7 +36,10 @@ interface 冒烟结果 {
   窗口标题: string
   /** `D-09`：最近项目（落 userData；冒烟里至少记下当前根）。 */
   最近项目: string[]
-  /** `D-08`：托盘是否建成（macOS 上应为 true）。 */
+  /**
+   * `D-08`：托盘是否建成。**两个平台都应为 true**（`决策 27` 起 Windows 也建；
+   * 修之前这里写着「macOS 上应为 true」，于是 Windows 上「没托盘」被判成正常）。
+   */
   托盘: boolean
   /** `D-08`：托盘标题（空闲时就是产品名）。 */
   托盘标题: string
@@ -153,10 +157,22 @@ async function 准备桩模型(): Promise<{ home: string; workspace: string; clo
 
 async function main(): Promise<void> {
   // 前端产物是桌面端读的那一份；不先重建会跑到旧 UI（P2-1 实测：Dock 新页签没进 dist）
-  execFileSync('npm', ['run', 'build', '--workspace=@daluo/web'], { cwd: 仓根, stdio: 'inherit' })
+  /**
+   * **走 `runNpm`**（`U-42`）：裸 `execFileSync('npm', …)` 在 Windows 上 ENOENT（那边是 `npm.cmd`），
+   * 而 `execFileSync('npm.cmd', …)` 又是 EINVAL（Node 20+ 不许无 shell 跑 `.cmd`）——
+   * 这条修之前 `npm run desktop:smoke` 在 Windows 上一行都跑不到，于是「托盘只在 macOS 建」
+   * 这种平台缺陷没有任何真机闸能发现。`scripts/npm-run.ts` 早就有绕过 shell 的写法，直接用它。
+   */
+  runNpm(['run', 'build', '--workspace=@daluo/web'], 仓根)
   await buildDesktop()
 
-  const 可执行 = join(仓根, 'node_modules', '.bin', 'electron')
+  /**
+   * Windows 上 `node_modules/.bin/electron` 是 **`electron.cmd` 批处理**（没有可执行位这种概念），
+   * `spawn` 直接跑它会 ENOENT/EINVAL ——；真正的二进制在 `node_modules/electron/dist/electron.exe`。
+   */
+  const 可执行 = process.platform === 'win32'
+    ? join(仓根, 'node_modules', 'electron', 'dist', 'electron.exe')
+    : join(仓根, 'node_modules', '.bin', 'electron')
   if (!existsSync(可执行)) throw new Error('没装 electron：在仓根跑 `npm install`')
   const 应用 = join(仓根, 'packages', 'desktop', 'dist')
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -252,7 +268,9 @@ async function main(): Promise<void> {
       env,
       cwd: 要干净工作区 ? 干净工作区 : 仓根,
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
+      // **Windows 不许 `detached`**（`U-41`）：那边它是 `DETACHED_PROCESS`，子进程的标准句柄
+      // 收不到字节 ⇒ 这行输出（`DESKTOP_SMOKE …`）永远读不回来，冒烟会一律报「没拿到结果」。
+      detached: process.platform !== 'win32',
     })
     子进程.stdout.setEncoding('utf8')
     子进程.stderr.setEncoding('utf8')
@@ -262,7 +280,12 @@ async function main(): Promise<void> {
     const 超时 = setTimeout(() => {
       超时了 = true
       // 整组收：只 kill 主进程会留下 GPU/渲染 helper（实测攒出 8–9 个孤儿，见交接文档）
-      try { process.kill(-子进程!.pid!, 'SIGKILL') } catch { 子进程!.kill('SIGKILL') }
+      // Windows 没有进程组（`process.kill(-pid)` 直接抛）：靠 `taskkill /T` 收整棵树
+      if (process.platform === 'win32') {
+        try { execFileSync('taskkill', ['/PID', String(子进程!.pid!), '/T', '/F'], { stdio: 'ignore', timeout: 10_000 }) } catch { /* 已经退干净了 */ }
+      } else {
+        try { process.kill(-子进程!.pid!, 'SIGKILL') } catch { 子进程!.kill('SIGKILL') }
+      }
     }, 90_000)
     退出码 = await new Promise<number | null>((resolve退出) => {
       子进程!.once('exit', (码) => { resolve退出(码) })
@@ -324,7 +347,7 @@ async function main(): Promise<void> {
     [结果.窗口数 === 1, `启动页没关（窗口数 ${String(结果.窗口数)}，应为 1）`],
 
     // ── D-08 后台在场感 ──
-    [结果.托盘 === true, `托盘没建成（托盘 = ${String(结果.托盘)}）`],
+    [结果.托盘 === true, `托盘没建成（托盘 = ${String(结果.托盘)}）——两个平台都该建（AC-75）`],
     [结果.托盘标题.startsWith('大罗'), `托盘标题应以产品名开头，实际 ${JSON.stringify(结果.托盘标题)}`],
     [结果.现场结论 === 'ok', `现场取数失败：${String(结果.现场结论)}（内部请求缺 Host 会 403）`],
     [接口们.length === 4, `接口状态应报 4 条，实际 ${String(接口们.length)} 条`],
