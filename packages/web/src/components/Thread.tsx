@@ -385,6 +385,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
               data={改动}
               session={session}
               onViewChanges={onViewChanges}
+              {...(onOpenFile === undefined ? {} : { onOpenFile })}
               onUndone={() => undefined}
             />
           ) : null}

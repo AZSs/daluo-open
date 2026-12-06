@@ -386,6 +386,12 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 .edit-files { border-top: 1px solid var(--border); padding: 3px 0; max-height: 300px; overflow: auto; }
 .edit-row { display: flex; align-items: baseline; gap: 8px; padding: 5px 11px; font-size: 12.2px; }
 .edit-row:hover { background: var(--panel-2); }
+/* 决策 96：可点的那一行是 button（键盘 Enter/Space 也能开），长得仍是一行 */
+button.edit-row {
+  width: 100%; background: transparent; border: 0; text-align: left; color: inherit;
+  font-family: inherit; cursor: pointer;
+}
+button.edit-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .edit-name { font-family: var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .edit-name.done { color: var(--text-2); }
 .edit-dir { font-family: var(--mono); color: var(--text-3); font-size: 11.3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

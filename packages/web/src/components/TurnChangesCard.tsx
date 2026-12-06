@@ -1,13 +1,15 @@
 import { useState } from 'react'
 
 import { commitTurnChanges, undoTurnChanges, type TurnChangeTurnData } from '../api.ts'
-import { 已撤销标题, 撤销确认文案, 改动标题, 文件增删文本, 状态字样, 被拒文案, 增删分段, 增删文本 } from '../turnChangesText.ts'
+import { 已撤销标题, 撤销确认文案, 改动标题, 文件增删文本, 点文件要打开什么, 状态字样, 被拒文案, 增删分段, 增删文本 } from '../turnChangesText.ts'
 
 interface 卡Props {
   readonly data: TurnChangeTurnData
   readonly session: string
   /** 点「查看变更」→ 右栏「变更」页签（真 git diff，和这里的数字同一份事实）。 */
   readonly onViewChanges?: () => void
+  /** 点某一行的文件 → 右栏打开它（决策 96；与工具卡「看文件」同一条通道，App 负责开 dock）。缺省 = 行不可点。 */
+  readonly onOpenFile?: (path: string, line: number) => void
   /** 撤销成功后让父组件重取（卡改态，工作区已回退）。 */
   readonly onUndone: () => void
 }
@@ -85,7 +87,7 @@ export function 提交面板({ 文件数, 消息, 提交中, 结果, 错误, on�
   )
 }
 
-export function TurnChangesCard({ data, session, onViewChanges, onUndone }: 卡Props) {
+export function TurnChangesCard({ data, session, onViewChanges, onOpenFile, onUndone }: 卡Props) {
   // 用户定稿「默认展开」：进页面就能看到逐文件，不必再点一下
   const [展开, set展开] = useState(true)
   const [确认中, set确认中] = useState(false)
@@ -172,8 +174,9 @@ export function TurnChangesCard({ data, session, onViewChanges, onUndone }: 卡P
           <div className="edit-files">
             {data.files.map((file) => {
               const { 名, 目录 } = 拆路径(file.path)
-              return (
-                <div className="edit-row" key={file.path}>
+              const 打开 = 点文件要打开什么(file)
+              const 内容 = (
+                <>
                   <span className={已撤销 ? 'edit-name done' : 'edit-name'}>{已撤销 ? `${状态字样(file.status)} · ${名}` : 名}</span>
                   <span className="edit-dir">{目录}</span>
                   <span className="edit-fstat">
@@ -184,7 +187,22 @@ export function TurnChangesCard({ data, session, onViewChanges, onUndone }: 卡P
                       </>
                     )}
                   </span>
-                </div>
+                </>
+              )
+              // 决策 96：点一行就在右栏打开它（与工具卡「看文件」同一条通道 onOpenFile：
+              // App 负责开 dock 并切到「文件」页签，Preview 自己对图片/文本/二进制各有真分支）
+              return onOpenFile === undefined || 打开 === null ? (
+                <div className="edit-row" key={file.path}>{内容}</div>
+              ) : (
+                <button
+                  type="button"
+                  className="edit-row"
+                  key={file.path}
+                  title={`在右栏打开 ${file.path}`}
+                  onClick={() => { onOpenFile(打开.path, 打开.line) }}
+                >
+                  {内容}
+                </button>
               )
             })}
           </div>
@@ -202,7 +220,7 @@ export function TurnChangesCard({ data, session, onViewChanges, onUndone }: 卡P
           ) : null}
           <div className="edit-foot">
             {data.denied > 0 ? <span>{被拒文案(data.denied)}。 </span> : null}
-            {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点「查看变更」→ 右栏「变更」页签，看每个文件的真 diff。'}
+            {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点任意一行 → 右栏打开这个文件；要整轮的 diff 点「查看变更」。'}
           </div>
         </>
       ) : null}
