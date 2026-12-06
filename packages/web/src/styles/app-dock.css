@@ -129,7 +129,10 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .dock-search { margin: 2px 10px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); padding: 5px 8px; }
 .dock-search kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; background: var(--panel); color: var(--text-3); }
 
-.dock-body.files, .dock-body.diff, .dock-body.term { padding: 0; overflow: hidden; }
+.dock-body.files, .dock-body.changes, .dock-body.term { padding: 0; overflow: hidden; }
+/* 视图修饰类的名字是**视图名**（决策 97）：变更页签叫 `changes` 而**不是** `diff` —— 后者是内容类
+   （旧的行内 diff 块），同名会被 `.diff { max-height: 46% }` 一类遗留规则命中，把整块压到 46%。 */
+.dock-body.changes { font-family: var(--mono); font-size: 11px; }
 .files-wrap { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
 .files-wrap.split .tree-pane { flex: 0 0 176px; width: 176px; border-right: 1px solid var(--border); }
 .files-wrap.single .tree-pane { flex: 1 1 0; }
@@ -213,16 +216,6 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .st.A, .st.\? { color: var(--green); }
 .st.D { color: var(--red); }
 .st.R { color: var(--accent); }
-.diff {
-  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto;
-  border-top: 1px solid var(--border); padding: 4px 0; font-family: var(--mono); font-size: 11px; margin-top: 4px;
-}
-.diff-head {
-  display: flex; align-items: center; gap: 8px; padding: 4px 10px; flex: 0 0 auto;
-  border-bottom: 1px solid var(--border); background: var(--panel-2); font-size: 11px;
-}
-.diff-head .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
-.diff .hunk { display: block; color: var(--text-3); padding: 2px 10px; }
 .dl { display: flex; }
 .dn { width: 28px; flex: 0 0 28px; text-align: right; padding-right: 6px; color: var(--text-3); user-select: none; font-size: 10px; }
 .dc { white-space: pre; padding-left: 8px; }
@@ -352,7 +345,8 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 /* ── 变更阅读器（`D-24`）────────────────────────────── */
 /* 方向头：分支 → 工作树。用极淡的箭头，不抢眼但能说清「在看哪一侧」。 */
 .changes.reader .changes-head .arrow { color: var(--text-3); font-size: 12px; }
-.diff-sections { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+/* **列表区必须自己认领剩余高度**：只写 `min-height: 0` 的 auto 基准在矮面板里会被压成 0（决策 97）。 */
+.diff-sections { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto; }
 .diff-section { border-bottom: 1px solid var(--border); }
 .diff-section .section-head {
   display: flex; align-items: center; gap: 6px; width: 100%;
@@ -365,6 +359,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .diff-section.open .section-head { background: var(--panel-2); }
 .diff-section .diff-body { padding: 0 0 6px; }
 .diff-section .hunk-note { font-size: 11px; color: var(--text-3); }
+.diff-section .hunk { display: block; color: var(--text-3); padding: 2px 10px; }
 .more-lines {
   display: block; width: 100%; padding: 6px 10px; margin-top: 2px;
   background: transparent; border: 0; border-top: 1px dashed var(--border);

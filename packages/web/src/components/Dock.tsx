@@ -589,7 +589,7 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
       )
     }
     return (
-      <div className="dock-body diff">
+      <div className="dock-body changes">
         <ChangesTab
           facts={facts}
           factsError={gitError}
@@ -707,7 +707,9 @@ export function Dock({ collapsed, onToggle, changesSignal, openFileSignal = null
         )}
       </div>
 
-      <div className={`dock-body-wrap ${tab}`}>{页签内容(tab)}</div>
+      {/* 视图修饰类用**视图名**：变更页签是 `changes`，不是 `diff`（`diff` 是内容类，同名会被
+          遗留的 `.diff { max-height: 46% }` 命中 —— 决策 97 / `spec/web-ui-history.md` 演进）。 */}
+      <div className={`dock-body-wrap ${tab === 'diff' ? 'changes' : tab}`}>{页签内容(tab)}</div>
 
       <div className="dock-footer">
         <button className="status-line" title={facts?.root ?? '工作区'} onClick={() => { 切到类型('diff') }}>
