@@ -92,6 +92,28 @@ describe('闭包的边界（越界相对导入 = 违规，不是静默跳过）'
     const v = 判定外壳导入('web', "import { x } from '../core/src/x.ts'\n", 'w.ts')
     expect(v.some((x) => x.why.includes('相对路径跨包导入'))).toBe(true)
   })
+
+  /**
+   * **根的分隔符与 `resolve` 的产物不一致**（Windows 上必现，2026-12-06 修的那条）：
+   * 前缀用 `/` 拼、`node:path.resolve` 在 Windows 上给 `\` ⇒ 每条相对导入都判成越界 ⇒ 闭包只剩入口 1 个文件，
+   * 闸以 exit 2（「闸失效」）收场。当时的表现是整条闸在 Windows 上必红，且报的话是「策展面闭包只有 1 个文件」，
+   * 看着像仓里的策展面塌了、其实**是闸自己坏了**。
+   * 这条判据把根换成另一种分隔符再走一遍闭包 —— POSIX 上是恒真（无 `\` 可换），Windows 上就是回归见证。
+   */
+  it('★ 根用另一种分隔符给（`\\` ↔ `/`）⇒ 闭包照样跟得进去（闸不许因平台而失效）', () => {
+    const 根 = mkdtempSync(join(tmpdir(), 'daluo-sdk-sep-'))
+    try {
+      mkdirSync(join(根, 'src'), { recursive: true })
+      writeFileSync(join(根, 'src', 'index.ts'), "export { a } from './a.ts'\n")
+      writeFileSync(join(根, 'src', 'a.ts'), 'export const a = 1\n')
+      const 另一分隔符 = join(根, 'src').replace(/\\/gu, '/')
+      const r = 闭包(join(根, 'src', 'index.ts'), 另一分隔符)
+      expect(r.文件s, '分隔符不同不该让根内文件被判成越界').toHaveLength(2)
+      expect(r.越界 ?? []).toEqual([])
+    } finally {
+      rmSync(根, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+    }
+  })
 })
 
 describe('外壳导入面', () => {

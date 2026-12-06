@@ -98,15 +98,27 @@ export function createGitCommitTool(config: GitCommitToolConfig): Tool {
       }
       return 目录
     })()
+    /**
+     * 这个钩子文件「算数」吗。
+     *
+     * POSIX 上按**可执行位**（git 自己也是这个口径：没有 `+x` 的钩子根本不跑）；
+     * Windows 上**没有 POSIX 权限位**——`chmod 0o755` 只翻只读位，`statSync().mode & 0o111` 恒为 0，
+     * 于是 husky / `core.hooksPath` 的静默失败会被归成「git 没给原因」（`check:verify-tools` 的
+     * `git-commit-hook-attribution` 在 Windows 上就是这么红的）。Git for Windows 用自带 sh 执行钩子，
+     * **只要文件在就会跑**，所以那边按「文件在」算——这不是放宽，而是按平台的实际执行规则判。
+     */
+    const 钩子算数 = (目录: string, 钩子: string): boolean => {
+      const 路径 = `${目录}/${钩子}`
+      try {
+        if (!existsSync(路径)) return false
+        return process.platform === 'win32' || (statSync(路径).mode & 0o111) !== 0
+      } catch {
+        return false
+      }
+    }
     // **点名是哪个钩子**（模型据此知道去改什么）；stderr 提到哪个就用哪个，否则报实际存在的那些
     const 命中钩子 = 钩子名.filter((h) =>
-      stderr.includes(h) || 钩子目录们.some((d) => {
-        try {
-          return existsSync(`${d}/${h}`) && (statSync(`${d}/${h}`).mode & 0o111) !== 0
-        } catch {
-          return false
-        }
-      }),
+      stderr.includes(h) || 钩子目录们.some((d) => 钩子算数(d, h)),
     )
     const 存在钩子 = 命中钩子.length > 0
     // 静默失败（stderr 空）才算；有 stderr 时必须它自己提到钩子

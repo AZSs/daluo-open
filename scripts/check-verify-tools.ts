@@ -22,21 +22,26 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { gitSpawnEnv } from '../packages/core/src/git/spawn-env.ts'
 
 /**
  * 至少跑成多少条才算「闸真的验了东西」（防止前置条件不足时在空集上通过）。
  *
- * **定这个数的依据**（不是拍脑袋）：共 20 条；源码里声明了「可跳过」分支的有 **5** 条
+ * **定这个数的依据**（不是拍脑袋）：共 20 条；源码里声明了「可跳过」分支的有 **7** 条
  * （`read-file` 要某文件在、`session-read` 要会话日志、`bash-grandchild` 要能取 `ps`、
- * `repo-graph` 两条要代码图索引）—— 新克隆上 **15 条通过是合法的**。
- * 所以下限取 15（= 最坏合法值），真正塌陷（≤14）仍然 `exit 2`。
+ * `repo-graph` 两条要代码图索引、`write-file-dangling-symlink` 要能建软链、`write-file-umask` 要 POSIX 权限位）
+ * —— 最坏合法情况（新克隆 + Windows 默认无 Developer Mode）下 **13 条通过是合法的**。
+ * 所以下限取 13，真正塌陷（≤12）仍然 `exit 2`。
+ *
+ * 后两条是 2026-12-06 补的：闸的入口判据在 Windows 上恒假（`file://${argv[1]}` 拼不出 `import.meta.url`），
+ * 于是这条闸在 Windows 上**从来没真跑过**；修好入口判据后它们当场现形——两条都是平台事实，不是缺陷。
  *
  * **这个数由测试盯着**（`check-verify-tools.test.ts` 会**重算**可跳过的条数并与下限比）：
  * 以后谁再引入一条可跳过分支而没调下限，测试会红 —— 下限不许靠人记。
  */
-export const MIN_通过 = 15
+export const MIN_通过 = 13
 
 export interface 检查结果 {
   id: string
@@ -226,7 +231,18 @@ export const 检查们: readonly 检查[] = [
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')
       const 链 = join(d, 'dangling.txt')
-      symlinkSync(join(d, 'nowhere.txt'), 链)
+      try {
+        symlinkSync(join(d, 'nowhere.txt'), 链)
+      } catch (error) {
+        /**
+         * **建不出软链 = 前置条件不满足，不是工具的缺陷**（Windows 上默认要 Developer Mode / 管理员才有
+         * `SeCreateSymbolicLinkPrivilege`，报 `EPERM`）。如实记成跳过 —— 跳过的条目这一条**这次没验到**，
+         * 与「验过了、通过了」分开报（本闸的既有口径）。
+         */
+        const 码 = (error as { code?: string }).code ?? ''
+        if (码 === 'EPERM' || 码 === 'EACCES') return { 跳过: `这台机器建不出软链（${码}，Windows 需 Developer Mode）` }
+        throw error
+      }
       const r = await writeFileTool.run({ path: 链, content: 'X' })
       const 还在 = lstatSync(链).isSymbolicLink()
       return { 通过: r.kind === 'error' && 还在, 证据: `kind=${r.kind} 仍是链=${String(还在)}` }
@@ -250,6 +266,12 @@ export const 检查们: readonly 检查[] = [
     id: 'write-file-umask',
     名: 'write 覆盖后权限不受 umask 影响',
     跑: async () => {
+      /**
+       * **Windows 没有 POSIX 权限位**（`process.umask` 只影响新文件的只读位，`statSync().mode & 0o777`
+       * 恒读成 666/444）⇒ 这条在 win32 上**验不了**，如实记跳过，不伪造成「通过」也不当成缺陷。
+       * 工具那边（`write-file` 里的 `mode` 保留）仍由 POSIX CI 与单测盯着。
+       */
+      if (process.platform === 'win32') return { 跳过: 'Windows 没有 POSIX 权限位（umask/mode 读不出真值）' }
       const { writeFileTool } = await import('../packages/core/src/agent/tools/write-file.ts')
       const d = 临时目录('daluo-v-')
       const f = join(d, 'm.sh')
@@ -505,6 +527,13 @@ async function main(): Promise<void> {
   console.log(`✓ 工具真机验收通过（${String(通过.length)} 条）`)
 }
 
-if (import.meta.url === `file://${process.argv[1] ?? ''}`) {
+/**
+ * 只在**被直接执行**时跑闸（判据要 `import` 本模块拿纯函数）。
+ * 用 `pathToFileURL` 比绝对 URL 比较——按 `file://${argv[1]}` 或 `new URL(argv[1],'file:')` 拼在 Windows 上恒假
+ * （argv[1] 是 `D:\...`，拼出来是 `file://D:\...` / `d:/...`，而 `import.meta.url` 是 `file:///D:/...`），
+ * 那会让 `npm run check:xxx` 在 Windows 上**静默什么都不做**、退出码照样 0——
+ * 2026-12-06 `check:gates` 一次抓到 8 个闸都是这个形状（它们全被判「塞了违规样本却拿到 0」）。
+ */
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main()
 }
