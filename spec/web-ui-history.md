@@ -2885,7 +2885,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 | 按钮 | 有 `permissionOptions` 就**照它渲染**（`optionId` + `label`，`deny` 红、`allow-once` 主按钮，`modify` 打开改后批准）；没有就退回「拒绝 / 改后批准? / 允许执行」。应答 `POST /answer {session,id,allow|optionId|modifiedInput}` |
 | 改后批准 | `allowModify` 为真时展开 JSON 编辑框（预填 `ask.input`），提交前本地 parse 失败即拦下（不把坏 JSON 发给服务端） |
 | 危险命令 | 红档 + 「我确认，执行」类按钮由 `permissionOptions` 文案决定；**不做输入命令名二次确认**（用户定稿） |
-| 提问卡 | **内联在消息流**（`QuestionCard`，属于这一轮对话、不挡输入）：单选点一项即答（`{answer:label, selected:[label]}`）、多选勾选 + 显式「提交这 N 项」（`{selected}`），自由输入 Enter 提交（`{answer}`） |
+| 提问卡 | **内联在消息流**（`QuestionCard`，属于这一轮对话、不挡输入）**（2026-12-06 翻面：提问卡改为钉在输入卡上方、流里只留一行占位，见决策 95）**：单选点一项即答（`{answer:label, selected:[label]}`）、多选勾选 + 显式「提交这 N 项」（`{selected}`），自由输入 Enter 提交（`{answer}`） |
 | 排队 | 权限卡只显示第一条，右上写「还有 N 个等待确认」；左侧会话行由 `/sessions` 的 `waiting` 标 `!`（模块 3 已有） |
 | 过期/失效 | 应答 409（没在跑/已被应答/来晚了）⇒ 本地记为失效：**灰色卡留在消息流**（原因 + 时间 + 原问题），且**不再弹同一张审批卡**（否则「点了没反应」）；投影里的 ask 仍在，直到真实 `ask/answered` 落盘 |
 | 多标签/重连 | ask 来自投影，SSE 重连/刷新后自动恢复；无本地「已答」状态 |

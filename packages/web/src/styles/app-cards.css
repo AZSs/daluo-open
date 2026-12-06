@@ -107,6 +107,21 @@
 }
 .ask .foot .muted { color: var(--text-3); font-size: 11px; }
 
+/* 决策 95：提问卡钉在输入卡上方（列宽与 .perm 一致），消息流里只留一行灰字占位 */
+.ask-pinned { max-width: 812px; margin: 0 auto 10px; }
+.ask-pinned .ask { margin: 0; }
+.ask-pinned-more { margin-top: 6px; font-size: 11.5px; color: var(--text-3); text-align: right; }
+.ask-moved {
+  display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 8px 12px;
+  border: 1px dashed var(--border); border-radius: 12px; font-size: 12.5px; color: var(--text-3);
+}
+.ask-moved .g { color: var(--accent); }
+.ask-moved .q {
+  flex: 1; min-width: 0; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ask-moved .to { margin-left: auto; white-space: nowrap; }
+
 /* ── 模块 7：设置（整页 · 多套提供方 · 权限档） ──────────── */
 .settings { flex: 1; display: flex; min-height: 0; background: var(--bg); }
 .set-nav {
