@@ -10,6 +10,7 @@ import type { ThreadState } from '../useThread.ts'
 import { PermissionBar, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
+import { ComposerStatus } from './ComposerStatus.tsx'
 import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
 import { ModBand } from './ModBand.tsx'
 import { GoalBar } from './GoalBar.tsx'
@@ -97,7 +98,6 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
   const [水位, set水位] = useState<number | undefined>(undefined)
   /** 服务端口径的运行阶段（`post` = 只剩记忆提取/上下文上报）；undefined = 老服务端。 */
   const [阶段, set阶段] = useState<'model' | 'tools' | 'post' | undefined>(undefined)
-  const [seconds, setSeconds] = useState(0)
   const busy = sending || running
   // 409（来晚了/回合已结束）的确认留痕：用户定稿「过期卡留在消息流里可追溯」。
   const [expired, setExpired] = useState<readonly ExpiredAsk[]>([])
@@ -134,16 +134,6 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
     lastTurns.current = count
     el.scrollTop = el.scrollHeight
   }, [thread.view, thread.liveText])
-
-  useEffect(() => {
-    if (!busy) return
-    const id = setInterval(() => {
-      setSeconds((value) => value + 1)
-    }, 1000)
-    return () => {
-      clearInterval(id)
-    }
-  }, [busy])
 
   // 轮询服务端的真实运行态：进入页面时若已在跑（别处发起）也能显示「运行中」，
   // 跑完了无论本地请求有没有回来都会收掉，并重取一次投影把最后一条消息补上。
@@ -209,7 +199,6 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
       return
     }
     setDraft('')
-    setSeconds(0)
     setSending(true)
     void onSend(trimmed, images).finally(() => {
       setSending(false)
@@ -395,13 +384,7 @@ export function ConversationView({ title, session, thread, onToggleTheme, onSend
         {queueError === null ? null : <div className="q-error standalone">{queueError}</div>}
 
         {busy ? (
-          <div className="composer-status">
-            <span className="g g-run">◌</span> 运行中 · {seconds}s
-            <span style={{ marginLeft: 'auto' }}>
-              {permissions.length > 1 ? `还有 ${String(permissions.length)} 个等待确认` : ''}
-              {(thread.view?.inbox.pending.length ?? 0) === 0 ? null : ` · 排队 ${String(thread.view?.inbox.pending.length)} 条`}
-            </span>
-          </div>
+          <ComposerStatus 等待确认={permissions.length} 排队={thread.view?.inbox.pending.length ?? 0} />
         ) : null}
 
         {/* 插件 mod 带（`X-03`）：与 TUI 的输入框上方状态带同位置 */}
