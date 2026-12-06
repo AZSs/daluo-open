@@ -18,6 +18,15 @@ import { join } from 'node:path'
 import { atomicWriteFile } from './storage/atomic-file.ts'
 
 /**
+ * 模型条目能声明的输入类型（`spec/web-ui.md` 决策 92）。只有两种：大罗的传输层目前只认
+ * 「文本 part」与「`image_url` part」（`client.ts` 的 `ChatContentPart`），多列一种就是假能力。
+ */
+export type ModelInputType = 'text' | 'image'
+
+/** 规范顺序（归一化、面板渲染、比较都按它）——顺序是**声明**的一部分还是噪声？是噪声，所以钉死。 */
+const MODEL_INPUT_TYPES: readonly ModelInputType[] = ['text', 'image']
+
+/**
  * 一个模型条目（spec/web-ui.md 决策 64，2026-09-19 用户指定参考图）。
  *
  * **为什么要有它**：提供方级的那**一个** `contextWindowTokens` 装不下「同一端点下 1M 与 128k 两个模型」——
@@ -32,8 +41,20 @@ export interface ProviderModelEntry {
    * **这个模型支不支持图像输入**（spec/mcp-client.md 决议节）。缺省 undefined = 没声明 ⇒ **不发图**（fail-closed）。
    * 为什么放模型条目：视觉是模型属性——同一条 provider 下的模型可以一个能看图、一个不能；
    * 放在提供方级会在「换模型」时把能力位也带错（codex 也是每模型一个 `InputModality::Image`）。
+   *
+   * **2026-12-06 起是旧位**（spec/web-ui.md 决策 92）：新的声明位是 `inputTypes`（成对勾选要能表达
+   * 「文本 / 图片」两格，一个 boolean 表达不了）。这里**继续照读**——手改过的老配置不该因为一次
+   * 面板保存就丢掉能力位；写入统一走 `inputTypes`（`vision` 只读不写，避免两处真相）。
    */
   vision?: boolean
+  /**
+   * **输入类型声明**（spec/web-ui.md 决策 92，2026-12-06 用户指定 dsh 参考图）：`text` / `image`，
+   * 至少一种，缺省不写 = 继承提供方（`ProviderEntry.vision`）。面板的「输入类型」两格就是它。
+   *
+   * 口径（与 dsh 的 `inputModalities` 同款）：这是**能力声明**——`image` 在里面 ⇒ 图随请求发送
+   * （`LlmClient.supportsVision`）；不勾 `text` 只表达「上游模型不收文本」，不改发送（大罗每轮都带文本）。
+   */
+  inputTypes?: ModelInputType[]
   /**
    * **token 密度**：1 个 token 约等于多少字符（`spec/token-meter.md` §Solution 3，`P1-28`）。
    * 缺省不声明 ⇒ 回落提供方级 / 仓库缺省 4（`context-budget.ts` 的既有近似）。
@@ -113,6 +134,28 @@ export function normalizeCharsPerToken(raw: unknown): string | undefined {
   if (!Number.isFinite(n) || n <= 0 || n > 64) return undefined
   return s
 }
+/**
+ * 输入类型归一化（`spec/web-ui.md` 决策 92）：只收 `text`/`image`、按 `MODEL_INPUT_TYPES` 的规范顺序、
+ * 去重；**一个都不剩就是没声明**（返回 undefined ⇒ 继承提供方，而不是「一个都不支持」那种空列表）。
+ *
+ * 为什么不 fail loud：这是**声明**，坏值只影响「要不要发图」这一格，而配置是用户可以手改的文件——
+ * 一行写错不该让整份配置读不出来（`normalizeProviderModels` 从头到尾都是这个口径）。
+ */
+export function normalizeInputTypes(raw: unknown): ModelInputType[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out = MODEL_INPUT_TYPES.filter((t) => raw.includes(t))
+  return out.length === 0 ? undefined : [...out]
+}
+
+/**
+ * 一个模型条目**自己声明的**图片能力：`inputTypes` 优先，`vision` 是旧位（2026-12-06 前的配置）。
+ * undefined = 这一条没声明（交给上面那层，即提供方级 `vision`）。
+ */
+export function modelVisionOf(entry: ProviderModelEntry): boolean | undefined {
+  if (entry.inputTypes !== undefined) return entry.inputTypes.includes('image')
+  return entry.vision
+}
+
 export function normalizeProviderModels(raw: unknown): ProviderModelEntry[] {
   if (!Array.isArray(raw)) return []
   const out: ProviderModelEntry[] = []
@@ -127,6 +170,9 @@ export function normalizeProviderModels(raw: unknown): ProviderModelEntry[] {
     if (合法窗口 !== '') entry.contextWindowTokens = 合法窗口
     // 视觉位过白名单（归一化器是白名单：不显式搬一次就会**静默丢掉**——判据当场抓到过）
     if (typeof m.vision === 'boolean') entry.vision = m.vision
+    // 输入类型（决策 92）：同一张白名单——面板把它当真相回传，不搬就会在保存那一下丢掉
+    const types = normalizeInputTypes(m.inputTypes)
+    if (types !== undefined) entry.inputTypes = types
     // token 密度同理（同一个白名单陷阱）：坏值丢掉而不是报错
     const 密度 = normalizeCharsPerToken(m.charsPerToken)
     if (密度 !== undefined) entry.charsPerToken = 密度
@@ -174,24 +220,42 @@ export function charsPerTokenForModel(provider: ProviderEntry | undefined, model
 }
 
 /**
+ * 这个模型声明的**输入类型**（`spec/web-ui.md` 决策 92）：**模型级 `inputTypes` > 模型级旧位 `vision`
+ * > 提供方级 `vision` > undefined（一个都没声明）**。
+ *
+ * 与 `visionForModel` 是同一件事的两面：这里回「声明了哪几种」（面板要画两个勾），
+ * 它回「能不能看图」（发送闸只关心这一位）。两者共用同一个查找序，别各写一份。
+ */
+export function inputTypesForModel(provider: ProviderEntry | undefined, model: string | undefined): ModelInputType[] | undefined {
+  if (provider === undefined) return undefined
+  const name = (model ?? '').trim()
+  if (name !== '') {
+    const hit = (provider.models ?? []).find((m) => m.name === name && m.enabled !== false)
+    if (hit !== undefined) {
+      if (hit.inputTypes !== undefined) return [...hit.inputTypes]
+      if (hit.vision !== undefined) return hit.vision ? ['text', 'image'] : ['text']
+    }
+  }
+  if (provider.vision !== undefined) return provider.vision ? ['text', 'image'] : ['text']
+  return undefined
+}
+
+/**
  * 这个模型声明了图片输入没有（2026-11-05 用户裁定「本模型不支持图片」的发送闸用的就是它）。
  *
- * 口径：**当前提供方下该模型的 `vision` > 当前提供方的 `vision` > false（fail-closed）**——
+ * 口径：**当前提供方下该模型自己的声明 > 当前提供方的 `vision` > false（fail-closed）**——
  * 与 CLI 生成 `DALUO_LLM_VISION_MODELS` / `DALUO_LLM_VISION` 同源（`cli/user-config.ts`），
  * 也与「换模型 = 在同一个连接上换 model」这条实际发送语义一致：连接还是当前提供方那条，
  * 能力位就该在当前提供方里找。**模型级优先**的理由和窗口一样：视觉是模型属性，同一家可以一个能看、一个不能。
  * `undefined` 只用于「用户配置里一个提供方都没有」——交给调用方退回运行连接自己的能力位。
  * 只认**启用**的条目：关掉的模型不该还能凭它影响提示。
+ *
+ * 2026-12-06 起「模型自己的声明」有两种写法（`inputTypes` 新位 / `vision` 旧位），
+ * 查找序只有一份（`inputTypesForModel`）——这里只是它的一半（`image` 在不在）。
  */
 export function visionForModel(provider: ProviderEntry | undefined, model: string | undefined): boolean | undefined {
   if (provider === undefined) return undefined
-  const name = (model ?? '').trim()
-  if (name !== '') {
-    const hit = (provider.models ?? []).find((m) => m.name === name && m.enabled !== false)
-    if (hit?.vision !== undefined) return hit.vision === true
-  }
-  if (provider.vision !== undefined) return provider.vision === true
-  return false
+  return inputTypesForModel(provider, model)?.includes('image') ?? false
 }
 
 /** 当前提供方（**唯一规则**：activeProviderId 指的那条；缺省/悬空时取第一条）。 */

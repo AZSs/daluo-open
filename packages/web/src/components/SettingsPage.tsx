@@ -3,12 +3,17 @@ import { 全局槽位注册表 } from '../pluginClient/registry.ts'
 
 import {
   fetchPlugins, fetchProviders, fetchSettings, providerOp, saveSettings, testProvider,
-  type ProviderData, type ProviderModelData, type ProvidersData, type SettingsData,
+  type ProviderData, type ProvidersData, type SettingsData,
 } from '../api.ts'
 import { fetchPluginUi, type PluginUiRowData } from '../pluginUiApi.ts'
 import { 插件设置分区s } from '../pluginSections.ts'
 import { PluginSectionPage } from './PluginSectionPage.tsx'
 import { 测试文案 } from '../providerTestText.ts'
+import {
+  加模型行, 删模型行, 合并拉取, 改名字, 改启用, 改窗口, 换行, 保存用模型清单, 模型行问题, 模型行们,
+  生效输入类型, 切换输入类型, 输入类型来源, type 模型行,
+} from '../providerModels.ts'
+import type { ModelInputType } from '../api.ts'
 import { PluginSettings } from './PluginSettings.tsx'
 
 type Section = 'appearance' | 'providers' | 'plugins' | 'about'
@@ -230,9 +235,14 @@ interface 表单 {
   readonly apiKey: string
   readonly clearApiKey: boolean
   readonly contextWindowTokens: string
+  /**
+   * 模型目录的行（决策 92）。**编辑卡里就是它的真相**：保存时整表发给服务端（整表替换），
+   * 所以行里必须带着面板不编辑的字段（`vision` 旧位 / `charsPerToken`），否则一存就丢。
+   */
+  readonly models: readonly 模型行[]
 }
 
-const 空表单: 表单 = { name: '', baseUrl: '', apiKey: '', clearApiKey: false, contextWindowTokens: '' }
+const 空表单: 表单 = { name: '', baseUrl: '', apiKey: '', clearApiKey: false, contextWindowTokens: '', models: [] }
 
 function 提供方节({ p }: { readonly p: 提供方节Props }) {
   const { providers, 刷新, setError, setNotice } = p
@@ -287,6 +297,8 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
       ...(form.apiKey === '' ? {} : { apiKey: form.apiKey }),
       ...(form.clearApiKey ? { clearApiKey: true } : {}),
       ...(form.contextWindowTokens === '' ? {} : { contextWindowTokens: form.contextWindowTokens }),
+      // 模型目录整表回传（决策 92）：`models` 键在 = 替换清单，所以行里未编辑的字段必须一起带上
+      models: 保存用模型清单(form.models),
     }), form.id === undefined ? '已新增提供方' : '已保存提供方')
     setForm(空表单)
   }
@@ -299,6 +311,7 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
       apiKey: '',
       clearApiKey: false,
       contextWindowTokens: provider.contextWindowTokens === undefined ? '' : String(provider.contextWindowTokens),
+      models: 模型行们(provider.models),
     })
   }
 
@@ -318,17 +331,24 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
     }
   }
 
+  /**
+   * 「获取模型」勾选结果落哪：**正在编辑这家 ⇒ 并进草稿**（点「保存」才生效），否则立即存。
+   *
+   * 为什么不是一律立即存（改前的做法）：编辑卡里的模型行是**草稿**，若拉取一跳过草稿直接写盘，
+   * 用户刚调好的窗口/输入类型还没保存就被覆盖回来了。两边都走 `合并拉取`——已有的行整行保留，
+   * 只按勾选增删；存盘时用 `保存用模型清单` 把未编辑字段一起回传（整表替换，少回就丢）。
+   */
   const 保存选中模型 = async (): Promise<void> => {
     if (选择器 === null) return
     const provider = providers?.providers.find((p) => p.id === 选择器.providerId)
-    const 已有窗口 = new Map((provider?.models ?? []).map((m) => [m.name, m.contextWindowTokens]))
-    const selected = new Set(选择器.选中)
-    const models: ProviderModelData[] = 选择器.全部.filter((name) => selected.has(name)).map((name) => {
-      const win = 已有窗口.get(name)
-      return win === undefined || win === '' ? { name } : { name, contextWindowTokens: win }
-    })
-    await 操作(() => providerOp({ op: 'update', id: 选择器.providerId, models }), `已保存 ${String(models.length)} 个模型`)
+    const 合并后 = 合并拉取(模型行们(provider?.models ?? []), 选择器.全部, 选择器.选中)
     set选择器(null)
+    if (provider !== undefined && form.id === provider.id) {
+      setForm({ ...form, models: 合并后 })
+      setNotice(`已并入编辑草稿（${String(合并后.length)} 个模型）：点「保存」生效`)
+      return
+    }
+    await 操作(() => providerOp({ op: 'update', id: 选择器.providerId, models: 保存用模型清单(合并后) }), `已保存 ${String(合并后.length)} 个模型`)
   }
 
   const 测试 = async (provider: ProviderData): Promise<void> => {
@@ -344,6 +364,8 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
   }
 
   if (providers === null) return <div className="muted">载入提供方配置…</div>
+  // 「图片」那一档的口径是「本行声明 > 提供方兜底」——所以编辑卡要能问到这条提供方的兜底值
+  const 编辑中的提供方 = providers.providers.find((p) => p.id === form.id)
 
   return (
     <>
@@ -439,13 +461,16 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
             ))}
           </div>
         )}
-        <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——列表只显示已添加的。</div>
+        <div className="hint">模型清单从提供方接口拉取（`/provider/test` 的 `models`），勾选后才写进配置——列表只显示已添加的；窗口与「输入类型」在下面编辑卡里逐行改。</div>
         <div className="hint">配置文件：{providers.configFile}</div>
       </div>
 
       <div className="card">
         <h3>{form.id === undefined ? '新增提供方' : `编辑：${form.name}`}</h3>
-        <div className="sub">模型不在表单里手填：新增后在列表里点「获取模型」从提供方接口拉清单，勾选要用的那些。</div>
+        <div className="sub">
+          模型目录可以手填，也可以点上面那行的「获取模型」从提供方接口拉清单再勾选——
+          {form.id === undefined ? '这里的改动随「新增」一起落盘。' : '这里的改动随「保存」一起落盘。'}
+        </div>
         <div className="form-grid">
           <label>名称<input value={form.name} placeholder="DeepSeek / 公司网关" onChange={(e) => { setForm({ ...form, name: e.target.value }) }} /></label>
           <label>baseURL<input value={form.baseUrl} placeholder="https://api.deepseek.com/v1" onChange={(e) => { setForm({ ...form, baseUrl: e.target.value }) }} /></label>
@@ -455,9 +480,15 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
         {form.id === undefined ? null : (
           <label className="check"><input type="checkbox" checked={form.clearApiKey} onChange={(e) => { setForm({ ...form, clearApiKey: e.target.checked }) }} />清除已存的密钥</label>
         )}
+        <模型目录
+          行s={form.models}
+          提供方能看={编辑中的提供方?.vision}
+          改={(下一批) => { setForm({ ...form, models: 下一批 }) }}
+        />
+        {模型行问题(form.models) === null ? null : <div className="mdir-error">⚠ {模型行问题(form.models)}</div>}
         <div className="section-actions">
           {form.id === undefined ? null : <button className="btn" onClick={() => { setForm(空表单) }}>取消编辑</button>}
-          <button className="btn primary" disabled={busy || form.baseUrl.trim() === ''} onClick={() => { void 提交表单() }}>
+          <button className="btn primary" disabled={busy || form.baseUrl.trim() === '' || 模型行问题(form.models) !== null} onClick={() => { void 提交表单() }}>
             {form.id === undefined ? '新增' : '保存'}
           </button>
         </div>
@@ -467,8 +498,92 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
   )
 }
 
-/* ── 关于 ─────────────────────────────────────────────────── */
+/* ── 模型目录（编辑卡里的行） ─────────────────────────────── */
 
+/**
+ * 模型目录的行内编辑（`spec/web-ui.md` 决策 92）：模型 ID / 上下文窗口 / 输入类型 / 启用 / 删除。
+ *
+ * **为什么要有这一块**：改前模型清单只能在「获取模型」弹窗里勾名字——而「这个模型能不能看图」是
+ * 模型属性（`models[].vision`），没有任何地方能声明它，于是 Web 的发图闸（`/models` 的 `currentVision`）
+ * 只能靠手改 `config.json` 才为 true。参照 dsh 的模型行补上（用户 2026-12-06 指定参考图）。
+ *
+ * 输入类型两格的口径与 dsh 同款：**成对勾选、至少留一种**（最后一个勾不可取消）；
+ * 「图片」是**真开关**（勾了才把图随请求发出去），「文本」大罗每轮都发、取消它只表达上游能力。
+ */
+function 模型目录({ 行s, 提供方能看, 改 }: {
+  readonly 行s: readonly 模型行[]
+  readonly 提供方能看: boolean | undefined
+  readonly 改: (下一批: readonly 模型行[]) => void
+}) {
+  return (
+    <div className="mdir">
+      <div className="mdir-head">
+        <b>模型目录</b>
+        <span className="muted">
+          {行s.length === 0
+            ? '还没有模型：手填一行，或用上面那行的「获取模型」从接口拉'
+            : `${String(行s.length)} 个模型 · 顺序即选择器顺序`}
+        </span>
+      </div>
+      {行s.map((row, at) => {
+        const 生效 = 生效输入类型(row, 提供方能看)
+        const 来源 = 输入类型来源(row, 提供方能看)
+        return (
+          <div className="mrow" key={at}>
+            <input
+              value={row.name}
+              placeholder="模型 ID（如 deepseek-chat）"
+              aria-label={`模型 ID ${String(at + 1)}`}
+              onChange={(event) => { 改(换行(行s, at, 改名字(row, event.target.value))) }}
+            />
+            <input
+              value={row.contextWindowTokens ?? ''}
+              placeholder="上下文窗口（可留空）"
+              inputMode="numeric"
+              aria-label={`上下文窗口 ${String(at + 1)}`}
+              onChange={(event) => { 改(换行(行s, at, 改窗口(row, event.target.value))) }}
+            />
+            <span className="mchecks" role="group" aria-label={`输入类型 ${String(at + 1)}`}>
+              {(['text', 'image'] as const).map((类型: ModelInputType) => {
+                const 勾上 = 生效.includes(类型)
+                return (
+                  <label
+                    key={类型}
+                    className="mcheck"
+                    title={类型 === 'image'
+                      ? `图片：勾了才把图片随请求发出去（${来源 === '声明' ? '本行声明' : 来源 === '提供方' ? '随提供方兜底' : '没声明 = 不发图'}）`
+                      : '文本：大罗每轮请求都会带文本'}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={勾上}
+                      disabled={勾上 && 生效.length === 1}
+                      onChange={(event) => { 改(换行(行s, at, 切换输入类型(row, 类型, event.target.checked, 提供方能看))) }}
+                    />
+                    {类型 === 'text' ? '文本' : '图片'}
+                  </label>
+                )
+              })}
+            </span>
+            <label className="mcheck" title="停用 = 配置留着，不进模型选择器">
+              <input
+                type="checkbox"
+                checked={row.enabled !== false}
+                onChange={(event) => { 改(换行(行s, at, 改启用(row, event.target.checked))) }}
+              />启用
+            </label>
+            <button className="btn danger" title="删除这一行" onClick={() => { 改(删模型行(行s, at)) }}>删除</button>
+          </div>
+        )
+      })}
+      <div>
+        <button className="btn" onClick={() => { 改(加模型行(行s)) }}>＋ 添加模型</button>
+      </div>
+    </div>
+  )
+}
+
+/* ── 关于 ─────────────────────────────────────────────────── */
 function 关于节({ p }: { readonly p: { readonly settings: SettingsData | null; readonly providers: ProvidersData | null } }) {
   const { settings, providers } = p
   return (

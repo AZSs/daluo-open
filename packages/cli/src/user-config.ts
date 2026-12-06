@@ -38,6 +38,7 @@ import {
   globalSettingsFile,
   loadSettingsSync,
   loadUserConfig,
+  modelVisionOf,
   SETTING_LLM_RESPONSE_FORMAT,
   stringSetting,
   userConfigDir,
@@ -146,8 +147,13 @@ export async function resolveLlmEnv(input: ResolveLlmEnvInput): Promise<{
   // env 仍保留为兜底：兼容既有配置（「哪个模型能看图」是模型自己的属性，面板那个勾更可信）。
   const visionFallback = provider?.vision ?? input.processEnv.DALUO_LLM_VISION ?? dotenv.DALUO_LLM_VISION
   if (visionFallback !== undefined) out.DALUO_LLM_VISION = visionFallback === true ? '1' : visionFallback === false ? '0' : visionFallback
-  const declaredVision = (provider?.models ?? []).filter((m) => m.vision === true || m.vision === false)
-  if (declaredVision.length > 0) out.DALUO_LLM_VISION_MODELS = declaredVision.map((m) => `${m.name}=${m.vision === true ? '1' : '0'}`).join(',')
+  // 模型级的两种写法（`inputTypes` 新位 / `vision` 旧位）在这里**收成一位**（`modelVisionOf`）——
+  // 面板写的是 `inputTypes`，手改过老配置的是 `vision`，两个都得进同一张表，否则面板勾完
+  // 「图片」在 CLI 那条路上不生效（两处规则的老毛病）。
+  const declaredVision = (provider?.models ?? [])
+    .map((m) => ({ name: m.name, vision: modelVisionOf(m) }))
+    .filter((m): m is { name: string; vision: boolean } => m.vision !== undefined)
+  if (declaredVision.length > 0) out.DALUO_LLM_VISION_MODELS = declaredVision.map((m) => `${m.name}=${m.vision ? '1' : '0'}`).join(',')
   // 其余可选旋钮只从 env/.env 取（用户配置不存它们）
   const retries = input.processEnv.DALUO_LLM_MAX_RETRIES ?? dotenv.DALUO_LLM_MAX_RETRIES
   const fallback = input.processEnv.DALUO_LLM_FALLBACK_MODELS ?? dotenv.DALUO_LLM_FALLBACK_MODELS

@@ -286,13 +286,20 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
             baseUrl: p.baseUrl,
             model: p.model ?? '',
             contextWindowTokens: p.contextWindowTokens ?? '',
-            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑
+            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑。
+            // 决策 92 起**整条都回**（`inputTypes` / 旧位 `vision` / `charsPerToken`）：面板把模型清单
+            // 当整表回传，少回一个字段 = 保存那一下把它静默抹掉（改前 `vision` 就是这么丢的）。
             models: (p.models ?? []).map((m) => ({
               name: m.name,
               contextWindowTokens: m.contextWindowTokens ?? '',
               enabled: m.enabled !== false,
+              ...(m.vision === undefined ? {} : { vision: m.vision }),
+              ...(m.inputTypes === undefined ? {} : { inputTypes: m.inputTypes }),
+              ...(m.charsPerToken === undefined ? {} : { charsPerToken: m.charsPerToken }),
             })),
             enabled: p.enabled !== false,
+            // 提供方级视觉兜底（决策 92）：模型行「图片」没显式声明时随它——面板要能如实画出这一档
+            ...(p.vision === undefined ? {} : { vision: p.vision }),
             apiKeySet: typeof p.apiKey === 'string' && p.apiKey !== '',
             apiKeyHint: typeof p.apiKey === 'string' && p.apiKey.length > 4 ? p.apiKey.slice(-4) : '',
           })),
@@ -441,13 +448,20 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
             baseUrl: p.baseUrl,
             model: p.model ?? '',
             contextWindowTokens: p.contextWindowTokens ?? '',
-            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑
+            // 模型清单（决策 64）：**密钥以外全给**——界面上要就地编辑/排序/开关，遮了就没法编辑。
+            // 决策 92 起**整条都回**（`inputTypes` / 旧位 `vision` / `charsPerToken`）：面板把模型清单
+            // 当整表回传，少回一个字段 = 保存那一下把它静默抹掉（改前 `vision` 就是这么丢的）。
             models: (p.models ?? []).map((m) => ({
               name: m.name,
               contextWindowTokens: m.contextWindowTokens ?? '',
               enabled: m.enabled !== false,
+              ...(m.vision === undefined ? {} : { vision: m.vision }),
+              ...(m.inputTypes === undefined ? {} : { inputTypes: m.inputTypes }),
+              ...(m.charsPerToken === undefined ? {} : { charsPerToken: m.charsPerToken }),
             })),
             enabled: p.enabled !== false,
+            // 提供方级视觉兜底（决策 92）：模型行「图片」没显式声明时随它——面板要能如实画出这一档
+            ...(p.vision === undefined ? {} : { vision: p.vision }),
             apiKeySet: typeof p.apiKey === 'string' && p.apiKey !== '',
             apiKeyHint: typeof p.apiKey === 'string' && p.apiKey.length > 4 ? p.apiKey.slice(-4) : '',
           })),

@@ -143,8 +143,44 @@ describe('落盘往返：清单与开关写得进读得出（缺省不留噪声�
   })
 })
 
-describe('normalizeCharsPerToken：字符串与数字都收，坏值丢 undefined', () => {
-  it('★ 合法（字符串/数字）都保留字面量（去空白）', () => {
+describe('输入类型（决策 92）：新位 inputTypes 进白名单，旧位 vision 照收', () => {
+  it('★ 只收 text/image、按规范顺序、去重；空数组/坏值 = 没声明', () => {
+    expect(normalizeProviderModels([
+      { name: 'a', inputTypes: ['image', 'text'] },
+      { name: 'b', inputTypes: ['image', 'video'] },
+      { name: 'c', inputTypes: [] },
+      { name: 'd', inputTypes: 'image' },
+    ])).toEqual([
+      // 顺序是噪声：归一化器钉死「文本在前」，面板/比较/落盘都按它
+      { name: 'a', inputTypes: ['text', 'image'] },
+      { name: 'b', inputTypes: ['image'] },
+      // 空数组与坏值都当「没声明」（继承提供方），而不是「一个都不支持」的空列表
+      { name: 'c' },
+      { name: 'd' },
+    ])
+  })
+
+  it('★ 旧位 vision 照样认（手改过的配置不该因为一次面板保存就丢掉能力位）', () => {
+    expect(normalizeProviderModels([{ name: 'a', vision: true }, { name: 'b', vision: 'yes' }])).toEqual([
+      { name: 'a', vision: true },
+      { name: 'b' },
+    ])
+  })
+
+  it('★ 落盘往返：inputTypes 保真（面板存一次，读回还是那两种）', async () => {
+    const file = await tempFile()
+    const entry: ProviderEntry = {
+      id: 'p1',
+      name: 'x',
+      baseUrl: 'https://x/v1',
+      models: [{ name: 'see', inputTypes: ['text', 'image'] }],
+    }
+    await saveUserConfig(file, { providers: [entry], activeProviderId: 'p1' })
+    expect(await loadUserConfig(file)).toEqual({ providers: [entry], activeProviderId: 'p1' })
+  })
+})
+
+describe('normalizeCharsPerToken：字符串与数字都收，坏值丢 undefined', () => {  it('★ 合法（字符串/数字）都保留字面量（去空白）', () => {
     expect(normalizeCharsPerToken('2')).toBe('2')
     expect(normalizeCharsPerToken(2.5)).toBe('2.5') // 数字形态也认（手写 json 常见）
     expect(normalizeCharsPerToken(' 3 ')).toBe('3')

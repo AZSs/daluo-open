@@ -124,6 +124,16 @@ env/.env」解析成 `DALUO_LLM_VISION`（**与窗口那条故意相反**：窗�
 withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.scratch/vision-model/`）各自证明一条接线
 （getter 忽略表 / cli 不编表 / 宽容坏条目）。
 
+**后补（2026-12-06，决策 92）：模型条目的输入声明有了第二位写法。** 面板的「输入类型 ☑文本 ☑图片」
+写的是 `models[].inputTypes: ('text'|'image')[]`（新位，规范序、至少一项），**`vision` 降为只读的旧位别名**
+（老配置照读、页面只写新位）。查找序统一收在 `core/src/session/user-config.ts` 的
+`inputTypesForModel`：**模型级 `inputTypes` > 模型级 `vision` > 提供方级 `vision` > undefined**，
+`visionForModel` 只是它的 `image` 那一位；CLI 侧 `resolveLlmEnv` 两种写法都编进
+`DALUO_LLM_VISION_MODELS`（`模型=1|0,…`），解析点仍是 `LlmClient.supportsVision` 现算——本节的
+「事前拦 + omit」口径与上面 4 条落地状态全部不变，**换的只是那个位叫什么、在哪里写**。
+`text` 单项是**如实声明**（大罗始终发文本），不构成发送闸；真正拦图的是 `image` 在不在。
+详见 `spec/web-ui.md` 决策 92 与 `web-ui-history.md` 同名小节。
+
 ## 演进：图预算**先给最近的图**（`G1-30` 的对偶，2026-10-14 第 107 批）
 
 > 这一节已迁出（2026-11）：正文见 `mcp-client-history.md`（同名小节）。

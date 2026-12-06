@@ -611,6 +611,7 @@ core 与 CLI 早有 `forkSession` / `daluo session fork`（复制源前缀 + **�
 | 2026-11-20 | 决策 89：右栏新增**「回退」（Rewind）页签**（P1-73 子项 Web 侧）——锚点列表 → 只读计划 → 确认后产出新会话；HTTP 面复用 core `planRevert`/`revertToMessage`，源会话只读 |
 | 2026-11-20 | 决策 90：**旁路对话（SideChat）**——会话页顶栏 ⧉ 打开右侧抽屉；独立新会话（建后立即归档）、不写主日志；`spec/side-chat.md` + 纯状态判据 3 例 |
 | 2026-12-04 | 决策 91：**执行计划常驻输入卡上方**（用户实测反馈：计划卡在流开头，活动一多就滚出视野，看不到跑到第几步、也没法边看边补话/打断）——流内卡保留为**历史**（回看/分叉时它是那段流的一部分），输入卡上方新增常驻条：收起 = 当前步骤 + `N/M`，点开看全表；两处读**同一份** `todo/update` 的 fold 投影，不另立状态（决策 38 的「composer 上方 dock 卡」方向，此前只落了右栏任务面板）。判据：`packages/web/test/planCard.test.ts` 4/4（变异「当前步骤取法」⇒ 2 条真红，EXIT=1） |
+| 2026-12-06 | 决策 92：**模型编辑框补「输入类型」（☑文本 ☑图片）逐行编辑**（用户报「模型编辑框不支持设置读取图片」，参照 dsh 的模型行）——每模型新增 `inputTypes: ('text'\|'image')[]`（新位：规范序、至少留一项；文本框只是**如实声明**，大罗始终发文本 ⇒ 真正决定发不发图的是 `image` 那一格），旧位 `vision` 退为**只读别名**；`masked()` 补回 `vision`/`inputTypes`/`charsPerToken`，整表回传不许抹掉没编辑过的字段（报障真身：并入「获取模型」清单再保存 ⇒ 模型级 `vision` 被静默清空）。判据：web `providerModels.test.ts` 20 条 + server `provider-models.test.ts` 3 条往返 + `model-vision.test.ts` 2 条（新位驱动 `currentVision`） |
 
 
 ## 决策 10：外观层——品牌 / 图标 / 空状态 hero（2026-09-16）

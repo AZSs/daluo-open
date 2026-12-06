@@ -3536,3 +3536,76 @@ web 全套 119 条全绿；`npm run typecheck` 0；`npm run build -w @daluo/web`
 
 
 ---
+
+## 决策 92：模型编辑框补「输入类型」（☑文本 ☑图片）逐行编辑（2026-12-06，用户报障 + dsh 参照图）
+
+**症状**（用户原话「大罗的模型编辑框不对，不支持模型设置读取图片，请参照 dsh 的进行改造」，附两张图：
+dsh 的提供方弹窗 = 每个模型一行「显示名称 / 上下文窗口 / 最大输出 token 数 / **输入类型 ☑文本 ☑图片**」；
+大罗的「模型与提供方」页 = 只有提供方级字段，模型行只有 ID / 窗口 / 开关）。
+
+**根因是三条叠在一起**，只补一条都不够：
+
+1. **没有入口**：模型行上没有声明「这个模型能读图」的地方。能力链其实早已全链打通
+   （`ProviderModelEntry.vision` → `resolveLlmEnv` → `DALUO_LLM_VISION_MODELS` → `LlmClient.supportsVision`
+   → `planUserImages`/`planToolImages` → `GET /models` 的 `currentVision` → `Composer` 的发送闸），
+   唯独**产品面上没有地方写它** ⇒ `currentVision` 只能靠手改 `config.json` 才可能为 true。
+   这正是 `CLAUDE.md` 那条「摆一个点不动的入口比不摆更坏」的反面：能力在、入口不在，用户看到的是「不支持」。
+2. **`GET /provider` 不回 `vision`**：`masked()` 只投影了 `name` / `contextWindowTokens` / `enabled`。
+   页面拿不到这一位，也就无从显示、更无从回传。
+3. **整表替换会吃掉它**（报障的真身）：`POST /provider` 的 `models` 语义是**整表替换**
+   （`normalizeProviderModels` 是白名单归一化器），而「获取模型」并入清单走的是
+   `保存选中模型` → 直接 `providerOp({op:'update', models: 保存用模型清单(...)})`。
+   行里没带的字段会被归一化器**静默丢掉** ⇒ 用户「并入清单 → 保存」一次，模型级的 `vision` /
+   `charsPerToken` 就全没了。这不是 UI 缺失，是**数据被抹**。
+
+**改法**：
+
+- **新位 `models[].inputTypes: ('text'|'image')[]`**（`core/src/session/user-config.ts`）：规范序（文本在前、
+  去重）、至少一项、空数组合并成「没声明」。归一化器 `normalizeInputTypes` 走白名单 —— 与 `vision` 同一个坑
+  （不显式搬一次就会静默丢掉），`normalizeProviderModels` 里补了一行。
+- **旧位 `vision` 降为只读别名**：仍然处处被读（老配置不用改），但页面**只写** `inputTypes`，
+  一份真相一处写。读取序收在一个函数里：`inputTypesForModel(provider, model)` =
+  **模型级 `inputTypes` > 模型级旧位 `vision` > 提供方级 `vision` > undefined**；`visionForModel` 变成它的
+  一半（`image` 在不在），发送闸与面板两个消费者共用同一套序，不再各写一份。
+- **`masked()` 补齐三位**（`server/src/provider-routes.ts`，`/provider` 与 `/provider/test` 两份同形）：
+  `vision`（旧位照回，老配置才不会在页面上「凭空消失」）、`inputTypes`、`charsPerToken`。
+  原则：**页面要就地编辑的字段，读接口必须全量回**——不回就等于「保存即删除」。
+- **`保存选中模型` 不再直接落盘**：正在编辑这一条提供方时，并入结果**合并进编辑草稿**（`合并拉取` 保留
+  已有行整行不动、顺序按端点清单），提示「点「保存」生效」；否则才立即保存。这样「获取模型」不会把
+  用户还没保存的手改行覆盖掉，也不会走那条会抹字段的整表替换。
+- **纯函数模块 `packages/web/src/providerModels.ts`**（~180 行，中文标识符）：`模型行们` / `生效输入类型` /
+  `输入类型来源`（`声明` | `提供方` | `缺省`）/ `切换输入类型` / `窗口合法` / `改窗口` / `改启用` / `加模型行` /
+  `删模型行` / `换行` / `模型行问题` / `保存用模型清单` / `合并拉取`。本仓 web 测试是**纯函数测试**
+  （没有 jsdom / @testing-library），所以逻辑必须抽出来才测得到——与 `providerTestText.ts` / `ctxUsage.ts` 同形。
+- **`模型目录` 组件**（`SettingsPage.tsx`）：逐行网格 = 模型 ID / 上下文窗口 / **输入类型（文本 · 图片）** /
+  启用 / 删除，底部「＋ 添加模型」；错误行（空 ID、重复、窗口非正整数）当场红字并**禁用保存**；
+  图片格 tooltip 分清「本行声明 / 随提供方兜底 / 没声明 = 不发图」。
+
+**「文本」这一格的口径（用户裁定「照 dsh：两个都可点，至少留一个」）**：两个都能点，最后一项不许取消。
+但如实证：大罗**始终**发文本，取消「文本」不会改变发送行为——它是**如实声明**（这个模型能吃什么），
+不是开关；真正决定发不发图的是 `image` 那一格。这与 dsh 的 `inputModalities` 是同一个定位（dsh 那边
+`ModelInputTypes.tsx` 同样只禁最后一格），不伪装成「关了就不发文本」。
+
+**判据**：
+- `packages/web/test/providerModels.test.ts` 20/20：窗口归一（空串→undefined、其它字段保留）、
+  `生效输入类型` 四级优先 + 规范序、`输入类型来源`、`切换输入类型`（勾图 / 取消图剩 `['text']` /
+  最后一格点不动时**回同一个对象** / 只剩图片时能取消文本）、改名改窗口改启用增删换行、
+  `模型行问题`（空 ID / 重复 / 坏窗口 / 合法清单回 null）、`保存用模型清单`、`合并拉取`（已有行整行保留、
+  顺序按端点、端点删掉的行真删）。
+- `packages/server/test/provider-models.test.ts` 新增 3 条**往返**：`GET /provider` 回三位、
+  把读到的行原样 POST 回去 ⇒ 三位都还在并且**真落盘**（读配置文件，不只看响应）、
+  面板只回一行 `inputTypes: ['image','text','image']` ⇒ 回读规范成 `['text','image']`。
+- `packages/server/test/model-vision.test.ts` 新增 2 条**端到端**：面板写的新位 `inputTypes: ['text','image']`
+  ⇒ `GET /models` 的 `currentVision: true`（勾完就能发图）；只剩文本 ⇒ 压过提供方的 `vision: true`
+  ⇒ `currentVision: false`（显式声明赢过兜底）。
+- `packages/core/test/session/vision-for-model.test.ts` 新增 2 组：新位赢旧位赢提供方；
+  `inputTypesForModel` 四级序 + 关掉的条目不算数。`packages/cli/test/user-config.test.ts` 新增 2 条：
+  `inputTypes` 编进 `DALUO_LLM_VISION_MODELS`（`see=1,blind=0`）、新位压过旧位。
+  `packages/cli/test/provider-models.test.ts` 新增 1 组：白名单 / 规范序 / 去重 / 空数组丢、
+  旧位 `vision` 仍被接受（`'yes'` 非法被丢）、存取往返保真。
+
+**边界（如实记）**：① 不做 dsh 弹窗里的「显示名称」与「最大输出 token 数」（用户明确只要模型行这几格；
+   前者 daluo 的模型名就是 ID，后者不是本仓的配置面）；② 「文本」格是声明不是开关（见上）；
+   ③ 模型行仍**不能**在面板上改 `charsPerToken`（读回来只为了不被抹掉，编辑入口留给配置文件 ——
+   每 token 字符数是调优量，不是日常要改的）；④ 页面不猜：`输入类型来源` 显示「随提供方兜底」而不是
+   把兜底值抄成本行声明（一抄就会在提供方改口径时对不上）。
