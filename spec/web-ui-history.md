@@ -2822,7 +2822,7 @@ codegen（Hono + OpenAPI + 生成客户端）解决；本仓取**便宜形态**�
 | 终端 | `GET /terminals` 列表 + `POST /terminal` 新建（真 PTY，工作区根）；tab 按进程分，运行中 `●` / 退出 `✓`；`POST /terminal/read` 每 1.2s 拉一次回滚页；输入行 `POST /terminal/send`（`submit` 缺省加换行）；`POST /terminal/close` 关 tab |
 | 终端呈现 | 无 xterm：按回滚文本渲染，客户端 `stripAnsi()` 去 CSI/OSC（`packages/web/src/term.ts`，3 个单测）——**不做**全屏 TUI/光标重绘/按键转发（`raw` 未用） |
 | 改动 | `GET /git` 真事实（分支 + `changed`）；状态字母取 `worktree`/`index`（`?` 记 `A`，`R/C` 记 `R`）；`GET /git/diff?path=` 真 diff——**进 tab 默认选中并展示第一个文件的 diff**（用户定稿），点其他行切换；`展开`/`收起` 可让 diff 占满右栏（隐藏列表）；`+`/`-`/`@@` 着色，截断如实标注 |
-| 改动筛选 | 改动文件多时（未跟踪产物）顶部筛选路径；列表区独立滚动，diff 固定在下半区（≤46%） |
+| 改动筛选 | 改动文件多时（未跟踪产物）顶部筛选路径；列表区独立滚动，diff 固定在下半区（≤46%）**（2026-12-06 翻面：下半区那套「选中一行看一份 diff」早已换成可折叠段落；那条 ≤46% 规则只活在遗留内容类上、把整个面板夹成 0 高，已删，见决策 97）** |
 | 空态 | 非 git 仓库 / 零改动 / 无终端都有空态文案，**不画假数据** |
 | 收起 | 收起 = **44px rail**（文件/终端/改动图标 + 展开），点哪个 tab 就带哪个 tab 展开；会话区随之变宽（rail 替代 320px dock，不浮层） |
 | 页脚 | 显示真实分支与「运行中终端数」（不再写死「事件流已连接 seq 1,284」） |
@@ -3658,3 +3658,42 @@ dsh 的提供方弹窗 = 每个模型一行「显示名称 / 上下文窗口 / �
 3. **`ui.processDisplay` 这个旋钮依然是死的**：`spec/settings.md` 里那条 `fold`/`expand` 至今没有代码读它
    （`shouldFold` 早已不存在）。本刀**没有**顺手接线——用户的裁定是"其他的不管"，把一个死旋钮
    接成真开关属于新功能，要单独定口径（接在哪一层折叠上、默认值给谁）。
+
+## 演进：右栏「变更」整块空白 —— 视图类撞上内容类（2026-12-06，决策 97）
+
+**症状**：用户截图圈住整个「变更」页签，问「这个是干嘛的」。面板上该有的一条不少 —— 方向头
+`master → 工作树 · 424 个改动`、提交提议卡、筛选框，就是下面**一整块空白**，一个文件都看不见。
+CDP 挖进去：`.diff-section` 节点**416 个都在**，但容器 `.diff-sections` 的 `height` 是 **0**。
+
+**根因**：页签 id `diff` 被直接当视图修饰类贴在面板上（`Dock.tsx` 的 `dock-body-wrap ${tab}` 与
+`dock-body diff`），而 `diff` 同时是**内容类** —— 旧的行内 diff 块，规则写在两处：
+`app-shell.css` 的 `.diff { flex: 0 0 auto; max-height: 46%; overflow: auto; … }`、
+`app-dock.css` 里同名的另一份。同名 ⇒ 遗留规则命中整块面板，而且**连吃两层**：
+`.dock-body-wrap.diff` 被夹到 895×46% = 412px，里层 `.dock-body.diff` 再按 412×46% 夹到 185px；
+而头 31 + 筛选 33 + 提交提议卡 179 = 243 已经超过 185，最后一个子元素 `.diff-sections` 就被 flex 压成 0。
+顺带 `.diff` 的 `font-family: mono` / `border-top` / `margin-top` 也一直挂在整个面板上 —— 那是这次撞车的副产品，不是设计。
+
+**改法**：
+
+1. 视图修饰类改用**视图名** `changes`（和 `files` / `term` / `mod` / `start` 一致，也与里面的 `.changes` 阅读器同名）；
+   `diff` 只留给 diff **内容**，视图位不再占用它。
+2. 删掉两份遗留的行内 diff 规则（`app-shell.css` 13 行、`app-dock.css` 10 行）：它们的 markup
+   （`.diff-head`、`.diff .l.plus`、`.diff.expanded`）在仓库里**一个都不剩**，留着只会继续咬人。
+   仍在用的两点改造后各自挂到真祖先上：占位提示 → `.diff-section .hunk`，面板等宽字 → `.dock-body.changes`（视觉不变）。
+3. `.diff-sections` 补 `flex: 1 1 0`：只写 `min-height: 0` 的 auto 基准在矮面板里会被压成 0，
+   **自己认领剩余高度**才稳（同 `.files-wrap` / `.term-stack` 的写法）。
+
+**判据**：`packages/web/test/dockChangesLayout.test.ts` 3/3（源码判据钉病因，几何靠真机量）。
+变异各自独立真红：去掉 `flex: 1 1 0` ⇒ ①红；把 `.diff { max-height: 46% }` 放回去 ⇒ ②红；
+删掉 `.diff-section .hunk` ⇒ ③红。真机（打包 0.6.7 + CDP）：`.dock` 895 / wrap **822** / body **822** /
+`.diff-sections` **554**（修复前 0），500 个段落，首屏可见 17 行，首段 62px。
+
+**边界（如实记）**：
+
+1. **数字还是很大**（截图时 424，验收时 500）—— 那是 `git status -uall` 的口径：**未跟踪文件逐个计入**，
+   而这个仓库里堆着 `.scratch/**` 的构建产物与安装包暂存目录（含 `node_modules`），我这轮又铺了一个
+   `.scratch/win-067`。面板是如实反映工作区，不是新 bug；真要收拾是清 `.scratch`，**不改统计口径**。
+2. **只修了「看不见」，没动内容形态**：仍然是「每个文件一个可折叠段落 + 懒加载 diff + 200 行截断 +
+   「显示更多行」」，提交提议卡照旧只把命令摊开（**没有提交按钮**，跑不跑由人决定）。
+3. **几何判据没进单测**：web 侧没有真浏览器，量高度只能靠打包后 CDP；单测钉的是「类名不撞 + 列表区认领
+   高度」这两条病因，属可接受替代，但不是完整的几何回归。
