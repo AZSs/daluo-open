@@ -110,13 +110,23 @@ export async function buildDesktop(): Promise<void> {
 
   // 打包器（electron-builder / 手工装 .app）从这个 manifest 读入口与运行时依赖。
   const 版本 = JSON.parse(await readFile(join(桌面包, 'package.json'), 'utf8')) as { version: string }
+  /**
+   * **esbuild 与平台包必须写进 `dependencies`**（决策 28，实测事故 2026-12-06）。
+   *
+   * electron-builder 不按 `files` 通吃 `node_modules/**`：它读这个 manifest 的**生产依赖树**去裁，
+   * 清单里没声明的模块一律当 devDependency 丢掉。原来的 `dependencies: {}` 于是让上面刚拷进
+   * `dist/node_modules/esbuild` 的那份在安装包里消失 —— 装完是「启动卡在启动页」，宿主抛
+   * `ERR_MODULE_NOT_FOUND: Cannot find package 'esbuild'`。绿色目录（`win-pack.ts` 整目录拷）不受影响，
+   * 所以只有 NSIS 安装包坏，最难发现。声明成真依赖，裁剪就会留着它。
+   */
+  const esbuild版本 = (JSON.parse(await readFile(join(仓根, 'node_modules', 'esbuild', 'package.json'), 'utf8')) as { version: string }).version
   await writeFile(join(产物, 'package.json'), `${JSON.stringify({
     name: 'daluo',
     productName: '大罗',
     version: 版本.version,
     main: 'main.cjs',
-    // 只有可选原生依赖需要在 app 里出现；其余已 inline。
-    dependencies: {},
+    // 需要在 app 里出现的是「运行时按自身路径解析」的包（esbuild 的 generateBinPath 就是）；其余已 inline。
+    dependencies: { esbuild: esbuild版本, [平台包]: esbuild版本 },
     optionalDependencies: { 'node-pty': '^1.1.0' },
   }, null, 2)}\n`, 'utf8')
 

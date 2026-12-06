@@ -1013,28 +1013,6 @@ UI 6 条（空信息禁用确认 / 有信息可用 / 成功显示 hash / 失败�
 ⇒ 卡片下半截既没被画出来、也不参与命中测试，**根因仍未定位**（下一步查祖先链的
 `pointer-events` / `z-index` / 是否有覆盖层，而不是继续调 flex）。
 
-## 演进节（实测记录）
-
-- **2026-11-27 探针**（`.scratch` 外的一次性 Electron 工程，`/tmp` 下，不入库）：
-  - `app://daluo` 下 `new EventSource('/events')` 收到 3 条事件；`fetch('/stream')` 的三块
-    分别在 ~150ms / ~300ms / ~450ms 到达（未缓冲）；POST body 完整到达；两次运行 Origin 都是空。
-  - 环境坑两条（写进构建脚本注释，防下一个人踩）：本机 `ELECTRON_RUN_AS_NODE=1` 会让 Electron
-    以纯 Node 运行（`require('electron')` 退化成 npm 包路径）；`package.json` 的 `main` 指错文件时
-    Electron **静默退出 1**、没有任何日志。
-- **2026-11-27 落地后实测修正三处**（同 commit 已同步到上面的决策）：
-  1. **`Request` 不会自动带 Host**：undici 只在真发网络时补；载体直接把 Request 交给
-     `createDaluoFetch`，必须显式写 `host: 127.0.0.1`，否则每个请求 403「缺少 Host header」。
-  2. **手工组装 `.app` 时 `app.isPackaged` 仍是 false**（二进制还叫 Electron）：第一版按它选产物目录，
-     打包态窗口起来却是一张「web 页面产物读不到」错误页。改为**按文件系统判定**：`__dirname` 旁边有
-     `ui-web/` 即打包态（dev 构建不拷 `ui-web`）。
-  3. **打包布局**：app 代码与 `ui-web` 都在 `Contents/Resources/app/`（与 `__dirname` 同级），不在
-     `Resources/` 根下。
-- **2026-11-27 桌面独有项（选择器 / 启动页 / 图标）**：
-  - dev 与打包态冒烟都读到 `桥=function`、`窗口数=1`（启动页已关）——`npm run desktop:smoke`；
-  - 图标第一次生成是**整块黑底**：`ref.png` 是 RGBA **透明底**（背景 RGB 全 0），按亮度做遮罩等于把背景
-    当黑色主体。改用 **alpha 通道**做遮罩才对；这条写进 `packages/desktop/assets` 的生成说明。
-  - 打包态 `Contents/Resources/electron.icns` 已替换、`CFBundleIconFile` 指向它（`plutil -p` 实测）。
-
 ### 决策 27：托盘在 Windows 上也建 —— 平台差异只有三处判定（`D-08` 扩平台，2026-12-06 用户报障）
 
 **症状**（用户原话）：「为什么任务栏没有 daluo 的系统托盘，然后 daluo 本身并没有在执行内容，
@@ -1083,6 +1061,26 @@ UI 6 条（空信息禁用确认 / 有信息可用 / 成功显示 hash / 失败�
 在那边的 `.cmd` 批处理上跑不起来 ⇒ 直接用 `node_modules/electron/dist/electron.exe`；
 ③ `detached: true` 在 Windows 是 `DETACHED_PROCESS`，子进程输出收不回来 ⇒ 那条 `DESKTOP_SMOKE …` 事实行
 永远读不到（同一个 `U-41` 根因），改为「Windows 不 detached、超时用 `taskkill /T` 收树」。
+
+### 决策 28：产物 manifest 必须把 esbuild 声明成**生产依赖**（否则安装包「启动卡在启动页」）
+
+**症状/根因**（细节见 `spec/web-desktop-shell-history.md` 同名演进节）：0.6.8 装完卡在启动页，宿主抛
+`ERR_MODULE_NOT_FOUND: esbuild`，而**同版本的绿色目录是好的**。因为 electron-builder 按 manifest 的
+**生产依赖树**裁 `node_modules`，而 `dist/package.json` 写的是 `dependencies: {}` ⇒ 构建刚拷进去的
+esbuild 被当 devDependency 丢掉。
+
+**改法**（`scripts/build-desktop.ts`）：`dependencies` 写上 `esbuild` 与平台包 `@esbuild/<平台>-<架构>`
+（版本现读 `node_modules/esbuild/package.json`）。
+
+**判据**：`esbuild-external.test.ts` 第 3 条（源码级：不再有 `dependencies: {},`，且写了 esbuild 与平台包）；
+变异回 `dependencies: {},` ⇒ 红。**真机判据不可省**：装完必须过得去启动页。
+
+**边界**：安装器仍是手工流水线；照抄时只能从 `packages/desktop/release/大罗-win32-x64/resources/app` 取 app
+（`dist` 里没有 `ui-web/`，从 dist 拷会造出「装完白屏」的第二个坏包，本次已撞一次）。
+
+## 演进节（实测记录）
+
+2026-12-06 起外置到 `spec/web-desktop-shell-history.md`（正文体积闸分账；本文件只留决策与判据）。
 
 ## Out of Scope（**每条都要写清前置条件**，否则会反复重提）
 

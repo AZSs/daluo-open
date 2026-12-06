@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { createCheckpoint, type ThreadView } from '@daluo/core/internal'
 
-import { computeTurnChanges, undoLastTurn, 定位回合 } from '../src/turn-changes.ts'
+import { computeTurnChanges, undoLastTurn, 定位回合, 本轮该算的文件 } from '../src/turn-changes.ts'
 
 /**
  * 回合文件改动卡的服务端口径（`spec/web-turn-changes.md`）：
@@ -250,5 +250,56 @@ describe('轮起点快照（bash / 子代理写的文件也要算）', () => {
     expect(撤.restored).toEqual(['a.txt'])
     expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('a\n')
     await expect(access(join(cwd, 'b.md'))).rejects.toThrow()
+  })
+})
+
+/**
+ * 决策 98（2026-12-06，用户看卡「已编辑 353 个文件」问「daluo 一次不可能有这么多变更」）：
+ * 全量 diff 会把这一轮**自己的命令**吐出来的产物（安装包暂存目录、截图）算成「已编辑」。
+ * 新文件必须能归因到工具；例外是「这一轮压根没用写工具」——那时新文本文件照算（审计轮/子代理轮）。
+ */
+describe('本轮该算的文件（产物不算改动）', () => {
+  const 文件 = (path: string, status: 'A' | 'M' | 'D', binary?: boolean): { path: string; status: 'A' | 'M' | 'D'; added: number; removed: number; binary?: boolean } => ({
+    path, status, added: 1, removed: 0, ...(binary === true ? { binary: true } : {}),
+  })
+
+  it('★ 用过写工具：新文件只认工具写过的路径，产物不进卡；M/D 照旧全算', () => {
+    const 全部 = [
+      文件('src/a.ts', 'M'),
+      文件('src/gone.ts', 'D'),
+      文件('src/new.ts', 'A'),
+      文件('.scratch/win-067/out/setup.exe', 'A', true),
+      文件('.scratch/win-067/build.log', 'A'),
+    ]
+    const 算 = 本轮该算的文件(全部, { 工具路径: new Set(['src/new.ts']), 用过写工具: true })
+    expect(算.map((f) => f.path)).toEqual(['src/a.ts', 'src/gone.ts', 'src/new.ts'])
+  })
+
+  it('★ 零写工具（审计轮/只调子代理）：新文本文件照算，二进制产物仍不算', () => {
+    const 全部 = [
+      文件('report.md', 'A'),
+      文件('.scratch/shot.png', 'A', true),
+    ]
+    const 算 = 本轮该算的文件(全部, { 工具路径: new Set(), 用过写工具: false })
+    expect(算.map((f) => f.path)).toEqual(['report.md'])
+  })
+
+  it('真轮次：bash 造一堆产物、工具只写一个文件 ⇒ 卡上只报工具写的 + 被改的', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a' + String.fromCharCode(10))
+    const 点 = await createCheckpoint({ cwd, label: '回合开始', turn: 1, 库: 'turn' })
+    expect(点.ok).toBe(true)
+    await writeFile(join(cwd, 'a.txt'), 'a' + String.fromCharCode(10) + 'b' + String.fromCharCode(10))
+    await writeFile(join(cwd, 'src.ts'), 'export const x = 1' + String.fromCharCode(10))
+    await writeFile(join(cwd, 'build.log'), 'noise' + String.fromCharCode(10))
+    await writeFile(join(cwd, 'packed.bin'), Buffer.from([0, 1, 2]))
+    const view = 视图([
+      { seq: 1, role: 'user' },
+      { seq: 10, role: 'assistant', toolCalls: [工具调用('write', { path: join(cwd, 'src.ts') }), 工具调用('bash', { command: 'npm run build' })] },
+    ])
+    const result = await computeTurnChanges({ cwd, view })
+    expect(result.turns[0]?.files.map((f) => f.path)).toEqual(['a.txt', 'src.ts'])
+    expect(result.turns[0]?.added).toBe(2)
+    expect(result.turns[0]?.undoable).toBe(true)
   })
 })
