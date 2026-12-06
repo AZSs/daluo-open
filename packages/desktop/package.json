@@ -1,6 +1,6 @@
 {
   "name": "@daluo/desktop",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "private": true,
   "description": "大罗桌面端（Electron 壳）：换载体，不重写 UI",
   "type": "module",
