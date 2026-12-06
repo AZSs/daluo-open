@@ -110,7 +110,13 @@ export function turnRoutes(deps: TurnRoutesDeps): RouteDef[] {
           return json(404, { error: `会话文件不存在或不可读：${name}`, cause: error instanceof Error ? error.message : String(error) })
         }
         try {
-          return json(200, await computeTurnChanges({ cwd: root(), view: buildThread(log.snapshot()) }), NOSNIFF)
+          // `session`：轮键在多条会话之间撞号（每条会话的用户消息 seq 都从 2 起），所以快照必须按会话认领
+          // （决策 102）。id 取日志自己的 `session/created`，不从文件名猜。
+          return json(200, await computeTurnChanges({
+            cwd: root(),
+            view: buildThread(log.snapshot()),
+            ...(log.state.sessionId === undefined ? {} : { session: log.state.sessionId }),
+          }), NOSNIFF)
         } catch (error) {
           return json(500, { error: `算回合文件改动失败：${error instanceof Error ? error.message : String(error)}` })
         }

@@ -12,6 +12,8 @@
  *   被拒的只计数不并进 +/−）——bash 重定向、外部编辑器改动**不算**（它们没有「这一轮的工具调用」可归因）；
  * - `before` = 这一轮助手 seq 范围内**最早**的快照；`after` = 全程**第一条 seq 更大**的快照；
  *   没有 after（= 最后一轮）就 diff 到**当前工作区**（含未跟踪的新文件，临时 index 算）；
+ * - **按轮对齐**（有 `#turn=` 时）：左边界 = 这一轮的起点快照；右边界 = **这一轮的终点快照**（`#turnend=`，
+ *   决策 100）——终点缺失（这一轮还在跑 / 旧版本打的点）才退回「下一轮起点」，再没有才退回当前工作区；
  * - 只允许撤销**最后一轮**（用户定稿）：后面回合还改过同一文件的话，整树回退会误伤。
  *
  * 只统计、不记录：本模块**不写**会话日志（一条事件都不追加），卡片是投影的呈现。
@@ -85,8 +87,19 @@ export function 定位回合(view: ThreadView): 回合定位[] {
   }
   for (const turn of view.turns as readonly ThreadTurn[]) {
     if (turn.role === 'user') {
-      收尾()
-      当前 = { key: turn.seq, 助手seq们: [], 路径们: [], 被拒: 0 }
+      /**
+       * **动态注入不切轮**（决策 101）：`buildThread` 把 `context/injected` 也投影成 `role: 'user'`，
+       * 但它不是用户说的话（同一个接口的 `source: 'context'` 就是干这个用的）。
+       *
+       * 拿它当轮键会和引擎**对不上号**：runner 打 `#turn=` / `#turnend=` 用的是用户消息 seq
+       * （`最近用户seq`）。一轮里只要有注入（回忆/记忆/技能提示都会注入），视图里的最后一条
+       * user 角色就是注入而非那句用户消息 ⇒ 起点终点全找不到 ⇒ 卡片退回「整个工作区」当右边界，
+       * 一轮结束后别人写的文件、甚至开跑前就脏着的文件全算进这一轮（0.6.11 活体实测）。
+       */
+      if (turn.source !== 'context') {
+        收尾()
+        当前 = { key: turn.seq, 助手seq们: [], 路径们: [], 被拒: 0 }
+      }
       continue
     }
     当前.助手seq们.push(turn.seq)
@@ -180,7 +193,7 @@ interface 内部回合改动 {
 }
 
 /** 算每一轮的净改动（内部版：额外带 before 快照 hash，撤销要用）。 */
-async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolean; 改动们: 内部回合改动[]; lastKey: number; checkpointCount: number; reason?: string }> {
+async function 内部计算(cwd: string, view: ThreadView, session?: string): Promise<{ ok: boolean; 改动们: 内部回合改动[]; lastKey: number; checkpointCount: number; reason?: string }> {
   const 回合们 = 定位回合(view)
   const lastKey = 回合们.length === 0 ? -1 : 回合们[回合们.length - 1]?.key ?? -1
   /**
@@ -208,19 +221,50 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
    * 有它就**不**再看 `文件路径们`（那是旧口径的路径白名单），于是 bash / 子代理改的文件也算进来。
    */
   const 带turn = 轮起点快照.checkpoints.filter((cp) => cp.turn !== undefined).sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0))
+
+  /**
+   * **回合终点**（`#turnend=`，决策 100）：这一轮**结束的那一刻**。用它当窗口的右边界。
+   *
+   * 不排序、直接按「新 → 旧」找：一轮可以结束不止一次（`task_wait` 让出等待后宿主续跑，
+   * 没有新的用户消息 ⇒ 轮键不变），那时要的是**最后一次**终点，而 `listCheckpoints` 天然新到旧。
+   * 只解 `#turnend=`（`checkpointTurnOf` 认不出这个后缀）⇒ 它与 `带turn`（起点）互不混入。
+   */
+  const 带turnEnd = 轮起点快照.checkpoints.filter((cp) => cp.turnEnd !== undefined)
   if (带seq.length === 0 && 带turn.length === 0) {
     return { ok: true, 改动们: [], lastKey, checkpointCount: 0, reason: '快照里没有会话位置（旧快照 / 手工打点），算不出属于哪一轮' }
   }
   /** 本会话的轮键集合：只认**这些**轮起点（子代理会话的轮号与父会话会撞（都从 0/1 起），不能拿来当边界）。 */
   const 本会话轮键 = new Set(回合们.map((r) => r.key))
+  /**
+   * 这个点算不算**本会话**的（决策 102）。
+   *
+   * 轮键是「发起这一轮的用户消息 seq」，而**每条会话的用户消息都从 2 起**——同一工作区开三条会话，
+   * 轮起点库里就有三条 `#turn=2`、三条 `#turnend=2`（影子仓库是按工作区共享的）。只按数字找，
+   * 「这一轮的终点」会认领到**别的会话**的同号终点：活体实测旧会话的卡片把后一条会话写的文件算了进来。
+   * 旧点没有 `#sess=`（决策 101 之前打的）⇒ 不知道属于谁 ⇒ 一律放行（兼容不倒退）。
+   */
+  const 属于本会话 = (cp: { readonly session?: string }): boolean =>
+    cp.session === undefined || session === undefined || cp.session === session
 
   const 改动们: 内部回合改动[] = []
   for (const 回合 of 回合们) {
-    const 起点 = 带turn.find((cp) => cp.turn === 回合.key)
+    const 起点 = 带turn.find((cp) => cp.turn === 回合.key && 属于本会话(cp))
     if (起点 !== undefined) {
-      // 窗口的下界 = **本会话**下一个轮起点（没有下一个 ⇒ 到当前工作区，含未跟踪的新文件）
-      const 下一 = 带turn.find((cp) => (cp.turn ?? 0) > 回合.key && 本会话轮键.has(cp.turn ?? -1))
-      const 全量 = await diffSnapshots({ cwd, 库: 'turn', from: 起点.hash, ...(下一 !== undefined ? { to: 下一.hash } : {}) })
+      /**
+       * 右边界（决策 100）：**本轮的终点快照**优先。它才是「这一轮到哪一刻为止」的真答案——
+       * 拿「下一轮起点」当边界会多算一段空档，拿「当前工作区」当边界则会把回合结束后**别的会话**
+       * 写进工作区的文件算进这一轮（2026-12-06 真机：一轮 20:31 结束，卡片里列着 20:53 之后别的
+       * 会话提交的 spec 文件）。终点缺失（这一轮还在跑 / 旧版本打的点）才退回后两种兜底。
+       */
+      // **终点必须比起点新**（时间只会往前走）：同一份列表是「新 → 旧」，用下标比先后不额外跑 git。
+      // 这条不只是防御：子代理会话的轮号与父会话会撞（都从 0/1 起），一个**早于本轮起点**的
+      // `#turnend=1` 属于别人，拿它当右边界会把这一轮截断成半张卡。
+      const 起点序 = 轮起点快照.checkpoints.indexOf(起点)
+      const 终点 = 带turnEnd.find((cp) => cp.turnEnd === 回合.key && 属于本会话(cp) && 轮起点快照.checkpoints.indexOf(cp) < 起点序)
+      // 兜底一：**本会话**下一个轮起点；兜底二：没有下一个 ⇒ 当前工作区（含未跟踪的新文件）
+      const 下一 = 带turn.find((cp) => (cp.turn ?? 0) > 回合.key && 本会话轮键.has(cp.turn ?? -1) && 属于本会话(cp))
+      const 右边界 = 终点 ?? 下一
+      const 全量 = await diffSnapshots({ cwd, 库: 'turn', from: 起点.hash, ...(右边界 !== undefined ? { to: 右边界.hash } : {}) })
       if (!全量.ok) continue // 如实不显示，而不是报 0
       const 原样: TurnChangeFile[] = 全量.files.map((f) => ({
         path: f.path,
@@ -274,8 +318,8 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
 }
 
 /** 给页面用的整份结果（不含 before 快照 hash）。 */
-export async function computeTurnChanges(input: { cwd: string; view: ThreadView }): Promise<TurnChangesResult> {
-  const 算 = await 内部计算(input.cwd, input.view)
+export async function computeTurnChanges(input: { cwd: string; view: ThreadView; session?: string }): Promise<TurnChangesResult> {
+  const 算 = await 内部计算(input.cwd, input.view, input.session)
   const turns: TurnChangeTurn[] = 算.改动们.map((项) => {
     const added = 项.files.reduce((sum, f) => sum + f.added, 0)
     const removed = 项.files.reduce((sum, f) => sum + f.removed, 0)

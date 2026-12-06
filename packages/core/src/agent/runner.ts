@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { childCompactBudget, contextAnchorTokens, type ContextBudget } from '../session/context-budget.ts'
 import { type SessionEvent, type UserImage } from '../session/event/schema.ts'
 import { lastAssistantText } from './reply.ts'
+import { checkpointTurnEnd } from '../workspace/mutation-checkpoint.ts'
 import { budgetExceeded, BUDGET_GUARD_STEP_ID, DEFAULT_SESSION_BUDGET, createBudgetGuardStep, DEFAULT_SUBAGENT_BUDGET, DEFAULT_VERIFY_BUDGET, assertCostBudgetPriced, budgetOutputFields, describeBudgetStop, describeVerifyStop, type BudgetState, type BudgetTimeWarning, type RunBudget , type BudgetStopReason } from './budget.ts'
 import type { RunOutput, RunStopReason } from './run-output.ts'
 import { DENIAL_GUARD_STEP_ID, createDenialGuardStep } from '../session/scheduler/steps/denial-guard.ts'
@@ -586,6 +587,18 @@ export function runUsage(log: EventLog, sinceSeq = 0): import('../llm/client.ts'
   }
 }
 
+/**
+ * 这一轮**在哪一轮**（= 日志里最后一条用户消息的 seq；一条都没有 ⇒ 0）。
+ *
+ * 与 `tool-dispatch` 的 `本轮key`、`server/turn-changes.ts` 的 `定位回合` **同一口径**：
+ * 轮键就是「发起这一轮的那条 `message/user`」，服务端靠它把起点/终点快照对到同一轮上。
+ * 收尾时读日志（不引第二份状态）：运行中被 `messageInbox` 追加的用户消息也算——那确实是新一轮。
+ */
+function 最近用户seq(log: EventLog): number {
+  let 最大 = 0
+  for (const event of log.snapshot()) if (event.type === 'message/user' && event.seq > 最大) 最大 = event.seq
+  return 最大
+}
 export class AgentRunner {
   /**
    * run 一轮：logFile 自动 restore-or-create（restore 对不存在文件 = 空会话）。
@@ -1335,6 +1348,20 @@ export class AgentRunner {
       })
     心跳?.start()
     try {
+      /**
+       * **回合终点打点**（`spec/web-turn-changes.md` 决策 100）：主循环一结束就落一格全树快照。
+       *
+       * 没有它，回合改动卡的右边界只能是「**查询时刻**的工作区」——最后一轮（用户刚看完的那一轮）
+       * 的窗口就朝未来敞开，回合结束后**别的会话**写进工作区的文件全被算进这一轮（2026-12-06 真机：
+       * 一轮 20:31 结束，卡片里列着 20:53 之后别的会话提交的 spec 文件）。
+       *
+       * 位置紧贴主循环（`边界段` 的自动记忆提取**之后**的东西不算这一轮的改动），且永不抛、可关、
+       * 无 cwd 不猜——与轮起点同一条纪律（见 `checkpointTurnEnd` 的注释）。
+       */
+      await checkpointTurnEnd({
+        cwd: input.env?.cwd ?? process.cwd(), env: process.env, turn: 最近用户seq(log),
+        ...(sessionId === undefined ? {} : { sessionId }),
+      })
       // 主循环已结束（正文落盘）：接下来只剩 turn 边界段。**先报 post**，再进（可能很慢的）提取。
       input.onPhase?.('post')
       await 边界段(log, 边界signal)
