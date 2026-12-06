@@ -4,6 +4,18 @@
  */
 import type { TurnChangeFileData } from './api.ts'
 
+/**
+ * 点一个改动文件要交给右栏的东西（`spec/web-turn-changes.md` 决策 96）。
+ *
+ * **二进制也照给**：右栏预览自己对二进制有真分支——图片走 `/file/raw` 真渲染、其它如实写
+ * 「二进制（type）不内嵌、也不当文本读」并给「用系统应用打开 / 复制路径」。在这里替用户判断
+ * 「这个没什么可看的」只会让截图里的 .png 点不开。空路径（服务端脏数据）不给点。
+ * `line` 恒为 1：改动行不等于文件里的行号，猜一个只会滚到错的地方。
+ */
+export function 点文件要打开什么(file: Pick<TurnChangeFileData, 'path'>): { path: string; line: number } | null {
+  return file.path === '' ? null : { path: file.path, line: 1 }
+}
+
 /** 标题：「已编辑 N 个文件」（N = 真 diff 里净变化文件数，不是工具调用次数）。 */
 export function 改动标题(文件数: number): string {
   return `已编辑 ${String(文件数)} 个文件`
