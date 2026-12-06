@@ -34,11 +34,18 @@ function 工具调用(toolName: string, input: unknown, state: 'done' | 'error' 
   return { toolCallId: `c-${String(Math.random()).slice(2)}`, toolName, input, state }
 }
 
-function 视图(turns: readonly { seq: number; role: 'user' | 'assistant'; toolCalls?: readonly ReturnType<typeof 工具调用>[] }[]): ThreadView {
+function 视图(turns: readonly {
+  seq: number
+  role: 'user' | 'assistant'
+  /** `source: 'context'` = 动态上下文注入（`buildThread` 也把它投影成 user 角色，但不是用户说的话）。 */
+  source?: 'context'
+  toolCalls?: readonly ReturnType<typeof 工具调用>[]
+}[]): ThreadView {
   return {
     turns: turns.map((t) => ({
       seq: t.seq,
       role: t.role,
+      ...(t.source === undefined ? {} : { source: t.source }),
       text: '',
       reasoning: '',
       toolCalls: t.toolCalls ?? [],
@@ -69,6 +76,21 @@ describe('定位回合', () => {
     expect(定位回合(view)).toEqual([
       { key: 1, 首个助手seq: 10, 最后助手seq: 20, 文件路径们: ['/tmp/w/a.txt'], 被拒数: 1 },
       { key: 30, 首个助手seq: 40, 最后助手seq: 40, 文件路径们: ['/tmp/w/c.ts'], 被拒数: 0 },
+    ])
+  })
+
+  it('★ 动态注入不切轮（决策 101）：context 不是用户发言，轮键仍是那条用户消息的 seq', () => {
+    // 真实会话里几乎每轮都有注入（召回/记忆/技能提示），而 runner 打快照用的轮键是**用户消息** seq。
+    // 若把注入当轮键，视图里的 key 就变成注入的 seq，和快照的 #turn= / #turnend= 永远对不上。
+    const view = 视图([
+      { seq: 2, role: 'user' },
+      { seq: 4, role: 'user', source: 'context' },
+      { seq: 6, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+      { seq: 10, role: 'user', source: 'context' },
+      { seq: 12, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+    ])
+    expect(定位回合(view)).toEqual([
+      { key: 2, 首个助手seq: 6, 最后助手seq: 12, 文件路径们: [], 被拒数: 0 },
     ])
   })
 })
@@ -331,3 +353,147 @@ describe('被忽略的路径不算改动（决策 99）', () => {
     expect(结果.turns.map((t) => t.files.map((f) => `${f.path}:${f.status}`))).toEqual([['.gitignore:A', 'gone.txt:D']])
   })
 })
+
+/**
+ * 决策 100（2026-12-06，用户第三次追问「这些是今天，12月6号改的文件？」）：
+ * **回合结束时存一份终点快照**，让「最后一轮」的右边界不再是「查询时刻的工作区」。
+ *
+ * 旧口径：轮起点只给左边界，右边界取「当前工作区」⇒ 最后一轮（用户刚看完的那一轮）的窗口朝未来
+ * 敞开，回合结束后别的会话写进工作区的文件全被算进这一轮。真机症状：一轮 20:31 结束，卡片里列着
+ * 20:53 / 21:06 / 22:07 由别的会话提交的 spec 文件（提交时间已逐文件核实）。
+ */
+describe('回合终点快照（决策 100）', () => {
+  async function 轮起点(cwd: string, turn: number): Promise<void> {
+    // `allowEmpty`：与 `checkpointTurnStart` 同口径——树没变也要落一格（否则「这一轮从这儿开始」没有位置）
+    const out = await createCheckpoint({ cwd, label: '回合开始', turn, allowEmpty: true, 库: 'turn' })
+    expect(out.ok).toBe(true)
+  }
+  async function 回合终点(cwd: string, turn: number): Promise<void> {
+    // 同上：终点必须真的占一格，不然它根本不存在（这条踩过：helper 少传 allowEmpty，起点被静默吞掉）
+    const out = await createCheckpoint({ cwd, label: '回合结束', turnEnd: turn, allowEmpty: true, 库: 'turn' })
+    expect(out.ok).toBe(true)
+  }
+
+  it('★ 回合结束之后别的会话写进工作区的文件不算进那一轮（右边界 = 终点，不是「此刻」）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 1)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n') // 这一轮改的
+    await 回合终点(cwd, 1)
+    // 回合结束之后才出现的新文件（另一会话/用户手改/别的进程）——决策 98 的「零写工具轮新文件全算」
+    // 会把它吞进来，唯一的挡法就是给窗口一个真的右边界
+    await writeFile(join(cwd, 'other.md'), '别的会话写的\n')
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] }])
+    expect((await computeTurnChanges({ cwd, view })).turns).toEqual([{
+      key: 1,
+      files: [{ path: 'a.txt', added: 1, removed: 0, status: 'M' }],
+      added: 1, removed: 0, denied: 0, undoable: true,
+    }])
+  })
+
+  it('★ 有终点就用它，不用「下一轮起点」：两轮之间的空档不属于任何一轮', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 1)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n')
+    await 回合终点(cwd, 1)
+    await writeFile(join(cwd, 'gap.md'), '空档里别的会话写的\n') // 既不属于第一轮，也不属于第二轮
+    await 轮起点(cwd, 20) // 轮键 = 发起这一轮的用户消息 seq（视图里 seq=20 那条）
+    await writeFile(join(cwd, 'c.txt'), 'c\n')
+    await 回合终点(cwd, 20)
+    const view = 视图([
+      { seq: 1, role: 'user' },
+      { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+      { seq: 20, role: 'user' },
+      { seq: 30, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+    ])
+    const 结果 = await computeTurnChanges({ cwd, view })
+    expect(结果.turns.map((t) => [t.key, t.files.map((f) => `${f.path}:${f.status}`)])).toEqual([
+      [1, ['a.txt:M']],
+      [20, ['c.txt:A']],
+    ])
+  })
+
+  it('★ 同一轮结束两次（让出等待后续跑）⇒ 右边界取最后一次终点', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 1)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n')
+    await 回合终点(cwd, 1) // 第一次「结束」：task_wait 让出等待
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\nc\n') // 续跑仍是同一轮（没有新的用户消息）
+    await 回合终点(cwd, 1)
+    await writeFile(join(cwd, 'other.md'), '之后别的会话写的\n')
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] }])
+    expect((await computeTurnChanges({ cwd, view })).turns.map((t) => [t.added, t.removed, t.files.map((f) => f.path)])).toEqual([[2, 0, ['a.txt']]])
+  })
+
+  it('★ 比起点更旧的终点不算右边界（子代理撞号：`#turnend=1` 属于别人）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 回合终点(cwd, 1) // 更早的一次「结束」——轮号撞上了，但它早于本轮起点
+    await 轮起点(cwd, 1)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n')
+    await writeFile(join(cwd, 'out.md'), 'x\n') // 本轮 bash 写的，没有终点 ⇒ 应当照算
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] }])
+    expect((await computeTurnChanges({ cwd, view })).turns[0]?.files.map((f) => f.path).length).toBe(2)
+  })
+  it('没有终点快照（这一轮还在跑 / 旧版本打的点）⇒ 退回「当前工作区」，不倒退', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 1)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n')
+    await writeFile(join(cwd, 'out.md'), 'x\n')
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] }])
+    expect((await computeTurnChanges({ cwd, view })).turns[0]?.files.map((f) => f.path)).toEqual(['a.txt', 'out.md'])
+  })
+
+  it('★ 一轮中间夹着注入（真实会话的样子）：轮键不跑偏，终点照旧关窗', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 2)
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n')
+    await 回合终点(cwd, 2)
+    await writeFile(join(cwd, 'late.md'), '回合结束之后别的会话写的\n')
+    // 用户消息 seq=2，中间两次 context/injected（4、10）——注入不切轮，key 仍是 2
+    const view = 视图([
+      { seq: 2, role: 'user' },
+      { seq: 4, role: 'user', source: 'context' },
+      { seq: 6, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+      { seq: 10, role: 'user', source: 'context' },
+      { seq: 12, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] },
+    ])
+    expect((await computeTurnChanges({ cwd, view })).turns.map((t) => [t.key, t.files.map((f) => f.path)])).toEqual([
+      [2, ['a.txt']],
+    ])
+  })
+})
+
+describe('会话归属（决策 102）', () => {
+  async function 轮起点(cwd: string, turn: number, session: string): Promise<void> {
+    const out = await createCheckpoint({ cwd, label: '回合开始', turn, session, allowEmpty: true, 库: 'turn' })
+    expect(out.ok).toBe(true)
+  }
+  async function 回合终点(cwd: string, turn: number, session: string): Promise<void> {
+    const out = await createCheckpoint({ cwd, label: '回合结束', turnEnd: turn, session, allowEmpty: true, 库: 'turn' })
+    expect(out.ok).toBe(true)
+  }
+
+  it('★ 同一工作区两条会话的轮号都从 2 起：起点终点都不许跨会话认领', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'a.txt'), 'a\n')
+    await 轮起点(cwd, 2, 's-a')
+    await writeFile(join(cwd, 'a.txt'), 'a\nb\n') // 会话 A 改的
+    await 回合终点(cwd, 2, 's-a')
+    await 轮起点(cwd, 2, 's-b') // 会话 B 也是第 2 轮（每条会话的用户消息 seq 都从 2 起）
+    await writeFile(join(cwd, 'c.txt'), 'c\n') // 会话 B 写的
+    await 回合终点(cwd, 2, 's-b')
+    await writeFile(join(cwd, 'late.md'), '两条会话都结束之后别的进程写的\n')
+    const 一条 = 视图([{ seq: 2, role: 'user' }, { seq: 6, role: 'assistant', toolCalls: [工具调用('bash', { command: 'ls' })] }])
+    const A = await computeTurnChanges({ cwd, view: 一条, session: 's-a' })
+    const B = await computeTurnChanges({ cwd, view: 一条, session: 's-b' })
+    // A 只算自己那条窗口里的 a.txt（不能被 B 的终点带走 c.txt，也不能被 B 的起点当基线）
+    expect(A.turns.map((t) => [t.key, t.files.map((f) => f.path)])).toEqual([[2, ['a.txt']]])
+    expect(B.turns.map((t) => [t.key, t.files.map((f) => f.path)])).toEqual([[2, ['c.txt']]])
+  })
+})
+

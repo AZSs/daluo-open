@@ -152,7 +152,12 @@ export async function checkpointTurnStart(input: {
     // `allowEmpty`：**树没变也要落一格**（上一轮没改文件是常态，见 `createCheckpointLocked` 的注释）
     // `库: 'turn'`：轮起点是**全树**快照，必须与回退链路（`#seq=`，只装文件类工具的路径）物理隔离——
     // 混在一个影子仓里，回退的整树 checkout 会把全树快照收录的所有路径写回去（实测把会话日志截断了）。
-    const 结果 = await createCheckpoint({ cwd: input.cwd, label: TURN_START_LABEL, turn: input.turn, allowEmpty: true, 库: 'turn' })
+    // `session`：轮键（数字）在同一个工作区的多条会话之间会撞号（都从 2 起），所以点必须带会话归属，
+    // 否则服务端会把「别的会话的同号终点」认成本轮的终点（决策 102）。
+    const 结果 = await createCheckpoint({
+      cwd: input.cwd, label: TURN_START_LABEL, turn: input.turn, allowEmpty: true, 库: 'turn',
+      ...(input.sessionId === undefined ? {} : { session: input.sessionId }),
+    })
     if (!结果.ok) {
       // 出声的理由与 `checkpointBeforeMutation` 同一条：调用方丢弃返回值，不出声就成了静默缺卡
       sideChannelWarn('回合起点打点（文件态快照）', 结果.reason ?? '未知原因', input.warn)
@@ -165,6 +170,57 @@ export async function checkpointTurnStart(input: {
   } catch (unexpected) {
     const 原因 = `回合起点打点异常：${unexpected instanceof Error ? unexpected.message : String(unexpected)}`
     sideChannelWarn('回合起点打点（文件态快照）', 原因, input.warn)
+    return { ok: false, reason: 原因 }
+  }
+}
+
+/** 回合终点的标签（展示用；后缀 `#turnend=<n>` 由 `checkpointLabelWithTurnEnd` 拼）。 */
+export const TURN_END_LABEL = '回合结束'
+
+/**
+ * 给这一轮**结束的那一刻**打一个**全树**快照（`web-turn-changes` 决策 100）。
+ *
+ * 为什么非要这种点：轮起点只给了窗口的**左边界**，右边界一直是「**查询时刻的工作区**」。
+ * 于是**最后一轮**（正是用户刚看完、卡片就在眼前的那一轮）的窗口朝未来敞开：回合结束后
+ * 别的会话、别的进程、用户手改写进工作区的文件，全被算成「这一轮编辑的」。
+ * 实测症状（2026-12-06，用户截图追问「这些是今天改的文件？」）：一轮 20:31 结束，卡片里却列着
+ * 20:53 / 21:06 / 22:07 由别的会话提交的 spec 文件。有了终点快照，那一轮只算到 20:31。
+ *
+ * 为什么**不去重**（与 `checkpointTurnStart` 的 `已打点轮` 相反）：一轮可以「结束」不止一次——
+ * `task_wait` 让出等待时 run 结束（`stopReason: 'waiting'`），宿主续跑时**没有新的用户消息**，
+ * 轮键不变、还是同一轮。那时该用**最后一次**终点，所以每次都落一格、服务端取最新的那条。
+ *
+ * 三条纪律与轮起点相同：**永不抛**、**可关**（`DALUO_SNAPSHOT=off`）、**无 cwd 不猜**，
+ * 另外「说不清是哪一轮」（`turn` 缺省）同样不打点——猜错轮次会把别人的改动算进这一轮。
+ * 第 4 条与轮起点一致：**允许空提交**（`allowEmpty`）——一轮没改文件是常态，但「这一轮在这儿
+ * 结束」必须在时间线上占一格，否则右边界又退回工作区，等于没修。
+ */
+export async function checkpointTurnEnd(input: {
+  cwd: string | undefined
+  env: Record<string, string | undefined>
+  /** 这一轮的轮键 = 发起该轮的用户消息 seq（与 `定位回合` 的 `key` 同口径）；缺省不打点。 */
+  turn?: number
+  /** 会话归属（决策 102：轮键在多条会话之间会撞号，点必须说清是哪条会话的第几轮）。 */
+  sessionId?: string
+  /** 降级出声的出口（判据注入；缺省 `console.warn`）。 */
+  warn?: WarnSink
+}): Promise<CheckpointResult | undefined> {
+  if (!snapshotEnabled(input.env)) return undefined
+  if (input.cwd === undefined || input.cwd === '') return undefined
+  if (input.turn === undefined) return undefined
+  try {
+    const 结果 = await createCheckpoint({
+      cwd: input.cwd, label: TURN_END_LABEL, turnEnd: input.turn, allowEmpty: true, 库: 'turn',
+      ...(input.sessionId === undefined ? {} : { session: input.sessionId }),
+    })
+    if (!结果.ok) {
+      // 出声的理由同轮起点：调用方丢弃返回值，不出声就是静默缺一个右边界（卡片又变回「算到此刻」）
+      sideChannelWarn('回合终点打点（文件态快照）', 结果.reason ?? '未知原因', input.warn)
+    }
+    return 结果
+  } catch (unexpected) {
+    const 原因 = `回合终点打点异常：${unexpected instanceof Error ? unexpected.message : String(unexpected)}`
+    sideChannelWarn('回合终点打点（文件态快照）', 原因, input.warn)
     return { ok: false, reason: 原因 }
   }
 }

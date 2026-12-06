@@ -78,6 +78,23 @@ export interface CheckpointInfo {
    * 于是 bash / 子代理改的文件也落在这一轮的窗口里。
    */
   turn?: number
+  /**
+   * 这一轮到**哪一刻**结束（`web-turn-changes` 决策 100）——由 label 的 `#turnend=<n>` 后缀解析，
+   * n 与 `turn` 是**同一个轮键**（发起该轮的用户消息 seq）。
+   *
+   * 与 `turn` 一对：起点给左边界，终点给右边界。没有它就只剩「查询时刻的工作区」当右边界，
+   * 于是**最后一轮**会把回合结束后别的会话写进工作区的文件也吞进来（2026-12-06 真机）。
+   */
+  turnEnd?: number
+  /**
+   * 这一轮**属于哪条会话**（`web-turn-changes` 决策 102）—— label 的 `#sess=<会话 id>` 后缀。
+   *
+   * 为什么轮键必须带会话：影子仓库是**按工作区**共享的，而每条会话的用户消息 seq 都从 2 起——
+   * 同一工作区里开三条会话，就有三条 `#turn=2` / `#turnend=2`。不带会话标识时服务端只能按数字找，
+   * 「这一轮的终点」会认领**别的会话**的同号终点（活体实测：旧会话的卡片把后一条会话写的文件算进来）。
+   * 旧快照没有这个后缀 ⇒ `undefined`，按「会话未知」处理（兼容不倒退，见 `computeTurnChanges`）。
+   */
+  session?: string
 }
 
 /** label 里的会话位置后缀（**唯一的写法**：只有这里拼、只有 `checkpointSeqOf` 解）。 */
@@ -109,10 +126,44 @@ export function checkpointLabelWithTurn(label: string, turn: number): string {
 
 /** 从 label 解出轮起点（没有后缀 ⇒ `undefined`）。位置定义 = 发起该轮的 `message/user` 的 seq。 */
 export function checkpointTurnOf(label: string): number | undefined {
-  const m = /(?:^|\s)#turn=(\d+)\s*$/.exec(label)
+  // 尾部容许 `#sess=`（决策 102）：`#turn=2  #sess=s-1` 与 `#turn=2` 解出同一个轮键，
+  // 会话另由 `checkpointSessionOf` 给——两个后缀各管一件事，解析时互不影响。
+  const m = /(?:^|\s)#turn=(\d+)(?:\s+#sess=\S+)?\s*$/.exec(label)
+  return m === null ? undefined : Number(m[1])
+}
+/**
+ * label 里的**回合终点**后缀（`web-turn-changes` 决策 100；**唯一写法**：只有这里拼、只有
+ * `checkpointTurnEndOf` 解）。
+ *
+ * 为什么必须是**独立后缀**而不是复用 `#turn=`：起点与终点在服务端的角色正相反——起点是
+ * diff 的 `from`，终点是 `to`。混用一个后缀，读快照的人就分不出哪条是哪头（同一个 `turn=n`
+ * 会出现两次，谁先谁后只能靠提交时间猜），而「猜错方向」的 diff 就是一张净反的卡。
+ */
+export function checkpointLabelWithTurnEnd(label: string, turn: number): string {
+  return `${label}  #turnend=${turn}`
+}
+
+/** 从 label 解出回合终点（没有后缀 ⇒ `undefined`）。位置定义 = 这一轮的轮键（同上）。 */
+export function checkpointTurnEndOf(label: string): number | undefined {
+  const m = /(?:^|\s)#turnend=(\d+)(?:\s+#sess=\S+)?\s*$/.exec(label)
   return m === null ? undefined : Number(m[1])
 }
 
+/**
+ * label 里的**会话归属**后缀（`#sess=<会话 id>`，决策 102；只有这里拼、只有 `checkpointSessionOf` 解）。
+ *
+ * 为什么单独一个后缀、而不是塞进 `#turn=` 的数值里：轮键是**数字**（与 `定位回合` 的 `key` 同类型），
+ * 塞进去就得在每个读它的地方拆字符串；分成两个后缀，`#turn=` 仍是一个干净的整数，会话是另一维。
+ */
+export function checkpointLabelWithSession(label: string, session: string): string {
+  return `${label}  #sess=${session}`
+}
+
+/** 从 label 解出会话归属（没有后缀 ⇒ `undefined` = 旧快照，不知道是哪条会话打的）。 */
+export function checkpointSessionOf(label: string): string | undefined {
+  const m = /(?:^|\s)#sess=(\S+)\s*$/.exec(label)
+  return m === null ? undefined : m[1]
+}
 /**
  * label 的**展示形态**：去掉会话位置后缀（`seq` 已经是独立字段，展示时别把同一件事打两遍）。
  *
@@ -123,11 +174,13 @@ export function checkpointTurnOf(label: string): number | undefined {
 export function checkpointLabelOf(label: string): string {
   // 后缀前**至少一个空白**（与解后缀同锚）：不带空白时 `\s*` 会少剥一个空格，
   // 留下 `'cp1 '` 这种尾随空白的标签——判据里那条 `toEqual(['cp2','cp1'])` 当场抓过。
-  // 两种后缀**互不包含**（`#seq=` 不会被 `#turn=` 那条匹配到，反之亦然），故顺序无关；
-  // 但极端情形下两者可以同时存在（同一份 label 既标消息位置又标轮起点），所以**剥到不动为止**。
+  // 四种后缀**互不包含**（`#seq=` / `#turn=` / `#turnend=` / `#sess=` 谁也不匹配谁），故顺序无关；
+  // 但极端情形下它们可以同时存在（同一份 label 既标消息位置又标轮起点/终点），所以**剥到不动为止**。
+  // `#turnend=` 排在 `#turn=` 前：先试短的那个会在 `turnend` 上回溯，虽也能匹配，但写清顺序更好读。
   let 剥 = label
   for (;;) {
-    const 下一次 = 剥.replace(/\s+#(?:seq|turn)=\d+\s*$/, '')
+    // `#sess=` 的值不是数字（会话 id 形如 `s-1796568468103`），所以单独一支。
+    const 下一次 = 剥.replace(/\s+#(?:seq|turnend|turn)=\d+\s*$/, '').replace(/\s+#sess=\S+\s*$/, '')
     if (下一次 === 剥) return 剥
     剥 = 下一次
   }
@@ -255,6 +308,15 @@ async function createCheckpointLocked(input: {
    * 两者同时给也允许（label 两个后缀都带），只是当前没有调用方这么用。
    */
   turn?: number
+  /**
+   * 这个快照是**哪一轮的终点**（`web-turn-changes` 决策 100；缺省不带后缀）。
+   *
+   * 与 `turn` 同键不同后缀（`#turnend=`）：一轮既有起点也有终点，它们在这条时间线上是**两格**。
+   * `checkpointTurnEnd` 只传它，`allowEmpty: true`（没改文件也要有一格，否则右边界退化成工作区）。
+   */
+  turnEnd?: number
+  /** 这条点**属于哪条会话**（决策 102；缺省不带后缀 —— 手工打点/既有调用方行为逐字不变）。 */
+  session?: string
   /** 注入环境（判据用；不给走进程 env）。 */
   env?: NodeJS.ProcessEnv
   /** 体积上限（缺省 `SNAPSHOT_MAX_FILE_BYTES`）。 */
@@ -275,7 +337,11 @@ async function createCheckpointLocked(input: {
   const { cwd } = input
   const 库: SnapshotStore = input.库 ?? 'mutation'
   const 带seq = input.seq === undefined ? input.label : checkpointLabelWithSeq(input.label, input.seq)
-  const label = input.turn === undefined ? 带seq : checkpointLabelWithTurn(带seq, input.turn)
+  const 带turn = input.turn === undefined ? 带seq : checkpointLabelWithTurn(带seq, input.turn)
+  // 终点后缀**永远排在最后**（解后缀的锚是「结尾」）：拼的顺序与剥的顺序相反，剥是逐个从右往左。
+  const 带终点 = input.turnEnd === undefined ? 带turn : checkpointLabelWithTurnEnd(带turn, input.turnEnd)
+  // 会话后缀同样排在最后：它修饰的是**整条点**（哪一轮属于哪条会话），不是某个位置。
+  const label = input.session === undefined ? 带终点 : checkpointLabelWithSession(带终点, input.session)
   const env = input.env
   const cap = input.maxFileBytes ?? SNAPSHOT_MAX_FILE_BYTES
   const shadowArgsOf = (rest: readonly string[]): string[] => shadowArgs(cwd, env, rest, 库)
@@ -501,10 +567,16 @@ export async function listCheckpoints(input: {
       const label = rest.join('\t')
       const seq = checkpointSeqOf(label)
       const turn = checkpointTurnOf(label)
+      // 终点与起点**分开解**（后缀不同）：`checkpointTurnOf` 认不出 `#turnend=`，故两行都要
+      const turnEnd = checkpointTurnEndOf(label)
+      // 会话归属（决策 102）：旧点没有这个后缀 ⇒ `undefined`（服务端按「会话未知」兼容处理）
+      const session = checkpointSessionOf(label)
       checkpoints.push({
         hash, ts, label,
         ...(seq !== undefined ? { seq } : {}),
         ...(turn !== undefined ? { turn } : {}),
+        ...(turnEnd !== undefined ? { turnEnd } : {}),
+        ...(session !== undefined ? { session } : {}),
         ...(withFiles ? { files: 0 } : {}),
       })
       continue
