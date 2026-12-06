@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, readFile, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile, readFile, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -301,5 +301,33 @@ describe('本轮该算的文件（产物不算改动）', () => {
     expect(result.turns[0]?.files.map((f) => f.path)).toEqual(['a.txt', 'src.ts'])
     expect(result.turns[0]?.added).toBe(2)
     expect(result.turns[0]?.undoable).toBe(true)
+  })
+})
+
+/**
+ * 决策 99（2026-12-06，用户第二次追问「.scratch 这种临时文件，为什么会展示呢，不用吧」）：
+ * **被 `.gitignore` 忽略的路径不算改动**。上个版本只排掉了「新文件」，删除（D）照算 ——
+ * 于是「先被快照收录、后来才被忽略」的产物树被删时，又以 91 条 D 冒充「已编辑 114 个文件」。
+ */
+describe('被忽略的路径不算改动（决策 99）', () => {
+  async function 轮起点(cwd: string, turn: number): Promise<void> {
+    const out = await createCheckpoint({ cwd, label: '回合开始', turn, 库: 'turn' })
+    expect(out.ok).toBe(true)
+  }
+
+  it('★ 忽略目录里的删除被排掉，非忽略的删除照算（判据是 .gitignore，不是「删除」）', async () => {
+    const cwd = await tempRepo()
+    await writeFile(join(cwd, 'keep.txt'), 'k\n')
+    await writeFile(join(cwd, 'gone.txt'), 'g\n')
+    await mkdir(join(cwd, 'build'), { recursive: true })
+    await writeFile(join(cwd, 'build', 'out.pak'), 'x\n')
+    await 轮起点(cwd, 1) // 此刻 build/ 还没被忽略 ⇒ 进了快照（真实事故正是「先收录、后忽略」）
+    await writeFile(join(cwd, '.gitignore'), 'build/\n')
+    await rm(join(cwd, 'build'), { recursive: true })
+    await rm(join(cwd, 'gone.txt'))
+    const view = 视图([{ seq: 1, role: 'user' }, { seq: 10, role: 'assistant' }])
+    const 结果 = await computeTurnChanges({ cwd, view })
+    expect(结果.ok).toBe(true)
+    expect(结果.turns.map((t) => t.files.map((f) => `${f.path}:${f.status}`))).toEqual([['.gitignore:A', 'gone.txt:D']])
   })
 })

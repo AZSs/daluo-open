@@ -693,6 +693,52 @@ export async function diffSnapshots(input: {
 }
 
 /**
+ * 哪些路径**当前**被 `.gitignore` 忽略（`spec/web-turn-changes.md` 决策 99）。
+ *
+ * 为什么要有它：回合卡是「这一轮动了项目的什么」，而**被忽略的路径按定义不是项目内容**——
+ * 它们是构建产物、安装包暂存（`.scratch/win-<n>/…`，2026-12-06 进 .gitignore）、截图。
+ * 曾经被快照收录、后来才被忽略的目录，删除时会以 90+ 条删除行冒充「已编辑」（2026-12-06 实测：
+ * 用户第二次追问「.scratch 这种临时文件，为什么会展示呢」）。判据用 `git check-ignore` 而不是自己写
+ * 匹配器：忽略语义（`!` 反选、目录后缀、多层 .gitignore）git 已经实现对了，抄一遍只会抄错。
+ *
+ * 口径四条：
+ * - `--no-index`：**只看模式**，不看索引。要排掉的正是「进过快照（=在索引里）但现在被忽略」的路径，
+ *   默认行为会把它们跳过（git 认为已跟踪就不算忽略），那就一条也排不掉；
+ * - `--work-tree=<cwd>`：忽略规则从**工作区**读，不读影子仓库的；
+ * - **得有个存在的仓当宿主**：`check-ignore` 不认裸目录（实测 `fatal: not a git repository`），
+ *   所以先挑一个**已存在的**影子仓库，两个都没有就退到工作区自己的仓；
+ * - **失败即不排**：git 缺席 / 报错时返回空集合 —— 宁可多显示几条，也不能因为一个可选增强把卡算没了。
+ */
+export async function 被忽略的路径(input: {
+  cwd: string
+  paths: readonly string[]
+  env?: NodeJS.ProcessEnv
+}): Promise<Set<string>> {
+  const 结果 = new Set<string>()
+  const 去重 = [...new Set(input.paths.filter((p) => p !== ''))]
+  if (去重.length === 0) return 结果
+  const 宿主库 = (['mutation', 'turn'] as const).find((库) => existsSync(影子目录(input.cwd, input.env, 库)))
+  const 仓参数: readonly string[] =
+    宿主库 === undefined
+      ? []
+      : [`--git-dir=${影子目录(input.cwd, input.env, 宿主库)}`, `--work-tree=${input.cwd}`]
+  const 批大小 = 200 // 命令行长度上限：Windows CreateProcess 32k，200 条长路径也就 ~15k
+  for (let i = 0; i < 去重.length; i += 批大小) {
+    const 批 = 去重.slice(i, i + 批大小)
+    // 路径走参数：`runGit` 的 execFile 不关 stdin，喂 `--stdin` 会一直等 EOF 直到超时；
+    // 而 `-z` 又**只**能配 `--stdin`（实测 `fatal: -z only makes sense with --stdin`）⇒ 按行读，
+    // 顺手关掉 `core.quotepath`（否则中文路径被转义，跟 diff 里的原样对不上）。
+    const out = await runGit(
+      [...仓参数, '-c', 'core.quotepath=false', 'check-ignore', '--no-index', '--', ...批],
+      { cwd: input.cwd, ...(input.env ? { env: input.env } : {}) },
+    )
+    // 没有路径被忽略时 git 退出码是 1（不是错误）；空 stdout 就是「一条都没命中」
+    for (const p of out.stdout.split('\n')) if (p !== '') 结果.add(p)
+  }
+  return 结果
+}
+
+/**
  * 并发安全入口（`G3-13` 第四条；硬约束④）：整条 git 序列按**影子仓库路径**串行。
  *
  * 原实现原样留在 `createCheckpointLocked`（body 一行未改），本函数只负责排队 ——

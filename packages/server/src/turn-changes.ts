@@ -20,6 +20,7 @@ import { rm } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import {
+  被忽略的路径,
   diffSnapshots,
   listCheckpoints,
   restoreCheckpoint,
@@ -257,7 +258,19 @@ async function 内部计算(cwd: string, view: ThreadView): Promise<{ ok: boolea
     if (files.length === 0 && 回合.被拒数 === 0) continue
     改动们.push({ 回合, before: before.hash, before库: 'mutation', files })
   }
-  return { ok: true, 改动们, lastKey, checkpointCount: 回退快照.checkpoints.length + 轮起点快照.checkpoints.length }
+  /**
+   * **被 `.gitignore` 忽略的路径不算改动**（决策 99；用户第二次追问「.scratch 这种临时文件为什么
+   * 会展示呢，不用吧」）。一次算清、两处口径共用：卡片的数字与列表都不再出现它们。
+   *
+   * 为什么放在最后而不是塞进 `本轮该算的文件`：忽略判断要问 git（`.gitignore` 语义不是能自己抄对的
+   * 东西），而那是个异步调用；纯函数留在纯函数里，这里只做「批量问一次、过滤、丢掉空轮」。
+   */
+  const 被忽略 = await 被忽略的路径({ cwd, paths: 改动们.flatMap((项) => 项.files.map((f) => f.path)) })
+  const 过滤后 = 改动们
+    .map((项) => ({ ...项, files: 项.files.filter((f) => !被忽略.has(f.path)) }))
+    // 被忽略的路径全剔掉之后这一轮就没内容了 ⇒ 与「零改动」同待遇：不画空卡（除非有被拒，那要说）
+    .filter((项) => 项.files.length > 0 || 项.回合.被拒数 > 0)
+  return { ok: true, 改动们: 过滤后, lastKey, checkpointCount: 回退快照.checkpoints.length + 轮起点快照.checkpoints.length }
 }
 
 /** 给页面用的整份结果（不含 before 快照 hash）。 */
