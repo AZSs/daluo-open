@@ -20,23 +20,35 @@
     --border-strong: #d2d1c7; /* gray-150 */
     --text: #20201f;        /* gray-800 */
     --text-2: #52514e;      /* gray-600 */
-    --text-3: #898781;      /* gray-400 */
-    --accent: #4c6ef5;
+    /**
+     * **对比度校准**（2026-12-07）：`--text-3` 原为 gray-400 `#898781`，对 `--panel` 只有
+     * **3.50:1**，而它是全站引用最多的语义色（268 处：时间戳 / 角标 / 次要说明），在 11–12px
+     * 小字上发虚、低于 WCAG AA 正文阈值 4.5:1。压深一档到 `#74726c`（**4.69:1**），色相与暖调不变。
+     * 取值介于 gray-400 与 gray-500 之间 —— 不直接跳到 gray-500 `#6d6b67`，是为了保住
+     * 「三级文字仍明显弱于二级」这层层次。
+     */
+    --text-3: #74726c;
+    /**
+     * **对比度校准**（2026-12-07）：语义色原值对 `--panel` 全部低于 AA（accent 4.21 / green 3.28 /
+     * amber 3.55 / red 4.26），且**白字压在彩色底上也不达标**（主按钮 4.32、绿底白字 3.37、
+     * 琥珀底白字 3.64、红底白字 4.38）。各压深一档、色相不变：文字与「彩底白字」两侧同时过 4.5。
+     */
+    --accent: #3d5fe0;      /* 4.21 → 5.23；白字 4.32 → 5.37 */
     /**
      * `D-24`：**选中态中性化**。原来选中行是淡蓝（`#eef1ff`），与「中性极简」的取向相反；
      * 参照设计里当前会话是**浅灰底**、没有彩色。`--accent` 仍留给链接（那是真正需要颜色的地方）。
      */
     --accent-soft: #f0f0f2;
-    --green: #12a150;
-    --amber: #b7791f;
-    --red: #d64545;
+    --green: #0c7a3b;       /* 3.28 → 5.30；白字 3.37 → 5.44 */
+    --amber: #8f5d12;       /* 3.55 → 5.47；白字 3.64 → 5.61 */
+    --red: #c22f2f;         /* 4.26 → 5.47；白字 4.38 → 5.61 */
     /* 彩色底上的前景（按钮/徽标里的字）；单独成 token 是为了「彩色面」成组可换 */
     --on-accent: #fff;
     /* 品牌面（应用图标底座 / 助手头像底座）：浅色主题用深灰→中灰，保证白点看得清 */
     --avatar-from: #2b2d33;
     --avatar-to: #545862;
     --brand-from: #7d8cf7;
-    --brand-to: #4c6ef5;
+    --brand-to: #3d5fe0;    /* 跟 `--accent` 同步：图标底座里的白符号原为 4.32:1 */
     --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
     --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
     --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
@@ -54,11 +66,20 @@
     --bg: #0e0f11;
     --panel: #16171a;
     --panel-2: #1b1c20;
-    --border: #26282d;
+    /**
+     * **对比度校准**（2026-12-07）：暗色 `--border` 对 `--panel` 原只有 **1.22:1**，边框几乎
+     * 看不出来（输入卡、卡片、表格线全靠它）。提到 `#2e3138`（**1.38:1**）—— 仍远低于
+     * `--border-strong` `#33363c`，保得住「普通边 / 强调边」两级。
+     */
+    --border: #2e3138;
     --border-strong: #33363c;
     --text: #ececee;
     --text-2: #9a9ea6;
-    --text-3: #6f747d;
+    /**
+     * 暗色彩色本身够亮（accent 5.94 / green 8.86 / amber 8.50 / red 6.24），**不动**；
+     * 只有 `--text-3` 偏低（3.82），提到 `#7b808a`（**4.52:1**）。
+     */
+    --text-3: #7b808a;
     --accent: #7c8cf8;
     --accent-soft: #20233a;
     --green: #3ecf73;
@@ -121,6 +142,13 @@
   .g-run { color: var(--accent); }
   .g-dim { color: var(--text-3); }
   .g-warn { color: var(--amber); }
+  /**
+   * **图标规格**（2026-12-07，`src/icons.tsx`）：16px 视框 / 1.5 描边 / `currentColor`。
+   * 尺寸只给两档 —— 16（常规）与 13（`.sm`，塞在 12px 文字行里）。颜色一律由父级文字色决定，
+   * 图标自身不写颜色，亮暗两档跟着 token 走。
+   */
+  .ico { width: 16px; height: 16px; flex: 0 0 auto; display: block; }
+  .ico.sm { width: 13px; height: 13px; }
   .brand-name { font-weight: 620; font-size: 15px; letter-spacing: .2px; }
   .brand-sub { font-size: 11px; color: var(--text-3); margin-left: auto; }
   .icon-btn {
@@ -446,47 +474,66 @@
   }
   .composer {
     max-width: 812px; margin: 0 auto;
-    background: var(--panel); border: 1px solid var(--border-strong);
+    background: var(--panel); border: 1px solid var(--border);
     /**
      * `D-24`：**胶囊感**（参照设计的输入卡是圆角长条，不是方块卡片）。
-     * 用 22px 而不是 `999px`：多行输入撑高时 999 会变成怪异的水滴，22 在 1 行与 6 行时都成立。
+     * 2026-12-07 用户口径「输入框很丑」：边框从 `--border-strong` 降到 `--border`、阴影降一档 ——
+     * 输入卡是全屏最常看的控件，描边越重越像「一张卡片」而不是「打字的地方」。
      */
-    border-radius: 22px; box-shadow: var(--shadow-md);
-    padding: 14px 16px 10px;
+    border-radius: 20px; box-shadow: var(--shadow-sm);
+    padding: 12px 12px 8px 16px;
     transition: border-color .15s, box-shadow .15s;
   }
+  .composer:hover { border-color: var(--border-strong); }
   /* 输入卡聚焦**不画任何外框**（2026-11-20 用户口径：点击这里不要蓝色选中框）。
      保留 hover/常态的描边与阴影；textarea 自己的 outline 在下方置 0。 */
   .composer textarea {
     width: 100%; border: 0; outline: 0; resize: none; background: transparent;
     color: var(--text); font: inherit; font-size: 14px; line-height: 1.55;
-    min-height: 44px; max-height: 220px;
+    min-height: 24px; max-height: 220px;
   }
   .composer textarea::placeholder { color: var(--text-3); }
-  .composer-bar { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
-  .composer-bar .grow { flex: 1; }
+  /**
+   * **一行底栏**（2026-12-07，用户给参考图：「底栏只有一行，其余全砍」）。
+   * 左：`+` / 环境 / 权限档；右：上下文环 / 计划模式 / 模型 / 发送键。
+   * 关键修正：`.composer-bar` 原本是 flex 但**没开 `flex-wrap`**，而读数行是它的子元素且写了
+   * `flex: 0 0 100%` ⇒ 被挤在同一行只占剩余宽度，`border-top` 画成半截横线（用户截图里那条线）。
+   */
+  .composer-bar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-top: 4px; }
+  .composer-bar .grow { flex: 1 1 auto; min-width: 0; }
+  /**
+   * 读数块在 JSX 里排在发送键**之后**（历史结构：`+ 工具键 … 发送键 … 读数行`）。
+   * 现在要的是「左 `+` · 中间读数 · 右发送键」，用 `order` 调序而不搬 JSX ——
+   * 搬动那一大段（含权限档与模型两个弹层）会造出几百行位移，评审时看不出改了什么。
+   */
+  .composer-bar .composer-foot { order: 1; }
+  .composer-bar .send, .composer-bar .stop { order: 2; }
   .tool-btn {
     height: 30px; padding: 0 9px; border-radius: 8px; display: inline-flex;
     align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px;
   }
-  .tool-btn.key {
-    font-family: var(--mono); font-size: 13px; min-width: 28px;
-    justify-content: center; border: 1px solid var(--border);
-    background: var(--panel-2); color: var(--text-2); border-radius: 7px;
-    height: 26px; padding: 0 7px;
-  }
-  .tool-btn.key:hover { background: var(--panel); color: var(--text); border-color: var(--border-strong); }
   .tool-btn:hover { background: var(--panel-2); color: var(--text); }
   .tool-btn .ring { width: 15px; height: 15px; }
-  .model-chip {
-    height: 28px; padding: 0 10px; border-radius: 8px; display: inline-flex;
-    align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2);
-    border: 1px solid var(--border); background: var(--panel);
+  /** 附件：圆形 `+`（四枚字符按钮收成一枚，见 `Composer.tsx` 的注释）。 */
+  .tool-btn.plus {
+    width: 28px; height: 28px; padding: 0; border-radius: 50%;
+    justify-content: center; color: var(--text-3);
+    border: 1px solid var(--border);
   }
-  .model-chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .tool-btn.plus:hover { border-color: var(--border-strong); }
+  /**
+   * **读数 chip 无框**（2026-12-07）：模型 / 权限档 / 计划模式原来是带边框的胶囊，
+   * 和工具键混在一排像一排散乱的按钮。改成无框文字，hover 才出底色，颜色降到 `--text-3`。
+   */
+  .model-chip {
+    height: 26px; padding: 0 7px; border-radius: 7px; display: inline-flex;
+    align-items: center; gap: 5px; font-size: 12px; color: var(--text-3);
+    border: 1px solid transparent; background: transparent;
+  }
+  .model-chip:hover { background: var(--panel-2); color: var(--text); }
   .send {
-    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--text); color: var(--panel); margin-left: 6px;
+    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--text); color: var(--panel); margin-left: 6px; flex: 0 0 auto;
     transition: transform .06s, opacity .15s;
   }
   .send:hover { opacity: .92; }
@@ -620,10 +667,11 @@
   .menu-item.sel { background: var(--accent-soft); color: var(--text); }
   .menu-item .g { color: var(--text-3); width: 14px; text-align: center; }
   .menu-item .key { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
-  .composer .send:disabled { background: var(--border-strong); color: var(--panel); cursor: default; opacity: 1; }
+  /** 禁用态：同色淡底 + 灰箭头（2026-12-07）—— 原来是一颗实心灰圆，夹在工具键之间像坏掉的按钮。 */
+  .composer .send:disabled { background: var(--panel-2); color: var(--text-3); cursor: default; opacity: 1; }
   .composer .stop {
-    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
-    background: var(--red); color: var(--on-accent); margin-left: 6px; font-size: 13px;
+    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--red); color: var(--on-accent); margin-left: 6px; flex: 0 0 auto;
   }
   .composer .stop:hover { opacity: .92; }
   .composer-status {
@@ -868,18 +916,21 @@
    * 与环境芯片分开 —— 原来它们和 `+ @ ! /` 挤在同一排，卡显得又满又不像聊天输入框。
    * 用一条极淡的上分隔线分层，不额外加卡片。
    */
+  /**
+   * 输入卡**底栏读数**（2026-12-07 重做）：`本机 · 权限档 · 上下文环 · 计划模式 · 模型` 与
+   * `+`、发送键同处**一行**，无框、无分隔线 —— 用户参考图的口径是「底栏只有一行，其余全砍」。
+   * 原来是「工具键一行 + 带分隔线的读数一行」，那条 `border-top` 还因为 `.composer-bar` 缺
+   * `flex-wrap` 画成了半截横线。
+   */
   .composer-foot {
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    /* 独占一整行：它是「模型 · 计划 · 权限」那条底栏，不能和 + @ ! / 挤在一排 */
-    flex: 0 0 100%;
-    margin-top: 8px; padding-top: 8px;
-    border-top: 1px solid var(--border);
+    display: flex; align-items: center; gap: 2px; flex-wrap: nowrap;
+    /* 跟随 `.grow` 之后自然排在右侧，不再独占一行 */
+    flex: 0 1 auto; min-width: 0; overflow: hidden;
   }
-  .composer-bar { flex-wrap: wrap; }
   .foot-env {
     display: inline-flex; align-items: center; gap: 5px;
     font-size: 12px; color: var(--text-3);
-    margin-left: 2px;
+    margin-left: 4px; white-space: nowrap;
   }
 
   /**

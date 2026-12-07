@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import { 摘要文案 } from '../toolDigest.ts'
 import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadImageData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { splitMentions } from '../composerMentions.ts'
@@ -391,7 +392,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
           ) : null}
           <div className="ai-actions">
             <button className="msg-tool icon-only" title="复制回答正文（markdown 原文；不含思考、命令与改动卡）" aria-label="复制回答" onClick={() => { void 复制回答() }}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2.5" /><path d="M5 15V5.5A2.5 2.5 0 0 1 7.5 3H17" /></svg>
+              <Icon name="copy" />
             </button>
             {分叉 === null || 分叉 === undefined || onFork === undefined ? null : (
               <button
@@ -401,7 +402,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
                   onFork(分叉)
                 }}
               >
-                <span className="g">⑂</span> 从这条回答分叉
+                <Icon name="fork" className="sm" /> 从这条回答分叉
               </button>
             )}
             {复制态 === null ? null : <span className={复制态 === 'ok' ? 'copy-hint ok' : 'copy-hint err'}>{复制态 === 'ok' ? '已复制' : '复制失败'}</span>}
@@ -604,9 +605,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, onRetr
           <span className="txt">{view.goal.objective}</span>
           {view.todos.length === 0 ? null : (
             <span className="right">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
+              <Icon name="check" className="sm" />
               {done} / {view.todos.length} 步
             </span>
           )}

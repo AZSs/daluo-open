@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import { slashCommands } from '../data.ts'
 import { 合并斜杠 } from '../commands.ts'
 import { 上下文档位, 解析上下文百分比 } from '../ctxUsage.ts'
@@ -526,7 +527,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         ref={textarea}
         rows={1}
         value={value}
-        placeholder="说一句话就开始（Enter 提交，Shift+Enter 换行）"
+        placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"
         onChange={(event) => {
           handleChange(event.target.value)
         }}
@@ -591,63 +592,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       )}
 
       <div className="composer-bar">
+        {/*
+          **一个 `+` 收掉四个入口**（2026-12-07，用户口径「参考图那样，底栏只有一行」）。
+          原来常驻四枚 `+ @ ! /`：三个字符按钮换来的信息量不如占位文案里的一句话
+          （要用了直接敲），却把底栏挤成两排、还让发送键夹在中间。
+          附件仍需一个真按钮（要开文件选择器，敲不出来）。
+        */}
         <button
-          className="tool-btn key"
+          className="tool-btn plus"
           title="添加附件（也可以把文件拖进来，或直接粘贴截图）"
+          aria-label="添加附件"
           onClick={() => {
             filePicker.current?.click()
           }}
         >
-          +
-        </button>
-        <button
-          className="tool-btn key"
-          title="引用文件 @"
-          onClick={() => {
-            setMenu({ kind: 'mention', query: '' })
-            setMenuIndex(0)
-            focus()
-          }}
-        >
-          @
-        </button>
-        <button
-          className="tool-btn key"
-          title="跑本机命令 !"
-          onClick={() => {
-            onChange(`${value}!`)
-            focus()
-          }}
-        >
-          !
-        </button>
-        <button
-          className="tool-btn key"
-          title="技能与指令 /"
-          onClick={() => {
-            onChange('/')
-            setMenu({ kind: 'slash', query: '' })
-            setMenuIndex(0)
-            focus()
-          }}
-        >
-          /
+          <Icon name="plus" />
         </button>
         <span className="grow" />
         {busy ? (
           <button className="stop" title="停止" aria-label="停止" onClick={() => onStop?.()}>
-            ■
+            <Icon name="stop" />
           </button>
         ) : (
           <button className="send" title="发送" aria-label="发送" disabled={!canSend} onClick={发送}>
-            <span className="g" style={{ fontSize: '16px' }}>
-              ↵
-            </span>
+            <Icon name="send" />
           </button>
         )}
         <div className="composer-foot">
           <span className="foot-env" title="本会话在哪个环境里跑">
-            <span className="g">▤</span> 本机
+            <Icon name="folder" className="sm" /> 本机
           </span>
         {onProfile === undefined ? null : (
           <span style={{ position: 'relative' }} ref={profileWrap}>
@@ -660,9 +633,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setMenu(null)
               }}
             >
-              <span className="g" style={{ fontSize: '11px' }}>⛨</span>
+              <Icon name="lock" className="sm" />
               {profile === undefined ? '缺省档' : 档名[profile]}
-              <span className="g g-dim" style={{ fontSize: '10px' }}>▾</span>
             </button>
             {profileMenu ? (
               <div className="menu" style={{ position: 'absolute', bottom: '36px', right: 0, width: '300px', marginBottom: 0 }}>
@@ -701,7 +673,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           disabled={planDisabled === true}
           onClick={onTogglePlan}
         >
-          ◐ 计划模式
+          <Icon name="palette" className="sm" /> 计划模式
         </button>
         <span style={{ position: 'relative' }} ref={modelWrap}>
           <button
@@ -713,11 +685,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               setMenu(null)
             }}
           >
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--green)', display: 'inline-block' }} />
             {model}
-            <span className="g g-dim" style={{ fontSize: '10px' }}>
-              ▾
-            </span>
           </button>
           {modelMenu ? (() => {
             const 查询 = 模型搜索.trim().toLowerCase()

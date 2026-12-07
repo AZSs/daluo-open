@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { Icon, type 图标名 } from '../icons.tsx'
 import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 
 import { fetchGitFacts, type GitFacts } from '../api.ts'
@@ -115,53 +116,18 @@ function 保存激活(id: string): void {
   }
 }
 
+/**
+ * 页签图标（2026-12-07 统一到 `icons.tsx` 的 16px / 1.5 描边）。
+ * 原来这里是一组 24 视框 / 1.7–1.8 描边的内联 SVG，与顶栏的 16/1.5 那套混用 ——
+ * 同一屏里两套粗细，页签栏看起来比顶栏「重」一号。
+ */
 function TabIcon({ tab }: { readonly tab: 页签类型 }) {
-  if (tab === 'rewind') {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="M3 12a9 9 0 1 0 3-6.7" />
-        <path d="M3 4v5h5" />
-      </svg>
-    )
-  }
-  if (tab === 'start') {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="m12 3 2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3Z" />
-      </svg>
-    )
-  }
-  if (tab === 'files') {
-    return (
-      <svg className="ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-        <path d="M14 2v6h6" />
-      </svg>
-    )
-  }
-  if (tab === 'cmd') {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="m4 7 5 5-5 5" />
-        <path d="M12 17h8" />
-      </svg>
-    )
-  }
-  if (tab === 'term') {
-    return (
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-        <path d="m4 17 6-6-6-6" />
-        <path d="M12 19h8" />
-      </svg>
-    )
-  }
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path d="M12 3v18" />
-      <path d="M5 8h14" />
-      <path d="M5 16h14" />
-    </svg>
-  )
+  if (tab === 'rewind') return <Icon name="undo" />
+  if (tab === 'start') return <Icon name="spark" />
+  if (tab === 'files') return <Icon name="file" className="sm" />
+  if (tab === 'cmd') return <Icon name="terminal" />
+  if (tab === 'term') return <Icon name="terminal" />
+  return <Icon name="diff" />
 }
 
 /** 收起后的 44px rail：按**类型**给出入口（同一类型多页签时打开第一个；没有就新建）。 */
@@ -176,10 +142,7 @@ function Rail({ 页签s, onExpand }: { readonly 页签s: readonly 页签[]; onEx
       ))}
       <span className="spacer" />
       <button className="rbtn" title="展开面板" aria-label="展开面板" onClick={() => { onExpand(页签s[0]?.type ?? 'files') }}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M15 4v16" />
-        </svg>
+        <Icon name="dockExpand" />
       </button>
     </aside>
   )
@@ -213,27 +176,27 @@ function DockStart({
   readonly 打开轨迹?: () => void
   readonly 打开命令面板?: () => void
 }) {
-  const 行s: readonly { 图标: string; 名称: string; 说明: string; 动作?: () => void }[] = [
-    { 图标: '▤', 名称: '工作区文件', 说明: '浏览与打开工作区里的文件', 动作: () => { 去('files') } },
-    { 图标: '⑂', 名称: '代码审查和变更', 说明: 'Diff：逐文件看真实改动', 动作: () => { 去('diff') } },
-    { 图标: '>_', 名称: '新建终端', 说明: '开一个真 PTY（工作区根目录）', 动作: 新建终端 },
-    { 图标: '◍', 名称: '浏览器', 说明: '在新标签打开当前页面', 动作: 打开浏览器 },
-    { 图标: '◫', 名称: '会话数据诊断', 说明: '轨迹与事件流（当前会话）', ...(打开轨迹 === undefined ? {} : { 动作: 打开轨迹 }) },
-    { 图标: '⊞', 名称: '更多工具', 说明: '命令面板（动作与会话跳转）', ...(打开命令面板 === undefined ? {} : { 动作: 打开命令面板 }) },
+  const 行s: readonly { 图标: 图标名; 名称: string; 说明: string; 动作?: () => void }[] = [
+    { 图标: 'folder', 名称: '工作区文件', 说明: '浏览与打开工作区里的文件', 动作: () => { 去('files') } },
+    { 图标: 'pulse', 名称: '代码审查和变更', 说明: 'Diff：逐文件看真实改动', 动作: () => { 去('diff') } },
+    { 图标: 'terminal', 名称: '新建终端', 说明: '开一个真 PTY（工作区根目录）', 动作: 新建终端 },
+    { 图标: 'browser', 名称: '浏览器', 说明: '在新标签打开当前页面', 动作: 打开浏览器 },
+    { 图标: 'trajectory', 名称: '会话数据诊断', 说明: '轨迹与事件流（当前会话）', ...(打开轨迹 === undefined ? {} : { 动作: 打开轨迹 }) },
+    { 图标: 'grid', 名称: '更多工具', 说明: '命令面板（动作与会话跳转）', ...(打开命令面板 === undefined ? {} : { 动作: 打开命令面板 }) },
   ]
   return (
     <div className="ds-wrap">
       <EnvironmentCard />
-      <div className="ds-hero" aria-hidden="true">✦</div>
+      <div className="ds-hero" aria-hidden="true"><Icon name="spark" /></div>
       <div className="ds-list">
         {行s.map((行) => (
           <button className="ds-row" key={行.名称} disabled={行.动作 === undefined} onClick={() => { 行.动作?.() }}>
-            <span className="ds-ico" aria-hidden="true">{行.图标}</span>
+            <span className="ds-ico" aria-hidden="true"><Icon name={行.图标} /></span>
             <span className="ds-main">
               <span className="ds-name">{行.名称}</span>
               <span className="ds-desc">{行.说明}</span>
             </span>
-            <span className="ds-go" aria-hidden="true">›</span>
+            <span className="ds-go" aria-hidden="true"><Icon name="chevronRight" className="sm" /></span>
           </button>
         ))}
       </div>
@@ -704,16 +667,10 @@ export function Dock({ collapsed, onToggle, changesSignal, filesSignal, onTabKin
         {float ? null : (
           <>
             <button className="icon-btn" title="浮出面板" aria-label="浮出面板" onClick={() => { 切浮出(true) }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 9h6v6" />
-              </svg>
+              <Icon name="dockFloat" />
             </button>
             <button className="icon-btn" title="收起面板" aria-label="收起面板" onClick={收起}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M15 4v16" />
-              </svg>
+              <Icon name="dockExpand" />
             </button>
           </>
         )}

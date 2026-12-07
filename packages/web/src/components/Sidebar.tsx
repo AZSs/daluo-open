@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import type { SessionGroupInfo, SessionRow } from '../api.ts'
 import { labelsToRows, rowsToLabels, type LabelRow } from '../sessionAdmin.ts'
 import { fetchAllWorkspaceSearch, type SearchHitData } from '../searchApi.ts'
@@ -254,7 +255,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
     <aside className="sidebar" data-dsh-surface="sidebar">
       <div className="brand">
         <div className="brand-mark" title="大罗 · 层天">
-          ✦
+          <Icon name="spark" />
         </div>
         <div>
           <div className="brand-name">大罗</div>
@@ -264,27 +265,19 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
           return document.querySelector('meta[name="daluo-version-label"]')?.getAttribute('content') ?? ''
         })()}</div>
         <button className="icon-btn" title="收起侧栏" aria-label="收起侧栏">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M9 4v16" />
-          </svg>
+          <Icon name="sidebar" />
         </button>
       </div>
 
       <button className="new-chat" data-dsh-part="new-session" onClick={onNewChat}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
+        <Icon name="plus" className="sm" />
         新会话
         <kbd>⌘N</kbd>
       </button>
 
       <div className="search-line" ref={viewMenuRef}>
               <div className={query === '' ? 'search' : 'search searching'}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
+          <Icon name="search" className="sm" />
           <input
           ref={searchRef}
           value={query}
@@ -423,10 +416,8 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                 })
               }}
             >
-              <svg className="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-              <span className="g">▤</span>
+              <Icon name="chevronDown" className="chev" />
+              <Icon name="folder" className="sm" />
               <span className="dir">{section.title}</span>
               {section.active ? <span className="here">当前</span> : null}
               <span className="recent">{section.rows.length === 0 ? '' : groupRecent(section.rows.map((item) => item.row))}</span>
@@ -503,7 +494,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                               openMenu(key)
                             }}
                           >
-                            ⋯
+                            <Icon name="more" className="sm" />
                           </button>
                         ) : null}
                         {有标签 ? <LabelChips labels={标签字典(row)} /> : null}
@@ -635,7 +626,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
               setArchivedOpen((open) => !open)
             }}
           >
-            <span className="chev">{view.filter === 'archived' || archivedOpen ? '▾' : '▸'}</span> 已归档 <span className="count">{archivedRows.length}</span>
+            <Icon name={view.filter === 'archived' || archivedOpen ? 'chevronDown' : 'chevronRight'} className="sm" /> 已归档 <span className="count">{archivedRows.length}</span>
           </button>
           {archivedOpen || view.filter === 'archived' ? (
             <div className="archived-items">
@@ -676,9 +667,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
 
       <div className="sidebar-foot">
         <button className="foot-item" onClick={onOpenSettings}>
-          <span className="g" style={{ width: '15px', textAlign: 'center' }}>
-            ⚙
-          </span>
+          <Icon name="settings" />
           设置
           <span className="spacer" />
           <kbd>⌘,</kbd>

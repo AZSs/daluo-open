@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { Icon } from '../icons.tsx'
+
 /** 顶栏的两态（对齐 dsh 顶部栏）：**应用 = 只看会话**，**编辑 = 右栏文件面板展开**（决策 103）。 */
 export type 顶栏视图 = '应用' | '编辑'
 
@@ -56,7 +58,7 @@ export function TopBar({ view, onView, onToggleTheme, panels, onTrajectory, onSi
         title="应用：只看会话"
         onClick={() => { onView('应用') }}
       >
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg className="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="2.2" y="3" width="11.6" height="10" rx="1.8" />
           <path d="M2.2 6.2h11.6" />
         </svg>
@@ -81,28 +83,28 @@ export function TopBar({ view, onView, onToggleTheme, panels, onTrajectory, onSi
       {panels}
       <div className="grow" />
       {onSideChat === undefined ? null : (
-        <button className="icon-btn g" title="旁路对话（不影响主会话）" aria-label="打开旁路对话" onClick={onSideChat}>
-          ⧉
+        <button className="icon-btn" title="旁路对话（不影响主会话）" aria-label="打开旁路对话" onClick={onSideChat}>
+          <Icon name="sidechat" />
         </button>
       )}
       {onTrajectory === undefined ? null : (
-        <button className="icon-btn g" title="轨迹" aria-label="打开轨迹" onClick={onTrajectory}>
-          ▤
+        <button className="icon-btn" title="轨迹" aria-label="打开轨迹" onClick={onTrajectory}>
+          <Icon name="trajectory" />
         </button>
       )}
-      <button className="icon-btn g theme-toggle" title="主题切换" aria-label="切换明暗主题" onClick={onToggleTheme}>
-        ◐
+      <button className="icon-btn theme-toggle" title="主题切换" aria-label="切换明暗主题" onClick={onToggleTheme}>
+        <Icon name="theme" />
       </button>
       {/* 分享 = 导出会话 JSONL（端点 `/sessions/export` 早就有，之前只是没接线） */}
       {onShare === undefined ? null : (
-        <button className="icon-btn g" type="button" title="导出会话（下载 JSONL）" aria-label="导出会话" onClick={onShare}>
-          ↗
+        <button className="icon-btn" type="button" title="导出会话（下载 JSONL）" aria-label="导出会话" onClick={onShare}>
+          <Icon name="share" />
         </button>
       )}
       {/* 更多 = 命令面板（复用已有的 ⌘K 面板，不另造一个菜单） */}
       {onMore === undefined ? null : (
-        <button className="icon-btn g" type="button" title="更多（命令面板）" aria-label="更多" onClick={onMore}>
-          ⋯
+        <button className="icon-btn" type="button" title="更多（命令面板）" aria-label="更多" onClick={onMore}>
+          <Icon name="more" />
         </button>
       )}
     </header>
