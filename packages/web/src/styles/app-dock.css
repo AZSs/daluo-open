@@ -303,7 +303,8 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 
 /* ── Dock「开始」启动页（2026-11-20 用户截图口径） ───────────────── */
 .ds-wrap { display: flex; flex-direction: column; gap: 14px; padding: 18px 14px; min-height: 100%; }
-.ds-hero { text-align: center; color: var(--accent); font-size: 30px; opacity: .5; margin: 22px 0 6px; }
+.ds-hero { display: grid; place-items: center; color: var(--accent); opacity: .5; margin: 22px 0 6px; }
+.ds-hero .ico { width: 28px; height: 28px; }
 .ds-list { display: flex; flex-direction: column; gap: 8px; }
 .ds-row {
   display: flex; align-items: center; gap: 12px; width: 100%;

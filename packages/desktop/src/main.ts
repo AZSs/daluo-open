@@ -289,7 +289,12 @@ async function 启动(): Promise<void> {
       ? { width: 1280, height: 860 }
       : { x: 初始.x, y: 初始.y, width: 初始.width, height: 初始.height }),
     show: false,
-    backgroundColor: '#101014',
+    /**
+     * 窗口底色跟**前端暗色 token**（`--bg: #0e0f11`），不是自己另挑一个：
+     * 窗口创建到首屏渲染之间会拿这个色铺底，值不一致就会闪一下别的灰。
+     * （启动页 `splash.html` 是独立的品牌视觉，刻意不跟 token，见该文件。）
+     */
+    backgroundColor: '#0e0f11',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

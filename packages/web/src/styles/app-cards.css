@@ -135,11 +135,17 @@
   font: inherit; font-size: 12.8px; text-align: left;
 }
 .set-nav button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
-.set-nav .g { width: 15px; text-align: center; color: var(--text-3); }
+.set-nav button .ico { color: var(--text-3); }
 .set-body {
   flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 24px;
   display: flex; flex-direction: column; gap: 12px;
 }
+/**
+ * **内容区限宽**（2026-12-07，用户口径「设置页也需要重新设计」）：原来 `max-width: 980px`
+ * 但控件全挤在左侧，右边空一大块、每个控件离说明文字很远。收到 760 —— 设置项是「名称 +
+ * 一句说明 + 控件」的短行，再宽只会拉长眼睛的横向移动距离。
+ */
+.set-body > * { max-width: 760px; }
 .set-title { display: flex; align-items: baseline; gap: 10px; }
 .set-title h2 { margin: 0; font-size: 15px; }
 .set-title .muted { font-size: 11.5px; color: var(--text-3); }
@@ -147,7 +153,46 @@
 .set-body .card h3 { margin: 0 0 4px; font-size: 12.8px; }
 .set-body .card .sub { color: var(--text-3); font-size: 11.5px; margin-bottom: 10px; line-height: 1.6; }
 .set-body .hint { margin-top: 6px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+/**
+ * **行式设置项**（2026-12-07）：左「名称 + 一句说明」，右控件。
+ * 现状是每项一张大卡（`h3` + `.sub` + 控件三行叠起来），两项就占满一屏、下方半屏空白。
+ * 分组用小标题，项与项之间只靠一条极淡的分隔线 —— 设置页是「扫一眼找到要改的那项」，
+ * 不是「读卡片」。
+ */
+.set-sec { display: flex; flex-direction: column; }
+.set-sec > h3 {
+  margin: 0 0 2px; font-size: 11px; font-weight: 500; letter-spacing: .4px;
+  color: var(--text-3); padding: 0 2px 6px;
+}
+.set-row {
+  display: flex; align-items: center; gap: 16px;
+  padding: 11px 2px; border-top: 1px solid var(--border);
+}
+.set-row:first-of-type { border-top: 0; }
+.set-row .k { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.set-row .k b { font-weight: 500; font-size: 13px; color: var(--text); }
+.set-row .k span { font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
+.set-row > .seg, .set-row > .btn, .set-row > button, .set-row > .v { flex: 0 0 auto; }
+/** 提供方行的操作区：常驻两枚按钮 + 一枚「⋯」（2026-12-07）。 */
+.prov-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.prov-acts .btn.icon-only { padding: 0 7px; display: inline-grid; place-items: center; }
+.prov-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; width: 220px; margin: 0; }
+.prov-menu .menu-item .key { margin-left: auto; font-size: 11px; color: var(--text-3); }
+.prov-menu .menu-item.danger { color: var(--red); }
+.prov-menu .menu-item.danger .key { color: var(--red); opacity: .7; }
 .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+/** 带底槽的分段控件（2026-12-07）：原来是一排平铺按钮，看不出「这是一组互斥选项」。 */
+.set-row .seg {
+  gap: 0; padding: 2px; border-radius: 9px; background: var(--panel-2);
+  border: 1px solid var(--border); flex-wrap: nowrap;
+}
+.set-row .seg button {
+  padding: 5px 12px; border-radius: 7px; border: 0; background: transparent;
+  color: var(--text-3); font: inherit; font-size: 12.5px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.set-row .seg button:hover { color: var(--text); }
+.set-row .seg button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 .seg button {
   padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--panel); color: var(--text-2); font: inherit; font-size: 12.5px;
@@ -265,7 +310,9 @@ button.pill.on { background: var(--text); color: var(--panel); border-color: var
 
 /* 会话权限档 chip + 危险档二次确认弹窗 */
 .profile-chip { gap: 5px; }
-.profile-chip.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); background: color-mix(in srgb, var(--red) 6%, var(--panel)); }
+/** 「完全放开」档：红色文字 + 极淡红底，无框（跟读数 chip 同款，2026-12-07）。 */
+.profile-chip.danger { color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.profile-chip.danger:hover { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
 .modal-mask {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
   background: rgba(10, 10, 12, .38); backdrop-filter: blur(2px);

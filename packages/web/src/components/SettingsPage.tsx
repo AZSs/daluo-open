@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
 import { 全局槽位注册表 } from '../pluginClient/registry.ts'
+
+import { Icon } from '../icons.tsx'
+import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 
 import {
   fetchPlugins, fetchProviders, fetchSettings, providerOp, saveSettings, testProvider,
@@ -113,13 +116,13 @@ export function SettingsPage({ onClose, onTheme }: SettingsPageProps) {
         </button>
         <div className="gtitle">设置</div>
         {([
-          ['◐', '外观', 'appearance'],
-          ['◇', '模型与提供方', 'providers'],
-          ['✧', '插件', 'plugins'],
-          ['ⓘ', '关于', 'about'],
+          ['palette', '外观', 'appearance'],
+          ['cards', '模型与提供方', 'providers'],
+          ['puzzle', '插件', 'plugins'],
+          ['info', '关于', 'about'],
         ] as const).map(([icon, label, key]) => (
           <button key={key} className={插件分区 === null && section === key ? 'on' : ''} onClick={() => { set插件分区(null); setSection(key) }}>
-            <span className="g">{icon}</span>{label}
+            <Icon name={icon} />{label}
           </button>
         ))}
         {插件分区s.length === 0 ? null : (
@@ -129,13 +132,13 @@ export function SettingsPage({ onClose, onTheme }: SettingsPageProps) {
               const key = `custom:${entry.pluginId}/${entry.id}`
               return (
                 <button key={key} className={插件分区 === key ? 'on' : ''} onClick={() => { set插件分区(key) }}>
-                  <span className="g">✧</span>{entry.title ?? entry.id}
+                  <Icon name="puzzle" />{entry.title ?? entry.id}
                 </button>
               )
             })}
             {通用分区s.map((分区) => (
               <button key={`generic:${分区.id}`} className={插件分区 === `generic:${分区.id}` ? 'on' : ''} onClick={() => { set插件分区(`generic:${分区.id}`) }}>
-                <span className="g">✧</span>{分区.title}
+                <Icon name="puzzle" />{分区.title}
               </button>
             ))}
           </>
@@ -191,28 +194,35 @@ function 外观节({ p }: {
   return (
     <>
       <div className="set-title"><h2>外观</h2><span className="muted">只影响这台机器上的这个浏览器 · 立即生效，不需要保存</span></div>
-      <div className="card">
-        <h3>主题</h3>
-        <div className="sub">深色/浅色都会写进设置文件（`/settings`），换浏览器也一致。</div>
-        <div className="seg">
-          {theme === 'system' ? <span className="pill">当前：跟随系统（选一个就固定下来）</span> : null}
-          {(['light', 'dark'] as const).map((value) => (
-            <button key={value} className={theme === value ? 'on' : ''} onClick={() => {
-              onTheme(value)
-              void 保存设置({ theme: value })
-            }}>{value === 'light' ? '浅色' : '深色'}</button>
-          ))}
+      <div className="set-sec">
+        <h3>显示</h3>
+        <div className="set-row">
+          <div className="k">
+            <b>主题</b>
+            <span>深色 / 浅色都会写进设置文件（`/settings`），换浏览器也一致</span>
+          </div>
+          <div className="seg">
+            {theme === 'system' ? <span className="pill">当前：跟随系统（选一个就固定下来）</span> : null}
+            {(['light', 'dark'] as const).map((value) => (
+              <button key={value} className={theme === value ? 'on' : ''} onClick={() => {
+                onTheme(value)
+                void 保存设置({ theme: value })
+              }}>{value === 'light' ? '浅色' : '深色'}</button>
+            ))}
+          </div>
         </div>
-      </div>
-      <div className="card">
-        <h3>字号</h3>
-        <div className="sub">消息与工具卡的基础字号（会随主题一起写盘）。</div>
-        <div className="seg">
-          {([13, 14, 16] as const).map((value) => (
-            <button key={value} className={(settings?.values.fontSize ?? 14) === value ? 'on' : ''} onClick={() => { void 保存设置({ fontSize: value }) }}>
-              {value === 13 ? '紧凑' : value === 14 ? '标准' : '宽松'}
-            </button>
-          ))}
+        <div className="set-row">
+          <div className="k">
+            <b>字号</b>
+            <span>消息与工具卡的基础字号（会随主题一起写盘）</span>
+          </div>
+          <div className="seg">
+            {([13, 14, 16] as const).map((value) => (
+              <button key={value} className={(settings?.values.fontSize ?? 14) === value ? 'on' : ''} onClick={() => { void 保存设置({ fontSize: value }) }}>
+                {value === 13 ? '紧凑' : value === 14 ? '标准' : '宽松'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </>
@@ -249,6 +259,18 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
   const [form, setForm] = useState<表单>(空表单)
   const [busy, setBusy] = useState(false)
   const [测试结果, set测试结果] = useState<Record<string, string>>({})
+  /** 「⋯」菜单：哪一家的开着（同一时刻只有一家，够用）。 */
+  const [更多菜单, set更多菜单] = useState<string | null>(null)
+  const 菜单容器 = useRef<Record<string, HTMLSpanElement | null>>({})
+  /**
+   * hook 要的是**引用稳定**的 `RefObject`（`useEffect` 依赖数组里有它）：不能直接传
+   * `{ get current() {...} }` 这种每次渲染新建的对象，否则 effect 每帧重挂。
+   * 所以包一层稳定 ref，在 getter 里按当前开着的 id 取。
+   */
+  const 当前菜单容器 = useRef<HTMLSpanElement | null>(null)
+  当前菜单容器.current = 更多菜单 === null ? null : 菜单容器.current[更多菜单] ?? null
+  const 关更多菜单 = useCallback(() => { set更多菜单(null) }, [])
+  用外点与Esc关闭({ 打开: 更多菜单 !== null, 关闭: 关更多菜单, 容器: 当前菜单容器 })
   // 「获取模型」：从提供方接口拉清单，用户勾选要添加的（用户要求：不铺全量目录，让客户自己挑）
   const [选择器, set选择器] = useState<{ providerId: string; name: string; 全部: readonly string[]; 选中: readonly string[]; 过滤: string } | null>(null)
   const 筛选框 = useRef<HTMLInputElement | null>(null)
@@ -392,20 +414,64 @@ function 提供方节({ p }: { readonly p: 提供方节Props }) {
                   <div className="tagm" style={{ marginLeft: 0 }}>{provider.baseUrl} · {provider.models.length} 个模型 · 密钥{provider.apiKeySet ? ` 已配置 · …${provider.apiKeyHint}` : ' 未配置'}</div>
                   {测试结果[provider.id] === undefined ? null : <div className="hint">{测试结果[provider.id]}</div>}
                 </div>
-                <span className="tagm" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {/*
+                  **只留两枚常驻按钮，其余进「⋯」**（2026-12-07 设置页重做）。
+                  原来一行六枚「测试连通 / 获取模型 / 启用 / 编辑 / 停用 / 删除」同权重排开，
+                  红色「删除」和「测试连通」看起来一样重要，而且当前提供方那行「启用」是禁用态
+                  —— 六个按钮里三个在多数时候不能点。留下最高频的两枚（测试连通、编辑），
+                  低频与危险操作（获取模型 / 停用 / 删除）收进菜单。
+                */}
+                <span className="tagm prov-acts">
                   <button className="btn" disabled={busy} onClick={() => { void 测试(provider) }} title="真打一次提供方：列清单 + 一次最小补全，只报连通/补全状态">测试连通</button>
-                  <button className="btn" data-picker-trigger="1" disabled={busy} onClick={() => { void 获取模型(provider) }}>获取模型</button>
-                  <button className="btn" disabled={busy || provider.id === providers.activeProviderId || !provider.enabled} onClick={() => {
-                    void 操作(() => providerOp({ op: 'activate', id: provider.id }), `已切到 ${provider.name}`)
-                  }}>启用</button>
                   <button className="btn" disabled={busy} onClick={() => { 编辑(provider) }}>编辑</button>
-                  <button className="btn" disabled={busy} onClick={() => {
-                    void 操作(() => providerOp({ op: 'update', id: provider.id, enabled: provider.enabled ? false : true }), provider.enabled ? '已关闭' : '已开启')
-                  }}>{provider.enabled ? '停用' : '开启'}</button>
-                  <button className="btn danger" disabled={busy || provider.id === providers.activeProviderId} onClick={() => {
-                    if (!window.confirm(`删除提供方「${provider.name}」？`)) return
-                    void 操作(() => providerOp({ op: 'remove', id: provider.id }), '已删除')
-                  }}>删除</button>
+                  <span style={{ position: 'relative' }} ref={(node) => { 菜单容器.current[provider.id] = node }}>
+                    <button
+                      className="btn icon-only"
+                      aria-label="更多操作"
+                      title="更多操作"
+                      disabled={busy}
+                      onClick={() => { set更多菜单((open) => (open === provider.id ? null : provider.id)) }}
+                    >
+                      <Icon name="more" className="sm" />
+                    </button>
+                    {更多菜单 === provider.id ? (
+                      <div className="menu prov-menu">
+                        <button className="menu-item" data-picker-trigger="1" onClick={() => { set更多菜单(null); void 获取模型(provider) }}>
+                          获取模型<span className="key">从接口拉清单</span>
+                        </button>
+                        <button
+                          className="menu-item"
+                          disabled={provider.id === providers.activeProviderId || !provider.enabled}
+                          onClick={() => {
+                            set更多菜单(null)
+                            void 操作(() => providerOp({ op: 'activate', id: provider.id }), `已切到 ${provider.name}`)
+                          }}
+                        >
+                          设为当前<span className="key">{provider.id === providers.activeProviderId ? '已是当前' : '切换'}</span>
+                        </button>
+                        <button
+                          className="menu-item"
+                          onClick={() => {
+                            set更多菜单(null)
+                            void 操作(() => providerOp({ op: 'update', id: provider.id, enabled: provider.enabled ? false : true }), provider.enabled ? '已关闭' : '已开启')
+                          }}
+                        >
+                          {provider.enabled ? '停用' : '开启'}<span className="key">保留配置</span>
+                        </button>
+                        <button
+                          className="menu-item danger"
+                          disabled={provider.id === providers.activeProviderId}
+                          onClick={() => {
+                            set更多菜单(null)
+                            if (!window.confirm(`删除提供方「${provider.name}」？`)) return
+                            void 操作(() => providerOp({ op: 'remove', id: provider.id }), '已删除')
+                          }}
+                        >
+                          删除<span className="key">{provider.id === providers.activeProviderId ? '当前不可删' : '不可撤销'}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </span>
                 </span>
       {选择器 === null || 选择器.providerId !== provider.id ? null : (
         <div className="picker" data-picker="1">

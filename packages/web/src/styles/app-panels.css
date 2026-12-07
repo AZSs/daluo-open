@@ -584,13 +584,17 @@
 .plan-bar-head .pb-badge { flex: 0 0 auto; margin-left: auto; }
 .plan-bar .pb-chev { flex: 0 0 auto; color: var(--text-3); font-size: 10px; }
 .plan-bar .plan-list { border-top: 1px solid var(--border); }
+/**
+ * 计划模式：与模型/权限档同款的**无框文字 chip**（2026-12-07 输入卡重做）。
+ * 开启时才有底色与强调色 —— 关着的时候它只是一枚说明「还有这个开关」的灰字。
+ */
 .plan-toggle {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; margin-right: 6px;
-  border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text-2);
-  font-size: 11.5px; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px;
+  border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-3);
+  font-size: 12px; white-space: nowrap; flex: 0 0 auto;
 }
-.plan-toggle:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
-.plan-toggle.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--accent-soft); color: var(--accent); }
+.plan-toggle:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.plan-toggle.on { background: var(--accent-soft); color: var(--accent); }
 .plan-toggle:disabled { opacity: .5; cursor: default; }
 .goal-toast {
   position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 30;
