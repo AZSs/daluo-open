@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../src/agent/runner.ts'
@@ -80,6 +80,17 @@ async function seedLog(dir: string, extra: (log: EventLog) => Promise<void> = as
   await extra(log)
   return file
 }
+
+// **回合收尾快照（4386cf47）会占用真实时间**，而本文件测的是「时长预算/心跳」的判定，不测快照。
+// 快照开着时，它那 ~150ms 会算进 `maxDurationMs`，在慢机器/高负载下把预算吃穿 ⇒ 假红
+// （实测：开快照 1047ms/2 次 LLM 调用，关快照 1814ms/4 次）。快照本身由
+// `packages/core/test/workspace/turn-end-checkpoint.test.ts` 覆盖。
+const 原快照开关 = process.env.DALUO_SNAPSHOT
+beforeAll(() => { process.env.DALUO_SNAPSHOT = 'off' })
+afterAll(() => {
+  if (原快照开关 === undefined) delete process.env.DALUO_SNAPSHOT
+  else process.env.DALUO_SNAPSHOT = 原快照开关
+})
 
 describe('时长预算的作用域（queued 回合，spec/budget-duration-observability.md）', () => {
   it('[AC-10] ★ `runElapsedMs` 是整段墙钟：queued 两个回合各花一段时，它显著大于最后一段的 `elapsedMs`', async () => {
