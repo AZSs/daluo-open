@@ -13,7 +13,9 @@ dist/
 .daluo/
 
 # 议会/审查的临时探针产物（成员审查时自建的调试文件，非交付物）
-# 注：.scratch 下的 *.md（wayfinder 地图 + 审查报告）**保留入库**——那是产物，有留档价值
+# **2026-12-07 用户决定：`.scratch/` 整体忽略、不再新增入库**（此前允许其中的 *.md 留档）。
+# 已跟踪的历史文件不受影响（ignore 只管未跟踪）；真要新增留档，显式 `git add -f`。
+/.scratch/
 .scratch/**/*.probe.test.ts
 .scratch/**/vitest.*.config.cjs
 .scratch/**/vitest.*.config.ts
