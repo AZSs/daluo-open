@@ -93,7 +93,7 @@ export const 接线点们: readonly 接线点[] = [
   },
   {
     文件: 'packages/desktop/src/preload.ts',
-    为什么: '最小桥：只暴露这四个（多一个就是多一条特权面）',
+    为什么: '最小桥：目录选择 / 拖入路径 / 平台 / 新窗口（多一个就是多一条特权面）',
     必须含: ['contextBridge.exposeInMainWorld', 'pickDirectory', 'pathForFile', '拖入路径'],
   },
   {

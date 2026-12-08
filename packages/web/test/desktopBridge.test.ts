@@ -80,3 +80,28 @@ describe('[AC-1] 桌面桥保留 远程 标记', () => {
     expect(取桌面桥({ daluoDesktop: 基础 })?.远程).toBeUndefined()
   })
 })
+
+/**
+ * **模块 23 帧 11**：自绘标题栏只在 macOS 画（平台由 preload 给，页面不猜），
+ * 「新窗口」是可选能力（老 preload 没有就不画入口）。
+ */
+describe('模块 23 帧 11：平台标记与新窗口能力', () => {
+  const 基础 = { pickDirectory: async () => null }
+
+  it('平台只认非空字符串：缺省 = undefined（保留系统标题栏），垃圾值丢弃', () => {
+    expect(取桌面桥({ daluoDesktop: 基础 })?.平台).toBeUndefined()
+    expect(取桌面桥({ daluoDesktop: { ...基础, 平台: 'darwin' } })?.平台).toBe('darwin')
+    expect(取桌面桥({ daluoDesktop: { ...基础, 平台: 42 } })?.平台).toBeUndefined()
+    expect(取桌面桥({ daluoDesktop: { ...基础, 平台: '' } })?.平台).toBeUndefined()
+  })
+
+  it('★ 新窗口：非 true 的返回值与抛错都归一成 false（按钮据此如实报「不支持」）', async () => {
+    const 真 = 取桌面桥({ daluoDesktop: { ...基础, 新窗口: async () => true } })
+    expect(await 真?.新窗口?.()).toBe(true)
+    const 假 = 取桌面桥({ daluoDesktop: { ...基础, 新窗口: async () => 'yes' } })
+    expect(await 假?.新窗口?.()).toBe(false)
+    const 抛 = 取桌面桥({ daluoDesktop: { ...基础, 新窗口: async () => { throw new Error('boom') } } })
+    expect(await 抛?.新窗口?.()).toBe(false)
+    expect(取桌面桥({ daluoDesktop: 基础 })?.新窗口).toBeUndefined()
+  })
+})

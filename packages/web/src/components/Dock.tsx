@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { JSX } from 'react'
 
 import { Icon, type 图标名 } from '../icons.tsx'
 import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 
-import { fetchGitFacts, type GitFacts } from '../api.ts'
+import { fetchGitFacts, openExternal, type GitFacts } from '../api.ts'
+import { 取桌面桥 } from '../desktopBridge.ts'
+import { switchWorkspace } from '../envApi.ts'
 import {
   保存浮出,
   保存浮出固定,
@@ -157,9 +160,13 @@ function 视口(): { width: number; height: number } {
 }
 
 /**
- * Dock 的「开始」启动页（2026-11-20 用户截图口径）：列出右栏能干的事。
+ * Dock 的「开始」启动页（模块 23 帧 04 定稿）：**环境条 + 两个动作分组**。
  *
- * 每个入口都接**真动作**（没有假的 affordance）：文件/终端/Diff 切页签、浏览器新标签打开当前页面、
+ * 原来这里是「环境卡 + 一枚品牌图标 + 6 张带图标/标题/副标题的大卡片」—— 7 个视觉块**没有优先级差异**，
+ * 「诊断」这类低频入口和「文件」抢同样的注意力。改成：环境条是唯一强调块，其余按**工作区 / 诊断**
+ * 分两组、每行 34px 的清单（图标 + 名称 + 右侧一句说明），扫视成本从「读 6 张卡」降到「扫 5 行」。
+ *
+ * 每个入口都接**真动作**（没有假的 affordance）：文件/变更切页签、新建终端、浏览器新标签打开当前页面、
  * 会话数据诊断走轨迹页、更多工具开命令面板。浏览器里 ⌘P/⌘T/⌃` 是保留键（页面抢不到），所以这里
  * **不印快捷键提示**——印了就是假的。
  */
@@ -176,30 +183,85 @@ function DockStart({
   readonly 打开轨迹?: () => void
   readonly 打开命令面板?: () => void
 }) {
-  const 行s: readonly { 图标: 图标名; 名称: string; 说明: string; 动作?: () => void }[] = [
-    { 图标: 'folder', 名称: '工作区文件', 说明: '浏览与打开工作区里的文件', 动作: () => { 去('files') } },
-    { 图标: 'pulse', 名称: '代码审查和变更', 说明: 'Diff：逐文件看真实改动', 动作: () => { 去('diff') } },
-    { 图标: 'terminal', 名称: '新建终端', 说明: '开一个真 PTY（工作区根目录）', 动作: 新建终端 },
-    { 图标: 'browser', 名称: '浏览器', 说明: '在新标签打开当前页面', 动作: 打开浏览器 },
-    { 图标: 'trajectory', 名称: '会话数据诊断', 说明: '轨迹与事件流（当前会话）', ...(打开轨迹 === undefined ? {} : { 动作: 打开轨迹 }) },
-    { 图标: 'grid', 名称: '更多工具', 说明: '命令面板（动作与会话跳转）', ...(打开命令面板 === undefined ? {} : { 动作: 打开命令面板 }) },
+  type 行 = { readonly 图标: 图标名; readonly 名称: string; readonly 说明: string; readonly 动作?: () => void }
+  const 工作区: readonly 行[] = [
+    { 图标: 'folder', 名称: '文件', 说明: '浏览与打开', 动作: () => { 去('files') } },
+    { 图标: 'diff', 名称: '变更', 说明: '逐文件看 diff', 动作: () => { 去('diff') } },
+    { 图标: 'terminal', 名称: '终端', 说明: '开一个真 PTY', 动作: 新建终端 },
+    { 图标: 'browser', 名称: '浏览器', 说明: '新标签打开本页', 动作: 打开浏览器 },
+  ]
+  const 诊断: readonly 行[] = [
+    { 图标: 'trajectory', 名称: '会话轨迹', 说明: '当前会话', ...(打开轨迹 === undefined ? {} : { 动作: 打开轨迹 }) },
+    { 图标: 'grid', 名称: '更多工具', 说明: '命令面板', ...(打开命令面板 === undefined ? {} : { 动作: 打开命令面板 }) },
+  ]
+  const 清单 = (行s: readonly 行[]): JSX.Element => (
+    <div className="ds-list">
+      {行s.map((行) => (
+        <button className="ds-row" key={行.名称} disabled={行.动作 === undefined} onClick={() => { 行.动作?.() }}>
+          <Icon name={行.图标} />
+          <span className="ds-name">{行.名称}</span>
+          <span className="ds-desc">{行.说明}</span>
+        </button>
+      ))}
+    </div>
+  )
+  /**
+   * **桌面端专属分组**（模块 23 帧 11）：这三条能力都来自 Electron 桥。
+   * web 端没有桥 ⇒ 整组不画（不摆一排禁用按钮当空壳）；远端窗口的本机 Finder / 目录选择
+   * 指向的是错的机器 ⇒ 同样不画。
+   */
+  const 桥 = typeof window === 'undefined' ? null : 取桌面桥(window)
+  const 本地桌面 = 桥 !== null && 桥.平台 === 'darwin' && 桥.远程 !== true
+  const [桌面错误, set桌面错误] = useState<string | null>(null)
+  const 切目录 = async (): Promise<void> => {
+    if (桥 === null) return
+    set桌面错误(null)
+    const 选中 = await 桥.pickDirectory()
+    if (选中 === null) return
+    try {
+      await switchWorkspace(选中)
+      window.location.reload()
+    } catch (error) {
+      set桌面错误(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const 找Finder = async (): Promise<void> => {
+    set桌面错误(null)
+    try {
+      await openExternal({ target: 'finder' })
+    } catch (error) {
+      set桌面错误(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const 开新窗 = (): void => {
+    set桌面错误(null)
+    void 桥?.新窗口?.().then((ok) => {
+      if (ok !== true) set桌面错误('这个版本的桌面壳不支持新窗口')
+    })
+  }
+  const 桌面行: readonly 行[] = [
+    { 图标: 'folder', 名称: '切换工作目录', 说明: '原生选择', 动作: () => { void 切目录() } },
+    { 图标: 'external', 名称: '在 Finder 中显示', 说明: '当前项目', 动作: () => { void 找Finder() } },
+    ...(桥?.新窗口 === undefined ? [] : [{ 图标: 'window' as const, 名称: '新窗口', 说明: '开另一个项目', 动作: 开新窗 }]),
   ]
   return (
     <div className="ds-wrap">
       <EnvironmentCard />
-      <div className="ds-hero" aria-hidden="true"><Icon name="spark" /></div>
-      <div className="ds-list">
-        {行s.map((行) => (
-          <button className="ds-row" key={行.名称} disabled={行.动作 === undefined} onClick={() => { 行.动作?.() }}>
-            <span className="ds-ico" aria-hidden="true"><Icon name={行.图标} /></span>
-            <span className="ds-main">
-              <span className="ds-name">{行.名称}</span>
-              <span className="ds-desc">{行.说明}</span>
-            </span>
-            <span className="ds-go" aria-hidden="true"><Icon name="chevronRight" className="sm" /></span>
-          </button>
-        ))}
+      <div className="ds-group">
+        <h4>工作区</h4>
+        {清单(工作区)}
       </div>
+      <div className="ds-group">
+        <h4>诊断</h4>
+        {清单(诊断)}
+      </div>
+      {本地桌面 ? (
+        <div className="ds-group">
+          <h4>桌面端专属</h4>
+          {清单(桌面行)}
+        </div>
+      ) : null}
+      {桌面错误 === null ? null : <div className="ds-error">{桌面错误}</div>}
       <div className="ds-note">这些入口都接真动作；浏览器原生保留键（⌘P / ⌘T / ⌃`）在网页里抢不到，故不印快捷键。</div>
     </div>
   )

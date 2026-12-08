@@ -19,6 +19,7 @@ import { ForkDoneDialog, type ForkDoneInfo } from './components/ForkDoneDialog.t
 import { SettingsPage } from './components/SettingsPage.tsx'
 import { TrajectoryPage } from './components/TrajectoryPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
+import { TitleBar } from './components/TitleBar.tsx'
 import { SessionTabs } from './components/SessionTabs.tsx'
 import { SideChat } from './components/SideChat.tsx'
 import { relativeTime } from './time.ts'
@@ -468,11 +469,14 @@ export function App() {
   // 设置是整页视图：会话列表与 dock 都不渲染（左上角「← 返回」退回会话），与参考一致。
   if (view === 'settings') {
     return (
-      <div className="app" data-dsh-surface="root">
-        <SettingsPage
-          onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
-          onTheme={setTheme}
-        />
+      <div className="desk">
+        <TitleBar />
+        <div className="app" data-dsh-surface="root">
+          <SettingsPage
+            onClose={() => { setView(activeName === null ? 'empty' : 'conv') }}
+            onTheme={setTheme}
+          />
+        </div>
       </div>
     )
   }
@@ -480,19 +484,24 @@ export function App() {
   // 轨迹也是整页视图（会话列表与 dock 都不渲染；左上「← 返回」回会话）——与设置同一套整页规矩。
   if (view === 'trajectory') {
     return (
-      <div className="app" data-dsh-surface="root">
-        <TrajectoryPage
-          session={activeName}
-          title={title}
-          onBack={() => { setView(activeName === null ? 'empty' : 'conv') }}
-        />
+      <div className="desk">
+        <TitleBar />
+        <div className="app" data-dsh-surface="root">
+          <TrajectoryPage
+            session={activeName}
+            title={title}
+            onBack={() => { setView(activeName === null ? 'empty' : 'conv') }}
+          />
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="app" data-dsh-surface="root">
-      <Sidebar
+    <div className="desk">
+      <TitleBar />
+      <div className="app" data-dsh-surface="root">
+        <Sidebar
         groups={groups}
         activeName={activeName}
         loading={loading}
@@ -634,6 +643,7 @@ export function App() {
           }}
         />
       )}
+      </div>
     </div>
   )
 }

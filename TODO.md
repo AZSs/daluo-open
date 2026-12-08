@@ -133,7 +133,7 @@
 | `L-03` | 多租户服务（重开 `G9-43`） | P3 | 大 | ⏳ 排在 V 批之后 |
 | `L-04` | MCP / Skill Hub | P3 | 中-大 | ⏳ 排在 V 批之后 |
 | `C-01` | 代码整理：`grep-glob.ts` 的 `nodeGrep` 兜底抽 `grep-fallback.ts`（可选，按职责分层，非按行数） | P3 | 小 | ⬜ 待定（见下方详情） |
-| `U-34` | **执行计划常驻输入卡上方**（用户实测：计划卡在流开头，活动一多就滚走，看不到跑到第几步也没法边看边补话） | P1 | 小 | ✅ 2026-12-04（`components/PlanCard.tsx` 抽出 `PlanCard`/`PlanBar`：流内卡保留为**历史**、输入卡上方常驻条为**实时进度**；收起一行「当前步骤 + N/M」点开全表；两处读同一份 `todo/update` fold 投影，不另立状态；`packages/web/test/planCard.test.ts` 4/4，变异「当前步骤取法」⇒ 2 条真红 EXIT=1；`spec/web-ui.md` 决策 91） |
+| `U-34` | **执行计划常驻输入卡上方**（用户实测：计划卡在流开头，活动一多就滚走，看不到跑到第几步也没法边看边补话） | P1 | 小 | ✅ 2026-12-04（`components/PlanCard.tsx` 抽出 `PlanCard`/`PlanBar`：流内卡保留为**历史**、输入卡上方常驻条为**实时进度**；收起一行「当前步骤 + N/M」点开全表；两处读同一份 `todo/update` fold 投影，不另立状态；`packages/web/test/planCard.test.ts` 4/4，变异「当前步骤取法」⇒ 2 条真红 EXIT=1；`spec/web-ui.md` 决策 91）；**2026-12-08 模块 23 修订**：流内不再保留可展开的计划卡，改一行 `PlanMoved` 占位「执行计划 N / M，已钉在输入卡上方」（`spec/web-ui.md` 模块 23 帧 07） |
 
 | `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置（当时 `deny` 硬墙未动，**同日被 `U-37` 推翻**）；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
@@ -142,6 +142,7 @@
 | `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、守护审查按 root 缓存跨会话（无 TTL）、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
 | `U-40` | **第三轮对抗（Claude Code 双探针）**：判定面 + 真相面各派一个子代理静态对抗，主代理逐条回核并补跑探针 | P1 | 中 | 🚧 2026-12-04（**已修 5 笔**：`log-io` 短写 + `写完全` 字节/码元混用、`收口` 顺序 await、deny 不看命令替换、替换的引号状态机、强推/管道等价写法；**驳掉 2 条**：`\rm` 与 `$(shutdown …)` 都不成立；**待办**：中断在工具执行期被报成成功、孤儿收尸只验组长、`stop()` 僵尸、`restore` 非原子、抑制无上界、两套 deny 深度不一致、工具组归一配置被丢） |
 | `U-41` | **Windows 上命令输出恒空（bash / powershell 同时变瞎）**（用户实测：`exit 3` 退出码回得来、`printf … > file` 内容正确，工具结果却恒为 `(无输出)`；后台任务同样空 ⇒ 模型无法跑测试、看 `git status`、读日志） | P0 | 小 | ✅ 2026-12-06（根因：`spawn` 的 `detached: true` 在 Windows 走 `DETACHED_PROCESS`，**控制台程序**（`powershell.exe`、`C:\Windows\System32\bash.exe`＝WSL bash）拿不到可用 std 句柄 ⇒ 管道收不到字节、退出码照回；桌面端从 Explorer 起 PATH 先撞 System32 ⇒ 两条 shell 工具同时瞎。改法 `detached: process.platform !== 'win32'` + win32 `windowsHide`（`process-group.ts:165` / `background.ts:148`）；Windows 收树本走 `taskkill /PID /T`，孤儿纪律未退。判据 `packages/core/test/agent/shell-output.test.ts` 3 条（我本轮复跑 3/3 绿，1.19s），变异改回 `detached: true` ⇒ 2 条真红；真跑对照：修复前 `(无输出)` / `（没有输出，退出码 0）`，修复后 `bash-中文ok` / `ps-中文ok`；`spec/bash-background.md:127` 演进节；桌面端 `81690033` 重打 0.6.2 含此修；`postmortem/0020`） |
+| `U-42` | **模块 23：Web / 桌面端 UI 与交互刷新**（用户口径「照着原型继续改动 webui 和桌面端」；原型 `module23-ui-refresh.html` 15 帧） | P1 | 大 | ✅ 2026-12-08（会话流时间轴 + 工具一行摘要 + 思考轨内灰字；改动/审批/提问三类卡共用头体脚；钉住区顺序待确认→计划→队列 + 流内计划占位；输入卡顶沿进度线 + 卡下运行读数/静默 15 秒告警 + 队列卡；权限档三色与上下文环阈值 90 + 绝对量 `620k / 1M`；macOS 自绘标题栏（`hiddenInset`）+ 新窗口 IPC + 右栏桌面专属组；关窗三态收进托盘/仍然关闭/取消；UI 字号收敛 11/12/13/14/20。判据：web 62 文件、desktop 23 文件、core thread 1 条新增全绿；typecheck 0 错；`check:desktop-wiring`/`check:desktop-parity` 通过；CDP 实截会话/钉住/暗色/设置/空态；实现口径见 `spec/web-ui.md` 模块 23） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3137,3 +3138,36 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 **如实记（残余，不假装已堵）**：① Windows 上孤儿账本仍只能顺「还连着的」父链收（没有 `ps` 做子孙快照）；
 ② 终端面板那条 spawn 仍 `detached: true`（它的 SIGINT/杀组语义依赖进程组）；
 ③ 本条是**用户踩到之后**才修的，按 `spec/postmortem.md` 补齐了 `postmortem/0020`。
+
+### `U-42` 模块 23：Web / 桌面端 UI 与交互刷新 ✅ 已落地（2026-12-08）
+
+**用户口径**：「照着原型继续改动 webui 和桌面端」；原型 = `packages/web/prototype/module23-ui-refresh.html`
+（15 帧，2026-12-07 定稿）。范围只到**产品层**：`packages/web` 的组件与样式、`packages/desktop` 的壳层；
+内核（事件契约 / steps / DI）不动。唯一 core 改动是 `buildThread` 的**读侧**多带一行上下文水位
+（`context/report` 仍不进 fold，与 fold 里那条注释同口径）。
+
+**落地（逐帧）**：
+
+| 帧 | 改动 |
+|---|---|
+| 05 | `Thread.tsx`：助手回合改左轨（26px 渐变头像 + 贯穿竖线，`轨道`）；工具组 = 一行摘要（`摘要图标` 按主要类别）+ 26px 紧凑清单；思考改轨内灰字（收起单行省略、点开全文） |
+| 06 | `app-cards.css` 新增 `.card/.card-head/.card-body/.card-foot`；`TurnChangesCard` 动作从头部移入脚、图标换 SVG；`PermissionBar` 危险命令改 `cmd-box`、按钮固定序、来源进脚；`QuestionCard` 改头/体/脚（保留 `.opt`/`.free` 判据类名） |
+| 07 | `ConversationView` 钉住区顺序改为 待确认（审批 + 提问）→ 执行计划 → 队列；`PlanCard` 改为 `PlanMoved` 一行占位（流内不再有可展开计划卡） |
+| 08 | `Composer`：计划模式徽标上移到卡右上（跑中写「跑中不能切」）；发送键 32px、禁用 = accent 32% 淡底；圆角 22；上下文环补绝对量 `620k / 1M`（`ctxUsage.ts` 的 `上下文百分比` / `上下文绝对量` / `紧凑token`） |
+| 09 | `ComposerStatus` 重写为卡下 `.run-line`：思考中 · 已 N 秒 / 静默 ≥15 秒转琥珀告警 + 停止；新增 `useSilence.ts` 的 `use运行时钟`（单一计时源，不整页每秒重渲染）；`Composer` 顶沿 `.prog`；`QueueDock` 图标化 |
+| 10 | 权限 pill 三色：只读中性 / 工作区可写琥珀 / 完全放开红（菜单危险项红字 + 盾牌）；`ctxUsage.ts` 危险阈值 95 → 90、正常档改中性色 |
+| 11/12 | 桌面：macOS `titleBarStyle: 'hiddenInset'` + `trafficLightPosition`；`TitleBar.tsx`（项目名/根路径/打开工作目录/Finder/新窗口）；新 IPC `daluo:new-window` + preload `平台`/`新窗口`；`DockStart` 多「桌面端专属」组；关窗三态（收进托盘 · 仍然关闭 · 取消，缺省焦点 = 取消） |
+| 01/02/03/04/13/14/15 | 字号 UI 档收敛 11/12/13/14/20（10.5–15 机械归一，图形例外保留）；侧栏 236 / 右栏 320 / 顶栏 36 / 会话行 32 对齐；搜索态两个组头；右栏开始页环境条 + 工作区/诊断两组；暗色同套 token；设置页沿用上一笔 |
+
+**判据与验证**：`npm run typecheck` 0 错；`packages/web/test` 62 文件 386 条、`packages/desktop/test`
+23 文件 134 条、`packages/core/test/session/thread.test.ts` 新增 1 条（取最后一条 report / 上一条字段
+不串 / 无报告 ⇒ undefined）全绿；`check:desktop-wiring`（14 组接线点）与 `check:desktop-parity`
+（50 行）通过；CDP 实截（1440×900，真 serve + 真会话）：会话流时间轴/展开工具与思考、审批 + 提问 +
+计划钉住、计划模式徽标 + `62% · 620k / 1M`、暗色、设置页外观/模型与提供方、空态。
+`npm run check` 全量闸（含 tracked 体积：把已完成的决策 10/71 逐字归档到 `web-ui-history.md`，
+正文留指针，spec 正文回落上限内）。
+
+**边界（如实记）**：① 间距「4 的倍数」只在新增/改写段遵守，未全量重排旧样式（成片位移无法逐帧
+核对）；② 运行中进度线/静默告警靠 `composerStatus.test.ts` 文案判据与 CSS 形态，未真跑一轮 LLM 做
+活体截图；③ 自绘标题栏只在 macOS（`hiddenInset`），Windows/Linux 保留系统标题栏；④ 桌面标题栏的
+视觉效果未在 Electron 里截图（类型/接线/冒烟闸通过，`desktop:build` 可用但本轮未跑真窗口）。

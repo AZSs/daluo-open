@@ -21,6 +21,14 @@ export interface 桌面桥 {
    * 远端窗口的本机路径入口（拖入绝对路径 / 选择目录 / Finder）必须关掉。
    */
   远程?: boolean
+  /**
+   * 宿主平台（`darwin` / `win32` / `linux`）。页面**自绘标题栏只在 macOS 上画**：
+   * 别的系统窗口控制区布局不同（帧 11 只定义了 macOS 形态），硬套会画出没有关闭按钮的窗口。
+   * 老 preload 没有这个字段 ⇒ 当作非 macOS，保留系统标题栏。
+   */
+  平台?: string
+  /** 打开一个独立的新窗口（另一个项目）。缺 = 这版壳不支持，页面不画这个入口。 */
+  新窗口?(): Promise<boolean>
 }
 
 export function 取桌面桥(scope: unknown): 桌面桥 | null {
@@ -37,8 +45,23 @@ export function 取桌面桥(scope: unknown): 桌面桥 | null {
    * `'true'`/`1` 之类的垃圾值当作没有（缺省 = 本地），避免误关本地入口。
    */
   const 远程 = 候选2['远程']
+  const 平台 = 候选2['平台']
+  const 开新窗 = 候选2['新窗口']
   return {
     ...(typeof 远程 === 'boolean' ? { 远程 } : {}),
+    ...(typeof 平台 === 'string' && 平台 !== '' ? { 平台 } : {}),
+    ...(typeof 开新窗 === 'function'
+      ? {
+        新窗口: async (): Promise<boolean> => {
+          try {
+            const r: unknown = await (开新窗 as () => Promise<unknown>)()
+            return r === true
+          } catch {
+            return false
+          }
+        },
+      }
+      : {}),
     ...(typeof 拖入 === 'function'
       ? {
         拖入路径: (uriList: string): string[] => {

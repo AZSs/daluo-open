@@ -315,7 +315,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
           aria-label="分组 / 排序 / 筛选"
           onClick={() => { setViewMenu((open) => !open) }}
         >
-          ⇅
+          <Icon name="sliders" className="sm" />
         </button>
         {viewMenu ? (
           <div className="sb-view-menu">
@@ -342,12 +342,18 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
       </div>
 
       <div className="sessions">
-        {query !== '' ? <div className="result-meta">{total} 个标题结果 · Esc 清空</div> : null}
+        {query !== '' ? (
+          <div className="hits-head">
+            <span className="hits-title">标题命中</span>
+            <span className="hits-count">{total}</span>
+            <span className="hits-esc">Esc 清空</span>
+          </div>
+        ) : null}
         {query === '' || onOpenSearchHit === undefined ? null : (
           <div className="content-hits">
-            <div className="content-hits-head">
-              内容命中
-              {contentLoading ? ' · 检索中…' : contentHits.length === 0 ? ' · 无' : ` · ${String(contentHits.length)}`}
+            <div className="hits-head">
+              <span className="hits-title">内容命中</span>
+              <span className="hits-count">{contentLoading ? '…' : contentHits.length}</span>
             </div>
             {contentError === null ? null : <div className="content-hit-err">{contentError}</div>}
             {contentHits.map((hit) => (
@@ -505,7 +511,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                       <div className="menu row-menu-pop">
                         <div className="menu-head">会话操作</div>
                         <button className="menu-item" onClick={() => { startRename(key, row) }}>
-                          <span className="g">✎</span> 重命名<span className="key">F2</span>
+                          <Icon name="edit" className="sm" /> 重命名<span className="key">F2</span>
                         </button>
                         <button
                           className="menu-item"
@@ -516,7 +522,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             })
                           }}
                         >
-                          <span className="g">↧</span> 置顶<span className="key" />
+                          <Icon name="pin" className="sm" /> 置顶<span className="key" />
                         </button>
                         <button
                           className="menu-item"
@@ -524,7 +530,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             void copyLink(key)
                           }}
                         >
-                          <span className="g">⑂</span> 复制会话链接<span className="key" />
+                          <Icon name="link" className="sm" /> 复制会话链接<span className="key" />
                         </button>
                         <div className="menu-sep" />
                         <button
@@ -533,7 +539,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             打开标签编辑(key, row)
                           }}
                         >
-                          <span className="g">⌁</span> 标签…<span className="key" />
+                          <Icon name="tag" className="sm" /> 标签…<span className="key" />
                         </button>
                         <button
                           className="menu-item"
@@ -543,7 +549,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             setActionError(null)
                           }}
                         >
-                          <span className="g">▣</span> 归档<span className="key" />
+                          <Icon name="archive" className="sm" /> 归档<span className="key" />
                         </button>
                         <div className="menu-sep" />
                         <button
@@ -554,7 +560,7 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
                             setActionError(null)
                           }}
                         >
-                          <span className="g">✕</span> 删除会话<span className="key">⌫</span>
+                          <Icon name="trash" className="sm" /> 删除会话<span className="key">⌫</span>
                         </button>
                       </div>
                     ) : null}

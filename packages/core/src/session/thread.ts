@@ -74,6 +74,19 @@ export interface ThreadView {
    * 那时它不再是"当前态"（仍留在日志里可审计）。
    */
   readonly aborted?: { readonly seq: number; readonly ts: string; readonly reason: 'app-exit' }
+  /**
+   * **最后一次上下文水位**（模块 23 帧 08；`context/report` 的读侧）。
+   * 不从 fold 取：该事件是纯遥测、不进投影态（见 `fold.ts` 的同名 case），
+   * 但呈现层需要它回答「这个会话离上下文上限还有多远」。缺省 = 这份日志没有报过水位。
+   */
+  readonly context?: {
+    readonly seq: number
+    readonly ts?: string
+    readonly tokens: number
+    readonly historyTokens?: number
+    readonly window?: number
+    readonly threshold?: number
+  }
 }
 
 /** 可变的中间态（对外只读，内部装配需要就地补 tool/result）。 */
@@ -98,6 +111,8 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
   const turns: DraftTurn[] = []
   const calls = new Map<string, { turn: DraftTurn; index: number }>()
   const folded = foldSession(events)
+  // 最后一次 `context/report`（纯遥测，不进 fold；呈现只需要「此刻」那一行）
+  let context: ThreadView['context']
 
   for (const event of events) {
     if (event.type === 'message/user') {
@@ -140,6 +155,17 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
       turns.push(turn)
       continue
     }
+    if (event.type === 'context/report') {
+      context = {
+        seq: event.seq,
+        ...(typeof event.ts === 'string' && event.ts !== '' ? { ts: event.ts } : {}),
+        tokens: event.tokens,
+        ...(event.historyTokens === undefined ? {} : { historyTokens: event.historyTokens }),
+        ...(event.window === undefined ? {} : { window: event.window }),
+        ...(event.threshold === undefined ? {} : { threshold: event.threshold }),
+      }
+      continue
+    }
     if (event.type === 'tool/result') {
       const call = calls.get(event.toolCallId)
       if (call === undefined) continue
@@ -169,6 +195,7 @@ export function buildThread(events: readonly SessionEvent[]): ThreadView {
     ...(last !== undefined && last.type === 'run/aborted'
       ? { aborted: { seq: last.seq, ts: last.ts, reason: last.reason } }
       : {}),
+    ...(context === undefined ? {} : { context }),
     total: last === undefined ? 0 : last.seq,
   }
 }

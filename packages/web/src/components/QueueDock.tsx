@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import type { ThreadInboxData } from '../api.ts'
 
 interface QueueDockProps {
@@ -41,9 +42,9 @@ export function QueueDock({ pending, onEdit, onRemove, onSteer }: QueueDockProps
   return (
     <div className="qdock" data-dsh-part="queue-dock">
       <button className="qdock-head" onClick={() => { setCollapsed((value) => !value) }} aria-expanded={!collapsed}>
-        <span className="qicon" aria-hidden="true">≣</span>
+        <Icon name="trajectory" className="sm" />
         <b>{String(pending.length)}</b> 条排队消息
-        <span className="qchev" aria-hidden="true">{collapsed ? '▾' : '▴'}</span>
+        <Icon name="chevronDown" className={collapsed ? 'sm qchev' : 'sm qchev open'} />
       </button>
       {collapsed ? null : (
         <>
@@ -80,9 +81,9 @@ export function QueueDock({ pending, onEdit, onRemove, onSteer }: QueueDockProps
                   <>
                     <span className="qtext" title={item.content}>{item.content}</span>
                     <span className="qact">
-                      <button title="编辑" onClick={() => { 开始编辑(item) }}>✎</button>
-                      <button title="删除" onClick={() => { 执行(async () => { await onRemove(item.id) }) }}>✕</button>
-                      <button title="插话发送这一条" onClick={() => { 执行(async () => { await onSteer(item.id) }) }}>↑</button>
+                      <button title="编辑" onClick={() => { 开始编辑(item) }}><Icon name="edit" className="sm" /></button>
+                      <button title="删除" onClick={() => { 执行(async () => { await onRemove(item.id) }) }}><Icon name="close" className="sm" /></button>
+                      <button title="插话发送这一条" onClick={() => { 执行(async () => { await onSteer(item.id) }) }}><Icon name="send" className="sm" /></button>
                     </span>
                   </>
                 )}
