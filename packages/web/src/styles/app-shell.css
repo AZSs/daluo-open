@@ -982,30 +982,6 @@
   .ctx-ring.with-abs { border-radius: 8px; gap: 4px; padding: 0 3px 0 1px; }
   .ctx-abs { font-size: 11px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-  /* ── 会话页签条（P1-73 子项：多会话标签） ───────────────────────── */
-  .session-tabs {
-    display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;
-    padding: 6px 12px 0; min-height: 34px; overflow-x: auto; overflow-y: hidden;
-    border-bottom: 1px solid var(--border); background: var(--panel-2);
-  }
-  .session-tab {
-    display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto;
-    max-width: 220px; padding: 2px 4px 2px 8px; border-radius: 8px 8px 0 0;
-    border: 1px solid transparent; border-bottom: none; color: var(--text-2);
-  }
-  .session-tab.active { background: var(--panel); border-color: var(--border); color: var(--text); }
-  .session-tab-label {
-    border: 0; background: transparent; color: inherit; cursor: pointer;
-    font-size: 12px; padding: 3px 2px; max-width: 180px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .session-tab-x {
-    border: 0; background: transparent; color: var(--text-3); cursor: pointer;
-    width: 18px; height: 18px; border-radius: 5px; font-size: 11px; line-height: 1;
-  }
-  .session-tab-x:hover { background: var(--panel-2); color: var(--text); }
-  .session-tab.add { color: var(--text-3); cursor: pointer; border: 0; background: transparent; padding: 3px 8px; font-size: 14px; }
-
   /**
    * 输入卡**底栏**（`D-24`，参照 Claude Desktop）：把「模型 · 计划 · 权限 · 上下文」收成一行、
    * 与环境芯片分开 —— 原来它们和 `+ @ ! /` 挤在同一排，卡显得又满又不像聊天输入框。
