@@ -188,6 +188,7 @@
     color: var(--text-3); transition: background .15s, color .15s;
   }
   .icon-btn:hover { background: var(--panel-2); color: var(--text); }
+  .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
 
   .new-chat {
     margin: 2px 14px 10px;
@@ -290,30 +291,32 @@
     height: 36px; flex: 0 0 36px;
     display: flex; align-items: center; gap: 8px;
     padding: 0 10px 0 12px;
-    background: var(--panel);
+    background: var(--panel); border-bottom: 1px solid var(--border);
     backdrop-filter: blur(8px);
   }
   /**
    * 分段控件：容器浅底 + 描边，选中段"抬起"（背景回到顶栏色 + 一道细投影）。
    * 尺寸照 dsh：容器 28px 高，每段 22px，字号 12px。
    */
-  .topbar-seg {
-    display: inline-flex; align-items: center; gap: 2px;
-    padding: 2px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--panel-2);
+  /**
+   * 页面导航 tab（模块 23 帧 02；2026-12-08 用户改稿）：**下划线**而不是分段控件。
+   * 选中项 = 强调色文字 + 底部 2px 线；未选中是次级灰。会话页与轨迹页共用这一套。
+   */
+  .topbar-tabs { display: flex; align-items: stretch; gap: 20px; height: 30px; }
+  .topbar .topbar-tabs { height: 100%; }
+  .nav-tab {
+    position: relative; display: inline-flex; align-items: center;
+    height: 100%; padding: 0 2px; border: 0; background: none;
+    font-size: 13px; color: var(--text-2); cursor: pointer;
   }
-  .topbar-seg .seg-item {
-    display: inline-flex; align-items: center; gap: 5px;
-    height: 22px; padding: 0 9px; border: 0; border-radius: 6px;
-    background: transparent; color: var(--text-2);
-    font: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+  .nav-tab:hover { color: var(--text); }
+  .nav-tab[aria-selected='true'] { color: var(--accent); font-weight: 600; }
+  .nav-tab[aria-selected='true']::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    border-radius: 2px 2px 0 0; background: var(--accent);
   }
-  .topbar-seg .seg-item svg { width: 13px; height: 13px; flex: 0 0 13px; opacity: .8; }
-  .topbar-seg .seg-item:hover { color: var(--text); }
-  .topbar-seg .seg-item[aria-selected='true'] {
-    background: var(--panel); color: var(--text); font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
-  }
+  .topbar .nav-tab[aria-selected='true']::after { bottom: -1px; }
+
   .chip {
     display: inline-flex; align-items: center; gap: 6px;
     font-size: 11px; color: var(--text-2);

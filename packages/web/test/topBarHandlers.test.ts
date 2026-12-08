@@ -39,28 +39,43 @@ describe('[AC-62] 顶栏按钮必须有动作', () => {
 })
 
 /**
- * **决策 103**：顶栏左侧学 dsh，换成「应用 / 编辑」分段控件。两态与右栏同源
- * （应用 = 只看会话，编辑 = 右栏文件面板展开），所以**没给处理函数时整块不画**。
+ * **模块 23 改稿（2026-12-08）**：顶栏从「应用 / 编辑」分段控件改成**页面导航下划线 tab**
+ * 「对话 / 轨迹」；「编辑」（右栏文件面板）降为右侧一枚可按下图标。
+ *
+ * 判据：① 没给 onTrajectory ⇒ 只有「对话」，不出现「轨迹」（空态没有会话就没有轨迹）；
+ * ② 给了 ⇒ 两个 tab，且「对话」是选中态；③ 文件面板图标没给处理函数就不画，给了一阵
+ * `aria-pressed` 跟右栏同源；④ 旧的分段控件 class 不再出现（防止两套导航并存）。
  */
-describe('[决策 103] 顶栏分段控件', () => {
+describe('[模块 23] 顶栏页面导航 tab', () => {
   const 画 = (extra: Record<string, unknown>): string =>
     renderToStaticMarkup(createElement(TopBar, { onToggleTheme: () => undefined, ...extra }))
 
-  it('★ 没给 view / onView ⇒ 分段控件不出现', () => {
+  it('★ 没给 onTrajectory ⇒ 只有「对话」一个 tab', () => {
     const html = 画({})
+    expect(html).toContain('topbar-tabs')
+    expect(html).toContain('aria-selected="true"')
+    expect(html).toContain('对话')
+    expect(html).not.toContain('轨迹')
+  })
+
+  it('★ 给了 ⇒ 「对话 / 轨迹」两个 tab，对话选中、轨迹未选中', () => {
+    const html = 画({ onTrajectory: () => undefined })
+    expect(html).toMatch(/aria-selected="true"[^>]*>\s*对话/)
+    expect(html).toMatch(/aria-selected="false"[^>]*>\s*轨迹/)
+  })
+
+  it('★ 文件面板：没给 view/onView ⇒ 不画图标；给了一阵 aria-pressed', () => {
+    expect(画({})).not.toContain('文件面板（编辑）')
+    const 开 = 画({ view: '编辑', onView: () => undefined })
+    expect(开).toContain('文件面板（编辑）')
+    expect(开).toMatch(/aria-pressed="true"[^>]*title="文件面板（编辑）"|title="文件面板（编辑）"[^>]*aria-pressed="true"/)
+    const 关 = 画({ view: '应用', onView: () => undefined })
+    expect(关).toMatch(/aria-pressed="false"/)
+  })
+
+  it('★ 旧的分段控件不再出现（不并存两套导航）', () => {
+    const html = 画({ view: '应用', onView: () => undefined, onTrajectory: () => undefined })
     expect(html).not.toContain('topbar-seg')
-  })
-
-  it('★ view=应用 ⇒ 「应用」亮、「编辑」灭', () => {
-    const html = 画({ view: '应用', onView: () => undefined })
-    expect(html).toContain('topbar-seg')
-    expect(html).toMatch(/aria-selected="true"[^>]*>(?:<svg[\s\S]*?<\/svg>)?\s*应用/)
-    expect(html).toMatch(/aria-selected="false"(?:[^>]*)>\s*编辑/)
-  })
-
-  it('★ view=编辑 ⇒ 反过来', () => {
-    const html = 画({ view: '编辑', onView: () => undefined })
-    expect(html).toMatch(/aria-selected="false"[^>]*>(?:<svg[\s\S]*?<\/svg>)?\s*应用/)
-    expect(html).toMatch(/aria-selected="true"[^>]*>\s*编辑/)
+    expect(html).not.toContain('seg-item')
   })
 })
