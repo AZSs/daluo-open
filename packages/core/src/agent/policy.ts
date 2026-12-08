@@ -4,11 +4,12 @@
  * Profile 语义（对齐 sirius sandbox-policy）：danger-full 仅凭规则放行；workspace/read-only 需 OS 沙箱激活或
  * 只读安全命令才自动放行，否则降级 ask。判别读工具元数据（shell/pathScoped/readOnly），非按名 if。
  */
-import { resolve, isAbsolute, join, sep, dirname } from 'node:path'
+import { resolve, isAbsolute, join, sep, dirname, basename, relative } from 'node:path'
+import { homedir } from 'node:os'
 import type { ToolPreExecution, PreExecuteOutcome } from '../hooks/decision-points.ts'
 import { hasActiveSandbox, sandboxAvailability, type SandboxAvailability } from './tools/sandbox.ts'
 import { matchBashRules, tokenizeCommand, type BashRule } from './bash-rules.ts'
-import { inspectBashEscape, isWithinDir } from './bash-escape.ts'
+import { canonicalizePath, inspectBashEscape, isWithinDir } from './bash-escape.ts'
 import { 扫描命令, 可自动放行段, type 命令段 } from './bash-command-scan.ts'
 import { 凭据类路径, 疑似凭据文本, 判定凭据路径 } from './credential-paths.ts'
 import { POWERSHELL, REPL } from './tools/names.ts'
@@ -331,6 +332,71 @@ function 匹配规则段(rules: readonly BashRule[], 段s: readonly 命令段[])
   return 走(段s) ?? 首个
 }
 
+/**
+ * **删除目标是否覆盖工作目录**（`rm` 专属的窄规则；2026-12-08 用户定稿）。
+ *
+ * 背景：内置 ask 只有递归删除 `rm -r`，`rm -f` 不命中；绝对路径参数也不进「逃逸」判定
+ * （那只解析 `cd` 目标与程序路径）。于是 `rm -rf /`、`rm -rf /tmp`（cwd 在 /tmp 下）在
+ * 完全放开档会被直接执行 —— 「删掉包含工作目录的目录必须显式批准」这层防护，我们原来没有。
+ *
+ * 判据**刻意只收窄到这一件事**（不重开 U-37 的「完全放开 = 不问」）：
+ * - 目标等于 cwd，或是 cwd 的祖先（`/`、`/tmp`、`..`、`.`）；
+ * - 目标在 cwd 之外、但**所在目录包含 cwd**（`rm -f /tmp/foo`，cwd=`/tmp/proj`）——
+ *   这正是用户截图里 Codex 拦下的形态；
+ * - 工作区内的普通删除（`rm -rf build`）**不算**。变量 / 替换 / 通配**不算**（见下）。
+ *
+ * 静态判不了的目标（变量 / 命令替换 / 通配）**跳过**，不假装看见——真边界仍是 OS 沙箱；
+ * 这条只兜「看得懂的写法」。导出纯函数是为了判据能直接喂（不经过文件系统）。
+ */
+export function 删除目标含工作目录(
+  段s: readonly 命令段[],
+  cwd: string,
+): { readonly 目标: string; readonly 关系: '工作目录本身' | '工作目录的上级' | '工作目录所在目录' } | undefined {
+  const cwd真 = canonicalizePath(cwd) ?? resolve(cwd)
+  const 是上级 = (候选: string): boolean => {
+    if (候选 === cwd真) return false
+    const rel = relative(候选, cwd真)
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+  }
+  const 解析目标 = (token: string): string | undefined => {
+    const 展开 = token === '~' ? homedir() : token.startsWith('~/') ? join(homedir(), token.slice(2)) : token
+    return canonicalizePath(isAbsolute(展开) ? 展开 : resolve(cwd, 展开))
+  }
+  const 看段 = (段: 命令段): { 目标: string; 关系: '工作目录本身' | '工作目录的上级' | '工作目录所在目录' } | undefined => {
+    for (const 层 of 段.层) {
+      if (层[0] === undefined || basename(层[0]) !== 'rm') continue
+      let 参数止 = false
+      for (const token of 层.slice(1)) {
+        if (!参数止 && token === '--') { 参数止 = true; continue }
+        if (!参数止 && token.startsWith('-')) continue
+        // 子 shell 括号可能粘在参数两端（`(rm -rf /)` 的末 token 是 `/)`）——剥掉再解析
+        const 净 = token.replace(/^[({]+/u, '').replace(/[)};]+$/u, '')
+        if (净 === '') continue
+        // 动态 / 通配：静态判不了（残余不静默：判不了的写法不进这条窄规则）
+        if (/[$`*?[\]{}]/u.test(净)) continue
+        const 目标 = 解析目标(净)
+        if (目标 === undefined) continue
+        if (目标 === cwd真) return { 目标, 关系: '工作目录本身' }
+        if (是上级(目标)) return { 目标, 关系: '工作目录的上级' }
+        // 工作区内的普通删除（`rm -rf build`）不管；工作区外、但**所在目录包含 cwd**
+        // （`rm -f /tmp/foo`，cwd=/tmp/proj）也管 —— 那正是用户截图里 Codex 拦下的形态。
+        if (isWithinDir(cwd真, 目标)) continue
+        if (是上级(dirname(目标))) return { 目标, 关系: '工作目录所在目录' }
+      }
+    }
+    for (const 内 of 段.内层) {
+      const 命中 = 看段(内)
+      if (命中 !== undefined) return 命中
+    }
+    return undefined
+  }
+  for (const 段 of 段s) {
+    const 命中 = 看段(段)
+    if (命中 !== undefined) return 命中
+  }
+  return undefined
+}
+
 export function createPolicy(config: PolicyConfig): ToolPolicy {
   // 缺省**空**：内置子串墙已删（2026-12-04），只有用户显式配的才算禁命令。
   const forbidden = config.forbiddenCommands ?? []
@@ -522,6 +588,29 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
       }
     }
 
+    /**
+     * **强制确认**（2026-12-08）：这次 ask **不经 `问()`** —— 因此
+     * ①用户 allow 规则撬不开（`问()` 里的规则分支根本到不了）；
+     * ②`autoApproveAsks`（bypass 模式）也跳不过（那条分支也在 `问()` 里）。
+     *
+     * 唯一例外是 `dontAsk`（无人的 CI）：那里问也没人答，按该档语义直接 deny 并说明。
+     * 选项只给「允许一次 / 改后批准 / 拒绝」——没有会话记忆，也没有「写进设置」：
+     * 这类动作每次都要人看一眼。
+     */
+    const 强制确认 = (question: string, askInput: unknown): PreExecuteOutcome => {
+      if (config.autoDenyAsks === true) {
+        return { kind: 'deny', reason: `dontAsk 档：${question} —— 本档一律拒绝需要确认的动作` }
+      }
+      return {
+        kind: 'ask',
+        question,
+        input: askInput,
+        options: permissionOptionsFor({ 可会话记忆: false, 允许改写: true, 风险档: 'critical' }),
+        riskLevel: 'critical',
+        allowModify: true,
+      }
+    }
+
     // plan 模式只读护栏（spec/plan-mode.md）：活跃时只放行只读工具 + 只读安全 bash 命令，
     // 其余有副作用工具 deny / 非只读 bash ask。**护栏非安全边界**（bash 重定向等残余，真边界是沙箱/OS 权限）。
     if (exec.mode === 'plan') {
@@ -697,6 +786,22 @@ export function createPolicy(config: PolicyConfig): ToolPolicy {
        * 本表**只产生 ask**（2026-12-04 起没有 deny 项）：给「允许一次 / 改后批准 / 拒绝」，
        * 不给「本会话总是允许」与「写进设置」（危险动作每次都要人看一眼，对齐若存「dangerous 只能仅本次」）。
        */
+      /**
+       * **删除覆盖工作目录 ⇒ 强制确认**（2026-12-08 用户定稿；窄规则，不重开 U-37）。
+       *
+       * 位置：**在用户 deny 规则之后**（deny 永远优先，不能被这条 ask 遮住）、在危险模式与
+       * 内置 ask 之前；用 `强制确认`（不平走 `问()`）—— 于是「完全放开档不问」「我写了一条
+       * allow 规则」「--bypass」都绕不过这一条。
+       */
+      const 删工作目录 = 删除目标含工作目录(段s, config.cwd)
+      if (删工作目录 !== undefined) {
+        return 强制确认(
+          `bash 命令将删除${删工作目录.关系}（${删工作目录.目标}）：${command}${bareRunCaveat(config)}`
+            + ' —— 这条确认不能被 allow 规则或完全放开档跳过。',
+          bashInput(input, config, 基点),
+        )
+      }
+
       const 危险 = 命中危险命令(段s, command)
       if (危险 !== undefined) {
         /**

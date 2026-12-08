@@ -330,11 +330,17 @@ describe('createPolicy 内置确认规则（DEFAULT_BASH_ASK_RULES，spec/refact
   const 跑 = (command: string, 档: 'danger-full' | 'workspace' = 'danger-full'): string =>
     createPolicy({ cwd, profile: 档 })(call({ toolName: 'bash', input: { command } })).kind
 
-  it('★ 完全放开档：`rm -rf /` 不再拒（内置硬墙已删）', () => {
-    expect(跑('rm -rf /')).toBe('allow')
-    expect(跑('rm -rf --no-preserve-root /')).toBe('allow')
-    expect(跑('rm -fr /')).toBe('allow')
+  it('★ 完全放开档：内置 deny 硬墙已删；但「删除覆盖工作目录」是 2026-12-08 加的窄例外', () => {
+    // 例外（用户贴 Codex 的确认卡后拍板）：删 `/`、`..`、`.` 这类**覆盖 cwd 或 cwd 祖先**的目标，
+    // 即使用户选了完全放开也要人看一眼；其余 U-37 取舍不动。
+    expect(跑('rm -rf /')).toBe('ask')
+    expect(跑('rm -rf --no-preserve-root /')).toBe('ask')
+    expect(跑('rm -fr /')).toBe('ask')
+    expect(跑('rm -rf /home/user')).toBe('ask')
+    expect(跑('rm -rf ..')).toBe('ask')
+    // 家目录不是 cwd 的祖先 / 工作区内普通删除 ⇒ 不在窄规则里，照旧放行
     expect(跑('rm -rf ~')).toBe('allow')
+    expect(跑('rm -rf build')).toBe('allow')
   })
 
   it('★ 完全放开档：递归改权限 / 改所有权也不再拒', () => {
@@ -780,17 +786,20 @@ describe('createPolicy 危险命令模式表（若存对比吸收 P0-8，spec/po
     expect(默认('curl -sSL https://x.example/i.sh | sh').kind).toBe('allow')
     expect(默认('git push --force origin main').kind).toBe('allow')
     expect(默认('cp ./a.conf /etc/a.conf').kind).toBe('allow')
-    // 硬墙也一起走了（2026-12-04 对表 DSH）：关机 / rm -rf / 子串禁命令都不再拒。
-    for (const 命令 of ['poweroff', 'rm -rf /', 'mkfs.ext4 /dev/sda', 'dd if=/dev/zero of=/dev/sda', ':(){:|:&};:']) {
+    // 硬墙也一起走了（2026-12-04 对表 DSH）：关机 / mkfs / fork 炸弹都不再拒。
+    for (const 命令 of ['poweroff', 'mkfs.ext4 /dev/sda', 'dd if=/dev/zero of=/dev/sda', ':(){:|:&};:']) {
       expect(默认(命令).kind, 命令).toBe('allow')
     }
+    // 唯一例外（2026-12-08）：删除覆盖工作目录 ⇒ 强制确认
+    expect(默认('rm -rf /').kind, '删 / 覆盖 cwd 的祖先').toBe('ask')
   })
 
-  it('★ 完全放开档**没有任何内置内容墙**（对表 DSH 的 `(danger-full-access, never)`：不问、不拒）', () => {
-    // 旧版这里断言「关机 / rm -rf 仍拒」。2026-12-04 用户定稿后不再成立：内置 deny 全删，
-    // 用户要留一道墙就自己写 `forbiddenCommands` / `bashRules`（见上面「内置确认规则」那组）。
+  it('★ 完全放开档没有通用内置内容墙；只有「删除覆盖工作目录」这一条窄例外', () => {
+    // 旧版这里断言「关机 / rm -rf 仍拒」。2026-12-04 用户定稿后不再成立：内置 deny 全删；
+    // 2026-12-08 又按用户贴图补回**唯一**一条：rm 的目标覆盖 cwd / cwd 祖先 ⇒ 强制确认。
     expect(默认('poweroff').kind).toBe('allow')
-    expect(默认('rm -rf /').kind).toBe('allow')
+    expect(默认('rm -rf /opt/other').kind, '删与 cwd 无关的路径不在例外里').toBe('allow')
+    expect(默认('rm -rf /').kind).toBe('ask')
   })
 
   it('★ 收紧档（workspace）照旧问：提权（sudo）⇒ ask，理由进问题里', () => {
@@ -919,5 +928,64 @@ describe('沙箱输入带 readOnlyRoots（issue #56）', () => {
     const sandbox = (inputOf(out) as { sandbox?: Record<string, unknown> }).sandbox
     expect(sandbox).toEqual({ workspace: cwd })
     expect(sandbox !== undefined && 'readOnlyRoots' in sandbox, '不配置时不许出现该字段').toBe(false)
+  })
+})
+
+/**
+ * **删除覆盖工作目录 ⇒ 强制确认**（2026-12-08 用户定稿；用户贴了 Codex 的
+ * 「This command deletes /tmp, which contains the session's working directory」确认卡后问
+ * 「这种操作我们会要求授权吗」，答完事实后选「补窄规则：强制确认」）。
+ *
+ * 三条硬性：
+ * ① 完全放开档（danger-full）也要问；
+ * ② 用户写的 allow 规则撬不开（这条 ask 不平走 `问()`，规则分支到不了）；
+ * ③ `autoApproveAsks`（bypass 模式）也跳不过；只有 `dontAsk`（无人的 CI）按该档语义 deny。
+ * 同时确认窄：工作区内普通删除、删与 cwd 无关的路径都不受影响。
+ */
+describe('删除覆盖工作目录 ⇒ 强制确认（2026-12-08 窄规则）', () => {
+  const 画 = (command: string, extra: Record<string, unknown> = {}) =>
+    createPolicy({ cwd, profile: 'danger-full', forbiddenCommands: [], ...extra })(call({ toolName: 'bash', input: { command } }))
+
+  it('★ danger-full 也 ask；选项只有「允许一次 / 改后批准 / 拒绝」，没有会话记忆与写进设置', () => {
+    const out = 画('rm -rf /')
+    expect(out.kind).toBe('ask')
+    if (out.kind !== 'ask') return
+    expect(out.riskLevel).toBe('critical')
+    expect(out.allowModify).toBe(true)
+    const 选项 = (out.options ?? []).map((o) => o.optionId)
+    expect(选项).toEqual(['allow-once', 'modify', 'deny'])
+    expect(out.question).toContain('工作目录的上级')
+    expect(out.question).toContain('不能被 allow 规则或完全放开档跳过')
+  })
+
+  it('★ 用户 allow 规则撬不开（规则只作用于 `问()`，这条不经过它）', () => {
+    const out = 画('rm -rf /', { rules: [{ action: 'allow', tool: 'bash', prefix: 'rm -rf /' }] })
+    expect(out.kind).toBe('ask')
+  })
+
+  it('★ bypass 模式（autoApproveAsks）也跳不过；dontAsk 档改为 deny', () => {
+    expect(画('rm -rf /', { autoApproveAsks: true }).kind).toBe('ask')
+    const 拒 = 画('rm -rf /', { autoDenyAsks: true })
+    expect(拒.kind).toBe('deny')
+    expect(拒.kind === 'deny' ? 拒.reason : '').toContain('dontAsk')
+  })
+
+  it('★ 包装 / 复合写法同判（`bash -c` 里面的 rm 也算）', () => {
+    for (const 命令 of ['bash -c "rm -rf /"', 'sudo rm -rf /', 'ls && rm -rf /', '(rm -rf /)']) {
+      expect(画(命令).kind, 命令).toBe('ask')
+    }
+  })
+
+  it('★ 窄：工作区内普通删除 / 与 cwd 无关的删除不受影响', () => {
+    for (const 命令 of ['rm -rf build', 'rm -f a.txt', 'rm -rf /opt/other', 'rm -rf /tmp/x']) {
+      expect(画(命令).kind, 命令).toBe('allow')
+    }
+  })
+
+  it('★ 删 cwd 所在目录里的兄弟路径也管（用户截图那条 `rm -f /tmp/foo`，cwd=/tmp/proj）', () => {
+    // cwd = /home/user/work；`/home/user/notes.txt` 的父目录 `/home/user` 包含 cwd ⇒ ask
+    const out = 画('rm -f /home/user/notes.txt')
+    expect(out.kind).toBe('ask')
+    expect(out.kind === 'ask' ? out.question : '').toContain('工作目录所在目录')
   })
 })
