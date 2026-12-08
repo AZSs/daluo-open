@@ -15,11 +15,13 @@
  *
  * 边界：锁是**约定**不是强制 —— 绕过本模块直接跑 `tsc` 的进程不受约束（如实记在 spec）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { 进程状态 } from '../agent/proc-info.ts'
+import { byKey } from './keyed-serial.ts'
 
 /** 缺省最长等待（毫秒）。 */
 export const 缺省锁等待毫秒 = 60_000
@@ -31,13 +33,69 @@ interface 锁内容 {
   说明?: string
 }
 
-function 读锁(path: string): 锁内容 | undefined {
+function 解析锁原文(raw: string): 锁内容 | undefined {
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as Partial<锁内容>
+    const v = JSON.parse(raw) as Partial<锁内容>
     if (typeof v.pid !== 'number' || typeof v.token !== 'string') return undefined
     return { pid: v.pid, token: v.token, at: typeof v.at === 'string' ? v.at : '', ...(typeof v.说明 === 'string' ? { 说明: v.说明 } : {}) }
   } catch {
     return undefined
+  }
+}
+
+function 读锁(path: string): 锁内容 | undefined {
+  try {
+    return 解析锁原文(readFileSync(path, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * **原子接管陈旧锁**：先抢 `<lock>.takeover` 目录（`mkdir` 原子，只有一个赢），
+ * 再复核锁文件**原文没变**，才 unlink。裸「读 → unlink」会让两个接管者互删对方的新锁
+ * （GitHub #130/#131/#132 对抗复现：24 进程 6 轮有 3 轮丢更新）。
+ * 返回 true = 本次清理成功，可重试抢锁；false = 别人正在接管/内容已变，继续等。
+ */
+function 原子清理陈旧锁(锁文件: string, 期望原文: string | undefined, on接管?: (行: string) => void, 原因?: string): boolean {
+  const 接管位 = `${锁文件}.takeover`
+  try {
+    mkdirSync(接管位)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return false
+    // 接管位只做两条同步 syscall；超过 10s 说明持有者崩了，清掉重试。
+    try {
+      if (Date.now() - statSync(接管位).mtimeMs > 10_000) {
+        rmSync(接管位, { recursive: true, force: true })
+        mkdirSync(接管位)
+      } else {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  try {
+    let 当前原文: string | undefined
+    try {
+      当前原文 = readFileSync(锁文件, 'utf8')
+    } catch {
+      当前原文 = undefined
+    }
+    if (当前原文 !== 期望原文) return false
+    try {
+      unlinkSync(锁文件)
+    } catch {
+      return false
+    }
+    if (原因 !== undefined) on接管?.(原因)
+    return true
+  } finally {
+    try {
+      rmdirSync(接管位)
+    } catch {
+      /* 已被清理：无妨 */
+    }
   }
 }
 
@@ -78,16 +136,26 @@ export async function 带锁运行<T>(
       break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const 持有者 = 读锁(锁文件)
+      let 原文: string | undefined
+      try {
+        原文 = readFileSync(锁文件, 'utf8')
+      } catch {
+        原文 = undefined
+      }
+      const 持有者 = 原文 === undefined ? undefined : 解析锁原文(原文)
+      // 坏锁（空文件/半截 JSON）读不出 pid：刚写的可能正在写，等；超过 10s 的按崩溃残留清理。
+      if (持有者 === undefined) {
+        try {
+          if (Date.now() - statSync(锁文件).mtimeMs > 10_000) {
+            if (原子清理陈旧锁(锁文件, 原文, opts.on接管, `[daluo] 接管一个损坏的陈旧锁（内容读不出且已超过 10s）：${锁文件}`)) continue
+          }
+        } catch {
+          /* 已消失/读不到：下一轮再说 */
+        }
+      }
       // 陈旧判定只认**确定的死亡**：`进程状态` 三态；`unknown`（EPERM/取不到）一律不接管。
       if (持有者 !== undefined && 进程状态(持有者.pid) === 'dead') {
-        try {
-          unlinkSync(锁文件)
-          opts.on接管?.(`[daluo] 接管一把陈旧锁（持有者 pid ${持有者.pid} 已不在）：${锁文件}`)
-          continue
-        } catch {
-          /* 别人抢先删了/删不掉：下一轮再说 */
-        }
+        if (原子清理陈旧锁(锁文件, 原文, opts.on接管, `[daluo] 接管一把陈旧锁（持有者 pid ${持有者.pid} 已不在）：${锁文件}`)) continue
       }
       if (Date.now() - 起 >= 上限) throw new 锁占用错误(锁文件, 持有者, 上限)
       await new Promise((r) => setTimeout(r, 50))
@@ -105,4 +173,60 @@ export async function 带锁运行<T>(
       }
     }
   }
+}
+
+/**
+ * 锁键规范化：已存在取 realpath，不存在取「父目录 realpath + basename」。
+ * 这样 `/var/...` 与 `/private/var/...`、软链与真身共享同一把锁。
+ */
+function 规范锁键(文件: string): string {
+  const 绝对 = resolve(文件)
+  let 当前 = 绝对
+  const 尾: string[] = []
+  for (;;) {
+    try {
+      return join(realpathSync(当前), ...尾)
+    } catch {
+      const 父 = dirname(当前)
+      if (父 === 当前) return 绝对
+      尾.unshift(basename(当前))
+      当前 = 父
+    }
+  }
+}
+
+/**
+ * **文件级读改写事务锁**（GitHub #130/#131/#132）：同路径的 `load → modify → save` 必须整段串行。
+ *
+ * 两层缺一不可：
+ * - `byKey`：同进程多请求（HTTP handler 都在一个进程）先排队；
+ * - `带锁运行`：跨进程（CLI / 另一个 serve）用 `<file>.lock` 互斥；
+ * - `AsyncLocalStorage`：同一异步上下文重入同一文件锁时**就地执行**，否则会自己等自己。
+ *
+ * 边界：锁键取文件真身（realpath）；不存在的文件取「父目录真身 + basename」。
+ * 因此软链/相对路径与真身共享同一把锁；跨机器/NFS 的 realpath 语义不在本模块射程。
+ */
+const 文件事务已持有 = new AsyncLocalStorage<ReadonlySet<string>>()
+
+export function withFileLock<T>(
+  文件: string,
+  任务: () => Promise<T> | T,
+  opts: { 等多久毫秒?: number; 说明?: string } = {},
+): Promise<T> {
+  const key = 规范锁键(文件)
+  const 持有 = 文件事务已持有.getStore()
+  if (持有?.has(key) === true) return Promise.resolve().then(任务)
+  return byKey(`file-transaction:${key}`, async () => {
+    const 闸内持有 = 文件事务已持有.getStore()
+    if (闸内持有?.has(key) === true) return 任务()
+    return 带锁运行(
+      `${key}.lock`,
+      () => {
+        const 下一层 = new Set(文件事务已持有.getStore() ?? [])
+        下一层.add(key)
+        return 文件事务已持有.run(下一层, 任务)
+      },
+      { 等多久毫秒: opts.等多久毫秒 ?? 5_000, 说明: opts.说明 ?? `文件读改写：${key}` },
+    )
+  })
 }

@@ -31,11 +31,11 @@ import {
   normalizeProviderModels,
   probeProvider,
   providerNameOf,
-  saveSettings,
   saveUserConfig,
   setSetting,
   stringListSetting,
   stringSetting,
+  updateSettings,
   visionForModel,
   type UserConfig,
 } from '@daluo/core/internal'
@@ -253,7 +253,7 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
         let defaultSaved = true
         try {
           const settingsFile = globalSettingsFile(configDir())
-          await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_MODEL_DEFAULT, model))
+          await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_MODEL_DEFAULT, model))
         } catch {
           defaultSaved = false // 选择已落日志（真相在），默认没存上要如实说
         }

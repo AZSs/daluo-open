@@ -28,7 +28,7 @@ import {
   createEscalationTool,
   createSessionSearchTool, ProfileEscalation, escalationTtlMsFromEnv, globalSettingsFile,
   // `/allow-dir`（刀64）要持久化只读根：读写设置是**管道件**，故走 internal（同 `auth.ts` 的 `authorizations`）
-  saveSettings, setSetting, stringListSetting, 顶层错位提示,
+  setSetting, stringListSetting, 顶层错位提示, updateSettings,
   // 会话授权账本（刀67）：`allow-session` 的写门（读门在 dispatch，两处指向同一实例）
   createSessionGrants, type SessionGrants,
   // 用户权限规则表（刀66）：设置里的 `permission.rules` 解析成匹配器，装配时交给 policy
@@ -557,7 +557,7 @@ export async function setupSession(input: {
    * `<cwd>/.daluo/settings.json` 只有 `可项目级键` 白名单里的键生效，其余**被忽略**并记在
    * `设置.项目级.被忽略` 里——上层要把它**如实告知**（静默忽略会让作者以为自己生效了）。
    *
-   * **写盘不走这一份**：下面几处落盘仍然是 `loadSettingsSync(设置文件)` → `saveSettings(设置文件)`，
+   * **写盘不走这一份**：下面几处落盘统一走 `updateSettings(设置文件, mutate)`，
    * 只写用户级文件；拿合并结果去写会把项目级里那几个被忽略的键顺手写进用户设置。
    */
   const 设置 = loadSettingsForProject(设置文件, cwd)
@@ -849,11 +849,11 @@ export async function setupSession(input: {
       // 持久化：只写 `permission.readRoots` 这一份（技能根来自 env，不该被写进用户设置）。
       // **重新读一遍盘再写**（同 `persistPermissionRule` 的教训）：用户可能刚手改过设置文件，
       // 拿装配时的旧快照写回去会把他的改动抹掉。
-      const 盘 = loadSettingsSync(设置文件)
-      const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
-      if (!现有.includes(绝对)) {
-        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_READ_ROOTS, [...现有, 绝对]))
-      }
+      await updateSettings(设置文件, (盘) => {
+        const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
+        if (现有.includes(绝对)) return 盘
+        return setSetting(盘, SETTING_PERMISSION_READ_ROOTS, [...现有, 绝对])
+      })
       记来源(绝对, 'setting')
       // 把**写到哪个文件**一并交回去：持久化这件事必须可追溯（同 `/theme`/`/vim` 的回执）
       return { dir: 绝对, 已在列, 保存: true, 文件: 设置文件 }
@@ -870,14 +870,14 @@ export async function setupSession(input: {
       //    否则「删了还在」会变成一条查不出的怪事（同 `removePermissionRule`）
       let 设置已删 = false
       if (from.includes('setting')) {
-        const 盘 = loadSettingsSync(设置文件)
-        const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
-        // 盘上写的是用户手打的原文，与内存里的 `resolve` 后路径可能不同 ⇒ 两边都归一化再比
-        const 剩下 = 现有.filter((d) => resolve(d) !== dir)
-        if (剩下.length !== 现有.length) {
-          await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_READ_ROOTS, 剩下))
+        await updateSettings(设置文件, (盘) => {
+          const 现有 = stringListSetting(盘, SETTING_PERMISSION_READ_ROOTS) ?? []
+          // 盘上写的是用户手打的原文，与内存里的 `resolve` 后路径可能不同 ⇒ 两边都归一化再比
+          const 剩下 = 现有.filter((d) => resolve(d) !== dir)
+          if (剩下.length === 现有.length) return 盘
           设置已删 = true
-        }
+          return setSetting(盘, SETTING_PERMISSION_READ_ROOTS, 剩下)
+        })
       }
       return { dir, from, 设置已删, 文件: 设置文件 }
     },
@@ -888,12 +888,13 @@ export async function setupSession(input: {
       const 已在内存 = 权限规则.some(同一条)
       if (!已在内存) 权限规则.push(rule)
       // ② 盘上：**重新读一遍**再写（用户可能刚手改过设置文件；拿装配时的旧快照写回去会覆盖他的改动）
-      const 盘 = loadSettingsSync(设置文件)
-      const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
-      const 已在 = 现有.some(同一条)
-      if (!已在) {
-        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_RULES, [...现有, rule]))
-      }
+      let 已在 = false
+      await updateSettings(设置文件, (盘) => {
+        const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
+        已在 = 现有.some(同一条)
+        if (已在) return 盘
+        return setSetting(盘, SETTING_PERMISSION_RULES, [...现有, rule])
+      })
       return { 文件: 设置文件, 已在 }
     },
     // 刀69 `/permissions`：列当下生效的那份（副本）与删一条（内存 + 盘一起）
@@ -916,12 +917,12 @@ export async function setupSession(input: {
       权限规则.splice(序号, 1)
       // ② 盘上：按**内容**删（下标可能与内存不同——用户手改过设置文件时顺序会对不上），
       //    重复的同形项一并删掉（正常不会有；留着一条会让「删了还是不问」变成一条查不出的怪事）
-      const 盘 = loadSettingsSync(设置文件)
-      const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
-      const 剩下 = 现有.filter((r) => !(r.action === 移除.action && r.tool === 移除.tool && r.prefix === 移除.prefix))
-      if (剩下.length !== 现有.length) {
-        await saveSettings(设置文件, setSetting(盘, SETTING_PERMISSION_RULES, 剩下))
-      }
+      await updateSettings(设置文件, (盘) => {
+        const 现有 = 解析权限规则(盘.values[SETTING_PERMISSION_RULES])
+        const 剩下 = 现有.filter((r) => !(r.action === 移除.action && r.tool === 移除.tool && r.prefix === 移除.prefix))
+        if (剩下.length === 现有.length) return 盘
+        return setSetting(盘, SETTING_PERMISSION_RULES, 剩下)
+      })
       return { 移除, 文件: 设置文件 }
     },
     invariants: env.DALUO_INVARIANTS === '1',

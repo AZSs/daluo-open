@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog, EventTooLargeError, LlmClient, type SessionEvent } from '@daluo/core'
-import { CorruptLogError, SessionFormatUnsupportedError, WriterBusyError, appendEvents } from '@daluo/core/internal'
+import { CorruptLogError, SessionFormatUnsupportedError, WriterBusyError, appendEvents, 锁占用错误 } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
 import { classifyRouteError, classifiedErrorResponse } from '../src/error-classify.ts'
 import { isErrorCode } from '../src/error-codes.ts'
@@ -121,6 +121,12 @@ describe('classifyRouteError：分类表（纯函数）', () => {
     expect(坏).toMatchObject({ status: 409, code: 'corrupt-session' })
     expect(新).toMatchObject({ status: 409, code: 'unsupported-format' })
     expect(坏?.code).not.toBe(新?.code)
+  })
+
+  it('★ 等锁超时 → 409 busy（资源占用，不是服务端 bug）', () => {
+    const c = classifyRouteError(new 锁占用错误('/tmp/settings.json.lock', { pid: 4321, token: 't', at: '' }, 5000))
+    expect(c).toMatchObject({ status: 409, code: 'busy' })
+    expect(c?.error).toContain('pid 4321')
   })
 
   it('★ 事件超过单事件上限 → 413 payload-too-large（不是 500，也不是被吞掉）', () => {

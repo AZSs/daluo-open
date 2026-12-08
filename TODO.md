@@ -144,6 +144,8 @@
 | `U-41` | **Windows 上命令输出恒空（bash / powershell 同时变瞎）**（用户实测：`exit 3` 退出码回得来、`printf … > file` 内容正确，工具结果却恒为 `(无输出)`；后台任务同样空 ⇒ 模型无法跑测试、看 `git status`、读日志） | P0 | 小 | ✅ 2026-12-06（根因：`spawn` 的 `detached: true` 在 Windows 走 `DETACHED_PROCESS`，**控制台程序**（`powershell.exe`、`C:\Windows\System32\bash.exe`＝WSL bash）拿不到可用 std 句柄 ⇒ 管道收不到字节、退出码照回；桌面端从 Explorer 起 PATH 先撞 System32 ⇒ 两条 shell 工具同时瞎。改法 `detached: process.platform !== 'win32'` + win32 `windowsHide`（`process-group.ts:165` / `background.ts:148`）；Windows 收树本走 `taskkill /PID /T`，孤儿纪律未退。判据 `packages/core/test/agent/shell-output.test.ts` 3 条（我本轮复跑 3/3 绿，1.19s），变异改回 `detached: true` ⇒ 2 条真红；真跑对照：修复前 `(无输出)` / `（没有输出，退出码 0）`，修复后 `bash-中文ok` / `ps-中文ok`；`spec/bash-background.md:127` 演进节；桌面端 `81690033` 重打 0.6.2 含此修；`postmortem/0020`） |
 | `U-42` | **模块 23：Web / 桌面端 UI 与交互刷新**（用户口径「照着原型继续改动 webui 和桌面端」；原型 `module23-ui-refresh.html` 15 帧） | P1 | 大 | ✅ 2026-12-08（会话流时间轴 + 工具一行摘要 + 思考轨内灰字；改动/审批/提问三类卡共用头体脚；钉住区顺序待确认→计划→队列 + 流内计划占位；输入卡顶沿进度线 + 卡下运行读数/静默 15 秒告警 + 队列卡；权限档三色与上下文环阈值 90 + 绝对量 `620k / 1M`；macOS 自绘标题栏（`hiddenInset`）+ 新窗口 IPC + 右栏桌面专属组；关窗三态收进托盘/仍然关闭/取消；UI 字号收敛 11/12/13/14/20。判据：web 62 文件、desktop 23 文件、core thread 1 条新增全绿；typecheck 0 错；`check:desktop-wiring`/`check:desktop-parity` 通过；CDP 实截会话/钉住/暗色/设置/空态；实现口径见 `spec/web-ui.md` 模块 23） |
 | `U-43` | **删除覆盖工作目录 ⇒ 强制确认**（用户贴 Codex 确认卡：「删掉包含会话工作目录的目录必须显式批准，不能被 allow 规则或 bypass 跳过」，问「我们会要求授权吗」，拍板补窄规则） | P0 | 小 | ✅ 2026-12-08（先探针答事实：`rm -f /tmp/...` 在 danger-full/workspace 都是 allow、只有 read-only ask；根因 = 内置 ask 只有 `rm -r` + 逃逸不解析绝对路径参数 + U-37 删了硬墙。落地 `删除目标含工作目录`（逐段/逐层/递归，`bash -c`/`sudo`/括号同判）+ `强制确认`（不经 `问()` ⇒ allow 规则与 bypass 都撬不开；dontAsk 改 deny）；选项 critical/仅一次/可改写。判据 policy.test.ts 111/111，新增 6 条 + 改写 3 条 U-37 旧断言；变异 `if (false && …)` ⇒ 7 红 EXIT=1；`spec/policy.md` 演进节） |
+| `U-44` | **`daluo ports` 把同一监听端口的 IPv4/IPv6 socket 输出成重复条目**（GitHub #156：`--json` 出现完全相同的对象，端口计数按 socket 放大） | P1 | 小 | ✅ 2026-12-08（根因：`解析lsof()` 丢弃 `TYPE` 后两行字段完全相同，CLI 又直接按数组输出。修法：core 新增 `去重监听项`（按 `pid + 地址 + 端口` 保序去重），`解析lsof` 与 CLI 入口同用；地址不同的 IPv4/IPv6 监听仍保留；`读基线` 兼容旧重复基线；对抗探针又抓到并发写基线会半写，`写基线` 改为 tmp+rename 原子替换。判据：core ports 8/8、CLI ports 6/6，新增 #156 双栈重复 / 旧基线去重 / 跨进程并发读 / 人读路径去重 / 双 pid 同端口基线计数；变异撤掉去重或改回非原子写均真红；`spec/ports.md` 决策 4；`postmortem/0021`） |
+| `U-45` | **侧文件并发局部更新互相覆盖**（GitHub #132/#131/#130：并发 `/settings` 丢键、`/reminders` 丢提醒、`/read-position` 丢读位） | P0 | 中 | ✅ 2026-12-08（根因：三处都是「读整份 JSON → 改一块 → 原子替换整份」；原子写只防半截、不防丢更新。修法：core 文件锁原语 `withFileLock(file)` = 进程内 `byKey` + 跨进程 `<file>.lock` + 同 async 上下文重入；`updateSettings(file, mutate)` 统一收口所有 settings 写点（server 路由 + CLI persona/auth/权限/TUI），reminders/read-position 也进同一锁；锁超时映射 409 `busy`；锁键向上找最近存在祖先 realpath、坏锁超 10s 清理、陈旧锁接管改 `<lock>.takeover` 原子互斥 + 复核原文。判据：真 HTTP 并发 6 路 settings / 6 条 reminders / 6 个 read-position 全保留；`/settings` × `/sessions/order` 交叉写者不互抹；跨进程计数器 2×10 次 ++ 最终 20；4 进程 updateSettings 各 10 次最终 40；预置陈旧锁 + 12 进程并发接管两轮各 12；软链/真身/缺失父目录共用锁；DELETE/ack 并发不互抹；既有 server/CLI 回归全绿；`spec/settings.md`、`spec/web-desktop-shell.md`；`postmortem/0022`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3207,3 +3209,46 @@ ask 也降级。
 allow 规则撬不开 / bypass 跳不过 + dontAsk 改 deny / 包装与括号同判 / 窄范围；改写 3 条 U-37 旧断言）。
 **变异**：守卫条件改 `false && …` ⇒ 7 条真红、`vitest` EXIT=1；恢复后全绿。
 `spec/policy.md` 新增演进节（含事实表、命中/不命中口径、判据与变异记录）。
+
+### `U-44` `daluo ports` IPv4/IPv6 双栈重复条目（GitHub #156）✅ 已修（2026-12-08）
+
+**报障形态**：macOS 上同一个 `rapportd` 在 `*:49171` 同时有 IPv4 与 IPv6 listener，`lsof` 返回两行；
+`daluo ports --json` 输出两个完全相同的对象，`本仓` / `新出现` 数量都被放大。
+
+**根因**：`解析lsof()` 只抽取命令、PID、地址、端口，丢掉 `TYPE`（协议族）；两条记录因此变得不可区分，
+`runPortsCommand()` 又直接按采集数组输出和计数。
+
+**修复**：`packages/core/src/agent/ports.ts` 新增 `去重监听项`，按 `(pid, 地址, 端口)` 保序去重；
+`解析lsof()` 返回前去重，CLI 入口 `runPortsCommand()` 再兜一次（覆盖测试注入与未来采集器）。
+地址不同的 `127.0.0.1` / `[::1]` 不合并；`读基线()` 对旧版本留下的重复基线也按 `(地址, 端口)` 去重。
+`写基线()` 走 tmp+rename 原子替换，并与读侧共用 `(地址, 端口)` 去重口径；JSON 形状不变，计数按端口级条目。
+
+**判据与证据**：`packages/core/test/agent/ports.test.ts` 8/8、`packages/cli/test/ports.test.ts` 6/6
+（新增双栈同地址去重、地址不同不误合并、CLI `--json` 计数不放大、旧基线去重）；撤掉 `去重监听项` 调用时
+core / CLI 新判据均真红。
+
+**并发对抗补刀**：独立探针并发写/读基线时，旧 `writeFileSync` 在 3 秒内被读到 420 次半写 JSON（读侧当「没有基线」）；
+改为 `atomicWriteFile`（同目录 tmp + rename）后，跨进程并发读判据 905 次读取 0 次坏读；临时改回非原子写
+⇒ 111/905 次坏读、测试红。`spec/ports.md` 决策 4；复盘 `postmortem/0021-ports-dualstack-duplicates.md`。
+
+### `U-45` 侧文件并发局部更新互相覆盖（GitHub #132/#131/#130）✅ 已修（2026-12-08）
+
+**报障形态**：并发 `POST /settings` 改不同键，两次都 200 但最终只留一个键；并发 `POST /reminders`
+新增不同 id，只留一条；并发 `POST /read-position` 记不同会话，只留一个读位。三处都能稳定复现。
+
+**根因**：三处都是「读整份 JSON → 在内存改一块 → `atomicWriteFile` 原子替换整份」。原子写只保证
+读者不会看到半截文件，**不串行化读改写事务**；两个请求都从同一旧快照出发，后一个 rename 覆盖前一个。
+
+**实现**：`packages/core/src/workspace/file-lock.ts` 新增 `withFileLock(file, task)`：
+进程内用 `byKey` 排队，跨进程用 `带锁运行(<file>.lock)` 互斥，同 async 上下文重入直接执行。
+`/settings`、`/reminders`（增/删/ack）、`/read-position` 的完整读改写都进锁；日志读取仍不加锁
+（原子替换保证旧/新完整快照）。锁等满 5s 抛 `锁占用错误`，服务端统一映射 409 `busy`。
+
+**判据与证据**：`packages/server/test/side-file-concurrency.test.ts` 3 条真 HTTP 并发（6 路 settings /
+6 条 reminders / 6 个 read-position）全保留；`packages/core/test/workspace/file-transaction.test.ts`
+2 条（两个真子进程各 ++ 10 次，最终 20；同上下文重入不自锁）；受影响既有 server 测试 49/49 绿。
+修复前同一组新判据 5/5 红（settings 丢键、reminders 只剩 r5、read-position 只剩 s5、锁函数不存在）；首轮对抗又抓到 `/sessions/order` 等外部 settings 写者仍会覆盖，遂抽 `updateSettings` 全量收口，并补交叉写者真 HTTP 判据。
+
+**对抗复现并修掉**：首轮最终复审用 24 真进程预置陈旧锁，6 轮有 3 轮丢更新；根因是「读锁 → 裸 unlink」双删窗口。改 `<lock>.takeover` 目录（mkdir 原子）后复核锁原文再删，12 进程两轮均 12/12。
+
+**残余（如实记）**：有效锁的 pid 被无关活进程复用时不会接管（需手删锁，低概率）；`byKey` 对反向嵌套两把不同文件锁没有死锁检测（当前每个 handler 只取一把）；接管位按 mtime 10s 强拆且 finally 不核 owner，理论上有极小双删窗口（最终对抗未能复现，P2）。

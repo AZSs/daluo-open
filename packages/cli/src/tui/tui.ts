@@ -16,7 +16,7 @@ import {
 import type { MemoryStores } from '@daluo/memory'
 import {
   BASH, applyMods, createIsolatedModManager, ensureSession, type ModsService, globalSettingsFile, interruptedCallsReport, loadSettingsSync, normalizeTheme, normalizeVim, planRevert, 项目级忽略提示, 顶层错位提示,
-  mineLessons, planRevertAnchors, renameSession, saveSettings, sessionCompactBudget, setSetting, setSessionModel, stringSetting,
+  mineLessons, planRevertAnchors, renameSession, sessionCompactBudget, setSetting, setSessionModel, stringSetting, updateSettings,
   toolResultFailed, 当前工作目录,
   type CloseInterruptedTurnResult, type FileStamp,
 } from '@daluo/core/internal'
@@ -216,7 +216,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
     const 档 = normalizeTheme(选择)
     const 判 = resolveTheme(档)
     try {
-      await saveSettings(settingsFile, setSetting(loadSettingsSync(settingsFile), SETTING_UI_THEME, 档))
+      await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_UI_THEME, 档))
     } catch (error) {
       return {
         ok: false,
@@ -245,7 +245,7 @@ export async function tuiChat(argv: string[]): Promise<void> {
   const 起手键位 = normalizeVim(stringSetting(loadSettingsSync(settingsFile), SETTING_UI_VIM)) === 'on'
   const 换键位 = async (开: boolean): Promise<{ ok: true; path: string } | { ok: false; error: string }> => {
     try {
-      await saveSettings(settingsFile, setSetting(loadSettingsSync(settingsFile), SETTING_UI_VIM, 开 ? 'on' : 'off'))
+      await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_UI_VIM, 开 ? 'on' : 'off'))
     } catch (error) {
       return {
         ok: false,

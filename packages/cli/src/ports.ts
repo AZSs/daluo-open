@@ -13,7 +13,7 @@
  * `--set-baseline` 是这条命令里**唯一**会写盘的动作（显式「现在这一幕算基线」）。
  */
 import {
-  标归属, 标新增, 我方进程树, 读监听端口, 读基线, 写基线, type 带归属的监听项,
+  去重监听项, 标归属, 标新增, 我方进程树, 读监听端口, 读基线, 写基线, type 带归属的监听项,
 } from '@daluo/core/internal'
 
 export interface PortsIo {
@@ -52,13 +52,14 @@ export async function runPortsCommand(args: readonly string[], io: PortsIo, opts
     io.err(`daluo ports: 采不到监听端口 —— ${采.不可用}`)
     return 1
   }
-  const 标好: 带归属的监听项[] = 标归属(采.项s, 我方进程树(opts.cwd))
+  // 采集器已去重；这里再收一次，防注入/未来采集器把 IPv4/IPv6 双栈行原样带进来。
+  const 标好: 带归属的监听项[] = 标归属(去重监听项(采.项s), 我方进程树(opts.cwd))
   const 基线 = 读基线(opts.cwd)
   const 全: 带归属的监听项[] = 标新增(标好, 基线)
 
   if (定基线) {
-    写基线(opts.cwd, 全.map(({ 地址, 端口 }) => ({ 地址, 端口 })))
-    io.out(`已把当前 ${全.length} 个监听端口定为基线（${基线 === undefined ? '首次' : '覆盖原有'}）：之后只标「新出现」的那个）`)
+    const 基线条数 = await 写基线(opts.cwd, 全.map(({ 地址, 端口 }) => ({ 地址, 端口 })))
+    io.out(`已把当前 ${基线条数} 个监听端口定为基线（${基线 === undefined ? '首次' : '覆盖原有'}）：之后只标「新出现」的那个）`)
     return 0
   }
   const 本仓 = 全.filter((x) => x.归属 === '本仓')
