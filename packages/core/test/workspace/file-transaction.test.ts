@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { withFileLock } from '../../src/workspace/file-lock.ts'
+import { withFileLock, 锁序错误 } from '../../src/workspace/file-lock.ts'
 import { setSetting, updateSettings } from '../../src/settings/settings.ts'
 
 const dirs: string[] = []
@@ -134,6 +134,26 @@ describe('文件级读改写锁（进程内 + 跨进程）', () => {
       expect((JSON.parse(readFileSync(file, 'utf8')) as { n: number }).n, `第 ${round + 1} 轮 12 次更新不丢`).toBe(12)
     }
   }, 30_000)
+
+  it('★ 反向嵌套两把锁 ⇒ 立即锁序错误，不把 byKey 队列互相等死', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-file-tx-order-'))
+    dirs.push(dir)
+    const a = join(dir, 'a.json')
+    const b = join(dir, 'b.json')
+    let 就绪 = 0
+    let 放行!: () => void
+    const 两把都持 = new Promise<void>((r) => { 放行 = r })
+    const 先拿后拿 = (first: string, second: string) => withFileLock(first, async () => {
+      就绪 += 1
+      if (就绪 === 2) 放行()
+      await 两把都持
+      return withFileLock(second, async () => undefined)
+    })
+    const [r1, r2] = await Promise.allSettled([先拿后拿(a, b), 先拿后拿(b, a)])
+    expect([r1, r2].some((r) => r.status === 'fulfilled'), '至少一条能完成').toBe(true)
+    const 拒绝 = [r1, r2].find((r) => r.status === 'rejected')
+    expect(拒绝?.status === 'rejected' && 拒绝.reason instanceof 锁序错误, '另一条必须明确锁序错误').toBe(true)
+  })
 
   it('★ 同一异步上下文重入同一文件锁不会自锁', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'daluo-file-tx-'))

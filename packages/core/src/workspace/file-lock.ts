@@ -17,10 +17,10 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { 进程状态 } from '../agent/proc-info.ts'
+import { 进程启动标识, 进程状态 } from '../agent/proc-info.ts'
 import { byKey } from './keyed-serial.ts'
 
 /** 缺省最长等待（毫秒）。 */
@@ -30,6 +30,8 @@ interface 锁内容 {
   pid: number
   token: string
   at: string
+  /** 进程启动标识：pid 被复用时它一定会变。老锁没有这个字段 ⇒ 退化成只按 pid 判。 */
+  proc?: string
   说明?: string
 }
 
@@ -37,7 +39,7 @@ function 解析锁原文(raw: string): 锁内容 | undefined {
   try {
     const v = JSON.parse(raw) as Partial<锁内容>
     if (typeof v.pid !== 'number' || typeof v.token !== 'string') return undefined
-    return { pid: v.pid, token: v.token, at: typeof v.at === 'string' ? v.at : '', ...(typeof v.说明 === 'string' ? { 说明: v.说明 } : {}) }
+    return { pid: v.pid, token: v.token, at: typeof v.at === 'string' ? v.at : '', ...(typeof v.proc === 'string' ? { proc: v.proc } : {}), ...(typeof v.说明 === 'string' ? { 说明: v.说明 } : {}) }
   } catch {
     return undefined
   }
@@ -59,22 +61,38 @@ function 读锁(path: string): 锁内容 | undefined {
  */
 function 原子清理陈旧锁(锁文件: string, 期望原文: string | undefined, on接管?: (行: string) => void, 原因?: string): boolean {
   const 接管位 = `${锁文件}.takeover`
-  try {
-    mkdirSync(接管位)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return false
-    // 接管位只做两条同步 syscall；超过 10s 说明持有者崩了，清掉重试。
+  const ownerFile = join(接管位, 'owner')
+  const token = randomBytes(8).toString('hex')
+  let 拿到 = false
+  for (let 试 = 0; 试 < 2 && !拿到; 试++) {
     try {
-      if (Date.now() - statSync(接管位).mtimeMs > 10_000) {
-        rmSync(接管位, { recursive: true, force: true })
-        mkdirSync(接管位)
-      } else {
+      mkdirSync(接管位)
+      writeFileSync(ownerFile, token, { flag: 'wx' })
+      拿到 = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        try { rmSync(接管位, { recursive: true, force: true }) } catch { /* 无妨 */ }
         return false
       }
-    } catch {
-      return false
+      // 接管位有主：只有超过 10s 且 owner 在观察后没变，才把它 rename 到唯一隔离名再清。
+      try {
+        if (Date.now() - statSync(接管位).mtimeMs <= 10_000) return false
+        const 旧owner = (() => { try { return readFileSync(ownerFile, 'utf8') } catch { return undefined } })()
+        const 隔离 = `${接管位}.stale.${randomBytes(4).toString('hex')}`
+        renameSync(接管位, 隔离)
+        const 移走owner = (() => { try { return readFileSync(join(隔离, 'owner'), 'utf8') } catch { return undefined } })()
+        if (旧owner !== undefined && 移走owner !== 旧owner) {
+          // 移走的是别人刚建的新接管位：尽量原样放回；放不回也不能删它。
+          try { renameSync(隔离, 接管位) } catch { /* 原路径已有新主：保留隔离目录，不删 */ }
+          return false
+        }
+        rmSync(隔离, { recursive: true, force: true })
+      } catch {
+        return false
+      }
     }
   }
+  if (!拿到) return false
   try {
     let 当前原文: string | undefined
     try {
@@ -91,10 +109,11 @@ function 原子清理陈旧锁(锁文件: string, 期望原文: string | undefin
     if (原因 !== undefined) on接管?.(原因)
     return true
   } finally {
+    // **只删自己那份接管位**：owner token 被换掉 ⇒ 别人已接管，不删。
     try {
-      rmdirSync(接管位)
+      if (readFileSync(ownerFile, 'utf8') === token) rmSync(接管位, { recursive: true, force: true })
     } catch {
-      /* 已被清理：无妨 */
+      /* 已被清理/换主：无妨 */
     }
   }
 }
@@ -126,7 +145,7 @@ export async function 带锁运行<T>(
 ): Promise<T> {
   const 上限 = opts.等多久毫秒 ?? 缺省锁等待毫秒
   const token = randomBytes(8).toString('hex')
-  const 本次: 锁内容 = { pid: process.pid, token, at: new Date().toISOString(), ...(opts.说明 !== undefined ? { 说明: opts.说明 } : {}) }
+  const 本次: 锁内容 = { pid: process.pid, token, at: new Date().toISOString(), ...(进程启动标识(process.pid) === undefined ? {} : { proc: 进程启动标识(process.pid)! }), ...(opts.说明 !== undefined ? { 说明: opts.说明 } : {}) }
   mkdirSync(dirname(锁文件), { recursive: true })
   const 起 = Date.now()
   for (;;) {
@@ -154,8 +173,15 @@ export async function 带锁运行<T>(
         }
       }
       // 陈旧判定只认**确定的死亡**：`进程状态` 三态；`unknown`（EPERM/取不到）一律不接管。
-      if (持有者 !== undefined && 进程状态(持有者.pid) === 'dead') {
-        if (原子清理陈旧锁(锁文件, 原文, opts.on接管, `[daluo] 接管一把陈旧锁（持有者 pid ${持有者.pid} 已不在）：${锁文件}`)) continue
+      // pid 活着但启动标识变了 ⇒ 这是**复用后的另一个进程**，按陈旧处理。
+      const 活=持有者 === undefined ? false : 进程状态(持有者.pid) === 'alive'
+      const 当前启动 = 活 && 持有者?.pid !== undefined ? 进程启动标识(持有者.pid) : undefined
+      const pid复用 = 活 && 持有者?.proc !== undefined && 当前启动 !== undefined && 当前启动 !== 持有者.proc
+      if (持有者 !== undefined && (进程状态(持有者.pid) === 'dead' || pid复用)) {
+        const 原因 = pid复用
+          ? `[daluo] 接管一把陈旧锁（pid ${持有者.pid} 已被复用：启动标识变了）：${锁文件}`
+          : `[daluo] 接管一把陈旧锁（持有者 pid ${持有者.pid} 已不在）：${锁文件}`
+        if (原子清理陈旧锁(锁文件, 原文, opts.on接管, 原因)) continue
       }
       if (Date.now() - 起 >= 上限) throw new 锁占用错误(锁文件, 持有者, 上限)
       await new Promise((r) => setTimeout(r, 50))
@@ -208,6 +234,14 @@ function 规范锁键(文件: string): string {
  */
 const 文件事务已持有 = new AsyncLocalStorage<ReadonlySet<string>>()
 
+/** 同一异步上下文反向嵌套两把文件锁（A→B 与 B→A）会死等；取锁顺序必须全局一致。 */
+export class 锁序错误 extends Error {
+  constructor(当前: string, 已持有: readonly string[]) {
+    super(`文件锁顺序错误：已持有 ${已持有.join('、')}，却要再取更小的 ${当前}。同一上下文嵌套多把锁必须按路径字典序取。`)
+    this.name = '锁序错误'
+  }
+}
+
 export function withFileLock<T>(
   文件: string,
   任务: () => Promise<T> | T,
@@ -216,6 +250,10 @@ export function withFileLock<T>(
   const key = 规范锁键(文件)
   const 持有 = 文件事务已持有.getStore()
   if (持有?.has(key) === true) return Promise.resolve().then(任务)
+  if (持有 !== undefined && 持有.size > 0) {
+    const 最大 = [...持有].sort().at(-1)!
+    if (key < 最大) return Promise.reject(new 锁序错误(key, [...持有]))
+  }
   return byKey(`file-transaction:${key}`, async () => {
     const 闸内持有 = 文件事务已持有.getStore()
     if (闸内持有?.has(key) === true) return 任务()

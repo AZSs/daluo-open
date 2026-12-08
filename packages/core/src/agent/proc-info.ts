@@ -70,6 +70,32 @@ function 读Darwin(pid: number): 进程信息 | undefined {
   }
 }
 
+/**
+ * 进程**启动标识**（跨平台字符串）：同一个 pid 被复用后这个值会变。
+ * Linux 取 `/proc/<pid>/stat` 的 starttime（第 22 字段，自 boot 起的 clock ticks）；
+ * macOS 取 `ps -o lstart=`。取不到 ⇒ `undefined`（调用方据此不接管，宁可等）。
+ */
+export function 进程启动标识(pid: number): string | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined
+  if (process.platform === 'linux') {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const 右 = stat.lastIndexOf(')')
+      const 尾巴 = 右 >= 0 ? stat.slice(右 + 2).trim().split(/\s+/) : []
+      const starttime = 尾巴[19]
+      return starttime === undefined ? undefined : `linux:${starttime}`
+    } catch {
+      return undefined
+    }
+  }
+  if (process.platform === 'darwin') {
+    const 行 = 跑('ps', ['-o', 'lstart=', '-p', String(pid)])
+    const 值 = 行?.split('\n').map((l) => l.trim()).find((l) => l !== '')
+    return 值 === undefined || 值 === '' ? undefined : `darwin:${值}`
+  }
+  return undefined
+}
+
 /** 读 pid 的事实；不支持的平台 / 取不到 ⇒ `undefined`（调用方据此收手）。 */
 export function 读进程信息(pid: number): 进程信息 | undefined {
   if (!Number.isInteger(pid) || pid <= 0) return undefined
