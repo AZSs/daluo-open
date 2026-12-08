@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react'
 
 import { Icon } from '../icons.tsx'
+import { NavTabs } from './NavTabs.tsx'
 
-/** 顶栏的两态（对齐 dsh 顶部栏）：**应用 = 只看会话**，**编辑 = 右栏文件面板展开**（决策 103）。 */
+/** 右栏文件面板的两态（对齐 dsh）：**应用 = 只看会话**，**编辑 = 右栏文件面板展开**（决策 103）。 */
 export type 顶栏视图 = '应用' | '编辑'
 
 interface TopBarProps {
   /**
-   * 当前视图。**不给就不画分段控件** —— 顶栏拿不到「切到文件」的处理函数时，
+   * 右栏文件面板状态。**不给就不画那枚图标** —— 顶栏拿不到切换处理函数时，
    * 宁可少一个控件（同 `D-26` 的「空壳按钮比没按钮更糟」）。
    */
   readonly view?: 顶栏视图
@@ -18,7 +19,7 @@ interface TopBarProps {
    * 为什么是插槽而不是给 TopBar 传三份数据：空态页没有团队（无会话），TopBar 不该知道这些概念。
    */
   readonly panels?: ReactNode
-  /** 打开整页轨迹（`▤` 按钮；只有会话页给）。 */
+  /** 页面导航的「轨迹」tab（只有会话页给；空态没有会话，也就没有轨迹可看）。 */
   readonly onTrajectory?: () => void
   /** 打开旁路对话面板（P1-73 SideChat；只有会话页给）。 */
   readonly onSideChat?: () => void
@@ -35,61 +36,41 @@ interface TopBarProps {
 }
 
 /**
- * 顶栏（决策 103，照 dsh 的顶部栏改）：左边一个**分段控件**「应用 / 编辑」，右边一排字形按钮。
+ * 顶栏（模块 23 帧 02 / 2026-12-08 用户改稿）：左侧是**页面导航下划线 tab**
+ * 「对话 / 轨迹」，右侧一排图标按钮。
  *
- * 与旧版的三处差别：
- * - **不再显示会话标题**：标题在左栏会话列表与页签里都有；那行被标题 +「就绪」chip 占掉一半，
- *   视觉重心落在了一个重复的信息上（dsh 那条栏只留切换器）。
- * - **不再显示「就绪」chip**：常态不需要播报；**运行中**由输入卡下方的 `ComposerStatus` 说
- *   （那里有秒数、能停），顶栏不必再说了第二遍。
- * - 高度 52px → 36px，贴在 `SessionTabs` 下面成一条细带。
+ * 与决策 103 那版的三处差别：
+ * - **「应用 / 编辑」分段控件拆开**：页面导航（对话 / 轨迹）用 tab；「编辑」是右栏文件面板的
+ *   开关，不是页面 —— 移到右侧一枚可按下（`aria-pressed`）的图标，语义才对。
+ * - **不再显示会话标题与「就绪」chip**：标题在左栏列表与页签里都有；运行中由输入卡下方的
+ *   `ComposerStatus` 说（有秒数、能停），顶栏不重复。
+ * - **不显示模型名**：模型选择在输入卡里（真 `/models` 数据）。
  *
- * **不显示模型名**（2026-11-20 用户口径）：模型选择在输入卡里（真 `/models` 数据），
- * 顶栏那个写死的 `deepseek-v4` chip 既过时又重复。
+ * 高度 36px，贴在 `SessionTabs` 下面成一条细带。
  */
 export function TopBar({ view, onView, onToggleTheme, panels, onTrajectory, onSideChat, onMore, onShare }: TopBarProps) {
-  const 分段 = view === undefined || onView === undefined ? null : (
-    <div className="topbar-seg" role="tablist" aria-label="视图切换">
-      <button
-        type="button"
-        role="tab"
-        className="seg-item"
-        aria-selected={view === '应用'}
-        title="应用：只看会话"
-        onClick={() => { onView('应用') }}
-      >
-        <svg className="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="2.2" y="3" width="11.6" height="10" rx="1.8" />
-          <path d="M2.2 6.2h11.6" />
-        </svg>
-        应用
-      </button>
-      <button
-        type="button"
-        role="tab"
-        className="seg-item"
-        aria-selected={view === '编辑'}
-        title="编辑：打开右栏文件面板"
-        onClick={() => { onView('编辑') }}
-      >
-        编辑
-      </button>
-    </div>
+  const 文件面板 = view === undefined || onView === undefined ? null : (
+    <button
+      className={view === '编辑' ? 'icon-btn on' : 'icon-btn'}
+      type="button"
+      aria-pressed={view === '编辑'}
+      title="文件面板（编辑）"
+      aria-label="切换文件面板"
+      onClick={() => { onView(view === '编辑' ? '应用' : '编辑') }}
+    >
+      <Icon name="dockExpand" />
+    </button>
   )
 
   return (
     <header className="topbar">
-      {分段}
+      <NavTabs 当前="对话" {...(onTrajectory === undefined ? {} : { on轨迹: onTrajectory })} />
       {panels}
       <div className="grow" />
+      {文件面板}
       {onSideChat === undefined ? null : (
         <button className="icon-btn" title="旁路对话（不影响主会话）" aria-label="打开旁路对话" onClick={onSideChat}>
           <Icon name="sidechat" />
-        </button>
-      )}
-      {onTrajectory === undefined ? null : (
-        <button className="icon-btn" title="轨迹" aria-label="打开轨迹" onClick={onTrajectory}>
-          <Icon name="trajectory" />
         </button>
       )}
       <button className="icon-btn theme-toggle" title="主题切换" aria-label="切换明暗主题" onClick={onToggleTheme}>

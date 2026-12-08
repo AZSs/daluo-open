@@ -3167,6 +3167,12 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 `npm run check` 全量闸（含 tracked 体积：把已完成的决策 10/71 逐字归档到 `web-ui-history.md`，
 正文留指针，spec 正文回落上限内）。
 
+**追加改稿（2026-12-08，用户贴图）**：顶栏「应用 / 编辑」分段控件改成页面导航**下划线 tab
+「对话 / 轨迹」**（用户选「换成导航 tab」），会话页与轨迹页共用 `NavTabs`（轨迹页高亮「轨迹」、
+点「对话」返回）；「编辑」改为右侧 `aria-pressed` 图标（右栏文件面板开关）。判据
+`topBarHandlers.test.ts` 8/8（空态只有对话 / 给 onTrajectory 才出轨迹 / 文件面板图标缺处理函数不画 /
+旧分段 class 不再出现）；CDP 实截会话页、轨迹页、空态三处选中态。
+
 **边界（如实记）**：① 间距「4 的倍数」只在新增/改写段遵守，未全量重排旧样式（成片位移无法逐帧
 核对）；② 运行中进度线/静默告警靠 `composerStatus.test.ts` 文案判据与 CSS 形态，未真跑一轮 LLM 做
 活体截图；③ 自绘标题栏只在 macOS（`hiddenInset`），Windows/Linux 保留系统标题栏；④ 桌面标题栏的

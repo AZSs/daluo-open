@@ -25,6 +25,7 @@ import {
   type 导轨格,
   type 导轨模式,
 } from '../trajectory.ts'
+import { NavTabs } from './NavTabs.tsx'
 
 /** 一次多露 8 轮（轨迹是读侧派生，分页只是呈现上的窗口；再往前点按钮继续）。 */
 const 每页轮数 = 8
@@ -347,7 +348,9 @@ export function TrajectoryPage({ session, title, onBack }: {
   if (session === null) {
     return (
       <div className="traj-page">
-        <div className="traj-top"><button className="back" type="button" onClick={onBack}><span aria-hidden="true">←</span> 返回</button><div className="traj-name">轨迹</div></div>
+        <div className="traj-top">
+          <NavTabs 当前="轨迹" on对话={onBack} />
+        </div>
         <div className="traj-empty">
           <div className="eic">◇</div>
           <div className="et">先选一个会话</div>
@@ -360,8 +363,8 @@ export function TrajectoryPage({ session, title, onBack }: {
   return (
     <div className="traj-page">
       <div className="traj-top">
-        <button className="back" type="button" onClick={onBack}><span aria-hidden="true">←</span> 返回</button>
-        <div className="traj-name">轨迹 <span className="mut">{title}</span></div>
+        <NavTabs 当前="轨迹" on对话={onBack} />
+        {title === undefined ? null : <div className="traj-name">{title}</div>}
         <div className="traj-meta">
           {概览.轮数} 轮 · {概览.步数} 步 · {概览.格数 + 前导.length} 格
           {概览.时长Ms === null ? '' : ` · ${时长文本(概览.时长Ms) ?? ''}`}
