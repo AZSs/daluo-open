@@ -56,7 +56,8 @@ Issue 的复现用真实 HTTP，才让 `await` 窗口稳定暴露。
 - 所有 settings 生产写点走 `updateSettings`；`/settings` × `/sessions/order` 交叉写者判据钉住“同一文件多个入口”的整类漏洞。
 - 坏锁文件超过 10s 按崩溃残留清理；锁键向上找最近存在祖先做 realpath；陈旧锁接管用 `<lock>.takeover` 目录原子互斥，复核原文后才 unlink。
 - 12 个真进程预置陈旧锁并发接管两轮均 12/12；4 个真进程 `updateSettings` 各 10 次最终 40；最终独立对抗（8 进程 ×30 次 ×5 轮）均 240/240。
-- **残余 P2（如实记）**：接管位按 mtime 10s 强拆且 `finally` 不核 owner，理论上有极小双删窗口（未能复现）；部分变异（删原文复核/删接管 mkdir）现有 12 进程判据不一定每次撞红。
+- **再加固（2026-12-08 用户追问 P2）**：锁内容带进程启动标识（Linux `/proc` starttime / macOS `ps lstart`），pid 复用不再误判活锁；嵌套多锁强制字典序，反向取锁立即 `锁序错误`；接管位写 owner token，释放只删自己那份，陈旧接管位先 rename 隔离再核 owner。
+- **残余 P2（如实记）**：接管位陈旧清理仍以 mtime + rename 两步完成，理论上有极端交错窗口（未能复现）；真正的无窗口 CAS 需要 fcntl/flock 类 OS 原语。
 - `spec/settings.md` 与 `spec/web-desktop-shell.md` 记录「原子写 ≠ 事务」的边界。
 
 ## Lessons

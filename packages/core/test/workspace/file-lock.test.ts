@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { 带锁运行, 锁占用错误 } from '../../src/workspace/file-lock.ts'
-import { 进程状态 } from '../../src/agent/proc-info.ts'
+import { 进程启动标识, 进程状态 } from '../../src/agent/proc-info.ts'
 
 /**
  * 跨进程文件锁（`G2-56`，spec/tech-stack.md 演进节）。
@@ -71,6 +71,7 @@ describe('文件锁（G2-56）', () => {
     await 带锁运行(锁, async () => {}, { on接管: (l) => 行s.push(l) })
     expect(行s.join('')).toContain('接管一把陈旧锁')
     expect(existsSync(锁)).toBe(false)
+    expect(existsSync(`${锁}.takeover`), '接管位也必须释放').toBe(false)
 
     // 读不出持有者（坏内容）⇒ 不接管：只等到超时
     const 坏 = join(tempDir(), 'y.lock')
@@ -89,6 +90,7 @@ describe('文件锁（G2-56）', () => {
     await 带锁运行(锁, async () => {}, { 等多久毫秒: 500, on接管: (l) => 行s.push(l) })
     expect(行s.join('')).toContain('接管一个损坏的陈旧锁')
     expect(existsSync(锁)).toBe(false)
+    expect(existsSync(`${锁}.takeover`), '接管位也必须释放').toBe(false)
   })
 
   it('★ 只删**自己那把**：任务跑的时候锁被别人换成自己的 token ⇒ 不收尾（不误删活锁）', async () => {
@@ -132,6 +134,22 @@ describe('文件锁（G2-56）', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('★ 进程启动标识可用；pid 活着但启动标识变了 ⇒ 按复用的陈旧锁接管', async () => {
+    expect(进程启动标识(process.pid), '当前进程必须取得到启动标识').toBeTruthy()
+    const 当前 = 进程启动标识(process.pid)!
+    const 锁 = join(tempDir(), 'pid-reused.lock')
+    writeFileSync(锁, JSON.stringify({ pid: process.pid, token: 'old', proc: '另一个进程的启动标识', at: new Date().toISOString() }), 'utf8')
+    const 行s: string[] = []
+    await 带锁运行(锁, async () => {}, { 等多久毫秒: 300, on接管: (l) => 行s.push(l) })
+    expect(行s.join('')).toContain('pid')
+    expect(行s.join('')).toContain('复用')
+    expect(existsSync(锁)).toBe(false)
+    // 对照：启动标识正确的同 pid 锁仍被视为活锁（只有 pid 一致不够，启动标识用来排除复用）
+    writeFileSync(锁, JSON.stringify({ pid: process.pid, token: 'live', proc: 当前, at: new Date().toISOString() }), 'utf8')
+    const err = await 带锁运行(锁, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(锁占用错误)
   })
 
   it('★ 8 个并发调用真正互斥（maxActive=1）', async () => {
