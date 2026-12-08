@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { createSession, sendPrompt } from './chatSendApi.ts'
@@ -20,11 +20,9 @@ import { SettingsPage } from './components/SettingsPage.tsx'
 import { TrajectoryPage } from './components/TrajectoryPage.tsx'
 import { Sidebar } from './components/Sidebar.tsx'
 import { TitleBar } from './components/TitleBar.tsx'
-import { SessionTabs } from './components/SessionTabs.tsx'
 import { SideChat } from './components/SideChat.tsx'
 import { relativeTime } from './time.ts'
 import { useThread } from './useThread.ts'
-import { 关闭后激活, 加页签, 关页签, 存页签, 页签存储键, 读页签 } from './sessionTabs.ts'
 import type { 面板条目 } from './commands.ts'
 
 type View = 'conv' | 'empty' | 'settings' | 'trajectory'
@@ -47,20 +45,6 @@ export function App() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [activeName, setActiveName] = useState<string | null>(初始会话)
-  /** 打开过的会话页签（P1-73 子项）：身份 = 会话文件名，持久化在 localStorage。 */
-  const [页签s, set页签s] = useState<readonly string[]>(() => {
-    const 浏览器storage = typeof localStorage === 'undefined' ? null : localStorage
-    const 初始 = 读页签(浏览器storage)
-    return 初始会话 === null ? 初始 : 加页签(初始, 初始会话)
-  })
-  useEffect(() => {
-    存页签(typeof localStorage === 'undefined' ? null : localStorage, 页签s)
-  }, [页签s])
-  /** 页签标题：会话清单里的 title（还没有清单时退回文件名）。 */
-  const 页签标题表 = useMemo(
-    () => new Map(groups.flatMap((group) => group.sessions.map((row) => [row.name, row.title ?? row.name] as const))),
-    [groups],
-  )
   const [title, setTitle] = useState('新会话')
   const [dockOpen, setDockOpen] = useState(true)
   /** 旁路对话面板（P1-73 SideChat）：独立于主会话，不写主日志。 */
@@ -230,7 +214,6 @@ export function App() {
   const openSession = (name: string, nextTitle?: string): void => {
     setView('conv')
     setActiveName(name)
-    set页签s((list) => 加页签(list, name))
     setTitle(nextTitle ?? name)
     history.replaceState(null, '', `/?session=${encodeURIComponent(name)}`)
   }
@@ -256,17 +239,6 @@ export function App() {
         location.href = '/'
       })
       .catch((error: unknown) => { setSendError(error instanceof Error ? error.message : String(error)) })
-  }
-
-  /** 关页签：关的是当前 → 落到相邻页签；全关了就回新建会话。 */
-  const 关闭页签 = (name: string): void => {
-    const 下一个 = 关闭后激活(页签s, name, activeName)
-    set页签s((list) => 关页签(list, name))
-    if (下一个 === null) {
-      newChat()
-      return
-    }
-    if (name === activeName) openSession(下一个)
   }
 
   const select = (row: SessionRow): void => {
@@ -539,14 +511,6 @@ export function App() {
       />
 
       <main className="main" data-dsh-surface="conversation">
-        <SessionTabs
-          tabs={页签s}
-          active={activeName}
-          titles={页签标题表}
-          onSelect={(name) => { openSession(name) }}
-          onClose={关闭页签}
-          onNew={newChat}
-        />
         <ReminderBanner
           条={提醒条}
           现在={new Date()}

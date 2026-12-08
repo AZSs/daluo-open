@@ -46,7 +46,7 @@ interface TopBarProps {
  *   `ComposerStatus` 说（有秒数、能停），顶栏不重复。
  * - **不显示模型名**：模型选择在输入卡里（真 `/models` 数据）。
  *
- * 高度 36px，贴在 `SessionTabs` 下面成一条细带。
+ * 高度 36px，贴在内容区最上方成一条细带。
  */
 export function TopBar({ view, onView, onToggleTheme, panels, onTrajectory, onSideChat, onMore, onShare }: TopBarProps) {
   const 文件面板 = view === undefined || onView === undefined ? null : (
