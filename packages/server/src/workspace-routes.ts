@@ -41,8 +41,8 @@ import {
   globalSettingsFile,
   globalWorkspaceRegistryFile,
   loadSettings,
-  saveSettings,
   setSetting,
+  updateSettings,
   stringListSetting,
   stringSetting,
 } from '@daluo/core/internal'
@@ -238,7 +238,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         // 否则下一步 `create` 会按旧 seq 写一条同号事件（账本被写坏，且 fold 不做序号查重）。
         const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
         const created = await log.create({ root: target, title: projectNameOf(target) })
-        await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
+        await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
         return json(200, {
           root: root(),
@@ -304,7 +304,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
           return json(status, errBody, NOSNIFF)
         }
         // 顺序与按路径切一致：**先写设置、最后切换**（登记已经存在，不必再 create）
-        await saveSettings(settingsFile, setSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT, target))
+        await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
         return json(200, {
           root: root(), name: projectNameOf(root()), workspaceId: entry.workspaceId, registered: true,

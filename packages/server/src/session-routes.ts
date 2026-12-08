@@ -21,7 +21,7 @@ import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
 import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位, 加提醒, 删提醒, 写提醒, 提醒文件, 读提醒, 确认提醒, 该提醒 } from '@daluo/core'
-import { ensureSession } from '@daluo/core/internal'
+import { ensureSession, withFileLock } from '@daluo/core/internal'
 import {
   LifecycleUserError,
   SessionLabelError,
@@ -35,11 +35,11 @@ import {
   measureSessionTokens,
   estimateTokens,
   renameSession,
-  saveSettings,
   selfContainedBoundaries,
   setSetting,
   setArchived,
   setLabels,
+  updateSettings,
   type AskChannel,
 } from '@daluo/core/internal'
 
@@ -80,6 +80,21 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
   const { configDir, runningOf, runningLogs, channels } = deps
   /** 提醒表就在配置目录旁边（与读位同档：服务端小文件，不进事件日志）。 */
   const 提醒路径 = (): string => 提醒文件(configDir())
+  /** 提醒的每个写动作都是「读整表 → 改 → 原子写整表」：整段必须在文件锁内。 */
+  const 改提醒 = (改: (表: ReturnType<typeof 读提醒>) => ReturnType<typeof 读提醒>): Promise<ReturnType<typeof 读提醒>> =>
+    withFileLock(提醒路径(), async () => {
+      const 新表 = 改(读提醒(提醒路径()))
+      await 写提醒(提醒路径(), 新表)
+      return 新表
+    })
+  /** 读位同理：并发记不同会话不能互相覆盖。 */
+  const 改读位 = (改: (表: ReturnType<typeof 读读位>) => ReturnType<typeof 读读位>): Promise<ReturnType<typeof 读读位>> =>
+    withFileLock(读位文件(configDir()), async () => {
+      const 路径 = 读位文件(configDir())
+      const 新表 = 改(读读位(路径))
+      await 写读位(路径, 新表)
+      return 新表
+    })
   return [
     {
       /**
@@ -113,14 +128,16 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         if (typeof 入.id !== 'string' || 入.id.trim() === '') return json(400, { error: '缺 id（这条提醒的稳定标识）', code: 'bad-request' })
         if (typeof 入.at !== 'string' || Number.isNaN(Date.parse(入.at))) return json(400, { error: 'at 必须是可解析的 ISO 时间', code: 'bad-request' })
         if (typeof 入.text !== 'string' || 入.text.trim() === '') return json(400, { error: '缺 text（提醒什么）', code: 'bad-request' })
-        const 路径 = 提醒路径()
-        const 新表 = 加提醒(读提醒(路径), {
-          id: 入.id,
-          at: 入.at,
-          text: 入.text,
-          ...(typeof 入.session === 'string' && 入.session !== '' ? { session: 入.session } : {}),
-        })
-        await 写提醒(路径, 新表)
+        const id = 入.id
+        const at = 入.at
+        const text = 入.text
+        const session = typeof 入.session === 'string' && 入.session !== '' ? 入.session : undefined
+        const 新表 = await 改提醒((表) => 加提醒(表, {
+          id,
+          at,
+          text,
+          ...(session === undefined ? {} : { session }),
+        }))
         return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
       },
     },
@@ -131,9 +148,7 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
       run: async (request) => {
         const id = new URL(request.url).searchParams.get('id') ?? ''
         if (id === '') return json(400, { error: '缺 id（要删哪条）', code: 'bad-request' })
-        const 路径 = 提醒路径()
-        const 新表 = 删提醒(读提醒(路径), id)
-        await 写提醒(路径, 新表)
+        const 新表 = await 改提醒((表) => 删提醒(表, id))
         return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
       },
     },
@@ -152,9 +167,8 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         }
         const 入 = (typeof body === 'object' && body !== null ? body : {}) as { id?: unknown }
         if (typeof 入.id !== 'string' || 入.id === '') return json(400, { error: '缺 id（确认哪条）', code: 'bad-request' })
-        const 路径 = 提醒路径()
-        const 新表 = 确认提醒(读提醒(路径), 入.id, new Date())
-        await 写提醒(路径, 新表)
+        const id = 入.id
+        const 新表 = await 改提醒((表) => 确认提醒(表, id, new Date()))
         return json(200, { ok: true, reminders: 新表.reminders }, NOSNIFF)
       },
     },
@@ -197,11 +211,11 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         if (typeof 入.visible !== 'number' || !Number.isFinite(入.visible) || 入.visible < 1) {
           return json(400, { error: 'visible 必须是 ≥1 的数字（当时露出的回合数）', code: 'bad-request' })
         }
-        const 路径 = 读位文件(configDir())
-        const 表 = 读读位(路径)
-        const 新表 = 记读位(表, 入.session, { seq: 入.seq, visible: 入.visible })
-        await 写读位(路径, 新表)
-        return json(200, { ok: true, position: 取读位(新表, 入.session) ?? null }, NOSNIFF)
+        const session = 入.session
+        const seq = 入.seq
+        const visible = 入.visible
+        const 新表 = await 改读位((表) => 记读位(表, session, { seq, visible }))
+        return json(200, { ok: true, position: 取读位(新表, session) ?? null }, NOSNIFF)
       },
     },
     {
@@ -323,8 +337,10 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || n === '')) {
           return json(400, { error: '缺 names（非空字符串数组）', code: 'bad-request' })
         }
-        const next = { ...stored, [root()]: names as string[] }
-        await saveSettings(settingsFile, setSetting(await loadSettings(settingsFile), SETTING_UI_SESSION_ORDER, next))
+        await updateSettings(settingsFile, (当前) => {
+          const 最新 = normalizeSessionOrder(当前.values[SETTING_UI_SESSION_ORDER])
+          return setSetting(当前, SETTING_UI_SESSION_ORDER, { ...最新, [root()]: names as string[] })
+        })
         return json(200, { order: names }, NOSNIFF)
       },
     },

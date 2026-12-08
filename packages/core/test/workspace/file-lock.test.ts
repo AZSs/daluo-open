@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -80,6 +80,17 @@ describe('文件锁（G2-56）', () => {
     expect(readFileSync(坏, 'utf8'), '不接管 ⇒ 那个文件一个字节都不动').toBe('不是 JSON')
   })
 
+  it('★ 损坏锁超过 10s ⇒ 按崩溃残留接管（不会被一个半截文件永久锁死）', async () => {
+    const 锁 = join(tempDir(), 'old-bad.lock')
+    writeFileSync(锁, '不是 JSON', 'utf8')
+    const old = new Date(Date.now() - 20_000)
+    utimesSync(锁, old, old)
+    const 行s: string[] = []
+    await 带锁运行(锁, async () => {}, { 等多久毫秒: 500, on接管: (l) => 行s.push(l) })
+    expect(行s.join('')).toContain('接管一个损坏的陈旧锁')
+    expect(existsSync(锁)).toBe(false)
+  })
+
   it('★ 只删**自己那把**：任务跑的时候锁被别人换成自己的 token ⇒ 不收尾（不误删活锁）', async () => {
     const 锁 = join(tempDir(), 'x.lock')
     await 带锁运行(锁, async () => {
@@ -101,6 +112,23 @@ describe('文件锁（G2-56）', () => {
       const err = await 带锁运行(锁, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
       expect(err).toBeInstanceOf(锁占用错误)
       expect(existsSync(锁), '不接管 ⇒ 锁文件还在').toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('★ 进程状态 unknown（EINVAL）也**不接管**：只有确定 dead 才删锁', async () => {
+    const 锁 = join(tempDir(), 'x.lock')
+    writeFileSync(锁, JSON.stringify({ pid: 4242, token: 'unknown-live', at: '2026-01-01T00:00:00.000Z' }), 'utf8')
+    const spy = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const e = new Error('EINVAL') as NodeJS.ErrnoException
+      e.code = 'EINVAL'
+      throw e
+    })
+    try {
+      const err = await 带锁运行(锁, async () => '不该跑到', { 等多久毫秒: 100 }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(锁占用错误)
+      expect(existsSync(锁), 'unknown 不是 dead ⇒ 锁文件必须还在').toBe(true)
     } finally {
       spy.mockRestore()
     }

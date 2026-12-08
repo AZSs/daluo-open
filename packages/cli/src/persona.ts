@@ -19,7 +19,7 @@ import {
   projectPersonaDir,
   readPersonaText,
   resolvePersona as coreResolvePersona,
-  saveSettings,
+  updateSettings,
   setSetting,
   SETTING_AGENT_PERSONA_FILE,
   stringSetting,
@@ -308,19 +308,23 @@ export async function runPersonaCommand(args: readonly string[], io: PersonaComm
       return 0
     }
     const settingsFile = globalSettingsFile(io.configHome, { create: true })
-    await saveSettings(settingsFile, setSetting(loadSettingsSync(settingsFile), SETTING_AGENT_PERSONA_FILE, 条目.file))
+    await updateSettings(settingsFile, (设置) => setSetting(设置, SETTING_AGENT_PERSONA_FILE, 条目.file))
     io.out(`默认人格 = ${id}（${条目.file}）；--persona 仍可按次覆盖`)
     return 0
   }
 
   if (动作 === 'clear') {
     const settingsFile = globalSettingsFile(io.configHome, { create: true })
-    const 设置 = loadSettingsSync(settingsFile)
-    if (stringSetting(设置, SETTING_AGENT_PERSONA_FILE) === undefined) {
+    let 清过 = false
+    await updateSettings(settingsFile, (设置) => {
+      if (stringSetting(设置, SETTING_AGENT_PERSONA_FILE) === undefined) return 设置
+      清过 = true
+      return setSetting(设置, SETTING_AGENT_PERSONA_FILE, undefined)
+    })
+    if (!清过) {
       io.out('默认人格本来就没设置（缺省编程 agent）')
       return 0
     }
-    await saveSettings(settingsFile, setSetting(设置, SETTING_AGENT_PERSONA_FILE, undefined))
     io.out('已清除默认人格（回到缺省编程 agent）')
     return 0
   }

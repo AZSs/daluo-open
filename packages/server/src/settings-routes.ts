@@ -40,8 +40,8 @@ import {
   loadSettings,
   projectPersonaDir,
   readPersonaText,
-  saveSettings,
   setSetting,
+  updateSettings,
   stringSetting,
   userPersonaDir,
 } from '@daluo/core/internal'
@@ -116,20 +116,13 @@ export function settingsRoutes(deps: SettingsRoutesDeps): RouteDef[] {
         try { body = JSON.parse(raw) } catch { return json(400, { error: 'body 非 JSON', code: 'bad-request' }) }
         const patch = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
         const file = globalSettingsFile(configDir())
-        let settings = await loadSettings(file)
-        // 只认这几个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
-        if ('theme' in patch) settings = setSetting(settings, SETTING_UI_THEME, normalizeTheme(patch.theme))
-        if ('fontSize' in patch) settings = setSetting(settings, SETTING_UI_FONT_SIZE, clampFontSize(patch.fontSize))
-        if ('scale' in patch) settings = setSetting(settings, SETTING_UI_SCALE, normalizeUiScale(patch.scale))
-        if ('sendWhileBusy' in patch) settings = setSetting(settings, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
-        if ('processDisplay' in patch) settings = setSetting(settings, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
-        if ('goalMode' in patch) settings = setSetting(settings, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
-        // 人格（spec/system-prompt.md 决策 9）：null/'' = 回到缺省编程 agent；字符串 = 设默认（先按
-        // 真实可读校验——存一个坏路径会让**下一次启动**失败，且失败点离用户操作很远）。只写**新会话**默认。
+        // 人格校验不依赖旧快照，先做；坏值不持锁、不写盘。
+        let 清空人格 = false
+        let 人格文件: string | undefined
         if ('personaFile' in patch) {
           const 值 = patch.personaFile
           if (值 === null || 值 === '') {
-            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, undefined)
+            清空人格 = true
           } else if (typeof 值 === 'string') {
             try {
               readPersonaText(值, root())
@@ -137,12 +130,25 @@ export function settingsRoutes(deps: SettingsRoutesDeps): RouteDef[] {
               if (error instanceof PersonaError) return json(400, { error: error.message, code: 'bad-request' })
               throw error
             }
-            settings = setSetting(settings, SETTING_AGENT_PERSONA_FILE, 值)
+            人格文件 = 值
           } else {
             return json(400, { error: 'personaFile 必须是人格文件路径或 null', code: 'bad-request' })
           }
         }
-        await saveSettings(file, settings)
+        // **所有 settings 写点统一走 updateSettings**：并发 patch 各改不同键时，后一个基于前一个的结果。
+        const settings = await updateSettings(file, (当前) => {
+          let 下一份 = 当前
+          // 只认这几个键（**白名单**，不是「有什么写什么」）；值一律归一化，手改坏的值也能读回来
+          if ('theme' in patch) 下一份 = setSetting(下一份, SETTING_UI_THEME, normalizeTheme(patch.theme))
+          if ('fontSize' in patch) 下一份 = setSetting(下一份, SETTING_UI_FONT_SIZE, clampFontSize(patch.fontSize))
+          if ('scale' in patch) 下一份 = setSetting(下一份, SETTING_UI_SCALE, normalizeUiScale(patch.scale))
+          if ('sendWhileBusy' in patch) 下一份 = setSetting(下一份, SETTING_UI_SEND_WHILE_BUSY, normalizeSendWhileBusy(patch.sendWhileBusy))
+          if ('processDisplay' in patch) 下一份 = setSetting(下一份, SETTING_UI_PROCESS_DISPLAY, normalizeProcessDisplay(patch.processDisplay))
+          if ('goalMode' in patch) 下一份 = setSetting(下一份, SETTING_UI_GOAL_MODE, normalizeGoalMode(patch.goalMode))
+          if (清空人格) 下一份 = setSetting(下一份, SETTING_AGENT_PERSONA_FILE, undefined)
+          else if (人格文件 !== undefined) 下一份 = setSetting(下一份, SETTING_AGENT_PERSONA_FILE, 人格文件)
+          return 下一份
+        })
         const personaFile = stringSetting(settings, SETTING_AGENT_PERSONA_FILE) ?? null
         return json(200, {
           file,
@@ -203,8 +209,7 @@ export function settingsRoutes(deps: SettingsRoutesDeps): RouteDef[] {
         // 如实报错（不回滚——文件本身是有效的，用户可以在列表里手动设默认）。
         if (patch.setDefault === true) {
           const 设置文件 = globalSettingsFile(configDir())
-          const 设置 = await loadSettings(设置文件)
-          await saveSettings(设置文件, setSetting(设置, SETTING_AGENT_PERSONA_FILE, file))
+          await updateSettings(设置文件, (设置) => setSetting(设置, SETTING_AGENT_PERSONA_FILE, file))
         }
         return json(200, { id, file, scope })
       },

@@ -170,7 +170,6 @@ import {
   PersonaError,
   projectPersonaDir,
   readPersonaText,
-  saveSettings,
   setSetting,
   stringListSetting,
   stringSetting,

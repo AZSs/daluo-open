@@ -15,11 +15,12 @@
  * 采集用 `lsof -nP -iTCP -sTCP:LISTEN`（macOS/Linux 都有；缺失就 fail-soft 说「采不到」，不假装空）。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { 子孙pid快照 } from './process-group.ts'
 import { 孤儿账本路径 } from './orphan-reaper.ts'
+import { atomicWriteFile } from '../session/storage/atomic-file.ts'
 
 export interface 监听项 {
   命令: string
@@ -27,6 +28,23 @@ export interface 监听项 {
   /** 监听地址（`*` / `127.0.0.1` / `[::1]`）。 */
   地址: string
   端口: number
+}
+
+/**
+ * 端口级去重：同一进程在同一地址、同一端口上的 IPv4/IPv6 双栈 socket 在 `lsof` 里是两行，
+ * 但解析后字段完全相同 —— 对用户和 JSON 消费者应只呈现一个监听项。
+ * 地址不同的监听（如 `127.0.0.1:5173` 与 `[::1]:5173`）仍是两条，不误合并。
+ */
+export function 去重监听项(项s: readonly 监听项[]): 监听项[] {
+  const 见过 = new Set<string>()
+  const 出: 监听项[] = []
+  for (const 项 of 项s) {
+    const 键 = `${项.pid}\0${项.地址}\0${项.端口}`
+    if (见过.has(键)) continue
+    见过.add(键)
+    出.push(项)
+  }
+  return 出
 }
 
 export interface 带归属的监听项 extends 监听项 {
@@ -55,7 +73,7 @@ export function 解析lsof(文本: string): 监听项[] {
     if (m === null) continue
     出.push({ 命令: 命令!, pid, 地址: m[1]!, 端口: Number(m[2]) })
   }
-  return 出
+  return 去重监听项(出)
 }
 
 /** 采一次监听集合；`lsof` 不可用 / 出错 ⇒ 返回原因（**不假装空集**）。 */
@@ -111,26 +129,44 @@ export function 基线路径(cwd: string): string {
   return join(cwd, '.daluo', 'ports-baseline.json')
 }
 
+type 基线项 = { 地址: string; 端口: number }
+
+/** 基线条目的唯一口径：`(地址, 端口)`。写入与读取共用，避免「写 2 条、读 1 条」。 */
+function 去重基线项(项s: readonly 基线项[]): 基线项[] {
+  const 见过 = new Set<string>()
+  return 项s.filter((x) => {
+    const 键 = `${x.地址}\0${x.端口}`
+    if (见过.has(键)) return false
+    见过.add(键)
+    return true
+  })
+}
+
 /** 读基线；没有/坏掉 ⇒ `undefined`（调用方据此「建立基线」而不是假装有）。 */
-export function 读基线(cwd: string): { 项s: { 地址: string; 端口: number }[] } | undefined {
+export function 读基线(cwd: string): { 项s: 基线项[] } | undefined {
   const 文件 = 基线路径(cwd)
   if (!existsSync(文件)) return undefined
   try {
     const v = JSON.parse(readFileSync(文件, 'utf8')) as { 项s?: { 地址?: unknown; 端口?: unknown }[] }
     if (!Array.isArray(v.项s)) return undefined
-    return {
-      项s: v.项s.flatMap((x) => (typeof x.地址 === 'string' && typeof x.端口 === 'number' ? [{ 地址: x.地址, 端口: x.端口 }] : [])),
-    }
+    const 项s = v.项s.flatMap((x) => (typeof x.地址 === 'string' && typeof x.端口 === 'number' ? [{ 地址: x.地址, 端口: x.端口 }] : []))
+    // 兼容 #156 之前写下的重复基线：端口级视图只留一条，避免基线条数继续虚高。
+    return { 项s: 去重基线项(项s) }
   } catch {
     return undefined
   }
 }
 
-/** 写基线（`{ create: false }` 的读侧纪律不适用于**写**：这是显式的「定基线」动作）。 */
-export function 写基线(cwd: string, 项s: readonly { 地址: string; 端口: number }[]): void {
+/**
+ * 写基线（`{ create: false }` 的读侧纪律不适用于**写**：这是显式的「定基线」动作）。
+ * 返回实际写入的端口条数——与 `读基线` 同一口径，调用方不要另按 socket 数报数。
+ */
+export async function 写基线(cwd: string, 项s: readonly 基线项[]): Promise<number> {
   const 文件 = 基线路径(cwd)
-  mkdirSync(dirname(文件), { recursive: true })
-  writeFileSync(文件, `${JSON.stringify({ 定于: new Date().toISOString(), 项s }, null, 2)}\n`, 'utf8')
+  const 端口级 = 去重基线项(项s)
+  // 并发读侧不能看到半截 JSON：同目录 tmp + rename 原子替换（与配置/设置同一纪律）。
+  await atomicWriteFile(文件, `${JSON.stringify({ 定于: new Date().toISOString(), 项s: 端口级 }, null, 2)}\n`)
+  return 端口级.length
 }
 
 /** 基线差（**纯逻辑**）：基线里没有的算「新出现」。没有基线 ⇒ 全算新（如实）。 */

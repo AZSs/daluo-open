@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 
 import { atomicWriteFile } from '../session/storage/atomic-file.ts'
+import { withFileLock } from '../workspace/file-lock.ts'
 import { projectSettingsFile } from '../session/project-paths.ts'
 import { 可项目级键, 设置项们 } from './settings-schema.ts'
 
@@ -298,6 +299,23 @@ export async function saveSettings(file: string, settings: SettingsFile): Promis
   await atomicWriteFile(file, JSON.stringify(out, null, 2) + '\n')
 }
 
+/**
+ * **设置文件的读改写事务**（GitHub #132 的统一收口）：`load → mutate → save` 整段在
+ * `withFileLock(file)` 内。所有生产写点都必须走这里，别在锁外拿旧快照调 `saveSettings`。
+ * `mutate` 返回同一个对象 ⇒ 视为无变化，不写盘（仍持锁，保证判定基于最新状态）。
+ */
+export async function updateSettings(
+  file: string,
+  mutate: (settings: SettingsFile) => SettingsFile | Promise<SettingsFile>,
+): Promise<SettingsFile> {
+  return withFileLock(file, async () => {
+    const 当前 = await loadSettings(file)
+    const 下一份 = await mutate(当前)
+    if (下一份 !== 当前) await saveSettings(file, 下一份)
+    return 下一份
+  })
+}
+
 /** 设一个键（`undefined` = 删掉它）。返回新对象，不改原对象。 */
 export function setSetting(settings: SettingsFile, key: string, value: unknown): SettingsFile {
   const values = { ...settings.values }
@@ -378,7 +396,7 @@ export interface 带项目级的设置 extends SettingsFile {
 /**
  * 读设置并合并项目级覆盖（装配层入口；`cli-shared` 用它，`run`/`chat`/`tui` 三入口一次到位）。
  *
- * **写盘永远只写用户级那份**：调用方要落盘时仍然 `loadSettingsSync(用户文件) → saveSettings(用户文件)`，
+ * **写盘永远只写用户级那份**：调用方要落盘时用 `updateSettings(用户文件, mutate)`，
  * 不要拿这里的返回值去写——否则项目级里那几个「被忽略」的键会顺手被写进用户设置。
  */
 export function loadSettingsForProject(用户文件: string, cwd: string): 带项目级的设置 {

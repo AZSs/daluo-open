@@ -13,7 +13,7 @@
  *
  * 退出码：0 成功 / 2 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
  */
-import { loadSettingsSync, saveSettings, setSetting } from '@daluo/core/internal'
+import { loadSettingsSync, setSetting, updateSettings } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
 import {
   AUTHORIZATION_SETTING_KEY,
@@ -43,20 +43,23 @@ export async function writeAuthorization(input: {
   /** 缺省持久（CLI 一律持久：会话作用域只有运行期才有意义）。 */
   scope?: 'persistent' | 'session'
 }): Promise<{ ledger: AuthorizationLedger; changed: boolean }> {
-  const settings = loadSettingsSync(input.settingsFile)
-  const 前 = normalizeAuthorizationLedger(settings.values[AUTHORIZATION_SETTING_KEY])
-  const { ledger: 后, changed } = authorize(前, input.target, input.decision, {
-    at: (input.now ?? new Date()).toISOString(),
-    scope: input.scope ?? 'persistent',
-    // **来源**（谁写的）：CLI 与运行期批准是两个不同的来源，审计上必须分得开。
-    source: { kind: 'cli', detail: 'daluo auth' },
-    ...(input.reason !== undefined ? { reason: input.reason } : {}),
-  })
-  if (changed) {
+  let 结果: ReturnType<typeof authorize> | undefined
+  await updateSettings(input.settingsFile, (settings) => {
+    const 前 = normalizeAuthorizationLedger(settings.values[AUTHORIZATION_SETTING_KEY])
+    const r = authorize(前, input.target, input.decision, {
+      at: (input.now ?? new Date()).toISOString(),
+      scope: input.scope ?? 'persistent',
+      // **来源**（谁写的）：CLI 与运行期批准是两个不同的来源，审计上必须分得开。
+      source: { kind: 'cli', detail: 'daluo auth' },
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    })
+    结果 = r
+    if (!r.changed) return settings
     // **`session` 条目绝不落盘**（机械保证在 `persistedLedger`，不靠调用方自觉）
-    await saveSettings(input.settingsFile, setSetting(settings, AUTHORIZATION_SETTING_KEY, persistedLedger(后)))
-  }
-  return { ledger: 后, changed }
+    return setSetting(settings, AUTHORIZATION_SETTING_KEY, persistedLedger(r.ledger))
+  })
+  if (结果 === undefined) throw new Error('daluo auth: 设置事务没有返回结果')
+  return 结果
 }
 
 /**

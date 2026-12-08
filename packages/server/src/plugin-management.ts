@@ -21,11 +21,12 @@ import { join } from 'node:path'
 import { PluginLoadError, type DecisionAssembly, type PluginAuditRow, type PluginEntry } from '@daluo/core'
 import {
   loadSettingsSync,
-  saveSettings,
   setSetting,
+  updateSettings,
   stringListSetting,
   SETTING_PLUGINS_DISABLED,
 } from '@daluo/core/internal'
+import { classifiedErrorResponse } from './error-classify.ts'
 import type { RouteDef } from './routes.ts'
 
 /** 一条贡献面（页面按 `type` 分组画，值是可复制的路径/端点）。 */
@@ -239,12 +240,18 @@ export function pluginManagementRoutes(deps: PluginManagementDeps): readonly Rou
         if (entry === undefined) return 响应(404, { error: `没有这个插件：${id}`, code: 'not-found' })
         if ((entry.kind ?? 'user') !== 'user') return 响应(403, { error: 内置停用文案, code: 'forbidden' })
         const file = deps.settingsFile()
-        const 现 = new Set(停用列表(file))
-        if (patch.enabled) 现.delete(id)
-        else 现.add(id)
+        let 停用: string[] = []
         try {
-          await saveSettings(file, setSetting(loadSettingsSync(file), SETTING_PLUGINS_DISABLED, [...现]))
+          await updateSettings(file, (当前) => {
+            const 现 = new Set(stringListSetting(当前, SETTING_PLUGINS_DISABLED) ?? [])
+            if (patch.enabled) 现.delete(id)
+            else 现.add(id)
+            停用 = [...现]
+            return setSetting(当前, SETTING_PLUGINS_DISABLED, 停用)
+          })
         } catch (error) {
+          const 分类 = classifiedErrorResponse(error)
+          if (分类 !== undefined) return 分类
           return 响应(500, { error: `写设置失败：${error instanceof Error ? error.message : String(error)}`, code: 'internal' })
         }
         try {
@@ -252,7 +259,7 @@ export function pluginManagementRoutes(deps: PluginManagementDeps): readonly Rou
         } catch {
           // 弃旧装配失败不该把「设置已写」说成失败；下一次请求还会重建
         }
-        return 响应(200, { ok: true, id, enabled: patch.enabled, applied: 'next-turn', disabled: [...现] })
+        return 响应(200, { ok: true, id, enabled: patch.enabled, applied: 'next-turn', disabled: 停用 })
       },
     },
   ]

@@ -23,7 +23,7 @@
  * 未命中的错误 **返回 `undefined`**，兜底照旧 500 `internal`：真 bug 不该被包成领域错误。
  */
 import { EventTooLargeError } from '@daluo/core'
-import { CorruptLogError, LogExternallyModifiedError, SessionFormatUnsupportedError, WriterBusyError } from '@daluo/core/internal'
+import { CorruptLogError, LogExternallyModifiedError, SessionFormatUnsupportedError, WriterBusyError, 锁占用错误 } from '@daluo/core/internal'
 
 import type { ErrorCode } from './error-codes.ts'
 import { json } from './http-primitives.ts'
@@ -38,6 +38,8 @@ export interface ClassifiedRouteError {
 export function classifyRouteError(error: unknown): ClassifiedRouteError | undefined {
   // 顺序无关（四个类互不继承），按「服务端最常撞上」排：写者忙 > 日志损坏 > 格式过新 > 事件过大。
   if (error instanceof WriterBusyError) return { status: 409, code: 'busy', error: error.message }
+  // 侧文件读改写锁等超时：另一个写者正持有；等它结束再重试，不是服务端 bug。
+  if (error instanceof 锁占用错误) return { status: 409, code: 'busy', error: error.message }
   // 并发写者冲突的另一种形态（文件被别的写者改过）：等那一轮结束就能重试，不是 500
   if (error instanceof LogExternallyModifiedError) return { status: 409, code: 'busy', error: error.message }
   if (error instanceof CorruptLogError) return { status: 409, code: 'corrupt-session', error: error.message }

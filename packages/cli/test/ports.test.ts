@@ -80,6 +80,38 @@ describe('daluo ports', () => {
     expect(报告.基线).toContain('还没有基线')
   })
 
+  it('★ 默认人读路径也去重，且双 pid 同址同端口时基线按端口只计一次', async () => {
+    const cwd = tempDir()
+    const 重复项: 监听项[] = [
+      { 命令: 'node', pid: 1, 地址: '*', 端口: 6000 },
+      { 命令: 'node', pid: 1, 地址: '*', 端口: 6000 },
+      { 命令: 'node', pid: 2, 地址: '*', 端口: 6000 },
+    ]
+    const 人读 = 收集()
+    expect(await runPortsCommand([], { out: 人读.out, err: () => {} }, { cwd, 采: () => ({ 项s: 重复项 }) })).toBe(0)
+    const 正文 = 人读.行s.join('\n')
+    expect(正文.match(/6000\t\*/g) ?? []).toHaveLength(2)
+    const 基线 = 收集()
+    expect(await runPortsCommand(['--set-baseline'], { out: 基线.out, err: () => {} }, { cwd, 采: () => ({ 项s: 重复项 }) })).toBe(0)
+    expect(基线.行s.join()).toContain('已把当前 1 个监听端口定为基线')
+    const 盘 = JSON.parse(readFileSync(基线路径(cwd), 'utf8')) as { 项s: unknown[] }
+    expect(盘.项s).toHaveLength(1)
+  })
+
+  it('★ #156 IPv4/IPv6 双栈重复记录在 --json 里只出现一次，计数不按 socket 放大', async () => {
+    const cwd = tempDir()
+    const 重复项: 监听项[] = [
+      { 命令: 'rapportd', pid: 982, 地址: '*', 端口: 60674 },
+      { 命令: 'rapportd', pid: 982, 地址: '*', 端口: 60674 },
+      { 命令: 'node', pid: 4242, 地址: '127.0.0.1', 端口: 5173 },
+    ]
+    const { 行s, out } = 收集()
+    expect(await runPortsCommand(['--json'], { out, err: () => {} }, { cwd, 采: () => ({ 项s: 重复项 }) })).toBe(0)
+    const 报告 = JSON.parse(行s.join('\n')) as { 新出现: { 端口: number; 地址: string; pid: number }[] }
+    expect(报告.新出现).toHaveLength(2)
+    expect(new Set(报告.新出现.map((x) => `${x.pid}:${x.地址}:${x.端口}`)).size).toBe(2)
+  })
+
   it('★ 采不到 ⇒ 非零退出码 + 说清原因（不是「没有监听」）', async () => {
     const cwd = tempDir()
     const 错s: string[] = []
