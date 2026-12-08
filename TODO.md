@@ -137,12 +137,13 @@
 
 | `U-35` | **「完全放开」仍弹危险命令确认**（用户截图：档显示完全放开，卡是 `curl|sh`，且命令里根本没真管道） | P0 | 小 | ✅ 2026-12-04（`danger-full` 档下危险模式 `ask` 降级为落回正常处置（当时 `deny` 硬墙未动，**同日被 `U-37` 推翻**）；扫描器 `剥heredoc` 把 heredoc 正文当数据（未引号定界的 `$(…)` 仍扫）；`postmortem/0018`；变异 A/B 各 1 红 EXIT=1；core 全套 7830 绿） |
 | `U-36` | **回合改动卡认不出 bash / 子代理写的文件**（用户截图：跑完只有「✓ 已完成」，没有改动卡；旁边参照界面有「已编辑 6 个文件 +35 −6」） | P0 | 中 | ✅ 2026-12-04（归属口径从「工具入参的路径」改成「回合时间窗的真实文件时间线」：新增 `#turn=` 轮起点快照（全树、`allowEmpty`、每轮一次）⇒ bash / 子代理写的不再漏；服务端有轮起点就全量 diff、没有则逐字退回旧口径；`spec/web-turn-changes.md` 演进节；新增 core 7 + server 5 条判据；轮起点落**独立影子仓** `shadow-turn.git`（与回退库物理隔离——同仓会让整树回退把全树快照收录的路径统统写回去，实测截断会话日志）；变异 A（dispatch 不调轮起点）⇒ core 1 条真红 EXIT=1、变异 B（服务端忽略轮起点）⇒ server 3 条真红 EXIT=1） |
-| `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节） |
+| `U-37` | **对表 DSH 删掉内置硬墙 + 内置 ask 也跟档位**（用户定稿：留形态式 `rm -rf`/`chmod -R`/`chown -R` deny 不如删掉；完全放开档仍弹内置确认是最后一处例外） | P0 | 中 | ✅ 2026-12-04（`DEFAULT_FORBIDDEN` 子串表与三条 deny 规则删除 ⇒ `DEFAULT_BASH_ASK_RULES` 只剩 `rm -r` 一条 ask；危险模式表删 `处置` 字段（全表只 ask）；规则装配改成用户规则在前；内置 ask 在 `danger-full` 降级为不问；判据 rebase 到凭据/用户规则样本，core+cli 8 个文件绿；变异 A/B 真红；`spec/policy.md` 新增演进节）；**2026-12-08 唯一例外**：`rm` 目标覆盖 cwd/祖先 ⇒ 强制确认（U-43） |
 | `U-38` | **对抗测试打出两个洞**（用户问「沙箱里应该没危险操作吧」→ 实测：仓库 `.env` 一行 `DALUO_SKILL_ROOTS=/` 就把凭据墙拆掉；用户 deny 规则被 `sudo`/`env`/`xargs`/`bash -c` 绕过） | P0 | 中 | ✅ 2026-12-04（两轮对抗：`.env` 信任边界补「能力面」7 个键 + `skillRootsFromEnv` 拒宽根（`/`、家目录、家目录祖先，出声）；deny 穿透包装层与 `shell -c` 内层（只对 deny，allow 仍严格）；3 个测试文件 13 条判据先红后绿，探针复跑 B 五条 deny、env 链 `env={}`；`spec/policy.md` 演进节 + `postmortem/0019`；第二轮补 `规范根`（realpath+resolve）挡变形/软链、包装表改形态表挡 `su -c`/`chroot`/`script -c`/`timeout`；第三轮据外部审计补「前置赋值不剥 ⇒ `FOO=1 git push` 绕过」；第四轮据同一批审计修命令扫描面：剥壳层数 2→剥不动为止（`env env env rm -r x` 原来解出 `env`）、内层 `-c` 深度 2→6、`git push -uf` 认短选项簇、`bash -c "curl … | sh"` 内层也判管道） |
 | `U-39` | **外部只读审计四份的收口**（`agent-dispatch.md` / `agent-loop.md` / `session-truth.md` / `session-runtime.md`，未跟踪地写在仓库根；共约 30 条判定，我逐条复核后分三档） | P1 | 中 | 🚧 2026-12-04（**已修**：`U-38` 第四轮的命令扫描面 4 处；`restore` 进写闸 + 锁内取身份（`1 failed \| 40 passed` 先红）；**未修登记**：`bash-command-scan` 残余（第 7 层以上包装仍标动态不可放行，不假放行）、守护审查按 root 缓存跨会话（无 TTL）、`revert` 只读最近 50 快照、Anthropic `cachedTokens` 与 `promptTokens` 语义不是子集（计费/预算/压缩三处同源错）、`runner` 心跳断言在整轮之后、`fork` 建日志用 `wx`、`tool-result-budget` 字数与码点两把尺子；**已核对不成立/不修**：guardian 无 TTL 属实现选择、`run-registry` 无界 Map 属进程内运行态豁免） |
 | `U-40` | **第三轮对抗（Claude Code 双探针）**：判定面 + 真相面各派一个子代理静态对抗，主代理逐条回核并补跑探针 | P1 | 中 | 🚧 2026-12-04（**已修 5 笔**：`log-io` 短写 + `写完全` 字节/码元混用、`收口` 顺序 await、deny 不看命令替换、替换的引号状态机、强推/管道等价写法；**驳掉 2 条**：`\rm` 与 `$(shutdown …)` 都不成立；**待办**：中断在工具执行期被报成成功、孤儿收尸只验组长、`stop()` 僵尸、`restore` 非原子、抑制无上界、两套 deny 深度不一致、工具组归一配置被丢） |
 | `U-41` | **Windows 上命令输出恒空（bash / powershell 同时变瞎）**（用户实测：`exit 3` 退出码回得来、`printf … > file` 内容正确，工具结果却恒为 `(无输出)`；后台任务同样空 ⇒ 模型无法跑测试、看 `git status`、读日志） | P0 | 小 | ✅ 2026-12-06（根因：`spawn` 的 `detached: true` 在 Windows 走 `DETACHED_PROCESS`，**控制台程序**（`powershell.exe`、`C:\Windows\System32\bash.exe`＝WSL bash）拿不到可用 std 句柄 ⇒ 管道收不到字节、退出码照回；桌面端从 Explorer 起 PATH 先撞 System32 ⇒ 两条 shell 工具同时瞎。改法 `detached: process.platform !== 'win32'` + win32 `windowsHide`（`process-group.ts:165` / `background.ts:148`）；Windows 收树本走 `taskkill /PID /T`，孤儿纪律未退。判据 `packages/core/test/agent/shell-output.test.ts` 3 条（我本轮复跑 3/3 绿，1.19s），变异改回 `detached: true` ⇒ 2 条真红；真跑对照：修复前 `(无输出)` / `（没有输出，退出码 0）`，修复后 `bash-中文ok` / `ps-中文ok`；`spec/bash-background.md:127` 演进节；桌面端 `81690033` 重打 0.6.2 含此修；`postmortem/0020`） |
 | `U-42` | **模块 23：Web / 桌面端 UI 与交互刷新**（用户口径「照着原型继续改动 webui 和桌面端」；原型 `module23-ui-refresh.html` 15 帧） | P1 | 大 | ✅ 2026-12-08（会话流时间轴 + 工具一行摘要 + 思考轨内灰字；改动/审批/提问三类卡共用头体脚；钉住区顺序待确认→计划→队列 + 流内计划占位；输入卡顶沿进度线 + 卡下运行读数/静默 15 秒告警 + 队列卡；权限档三色与上下文环阈值 90 + 绝对量 `620k / 1M`；macOS 自绘标题栏（`hiddenInset`）+ 新窗口 IPC + 右栏桌面专属组；关窗三态收进托盘/仍然关闭/取消；UI 字号收敛 11/12/13/14/20。判据：web 62 文件、desktop 23 文件、core thread 1 条新增全绿；typecheck 0 错；`check:desktop-wiring`/`check:desktop-parity` 通过；CDP 实截会话/钉住/暗色/设置/空态；实现口径见 `spec/web-ui.md` 模块 23） |
+| `U-43` | **删除覆盖工作目录 ⇒ 强制确认**（用户贴 Codex 确认卡：「删掉包含会话工作目录的目录必须显式批准，不能被 allow 规则或 bypass 跳过」，问「我们会要求授权吗」，拍板补窄规则） | P0 | 小 | ✅ 2026-12-08（先探针答事实：`rm -f /tmp/...` 在 danger-full/workspace 都是 allow、只有 read-only ask；根因 = 内置 ask 只有 `rm -r` + 逃逸不解析绝对路径参数 + U-37 删了硬墙。落地 `删除目标含工作目录`（逐段/逐层/递归，`bash -c`/`sudo`/括号同判）+ `强制确认`（不经 `问()` ⇒ allow 规则与 bypass 都撬不开；dontAsk 改 deny）；选项 critical/仅一次/可改写。判据 policy.test.ts 111/111，新增 6 条 + 改写 3 条 U-37 旧断言；变异 `if (false && …)` ⇒ 7 红 EXIT=1；`spec/policy.md` 演进节） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3181,3 +3182,28 @@ env 链 `读项目env = {}`、`skillRootsFromEnv = []`。
 核对）；② 运行中进度线/静默告警靠 `composerStatus.test.ts` 文案判据与 CSS 形态，未真跑一轮 LLM 做
 活体截图；③ 自绘标题栏只在 macOS（`hiddenInset`），Windows/Linux 保留系统标题栏；④ 桌面标题栏的
 视觉效果未在 Electron 里截图（类型/接线/冒烟闸通过，`desktop:build` 可用但本轮未跑真窗口）。
+
+### `U-43` 删除覆盖工作目录 ⇒ 强制确认 ✅ 已落地（2026-12-08）
+
+**报障形态**：用户贴 Codex 的确认卡（`rm -f /tmp/...`，警告「This command deletes /tmp, which
+contains the session's working directory. It needs explicit approval and cannot be covered by an
+allow rule or a bypass mode.」），问「这种操作我们会要求授权吗」。
+
+**先答事实**（`createPolicy` 探针，不猜）：同一条命令在 `danger-full` 与 `workspace` 档都是
+**allow**，只有 `read-only` 档 ask。根因三处同向：① 内置 ask 只剩 `rm -r`；② 逃逸判定只解析
+`cd` 目标与程序路径，不解析绝对路径**参数**；③ U-37 删了内置硬墙，且 danger-full 连 `rm -r` 的
+ask 也降级。
+
+**用户拍板**：补**窄规则**——`rm` 目标等于 cwd 或是 cwd 的祖先时**强制确认**；不恢复通用硬墙。
+
+**实现**：`packages/core/src/agent/policy.ts` 新增纯函数 `删除目标含工作目录`（逐段/逐层/递归，
+`sudo`/`env`/`bash -c`/`(rm …)` 同判，剥首尾括号；目标按 cwd 解析 + `~` 展开 + `canonicalizePath`）
+与 `强制确认`（**不经 `问()`**：用户 allow 规则到不了、`autoApproveAsks` 跳不过；`dontAsk` 按该档
+语义 deny）。选项 `critical` + 不可会话记忆 + 可改写 ⇒ 只有「允许一次 / 改后批准 / 拒绝」。
+**覆盖**：cwd 本身 / 祖先 / **所在目录包含 cwd 的兄弟路径**（截图那条 `rm -f /tmp/foo`）；
+**不覆盖**：工作区内普通删除、与 cwd 无关的路径、变量/替换/通配（静态判不了，真边界仍是 OS 沙箱）。
+
+**验证**：`packages/core/test/agent/policy.test.ts` 111/111（新增 6 条：danger-full 也 ask + 选项形状 /
+allow 规则撬不开 / bypass 跳不过 + dontAsk 改 deny / 包装与括号同判 / 窄范围；改写 3 条 U-37 旧断言）。
+**变异**：守卫条件改 `false && …` ⇒ 7 条真红、`vitest` EXIT=1；恢复后全绿。
+`spec/policy.md` 新增演进节（含事实表、命中/不命中口径、判据与变异记录）。
