@@ -2,16 +2,17 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { PlanBar, PlanCard, 当前步骤, 已完成数 } from '../src/components/PlanCard.tsx'
+import { PlanBar, PlanList, PlanMoved, 当前步骤, 已完成数 } from '../src/components/PlanCard.tsx'
 
 /**
- * 执行计划的两处呈现（`spec/web-ui.md` 决策 91）：
+ * 执行计划的两处呈现（`spec/web-ui.md` 决策 91；模块 23 帧 06/07 修订）：
  *
- * - 流内卡 = **历史**（回看/分叉时它在流里）；
- * - 输入卡上方的条 = **实时进度**（与「运行中」状态条、排队消息同屏；状态条自决策 94 起不带秒数）。
+ * - 流内**一行占位** = 历史（说明当时走到 N / M、已钉在输入卡上方）；
+ * - 输入卡上方的条 = **实时进度**（与「待确认」卡、排队消息同屏）。
  *
  * 判据：两处读同一份 todos（不另立状态）；条收起时只占一行、全表不在 DOM；
- * 收起态的「当前步骤」= in_progress，否则第一条 pending，全完成显示「全部完成」。
+ * 收起态的「当前步骤」= in_progress，否则第一条 pending，全完成显示「全部完成」；
+ * **计划卡本身不在流里**（帧 06：它是跨回合的当前状态，不该被后续内容顶走）。
  */
 
 const 清单 = [
@@ -20,15 +21,20 @@ const 清单 = [
   { id: 'c', content: '跑 check', status: 'pending' as const },
 ]
 
-describe('执行计划：流内卡 + 输入卡上方常驻条', () => {
-  it('★ 卡：完成项划线类、当前步高亮类、计数 N/M', () => {
-    const html = renderToStaticMarkup(createElement(PlanCard, { todos: 清单 }))
+describe('执行计划：流内占位 + 输入卡上方常驻条', () => {
+  it('★ 流内只留一行占位：计数 N/M + 指向输入卡上方，不再画可展开的卡', () => {
+    const html = renderToStaticMarkup(createElement(PlanMoved, { todos: 清单 }))
     expect(html).toContain('执行计划')
     expect(html).toContain('1 / 3')
+    expect(html).toContain('已钉在输入卡上方')
+    expect(html).not.toContain('plan-list')
+    expect(renderToStaticMarkup(createElement(PlanMoved, { todos: [] }))).toBe('')
+  })
+
+  it('★ 清单本体（条展开后与钉住卡共用）：完成项划线类、当前步高亮类', () => {
+    const html = renderToStaticMarkup(createElement(PlanList, { todos: 清单 }))
     expect(html).toContain('class="done"')
     expect(html).toContain('class="doing"')
-    expect(html).toContain('✓')
-    expect(html).toContain('◌')
     expect(html).toContain('读源码')
     expect(html).toContain('跑 check')
   })

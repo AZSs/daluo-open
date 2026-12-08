@@ -118,3 +118,17 @@ describe('buildThread（事件 → 回合视图，模块 5 的呈现投影）', 
     expect(buildThread([]).total).toBe(0)
   })
 })
+
+describe('上下文水位（模块 23 帧 08：读侧取 context/report）', () => {
+  it('★ 取**最后一条** context/report；没有就 undefined（纯遥测不进 fold）', () => {
+    const view = buildThread([
+      ev(1, 'context/report', { tokens: 1000, window: 100000, historyTokens: 900 }),
+      ev(2, 'message/user', { content: 'x' }),
+      ev(3, 'context/report', { tokens: 620000, window: 1000000, threshold: 967000 }),
+    ])
+    expect(view.context).toMatchObject({ seq: 3, tokens: 620000, window: 1000000, threshold: 967000 })
+    // 上一条的 historyTokens 不许串到这一条（整行按「那一刻」给）
+    expect(view.context?.historyTokens).toBeUndefined()
+    expect(buildThread([ev(1, 'message/user', { content: 'x' })]).context).toBeUndefined()
+  })
+})

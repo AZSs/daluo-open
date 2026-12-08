@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Icon } from '../icons.tsx'
+import { Icon, type 图标名 } from '../icons.tsx'
 import { 摘要文案 } from '../toolDigest.ts'
 import { fetchForkAnchors, fetchTurnChanges, type AnswerBody, type AskData, type ThreadData, type ThreadImageData, type ThreadToolCallData, type ThreadTurnData, type TurnChangesData, type TurnChangeTurnData } from '../api.ts'
 import { splitMentions } from '../composerMentions.ts'
@@ -13,12 +13,12 @@ import { ExpiredAskCard, type ExpiredAsk } from './AskCards.tsx'
 import { TurnChangesCard } from './TurnChangesCard.tsx'
 import { 交付物们 } from '../deliverables.ts'
 import { 纠正正文, 是系统纠正 } from '../systemNudge.ts'
-import { 汇总工具调用 } from '../toolSummary.ts'
+import { 汇总工具调用, type 工具类别 } from '../toolSummary.ts'
 import { 折叠可见, 变化量文案 } from '../toolFold.ts'
 import { 这一条在跑, 是否收尾中, 显示态, 状态文案, type 运行快照 } from '../toolState.ts'
 import { 交付物行 } from './DeliverablesRow.tsx'
 import { FindingsCard, 发现们Of } from './FindingsCard.tsx'
-import { PlanCard } from './PlanCard.tsx'
+import { PlanMoved } from './PlanCard.tsx'
 
 interface ThreadProps {
   readonly view: ThreadData | null
@@ -243,20 +243,58 @@ export function 工具行({ call, onOpenFile, 在跑 }: { readonly call: ThreadT
   )
 }
 
+/**
+ * **回合左轨**（模块 23 帧 05）：头像 + 贯穿这一回合的竖线。
+ *
+ * 为什么要有：回合内工具 / 思考 / 正文 / 卡片 / 动作行原来各自吃 `margin-bottom`，
+ * 回合边界只能靠间距猜；一条竖线把「这些都属于同一条回答」画出来。
+ */
+function 轨道() {
+  return (
+    <div className="rail" aria-hidden="true">
+      <div className="av">✦</div>
+      <div className="line" />
+    </div>
+  )
+}
+
+/**
+ * **思考 = 轨内灰字引用**（模块 23 帧 05），不再是等宽底色的独立块。
+ *
+ * 收起时只留一行：`✦ 思考 · 先确认基线口径…`；点开看全文。
+ * 默认收起是刻意的 —— 思考过程是辅助信息，不该和回答抢同样的视觉权重。
+ */
 function 思考块({ text }: { readonly text: string }) {
   const [open, setOpen] = useState(false)
+  const 单行 = text.replace(/\s+/gu, ' ').trim()
   return (
-    <>
-      <button className="disclosure" aria-expanded={open} onClick={() => { setOpen((value) => !value) }}>
-        <span className="g g-accent">✻</span>
-        <span>思考</span>
-        <span className="chev">▾</span>
+    <div className="think">
+      <button
+        type="button"
+        className="think-sum"
+        aria-expanded={open}
+        title={open ? '收起思考' : '展开完整思考'}
+        onClick={() => { setOpen((value) => !value) }}
+      >
+        <Icon name="spark" className="sm" />
+        思考
       </button>
-      <div className={open ? 'disclosure-body open' : 'disclosure-body'}>
-        <p>{text}</p>
-      </div>
-    </>
+      {open ? null : <span className="think-sep" aria-hidden="true">·</span>}
+      <span className={open ? 'think-text open' : 'think-text'}>{open ? text : 单行}</span>
+    </div>
   )
+}
+
+/**
+ * 摘要行的图标按「这组调用主要在干什么」选一枚（命令 > 搜 > 改 > 读 > 其它）。
+ * 图标只负责让人一眼扫到类别，不承担计数 —— 计数在文案里。
+ */
+function 摘要图标(次数: Readonly<Partial<Record<工具类别, number>>>): 图标名 {
+  if ((次数['命令'] ?? 0) > 0) return 'terminal'
+  if ((次数['搜'] ?? 0) > 0) return 'search'
+  if ((次数['改'] ?? 0) > 0) return 'edit'
+  if ((次数['读'] ?? 0) > 0) return 'file'
+  return 'grid'
 }
 
 /** 工具摘要 + 折叠后的行（`D-24` 第十三刀）。导出仅为渲染判据能直接喂它。 */
@@ -269,13 +307,19 @@ export function 工具组({ calls, seq, 运行快照, 改动, onOpenFile }: {
 }) {
   const [展开, set展开] = useState(false)
   const { 可见, 折叠数 } = 折叠可见(calls, 展开)
-  const 摘要 = 汇总工具调用(calls, (call) => 这一条在跑(call.toolCallId, seq, 运行快照)).文案
+  const 详情 = 汇总工具调用(calls, (call) => 这一条在跑(call.toolCallId, seq, 运行快照))
+  const 摘要 = 详情.文案
   const 变化 = 变化量文案(改动)
   const 可折叠 = 折叠数 > 0
   const 文案 = `${摘要}${变化 === '' ? '' : ` · ${变化}`}${可折叠 && !展开 ? `（${String(折叠数)} 条已折叠）` : ''}`
-  const 内容 = <span>{文案}</span>
-  return (
+  const 内容 = (
     <>
+      <Icon name={摘要图标(详情.次数)} className="sm" />
+      <span>{文案}</span>
+    </>
+  )
+  return (
+    <div className="toolgroup">
       {可折叠 ? (
         <button
           type="button"
@@ -290,15 +334,17 @@ export function 工具组({ calls, seq, 运行快照, 改动, onOpenFile }: {
       ) : (
         <div className="tool-summary" title="本轮工具调用汇总">{内容}</div>
       )}
-      {可见.map((call) => (
-        <工具行
-          call={call}
-          key={call.toolCallId}
-          在跑={这一条在跑(call.toolCallId, seq, 运行快照)}
-          onOpenFile={onOpenFile}
-        />
-      ))}
-    </>
+      <div className="tool-list">
+        {可见.map((call) => (
+          <工具行
+            call={call}
+            key={call.toolCallId}
+            在跑={这一条在跑(call.toolCallId, seq, 运行快照)}
+            onOpenFile={onOpenFile}
+          />
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -339,7 +385,7 @@ function 助手块({ parts, model, 收尾, 改动, session, liveText, 进度, on
   return (
     <div className="turn" data-dsh-part="message-row" data-seq={首条?.seq} data-seq-list={parts.map((part) => String(part.seq)).join(' ')}>
       <div className="ai">
-        <div className="ai-avatar g">●</div>
+        <轨道 />
         <div className="ai-body" data-dsh-part="message-body">
           <div className="ai-head">
             <span className="ai-name">大罗</span>
@@ -614,7 +660,8 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, onRetr
 
       {view.planMode ? <div className="thread-note">计划模式：只读分析中，不会改文件</div> : null}
 
-      <PlanCard todos={view.todos} />
+      {/* 计划卡搬去输入卡上方（模块 23 帧 06/07）：流里只留一行占位，保留「当时走到 N / M」 */}
+      <PlanMoved todos={view.todos} />
 
       {(() => {
         const 毫秒 = (ts: string | undefined): number | undefined => {
@@ -760,7 +807,7 @@ export function Thread({ view, loading, error, liveText, liveDropped = 0, onRetr
       {末块是助手 || (!busy && liveText === '') ? null : (
         <div className="turn">
           <div className="ai">
-            <div className="ai-avatar g">●</div>
+            <轨道 />
             <div className="ai-body">
               <div className="ai-head">
                 <span className="ai-name">大罗</span>

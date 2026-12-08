@@ -7,23 +7,23 @@
 .traj-top .back {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
-  color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer;
+  color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer;
 }
 .traj-top .back:hover { border-color: var(--border-strong); color: var(--text); }
-.traj-name { font-size: 13.5px; font-weight: 620; }
+.traj-name { font-size: 13px; font-weight: 620; }
 .traj-name .mut { margin-left: 5px; color: var(--text-3); font-family: var(--mono); font-size: 11px; font-weight: 400; }
-.traj-meta { color: var(--text-3); font-size: 11.5px; white-space: nowrap; }
+.traj-meta { color: var(--text-3); font-size: 11px; white-space: nowrap; }
 .traj-top .grow { flex: 1; }
 .traj-top .seg { display: flex; gap: 3px; }
 .traj-top .seg button, .traj-fold {
   padding: 3px 9px; border: 1px solid var(--border); border-radius: 7px;
-  background: var(--panel); color: var(--text-2); font: inherit; font-size: 11.5px; cursor: pointer;
+  background: var(--panel); color: var(--text-2); font: inherit; font-size: 11px; cursor: pointer;
 }
 .traj-top .seg button.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); color: var(--text); font-weight: 600; }
 .traj-fold.on { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--text); }
 .traj-search {
   width: 150px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--panel); color: var(--text); font: inherit; font-size: 11.5px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 11px;
 }
 .traj-search:focus { outline: none; border-color: var(--border-strong); }
 
@@ -37,13 +37,13 @@
 .traj-table th {
   position: sticky; top: 0; z-index: 1; text-align: left; padding: 6px 12px;
   background: var(--bg); border-bottom: 1px solid var(--border);
-  color: var(--text-3); font-size: 10.5px; font-weight: 500; letter-spacing: .03em;
+  color: var(--text-3); font-size: 11px; font-weight: 500; letter-spacing: .03em;
 }
-.traj-turn-row td { padding: 11px 12px 5px; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
+.traj-turn-row td { padding: 11px 12px 5px; font-size: 11px; color: var(--text-2); cursor: pointer; }
 .traj-turn-row .chev { display: inline-block; width: 12px; color: var(--text-3); }
 .traj-turn-row .th { font-weight: 620; color: var(--text); margin-right: 8px; }
 .traj-turn-row .mut { color: var(--text-3); margin-right: 8px; }
-.traj-turn-row .time { float: right; color: var(--text-3); font-family: var(--mono); font-size: 10.5px; }
+.traj-turn-row .time { float: right; color: var(--text-3); font-family: var(--mono); font-size: 11px; }
 .traj-step-row td { padding: 5px 12px; font-size: 11px; color: var(--text-3); cursor: pointer; border-top: 1px dashed var(--border); }
 .traj-step-row:hover { background: var(--panel-2); }
 .traj-step-row .chev { display: inline-block; width: 12px; }
@@ -53,12 +53,12 @@
 .traj-cell-row:hover { background: var(--panel-2); }
 .traj-cell-row.sel { background: var(--accent-soft); }
 .traj-cell-row td { padding: 5px 12px; font-size: 12px; }
-.traj-cell-row .k { color: var(--text-2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.traj-cell-row .k { color: var(--text-2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .traj-cell-row .k .ic { display: inline-block; width: 15px; margin-right: 5px; text-align: center; color: var(--text-3); }
 .traj-cell-row .k .ic.tool { color: var(--accent); }
 .traj-cell-row .k .ic.as { color: var(--green); }
 .traj-cell-row .label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.traj-cell-row .seq, .traj-cell-row .dur { color: var(--text-3); font-size: 10.5px; white-space: nowrap; }
+.traj-cell-row .seq, .traj-cell-row .dur { color: var(--text-3); font-size: 11px; white-space: nowrap; }
 .traj-cell-row .rail .track {
   display: block; position: relative; height: 15px; border-radius: 4px;
   border: 1px solid var(--border); background: var(--panel-2); overflow: hidden;
@@ -74,7 +74,7 @@
   width: 360px; flex: 0 0 360px; min-height: 0; display: flex; flex-direction: column;
   border-left: 1px solid var(--border); background: var(--panel);
 }
-.traj-ins-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+.traj-ins-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 620; }
 .traj-ins-head .ic { color: var(--text-3); }
 .traj-ins-head .mut { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: 11px; font-weight: 400; }
 .traj-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
@@ -90,7 +90,7 @@
   line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto;
 }
 .traj-ins-empty { color: var(--text-3); font-size: 12px; padding: 4px 0; }
-.traj-ins-err { padding: 8px 10px; border-radius: 8px; font-size: 11.5px; color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); }
+.traj-ins-err { padding: 8px 10px; border-radius: 8px; font-size: 11px; color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border)); }
 .traj-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 30px; text-align: center; }
 .traj-empty .eic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 1px dashed var(--border-strong); color: var(--text-3); }
 .traj-empty .et { font-size: 13px; font-weight: 600; }
@@ -141,7 +141,7 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .files-wrap .pv-slot { flex: 1 1 0; min-width: 0; display: flex; }
 .tree-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .tree-scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: 2px 6px 6px; }
-.tree-foot { flex: 0 0 auto; padding: 4px 10px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 10.5px; }
+.tree-foot { flex: 0 0 auto; padding: 4px 10px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 11px; }
 .tree-item {
   display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 8px;
   border-radius: 6px; color: var(--text-2); font-size: 12px; white-space: nowrap; cursor: pointer;
@@ -157,12 +157,12 @@ body.dock-resizing { cursor: col-resize; user-select: none; }
 .tag.A, .tag.\? { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
 .tag.D { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
 .tag.R { color: var(--accent); background: var(--accent-soft); }
-.tree-hint { padding: 4px 10px; font-size: 10.5px; color: var(--text-3); }
+.tree-hint { padding: 4px 10px; font-size: 11px; color: var(--text-3); }
 .tree-hint.err, .dock-empty .err { color: var(--red); }
 
 /* 预览 */
 .pv { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
-.pv-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 11.5px; flex: 0 0 auto; }
+.pv-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 11px; flex: 0 0 auto; }
 .pv-path { display: flex; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .pv-path .dim { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
 .pv-path b { flex-shrink: 0; font-weight: 600; }
@@ -175,18 +175,18 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   display: flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 11px; flex: 0 0 auto;
   color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--panel)); border-bottom: 1px solid var(--border);
 }
-.pv-body { flex: 1 1 0; min-height: 0; overflow: auto; font-size: 11.5px; line-height: 1.65; padding: 6px 0; }
+.pv-body { flex: 1 1 0; min-height: 0; overflow: auto; font-size: 11px; line-height: 1.65; padding: 6px 0; }
 .pv-body.code { font-family: var(--mono); }
 .pv-body.code.wrap .lc { white-space: pre-wrap; overflow-wrap: anywhere; }
-.pv-body.md { padding: 12px 14px; font-size: 12.5px; }
-.pv-body.md .md { font-size: 12.5px; line-height: 1.75; }
+.pv-body.md { padding: 12px 14px; font-size: 12px; }
+.pv-body.md .md { font-size: 12px; line-height: 1.75; }
 .pv-body.image { display: grid; place-items: center; padding: 12px; }
 .pv-body.image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; background: repeating-conic-gradient(var(--panel-2) 0% 25%, transparent 0% 50%) 50% / 14px 14px; }
 .cl { display: flex; gap: 10px; padding: 0 10px; }
 .cl:hover { background: var(--panel-2); }
 /* 工具卡「看文件」带来的目标行（issue #89）：左缘一道强调色 + 与 hover 同档底，扫一眼能找到。 */
 .cl.target { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
-.ln { width: 26px; flex: 0 0 26px; text-align: right; color: var(--text-3); user-select: none; font-size: 10.5px; }
+.ln { width: 26px; flex: 0 0 26px; text-align: right; color: var(--text-3); user-select: none; font-size: 11px; }
 .lc { white-space: pre; }
 .tok.k { color: var(--accent); }
 .tok.s { color: var(--green); }
@@ -196,22 +196,22 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .pv-empty.err { color: var(--red); }
 .pv-more {
   display: flex; align-items: center; gap: 8px; padding: 6px 10px; flex: 0 0 auto;
-  border-top: 1px solid var(--border); color: var(--text-3); font-size: 10.5px;
+  border-top: 1px solid var(--border); color: var(--text-3); font-size: 11px;
 }
 .pv-more .link-btn { margin-left: auto; }
 
 /* 改动 */
 .changes { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
-.changes-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 2px; font-size: 11.5px; color: var(--text-3); flex: 0 0 auto; }
+.changes-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 2px; font-size: 11px; color: var(--text-3); flex: 0 0 auto; }
 .changes-head .branch { font-family: var(--mono); color: var(--text); }
-.changes .stat { display: flex; gap: 6px; font-family: var(--mono); font-size: 10.5px; }
+.changes .stat { display: flex; gap: 6px; font-family: var(--mono); font-size: 11px; }
 .changes .stat .plus { color: var(--green); }
 .changes .stat .minus { color: var(--red); }
 .changes-list { flex: 0 1 auto; max-height: 34%; min-height: 0; overflow: auto; padding: 2px 6px 6px; }
-.change { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
+.change { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 8px; border-radius: 6px; font-size: 11px; color: var(--text-2); cursor: pointer; }
 .change:hover { background: var(--panel-2); color: var(--text); }
 .change.sel { background: var(--accent-soft); color: var(--accent); }
-.change .st { width: 12px; text-align: center; font-family: var(--mono); font-weight: 700; font-size: 10.5px; }
+.change .st { width: 12px; text-align: center; font-family: var(--mono); font-weight: 700; font-size: 11px; }
 .st.M { color: var(--amber); }
 .st.A, .st.\? { color: var(--green); }
 .st.D { color: var(--red); }
@@ -244,9 +244,9 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .term-host { position: absolute; inset: 0; padding: 8px 10px; display: none; background: var(--panel); }
 .term-host.active { display: block; }
 .term-host .xterm { height: 100%; }
-.term-hint { flex: 0 0 auto; padding: 5px 12px; color: var(--text-3); font-size: 10.5px; border-top: 1px solid var(--border); }
+.term-hint { flex: 0 0 auto; padding: 5px 12px; color: var(--text-3); font-size: 11px; border-top: 1px solid var(--border); }
 
-.dock-footer { flex: 0 0 auto; border-top: 1px solid var(--border); padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--text-3); }
+.dock-footer { flex: 0 0 auto; border-top: 1px solid var(--border); padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
 .dock-footer .status-line { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
 .dock-footer .status-line .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 .dock-footer .ft-r { color: var(--text-3); }
@@ -272,7 +272,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .dock-toast {
   position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%);
   padding: 6px 12px; border-radius: 999px; background: var(--text); color: var(--panel);
-  font-size: 11.5px; box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; white-space: nowrap;
+  font-size: 11px; box-shadow: var(--shadow-lg); z-index: 70; pointer-events: none; white-space: nowrap;
 }
 .files-wrap.split.no-pv .tree-pane { flex: 1 1 0; width: auto; border-right: 0; }
 
@@ -301,27 +301,27 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 }
 .dock-add-item:hover { background: var(--panel-2); }
 
-/* ── Dock「开始」启动页（2026-11-20 用户截图口径） ───────────────── */
-.ds-wrap { display: flex; flex-direction: column; gap: 14px; padding: 18px 14px; min-height: 100%; }
-.ds-hero { display: grid; place-items: center; color: var(--accent); opacity: .5; margin: 22px 0 6px; }
-.ds-hero .ico { width: 28px; height: 28px; }
-.ds-list { display: flex; flex-direction: column; gap: 8px; }
+/* ── Dock「开始」启动页（模块 23 帧 04：环境条 + 动作分组） ───────────────── */
+.ds-wrap { display: flex; flex-direction: column; gap: 0; padding: 4px 10px 14px; min-height: 100%; }
+.ds-group { margin-top: 14px; }
+.ds-group > h4 { margin: 0 0 4px; padding: 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .3px; color: var(--text-3); }
+.ds-list { display: flex; flex-direction: column; }
+/**
+ * 每行 34px、图标 + 名称 + 右侧一句说明 —— 原来是「图标底座 + 标题 + 副标题 + 箭头」的大卡片
+ * （padding 12px 14px），六张卡同权重。清单化后扫视成本下降，说明只在右侧一行。
+ */
 .ds-row {
-  display: flex; align-items: center; gap: 12px; width: 100%;
-  padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px;
-  background: var(--panel); text-align: left; color: var(--text);
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  height: 34px; padding: 0 8px; border-radius: 8px;
+  background: transparent; text-align: left; color: var(--text-2); font-size: 13px;
 }
-.ds-row:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-2); }
+.ds-row:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .ds-row:disabled { opacity: .55; cursor: default; }
-.ds-ico {
-  width: 26px; height: 26px; flex: 0 0 26px; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 7px; background: var(--panel-2); color: var(--text-2); font-size: 13px;
-}
-.ds-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ds-name { font-size: 13.5px; }
-.ds-desc { font-size: 11.5px; color: var(--text-3); }
-.ds-go { margin-left: auto; color: var(--text-3); font-size: 15px; }
-.ds-note { font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 4px 2px; }
+.ds-name { flex: 0 0 auto; }
+.ds-desc { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ds-note { margin-top: 14px; font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 4px 2px; }
+/* 桌面专属动作失败：把服务端/桥的原话留在入口下面，不静默 */
+.ds-error { margin: 10px 4px 0; font-size: 11px; color: var(--red); line-height: 1.6; }
 
 /* ── 右栏「回退」面板（P1-73 Web 侧 Rewind） ───────────────────── */
 .rw { display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
@@ -330,8 +330,8 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .rw-sub { font-size: 11px; color: var(--text-3); }
 .rw-meta { font-size: 11px; color: var(--text-3); }
 .rw-empty { font-size: 12px; color: var(--text-3); padding: 8px 0; line-height: 1.6; }
-.rw-error { font-size: 11.5px; color: var(--red); line-height: 1.5; }
-.rw-ok { font-size: 11.5px; color: var(--green); line-height: 1.5; }
+.rw-error { font-size: 11px; color: var(--red); line-height: 1.5; }
+.rw-ok { font-size: 11px; color: var(--green); line-height: 1.5; }
 .rw-list { display: flex; flex-direction: column; gap: 4px; }
 .rw-row { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
 .rw-row.on { border-color: var(--border-strong); background: var(--panel-2); }
@@ -340,7 +340,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .rw-detail { color: var(--text-3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rw-tag { margin-left: auto; font-size: 10px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px; }
 .rw-plan { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; background: var(--panel); }
-.rw-plan-title { font-size: 12.5px; }
+.rw-plan-title { font-size: 12px; }
 .rw-actions { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 
 /* ── 变更阅读器（`D-24`）────────────────────────────── */
@@ -364,7 +364,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .more-lines {
   display: block; width: 100%; padding: 6px 10px; margin-top: 2px;
   background: transparent; border: 0; border-top: 1px dashed var(--border);
-  font: inherit; font-size: 11.5px; color: var(--text-2); cursor: pointer; text-align: left;
+  font: inherit; font-size: 11px; color: var(--text-2); cursor: pointer; text-align: left;
 }
 .more-lines:hover { background: var(--panel-2); color: var(--text); }
 .diff-error { padding: 6px 10px; font-size: 12px; color: var(--red); }
@@ -378,7 +378,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   background: var(--panel-2);
 }
 .commit-proposal .cp-title { font-size: 12px; font-weight: 600; color: var(--text); }
-.commit-proposal .cp-body { margin-top: 3px; font-size: 11.5px; color: var(--text-2); }
+.commit-proposal .cp-body { margin-top: 3px; font-size: 11px; color: var(--text-2); }
 .commit-proposal .cp-cmd {
   display: block; margin-top: 6px; padding: 6px 8px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 7px;
@@ -399,9 +399,9 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   background: var(--panel);
 }
 .env-card-head { display: flex; align-items: center; gap: 6px; }
-.env-card-title { font-size: 11.5px; color: var(--text-3); letter-spacing: .02em; }
+.env-card-title { font-size: 11px; color: var(--text-3); letter-spacing: .02em; }
 .env-card-chip {
-  font-size: 10.5px; color: var(--text-2); background: var(--panel-2);
+  font-size: 11px; color: var(--text-2); background: var(--panel-2);
   border-radius: 999px; padding: 1px 7px;
 }
 .env-card-row { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; min-width: 0; }
@@ -410,11 +410,11 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   font-size: 11px; color: var(--text-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.env-card-meta { margin-top: 5px; font-size: 11.5px; color: var(--text-2); }
-.env-card-note { margin-top: 6px; font-size: 11.5px; color: var(--text-3); }
+.env-card-meta { margin-top: 5px; font-size: 11px; color: var(--text-2); }
+.env-card-note { margin-top: 6px; font-size: 11px; color: var(--text-3); }
 .env-card-act {
   margin-top: 7px; padding: 0; border: 0; background: none;
-  color: var(--accent); font-size: 11.5px; cursor: pointer;
+  color: var(--accent); font-size: 11px; cursor: pointer;
 }
 .env-card-act:hover { text-decoration: underline; }
 
@@ -439,7 +439,7 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -448,13 +448,13 @@ a.ib { text-decoration: none; } /* `T-02`：下载是 `<a download>`，别带下
 .mod-col { flex-direction: column; gap: 8px; align-items: stretch; }
 .mod-row { flex-direction: row; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .mod-text { min-width: 0; }
-.mod-text-bold { font-weight: 650; font-size: 13.5px; letter-spacing: .01em; }
+.mod-text-bold { font-weight: 650; font-size: 13px; letter-spacing: .01em; }
 .mod-tree .mod-code pre {
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--bg);
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.45;
 }
 .mod-raster {

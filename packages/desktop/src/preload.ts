@@ -11,6 +11,13 @@ import { 解析拖入路径 } from './file-ops.ts'
 import { 是远端参数 } from './remote-mode.ts'
 
 contextBridge.exposeInMainWorld('daluoDesktop', {
+  /**
+   * 页面自绘标题栏只在 macOS 上画（见 main.ts 的 `自绘标题栏`）：窗口控制区布局随平台不同，
+   * 这里把平台如实给页面，不让页面猜。
+   */
+  平台: process.platform,
+  /** 打开一个**独立的新窗口**（另一个项目/另一个会话），与菜单「新窗口」同一条路。 */
+  新窗口: (): Promise<boolean> => ipcRenderer.invoke('daluo:new-window') as Promise<boolean>,
   /** 打开系统目录选择器；用户取消返回 `null`。 */
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('daluo:pick-directory') as Promise<string | null>,
   /**

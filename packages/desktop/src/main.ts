@@ -51,6 +51,15 @@ process.env.DALUO_MODS_HOST = join(__dirname, 'mods-host.mjs')
 // 桌面 Dock 的 mod 面板是窄栏：按栏宽给 CC 视口，别用 120 列把内容硬塞（否则长行被截断/地图挤爆）
 process.env.DALUO_CC_COLUMNS = process.env.DALUO_CC_COLUMNS ?? '44'
 process.env.DALUO_CC_ROWS = process.env.DALUO_CC_ROWS ?? '34'
+/**
+ * **桌面自绘标题栏**（模块 23 帧 11）：macOS 用 `hiddenInset` —— 保留原生红绿灯（内嵌到内容左上角）、
+ * 去掉系统标题栏，页面自己画 34px 标题条（项目名 + 根路径 + 原生入口）。
+ * 非 macOS 保留原生标题栏：那套系统的窗口控制区布局不同，硬套会画出没有关闭按钮的窗口。
+ */
+const 自绘标题栏 = process.platform === 'darwin'
+  ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 11 } }
+  : {}
+
 const 冒烟mods = process.argv.includes('--desktop-smoke-mods')
 const 冒烟cc = process.argv.includes('--desktop-smoke-cc')
 
@@ -268,6 +277,16 @@ async function 启动(): Promise<void> {
   })
 
   /**
+   * **新窗口**（模块 23 帧 11 的原生入口）：页面标题栏/右栏的「新窗口开另一个项目」调它。
+   * 与目录选择同一道门：只认主窗口顶层文档发起的调用（iframe / 子 frame 一律拒）。
+   */
+  ipcMain.handle('daluo:new-window', async (event) => {
+    if (event.senderFrame === null || event.senderFrame !== event.sender.mainFrame) return false
+    await 开附加窗口()
+    return true
+  })
+
+  /**
    * 窗口状态（`D-04`）：读上次的尺寸/位置，**收敛到当前可见屏**再摆 ——
    * 外接屏拔掉后还原到 `x=3200` 会让窗口生在屏幕外（macOS 上只能靠「移到屏幕」抢救）。
    * 读不到/坏状态就用地缺省（`读窗口状态` 已把这两种都归一成 `undefined`）。
@@ -289,6 +308,7 @@ async function 启动(): Promise<void> {
       ? { width: 1280, height: 860 }
       : { x: 初始.x, y: 初始.y, width: 初始.width, height: 初始.height }),
     show: false,
+    ...自绘标题栏,
     /**
      * 窗口底色跟**前端暗色 token**（`--bg: #0e0f11`），不是自己另挑一个：
      * 窗口创建到首屏渲染之间会拿这个色铺底，值不一致就会闪一下别的灰。
@@ -459,7 +479,7 @@ async function 启动(): Promise<void> {
         资源: { 图标Icns: 资源.图标Icns, 图标Png: 资源.图标Png, preload: 资源.预加载 },
         造host: () => 造host(根),
         造窗: (opts: Electron.BrowserWindowConstructorOptions) => new BrowserWindow({ ...opts, title: 窗口标题(根 === undefined ? null : 项目名(根)), icon: 资源.图标Icns }),
-        窗口选项: { width: 1280, height: 860, show: false },
+        窗口选项: { width: 1280, height: 860, show: false, ...自绘标题栏 },
       })
     } catch (error) {
       // **先落 stderr 再弹框**：无头（冒烟）时模态框会把真错因吞掉，
@@ -520,7 +540,7 @@ async function 启动(): Promise<void> {
         远程: true,
         造host: () => 造远程Host({ 配置: { 目标: 条.目标, 远端端口: 条.端口, 令牌: 条.令牌, 本地端口: 0 } }),
         造窗: (opts: Electron.BrowserWindowConstructorOptions) => new BrowserWindow({ ...opts, title: `${条.名称}（远程）`, icon: 资源.图标Icns }),
-        窗口选项: { width: 1280, height: 860, show: false },
+        窗口选项: { width: 1280, height: 860, show: false, ...自绘标题栏 },
       })
     } catch (error) {
       await dialog.showMessageBox({ type: 'error', message: `连不上 ${条.名称}`, detail: error instanceof Error ? error.message : String(error) })
@@ -554,67 +574,89 @@ async function 启动(): Promise<void> {
   }
   补窗口 = () => { void 开附加窗口() }
 
-  主窗口.on('close', (event) => {
-    /**
-     * **有托盘时「关窗 = 隐藏」**（`D-08`）：窗口留着，点 Dock 图标/托盘就回来。
-     * 这比「关窗销毁 + 下次重建」简单得多（重建要重造 host 句柄、重挂协议处理器），
-     * 也**不需要问一句** —— 隐藏不丢任何东西，问一句反而多余。
-     */
-    if (关窗该怎么做({ 有托盘: 托盘 !== null, 正在退出 }) === '隐藏') {
-      event.preventDefault()
-      主窗口.hide()
-      /**
-       * **Windows 上要说一声**（`决策 27`）：那边托盘图标常被折进溢出区，
-       * 而「关窗 = 退出」是 Windows 用户的老经验 —— 不说一句，用户会以为应用已经关了、
-       * 甚至再启动一次。每次进程只说一次（每回关窗都弹就成了噪音）。
-       */
-      if (收进托盘要说一声({ 平台: process.platform, 本次进程已说过: 收进托盘说过了 })) {
-        收进托盘说过了 = true
-        const 文 = 收进托盘文案()
-        const n = new Notification({ title: 文.title, body: 文.body })
-        n.on('click', 显示主窗口)
-        n.show()
-      }
-      return
+  /** 收进托盘后的一次性提示（Windows 才说；macOS 菜单栏图标一直看得见）。 */
+  const 说一声收进托盘 = (): void => {
+    if (!收进托盘要说一声({ 平台: process.platform, 本次进程已说过: 收进托盘说过了 })) return
+    收进托盘说过了 = true
+    const 文 = 收进托盘文案()
+    const n = new Notification({ title: 文.title, body: 文.body })
+    n.on('click', 显示主窗口)
+    n.show()
+  }
+  /**
+   * **这一刻还有什么在跑**（关窗确认 / 托盘共用）。
+   *
+   * 走同一个重写函数、并把后台任务真的算进去（`U-32` 审查 P1-1）：原来用裸 `Request`
+   * （没有 Host 头 ⇒ 403 ⇒ 当作"没在跑"），且 `后台任务` 恒写 0。查不到就当没在跑 ——
+   * **不许因为「问不到」把用户锁在窗口里**。
+   */
+  const 查在跑 = async (): Promise<{ 运行中回合: number; 后台任务: number }> => {
+    try {
+      const [任务r, 运行r] = await Promise.all([
+        host.fetch(内部请求('/tasks')),
+        host.fetch(内部请求('/runs?status=running')),
+      ])
+      const 结论 = 本轮结论({
+        任务: 任务r.ok ? await 任务r.json() : undefined,
+        运行: 运行r.ok ? await 运行r.json() : undefined,
+        会话: { sessions: [] },
+      })
+      return 结论.ok ? 关窗时的在跑(结论.现场) : { 运行中回合: 0, 后台任务: 0 }
+    } catch {
+      return { 运行中回合: 0, 后台任务: 0 }
     }
-    if (允许关闭) return
+  }
+
+  /**
+   * **关窗三态**（模块 23 帧 12）：
+   * - 有托盘且真在跑 ⇒ 问三选「收进托盘 · 仍然关闭 · 取消」，主操作 = 取消；
+   * - 有托盘但没在跑 ⇒ 直接收进托盘（隐藏不丢任何东西，问一句是噪音）；
+   * - 没托盘 ⇒ 「仍然关闭 · 取消」两选。
+   */
+  主窗口.on('close', (event) => {
+    if (允许关闭 || 正在退出) return
+    const 有托盘 = 托盘 !== null
+    // 仍然过一遍纯函数：有没有托盘决定「关窗」是隐藏还是真关（判据在 close-policy）。
+    const 做法 = 关窗该怎么做({ 有托盘, 正在退出 })
     event.preventDefault()
     void (async () => {
-      /**
-       * **走同一个重写函数、并把后台任务真的算进去**（`U-32` 审查 P1-1）：
-       * 原来用裸 `Request`（没有 Host 头 ⇒ 403 ⇒ 当作"没在跑"），且 `后台任务` 恒写 0 ——
-       * 关窗时明明有后台 bash 在跑也不会问一句。现在取 `/tasks` 与 `/runs` 两条，用同一个纯判定。
-       */
-      let 在跑: { 运行中回合: number; 后台任务: number } = { 运行中回合: 0, 后台任务: 0 }
-      try {
-        const [任务r, 运行r] = await Promise.all([
-          host.fetch(内部请求('/tasks')),
-          host.fetch(内部请求('/runs?status=running')),
-        ])
-        const 结论 = 本轮结论({
-          任务: 任务r.ok ? await 任务r.json() : undefined,
-          运行: 运行r.ok ? await 运行r.json() : undefined,
-          会话: { sessions: [] },
-        })
-        if (结论.ok) 在跑 = 关窗时的在跑(结论.现场)
-      } catch {
-        // 查不到就当没在跑：**不许因为「问不到」把用户锁在窗口里**
-      }
+      const 在跑 = await 查在跑()
       if (!需要确认关闭(在跑)) {
+        if (做法 === '隐藏') {
+          主窗口.hide()
+          说一声收进托盘()
+          return
+        }
         允许关闭 = true
         主窗口.close()
         return
       }
       const 文案 = 关闭确认文案(在跑)
+      const 按钮 = 做法 === '隐藏'
+        ? [文案.收进托盘, 文案.仍然关闭, 文案.取消]
+        : [文案.仍然关闭, 文案.取消]
       const 选择 = await dialog.showMessageBox(主窗口, {
         type: 'warning',
         message: 文案.message,
         detail: 文案.detail,
-        buttons: [文案.继续, 文案.仍然关闭],
-        defaultId: 0,
-        cancelId: 0,
+        buttons: 按钮,
+        // 缺省焦点落在**取消**（最后一个）：这是「别手滑」的那一刀。
+        defaultId: 按钮.length - 1,
+        cancelId: 按钮.length - 1,
       })
-      if (选择.response === 1) {
+      if (做法 === '隐藏') {
+        if (选择.response === 0) {
+          主窗口.hide()
+          说一声收进托盘()
+          return
+        }
+        if (选择.response === 1) {
+          允许关闭 = true
+          主窗口.close()
+        }
+        return
+      }
+      if (选择.response === 0) {
         允许关闭 = true
         主窗口.close()
       }

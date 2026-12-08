@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import { commitTurnChanges, undoTurnChanges, type TurnChangeTurnData } from '../api.ts'
 import { 已撤销标题, 撤销确认文案, 改动标题, 文件增删文本, 点文件要打开什么, 状态字样, 被拒文案, 增删分段, 增删文本 } from '../turnChangesText.ts'
 
@@ -131,29 +132,18 @@ export function TurnChangesCard({ data, session, onViewChanges, onOpenFile, onUn
   }
 
   return (
-    <div className={已撤销 ? 'edit-card undone' : 展开 ? 'edit-card open' : 'edit-card'}>
-      <div className="edit-head">
+    <div className={已撤销 ? 'card edit-card undone' : 展开 ? 'card edit-card open' : 'card edit-card'}>
+      <div className="card-head edit-head">
         <button type="button" className="edit-toggle" aria-expanded={展开} onClick={() => { set展开((value) => !value) }}>
-          <span className="edit-icon" aria-hidden="true">▣</span>
+          <Icon name="diff" className="sm" />
           <span className="edit-title">{已撤销 ? 已撤销标题(文件数) : 改动标题(文件数)}</span>
           {已撤销 ? null : (
           <span className="edit-stat">
             <span className="add">{增删分段(data.added, data.removed).add}</span> <span className="del">{增删分段(data.added, data.removed).del}</span>
           </span>
         )}
-        </button>
-        <span className="edit-actions">
-          {!已撤销 && data.undoable && 提交结果 === null && !确认中 ? (
-            <button type="button" className="ghost" onClick={() => { set确认中(true) }}>撤销</button>
-          ) : null}
-          {!已撤销 && data.undoable && 文件数 > 0 && 提交结果 === null && !提交开 ? (
-            <button type="button" className="ghost" onClick={() => { set提交开(true); set展开(true) }}>提交…</button>
-          ) : null}
-          {onViewChanges === undefined || 已撤销 ? null : (
-            <button type="button" className="ghost" onClick={onViewChanges}>查看变更 ↗</button>
-          )}
           <span className="edit-caret" aria-hidden="true">▾</span>
-        </span>
+        </button>
       </div>
 
       {确认中 && !已撤销 ? (
@@ -218,12 +208,24 @@ export function TurnChangesCard({ data, session, onViewChanges, onOpenFile, onUn
               on确认={() => { void 提交() }}
             />
           ) : null}
-          <div className="edit-foot">
-            {data.denied > 0 ? <span>{被拒文案(data.denied)}。 </span> : null}
-            {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点任意一行 → 右栏打开这个文件；要整轮的 diff 点「查看变更」。'}
-          </div>
         </>
       ) : null}
+
+      <div className="edit-foot">
+        <span className="grow">
+          {data.denied > 0 ? `${被拒文案(data.denied)}。` : ''}
+          {已撤销 ? '对话与工具行不动；工作区已回到本轮开始前的快照。' : '点任意一行 → 右栏打开这个文件；要整轮的 diff 点「查看变更」。'}
+        </span>
+        {!已撤销 && data.undoable && 提交结果 === null && !确认中 ? (
+          <button type="button" className="btn" onClick={() => { set确认中(true) }}>撤销</button>
+        ) : null}
+        {!已撤销 && data.undoable && 文件数 > 0 && 提交结果 === null && !提交开 ? (
+          <button type="button" className="btn" onClick={() => { set提交开(true); set展开(true) }}>提交…</button>
+        ) : null}
+        {onViewChanges === undefined || 已撤销 ? null : (
+          <button type="button" className="btn" onClick={onViewChanges}>查看变更</button>
+        )}
+      </div>
     </div>
   )
 }

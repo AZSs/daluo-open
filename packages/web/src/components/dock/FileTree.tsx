@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { listDir, type DirListing } from '../../api.ts'
 import { 文件类型 } from '../../dock.ts'
+import { Icon, type 图标名 } from '../../icons.tsx'
 
 export const joinPath = (base: string, name: string): string => (base === '' ? name : `${base}/${name}`)
 

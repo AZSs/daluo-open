@@ -1,0 +1,1826 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>模块 23 · Web / 桌面端 UI 与交互刷新（原型）</title>
+<style>
+/* ═══════════════════════════════════════════════════════════════════════
+   基准：token 逐字取自 packages/web/src/styles/app-shell.css（暖中性色板 D-24）。
+   本原型新增的提案 token 单独成段（段首标「提案」二字），落地时按段搬。
+   ═══════════════════════════════════════════════════════════════════════ */
+:root {
+    --bg: #f6f6f4;
+    --panel: #fcfcfb;
+    --panel-2: #f3f3f0;
+    --border: #e1e0d9;
+    --border-strong: #d2d1c7;
+    --text: #20201f;
+    --text-2: #52514e;
+    --text-3: #898781;
+    --accent: #4c6ef5;
+    --accent-soft: #f0f0f2;
+    --green: #12a150;
+    --amber: #b7791f;
+    --red: #d64545;
+    --on-accent: #fff;
+    --avatar-from: #2b2d33;
+    --avatar-to: #545862;
+    --brand-from: #7d8cf7;
+    --brand-to: #4c6ef5;
+    --shadow-sm: 0 1px 2px rgba(16,16,18,.04);
+    --shadow-md: 0 8px 24px rgba(16,16,18,.06), 0 1px 2px rgba(16,16,18,.04);
+    --shadow-lg: 0 16px 48px rgba(16,16,18,.10), 0 2px 6px rgba(16,16,18,.05);
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 18px;
+    --radius-xl: 24px;
+    --sidebar: 236px;
+    --dock: 320px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* ── 提案：字号阶梯（现状 11 / 11.5 / 12 / 12.5 / 12.8 / 13 / 13.5 / 14 / 15 / 26 十档 → 收敛成五档）── */
+    --fs-meta: 11px;    /* 时间戳 / kbd / 角标 / 计数 —— 只读元信息 */
+    --fs-ui: 12px;      /* 工具行 / chip / 次要控件 / 菜单头 */
+    --fs-row: 13px;     /* 侧栏行 / 菜单项 / 树 / 卡片正文 */
+    --fs-body: 14px;    /* 会话正文 / 输入框 —— 全屏唯一的阅读重心 */
+    --fs-title: 20px;   /* 空态标题（原 26px 偏大，抢正文重心） */
+    /* ── 提案：间距阶梯（4 的倍数，禁 5/7/9/13 这类散值）── */
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+    /* ── 提案：图标规格（废除字形符号 ⧉ ▤ ◐ ↗ ⋯ ⛨ ▾ ⌕ ⚙ ✦ ● ✓ ■ ↵）── */
+    --ico: 16px;
+    --ico-stroke: 1.5;
+    /* ── 提案：语义面（组件只引用语义，不直接引用 gray 阶）── */
+    --surface-1: var(--panel);
+    --surface-2: var(--panel-2);
+    --line: var(--border);
+    --line-strong: var(--border-strong);
+    --focus: color-mix(in srgb, var(--accent) 55%, var(--border));
+  }
+  [data-theme="dark"] {
+    --bg: #0e0f11;
+    --panel: #16171a;
+    --panel-2: #1b1c20;
+    --border: #26282d;
+    --border-strong: #33363c;
+    --text: #ececee;
+    --text-2: #9a9ea6;
+    --text-3: #6f747d;
+    --accent: #7c8cf8;
+    --accent-soft: #20233a;
+    --green: #3ecf73;
+    --amber: #e0a94f;
+    --red: #f07171;
+    --on-accent: #fff;
+    --avatar-from: #3a3d45;
+    --avatar-to: #6b7078;
+    --brand-from: #7c8cf8;
+    --brand-to: #6b7cf0;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+    --shadow-md: 0 8px 24px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.3);
+    --shadow-lg: 0 16px 48px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow: auto;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg { display: block; }
+  code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border-radius: 4px; padding: 0 3px; }
+
+  /* ── 提案：统一图标（16px 网格 / 1.5 描边 / round 端点）─────────────── */
+  .ico { width: var(--ico); height: var(--ico); flex: 0 0 var(--ico); color: currentColor; }
+  .ico.sm { width: 14px; height: 14px; flex-basis: 14px; }
+  .ico.lg { width: 18px; height: 18px; flex-basis: 18px; }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: var(--radius-sm); display: grid; place-items: center;
+    color: var(--text-3); transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+
+  /* ── 画板（沿用 module20 的 board / frame / canvas 约定）──────────── */
+  .board { max-width: 1280px; margin: 0 auto; padding: 30px 26px 70px; }
+  .board-head h1 { margin: 0 0 6px; font-size: 21px; }
+  .board-head p { margin: 0 0 4px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+  .board-head .meta { color: var(--text-3); font-size: 12px; }
+  .board-head .toc { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .board-head .toc a {
+    font-size: 12px; color: var(--text-2); text-decoration: none;
+    border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; background: var(--panel);
+  }
+  .board-head .toc a:hover { border-color: var(--border-strong); color: var(--text); }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 18px; margin-top: 22px; }
+  .frame { margin: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .frame-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 620; }
+  .frame-head .num { font-family: var(--mono); color: var(--text-3); font-weight: 400; }
+  .frame-head .note { margin-left: auto; font-weight: 400; color: var(--text-3); font-size: 11px; }
+  .canvas { position: relative; display: flex; height: 720px; background: var(--bg); overflow: hidden; }
+  .canvas.tall { height: 860px; }
+  .canvas.auto { height: auto; padding: 18px; overflow: visible; }
+  .cap { padding: 10px 14px 12px; color: var(--text-3); font-size: 12px; line-height: 1.8; border-top: 1px solid var(--border); }
+  .cap b { color: var(--text-2); font-weight: 600; }
+  .board.only { padding: 16px 20px 40px; }
+  .board.only .grid { display: block; margin-top: 0; }
+  .board.only .frame { width: 100%; margin-bottom: 16px; }
+  .pg-foot { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 16px; }
+  .pg-foot h2 { font-size: 15px; margin: 0 0 8px; }
+  .pg-foot p { margin: 0 0 6px; color: var(--text-2); font-size: 12.5px; line-height: 1.75; }
+  .pg-foot .pg-q { color: var(--text-3); font-size: 11.5px; margin-top: 10px; }
+
+  /* ── 帧 01：视觉契约样本（图标 / 字号 / 间距）────────────────────── */
+  .spec { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; width: 100%; }
+  .spec h3 { margin: 0 0 10px; font-size: 12px; font-weight: 620; color: var(--text-2); letter-spacing: .3px; }
+  .spec .card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 14px 16px; }
+  .ico-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .ico-cell {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 9px 4px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--panel); color: var(--text-2);
+  }
+  .ico-cell .nm { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); }
+  .scale-row { display: flex; align-items: baseline; gap: 12px; padding: 7px 0; border-bottom: 1px dashed var(--border); }
+  .scale-row:last-child { border-bottom: 0; }
+  .scale-row .tag { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); width: 92px; flex: 0 0 92px; }
+  .scale-row .demo { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .sp-row .tag { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); width: 62px; flex: 0 0 62px; }
+  .sp-row .bar { height: 12px; background: var(--accent); opacity: .28; border-radius: 2px; }
+  .rule-list { margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--text-2); line-height: 1.85; }
+  .rule-list li { padding-left: 14px; position: relative; }
+  .rule-list li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--border-strong); }
+  .rule-list b { color: var(--text); font-weight: 600; }
+
+  /* ── 应用外壳（提案骨架）────────────────────────────────────────── */
+  .app { display: flex; height: 100%; width: 100%; }
+  .sidebar {
+    width: var(--sidebar); flex: 0 0 var(--sidebar);
+    background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
+  .dock {
+    width: var(--dock); flex: 0 0 var(--dock);
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+
+  /* 侧栏 */
+  .brand { display: flex; align-items: center; gap: 10px; padding: 14px 12px 10px 16px; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 8px;
+    background: linear-gradient(145deg, var(--avatar-from), var(--avatar-to));
+    color: var(--on-accent); display: grid; place-items: center;
+    font-family: var(--mono); font-size: 13px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .brand-name { font-weight: 620; font-size: 14px; letter-spacing: .2px; }
+  .brand-sub { font-size: var(--fs-meta); color: var(--text-3); margin-left: auto; }
+  .side-actions { display: flex; gap: 6px; padding: 0 12px 10px; }
+  .new-chat {
+    flex: 1; display: flex; align-items: center; gap: 8px;
+    padding: 0 10px; height: 32px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--panel);
+    color: var(--text); font-weight: 550; font-size: var(--fs-row); box-shadow: var(--shadow-sm);
+  }
+  .new-chat:hover { border-color: var(--line-strong); }
+  .new-chat kbd { margin-left: auto; }
+  kbd {
+    font-family: var(--font); font-size: 10.5px; color: var(--text-3);
+    border: 1px solid var(--line); background: var(--surface-2);
+    border-radius: 5px; padding: 1px 4px;
+  }
+  .search {
+    margin: 0 12px 8px; display: flex; align-items: center; gap: 8px;
+    padding: 0 10px; height: 30px; border-radius: 9px; background: var(--surface-2);
+    border: 1px solid transparent; color: var(--text-3); font-size: var(--fs-row);
+  }
+  .search:hover { border-color: var(--line); }
+  .sessions { flex: 1; overflow: auto; padding: 0 8px 8px; min-height: 0; }
+  .group-label {
+    display: flex; align-items: center; gap: 6px;
+    padding: 10px 8px 4px; font-size: var(--fs-meta); font-weight: 600;
+    letter-spacing: .3px; color: var(--text-3);
+  }
+  .group-label .dir { color: var(--text-2); letter-spacing: 0; font-size: var(--fs-ui); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-label .here {
+    font-size: 10px; font-weight: 500; letter-spacing: 0; color: var(--text-2);
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; white-space: nowrap;
+  }
+  .group-label .count { margin-left: auto; font-weight: 500; }
+  .session {
+    display: flex; align-items: center; gap: 8px;
+    height: 32px; padding: 0 8px; border-radius: 8px; color: var(--text-2);
+    cursor: pointer; min-width: 0; position: relative;
+  }
+  .session:hover { background: var(--surface-2); color: var(--text); }
+  .session.active { background: var(--accent-soft); color: var(--text); font-weight: 550; }
+  .session .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-row); }
+  .session .meta { flex: 0 0 auto; white-space: nowrap; font-size: var(--fs-meta); color: var(--text-3); }
+  .session .live { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: 0 0 6px; }
+  .sidebar-foot { border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .foot-item {
+    display: flex; align-items: center; gap: 8px; padding: 0 8px; height: 32px;
+    border-radius: 8px; color: var(--text-2); font-size: var(--fs-row);
+  }
+  .foot-item:hover { background: var(--surface-2); color: var(--text); }
+  .foot-item .spacer { flex: 1; }
+
+  /* 顶栏（提案：36px 细带；桌面端把红绿灯内嵌进来）*/
+  .topbar {
+    height: 36px; flex: 0 0 36px; display: flex; align-items: center; gap: 6px;
+    padding: 0 8px 0 10px; background: var(--panel);
+  }
+  .topbar .grow { flex: 1; }
+  .topbar-seg {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2);
+  }
+  .topbar-seg .seg-item {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 9px; border-radius: 6px;
+    color: var(--text-2); font-size: var(--fs-ui); line-height: 1;
+  }
+  .topbar-seg .seg-item[aria-selected='true'] {
+    background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px;
+    font-size: var(--fs-ui); color: var(--text-2);
+    border: 1px solid var(--line); background: var(--panel); padding: 0 8px; border-radius: 999px;
+  }
+  .chip.live { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--line)); }
+  .chip .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .chip .n { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+
+  /* 会话区 */
+  .thread { flex: 1; overflow: auto; min-height: 0; }
+  .thread-inner { max-width: 812px; margin: 0 auto; padding: 24px 28px 24px; }
+  .turn { margin-bottom: 22px; }
+  .user-turn { display: flex; justify-content: flex-end; }
+  .user-turn > div { max-width: 78%; min-width: 0; }
+  .user-bubble {
+    background: var(--surface-2); border-radius: 14px; padding: 10px 14px;
+    font-size: var(--fs-body); overflow-wrap: anywhere;
+  }
+  .user-meta { display: flex; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); margin-top: 4px; }
+
+  /* 提案：回合 = 一条时间轴（左轨 + 首块带头像/名字，后续块只挂轨）*/
+  .turn-rail { display: flex; gap: 12px; }
+  .turn-rail .rail { width: 26px; flex: 0 0 26px; display: flex; flex-direction: column; align-items: center; }
+  .turn-rail .rail .av {
+    width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+    background: linear-gradient(145deg, var(--avatar-from), var(--avatar-to));
+    color: var(--on-accent); font-family: var(--mono); font-size: 12px;
+  }
+  .turn-rail .rail .line { flex: 1; width: 1px; background: var(--line); margin-top: 8px; }
+  .turn-rail .body { flex: 1; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .ai-name { font-weight: 620; font-size: var(--fs-row); }
+  .ai-model { font-size: var(--fs-meta); color: var(--text-3); }
+  .ai-time { font-size: var(--fs-meta); color: var(--text-3); margin-left: auto; }
+  .prose { font-size: var(--fs-body); color: var(--text); line-height: 1.72; }
+  .prose p { margin: 0 0 12px; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  .prose ul { margin: 0 0 12px; padding-left: 20px; }
+
+  /* 提案：工具组 = 一行摘要（默认收起）+ 展开后的紧凑清单 */
+  .toolgroup { margin: 8px 0 12px; }
+  .toolgroup-sum {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    height: 28px; padding: 0 10px; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid transparent;
+    color: var(--text-2); font-size: var(--fs-ui); text-align: left;
+  }
+  .toolgroup-sum:hover { border-color: var(--line); color: var(--text); }
+  .toolgroup-sum .chev { margin-left: auto; color: var(--text-3); }
+  .toolgroup-sum .cnt { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+  .toolgroup-list { margin: 4px 0 0; padding: 2px 0 2px 10px; border-left: 1px solid var(--line); }
+  .tool-row {
+    display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px;
+    border-radius: 6px; font-size: var(--fs-ui); color: var(--text-2);
+  }
+  .tool-row:hover { background: var(--surface-2); }
+  .tool-row .name { font-family: var(--mono); font-size: 11.5px; color: var(--text); flex: 0 0 auto; }
+  .tool-row .target { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tool-row .state { margin-left: auto; font-size: var(--fs-meta); color: var(--text-3); display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .tool-row .state.ok { color: var(--green); }
+  .tool-row .state.run { color: var(--accent); }
+  .tool-row .state.err { color: var(--red); }
+  .spinner {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-top-color: var(--accent); animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 提案：思考块 = 轨内的灰字引用（不再是等宽卡片）*/
+  .think {
+    margin: 6px 0 10px; padding: 2px 0 2px 10px; border-left: 1px solid var(--line);
+    color: var(--text-3); font-size: var(--fs-row); line-height: 1.7;
+  }
+  .think-sum { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-ui); color: var(--text-3); }
+
+  /* 提案：卡片三段式（头 / 体 / 脚）—— 计划、改动、审批、提问共用 */
+  .card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; margin: 10px 0; }
+  .card-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-ui); font-weight: 600; color: var(--text-2); }
+  .card-head .badge { margin-left: auto; font-weight: 500; color: var(--text-3); font-size: var(--fs-meta); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: 0 0 auto; }
+  .card-body { padding: 10px 12px; font-size: var(--fs-row); color: var(--text-2); }
+  .card-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface-2); }
+  .card-foot .grow { flex: 1; }
+  .btn {
+    height: 26px; padding: 0 11px; border-radius: 7px; font-size: var(--fs-ui); font-weight: 550;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { border-color: var(--line-strong); }
+  .btn.primary { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+  .btn:disabled { background: var(--surface-2); color: var(--text-3); border-color: var(--line); cursor: not-allowed; }
+  .card.warn { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+  .card.warn .card-head { color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, var(--panel)); }
+  .plan-list { list-style: none; margin: 0; padding: 4px 6px; }
+  .plan-list li { display: flex; align-items: flex-start; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: var(--fs-row); color: var(--text-2); }
+  .plan-list li.done { color: var(--text-3); }
+  .tick { width: 15px; height: 15px; flex: 0 0 15px; border-radius: 50%; border: 1.5px solid var(--line-strong); margin-top: 2px; display: grid; place-items: center; color: transparent; }
+  .plan-list li.done .tick { background: var(--green); border-color: var(--green); color: var(--on-accent); }
+  .plan-list li.doing .tick { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+  .plan-list .step-note { margin-left: auto; font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; }
+  .change-line { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border-radius: 6px; font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
+  .change-line:hover { background: var(--surface-2); }
+  .change-line .st { width: 12px; text-align: center; font-weight: 700; font-size: 11px; }
+  .change-line .st.M { color: var(--amber); }
+  .change-line .st.A { color: var(--green); }
+  .change-line .st.D { color: var(--red); }
+  .change-line .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .change-line .num { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-3); }
+  .change-line .num .add { color: var(--green); }
+  .change-line .num .del { color: var(--red); }
+  .ask-q { font-size: var(--fs-body); color: var(--text); margin: 0 0 10px; }
+  .ask-opts { display: flex; flex-direction: column; gap: 6px; }
+  .ask-opt {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel); font-size: var(--fs-row); color: var(--text); text-align: left;
+  }
+  .ask-opt:hover { border-color: var(--line-strong); }
+  .ask-opt.sel { border-color: var(--focus); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+  .ask-opt .k { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .cmd-box {
+    font-family: var(--mono); font-size: 11.5px; color: var(--text); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; white-space: pre;
+  }
+  .flow-note { display: flex; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--text-3); margin-top: 8px; }
+
+  /* 动作行（hover 浮现，沿用模块 18/20 口径）*/
+  .ai-actions { display: flex; align-items: center; gap: 2px; margin-top: 6px; color: var(--text-3); }
+  .ai-actions .icon-btn { width: 26px; height: 26px; border-radius: 7px; }
+  .ai-actions .hint { margin-left: auto; font-size: var(--fs-meta); }
+  .msg-tools { display: flex; justify-content: flex-end; gap: 4px; margin-bottom: 4px; }
+  .msg-tool {
+    display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px;
+    border-radius: 7px; border: 1px solid var(--line); background: var(--panel);
+    font-size: var(--fs-ui); color: var(--text-2);
+  }
+
+  /* ── 输入区（提案：两行布局 + 顶沿进度条）────────────────────────── */
+  .composer-wrap { position: relative; padding: 8px 28px 14px; background: linear-gradient(to bottom, transparent, var(--panel) 38%); }
+  .pinned { max-width: 812px; margin: 0 auto 8px; display: flex; flex-direction: column; gap: 8px; }
+  .pinned > .card { margin: 0; }
+  /* 提案：钉住区里的执行计划卡 —— 折叠态只占一行 */
+  .plan-sum { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: var(--fs-ui); color: var(--text-2); }
+  .plan-sum .now { color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plan-sum .badge { margin-left: auto; font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .composer {
+    position: relative; max-width: 812px; margin: 0 auto;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 22px; box-shadow: var(--shadow-sm); overflow: hidden;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .composer:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+  .composer .prog {
+    position: absolute; left: 0; top: 0; height: 2px; width: 100%;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    background-size: 40% 100%; background-repeat: no-repeat; animation: slide 1.6s linear infinite;
+  }
+  @keyframes slide { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
+  .composer-top { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0 18px; }
+  .composer textarea {
+    width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    color: var(--text); font: inherit; font-size: 15px; line-height: 1.6;
+    min-height: 26px; max-height: 200px; padding: 16px 18px 8px;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+  .mode-badge {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border-radius: 999px; font-size: var(--fs-ui); font-weight: 550;
+    border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2);
+  }
+  .mode-badge.plan { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+  /* 提案：输入卡 = 输入区 + 一行底栏（左：+ 与权限/环境；右：上下文 · 模型 · 发送） */
+  .composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; padding: 6px 10px 10px 12px; }
+  .composer-bar > .grow { flex: 0 0 0; }
+  .tool-btn {
+    width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-flex; flex: 0 0 auto;
+    align-items: center; justify-content: center; color: var(--text-2); font-size: var(--fs-ui);
+  }
+  .tool-btn:hover { background: var(--surface-2); color: var(--text); }
+  .tool-btn.plus { border: 1px solid var(--line); background: var(--panel); }
+  .composer-foot {
+    order: 2; flex: 1 1 auto; min-width: 0;
+    display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; overflow: hidden;
+    margin: 0; padding: 0;
+  }
+  .composer-foot .grow { flex: 1 1 auto; min-width: 0; }
+  .composer-foot .pill, .composer-foot .ctx { flex: 0 0 auto; white-space: nowrap; }
+  .composer-foot .pill.danger, .composer-foot .pill.warn { order: -1; }
+  .composer-foot .pill.model { flex: 0 1 auto; min-width: 0; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px;
+    border-radius: 8px; font-size: var(--fs-row); color: var(--text-2);
+    border: 1px solid transparent; background: transparent;
+  }
+  .pill:hover { background: var(--surface-2); color: var(--text); }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .pill.danger { color: var(--red); }
+  .pill.warn { color: var(--amber); }
+  .pill.model { color: var(--text-2); }
+  .ctx { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 8px; font-size: var(--fs-row); color: var(--text-3); }
+  .ctx-ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--text-3) 0 62%, var(--line) 62% 100%); display: grid; place-items: center; }
+  .ctx-ring i { width: 9px; height: 9px; border-radius: 50%; background: var(--panel); display: block; }
+  .ctx.warn .ctx-ring { background: conic-gradient(var(--amber) 0 82%, var(--line) 82% 100%); }
+  .ctx.danger .ctx-ring { background: conic-gradient(var(--red) 0 94%, var(--line) 94% 100%); }
+  .send {
+    order: 3; flex: 0 0 auto;
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent); color: var(--on-accent);
+  }
+  .send:disabled { background: color-mix(in srgb, var(--accent) 32%, var(--panel)); color: var(--on-accent); }
+  .stop { order: 3; flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--panel); }
+  .run-line {
+    max-width: 812px; margin: 0 auto 6px; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px; font-size: var(--fs-ui); color: var(--text-3);
+  }
+  .run-line .sec { font-variant-numeric: tabular-nums; }
+  .run-line .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .queue-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .queue-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: var(--fs-ui); color: var(--text-2); border-bottom: 1px solid var(--line); }
+
+  /* 提案：设置页 —— 左导航 + 行式设置项（不再每项一张大卡） */
+  .set { display: grid; grid-template-columns: 208px minmax(0, 1fr); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .set-nav { border-right: 1px solid var(--line); background: var(--surface-2); padding: 10px 8px; }
+  .set-nav h5 { margin: 12px 8px 4px; font-size: var(--fs-meta); font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
+  .set-nav h5:first-child { margin-top: 4px; }
+  .set-nav button {
+    display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px;
+    border-radius: 8px; font-size: var(--fs-row); color: var(--text-2); text-align: left;
+  }
+  .set-nav button:hover { background: var(--panel); color: var(--text); }
+  .set-nav button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+  .set-main { padding: 22px 28px 28px; max-width: 760px; }
+  .set-head { display: flex; align-items: flex-start; gap: 16px; }
+  .set-head h2 { margin: 0; font-size: 17px; font-weight: 650; color: var(--text); }
+  .set-head p { margin: 4px 0 0; font-size: var(--fs-row); color: var(--text-3); }
+  .set-head .grow { flex: 1; }
+  .set-sec { margin-top: 22px; }
+  .set-sec > h3 { margin: 0 0 4px; font-size: var(--fs-ui); font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
+  .set-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .set-sec > .set-row:first-of-type { border-top: 0; }
+  .set-row .k { flex: 1 1 auto; min-width: 0; }
+  .set-row > .btn, .set-row > .seg, .set-row > .icon-btn { flex: 0 0 auto; }
+  .set-row .k b { display: block; font-size: var(--fs-row); font-weight: 600; color: var(--text); }
+  .set-row .k span { display: block; margin-top: 2px; font-size: var(--fs-ui); color: var(--text-3); }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); }
+  .seg button { height: 26px; padding: 0 12px; border-radius: 7px; font-size: var(--fs-ui); color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .seg button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field label { font-size: var(--fs-ui); color: var(--text-2); }
+  .field input { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font-size: var(--fs-row); color: var(--text); font-family: inherit; }
+  .field .hint { font-size: var(--fs-meta); color: var(--text-3); }
+  .prov { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+  .prov.on { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
+  .prov .nm { font-size: var(--fs-row); font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .prov .url { margin-top: 2px; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prov .grow { flex: 1; min-width: 0; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 600; background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line); }
+  .tag.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 35%, var(--line)); }
+  .queue-head .n { font-weight: 600; color: var(--text); }
+  .queue-row { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: var(--fs-row); color: var(--text-2); }
+  .queue-row .idx { font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-3); width: 14px; }
+  .queue-row .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queue-row .tag { font-size: 10px; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+  .queue-foot { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: var(--fs-meta); color: var(--text-3); }
+
+  /* ── 右栏（提案：环境条 + 动作分组，替掉 6 张入口卡）────────────── */
+  .dock-tabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); }
+  .dock-tab {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 6px 9px 8px; font-size: var(--fs-ui); color: var(--text-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .dock-tab.active { color: var(--text); border-bottom-color: var(--text); font-weight: 600; }
+  .dock-tabs .grow { flex: 1; }
+  .dock-body { flex: 1; overflow: auto; min-height: 0; padding: 10px; }
+  .env-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 10px 12px; }
+  .env-card .row1 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-ui); color: var(--text-3); }
+  .env-card .name { font-size: var(--fs-row); font-weight: 600; color: var(--text); margin-top: 4px; }
+  .env-card .path { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .env-card .meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: var(--fs-ui); color: var(--text-2); }
+  .env-card .meta .link { color: var(--accent); display: inline-flex; align-items: center; gap: 4px; }
+  .dock-group { margin-top: 14px; }
+  .dock-group h4 { margin: 0 0 4px; padding: 0 4px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-3); letter-spacing: .3px; }
+  .dock-item {
+    display: flex; align-items: center; gap: 9px; width: 100%;
+    height: 34px; padding: 0 8px; border-radius: 8px; color: var(--text-2); font-size: var(--fs-row); text-align: left;
+  }
+  .dock-item:hover { background: var(--surface-2); color: var(--text); }
+  .dock-item .d { margin-left: auto; font-size: var(--fs-meta); color: var(--text-3); }
+  .dock-foot { border-top: 1px solid var(--line); padding: 7px 12px; display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-3); }
+  .dock-foot .grow { flex: 1; }
+  .tree { font-size: var(--fs-row); }
+  .tree .item { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
+  .tree .item:hover { background: var(--surface-2); color: var(--text); }
+  .tree .item.dir { font-weight: 550; color: var(--text); }
+  .tree .item.sel { background: var(--accent-soft); color: var(--text); }
+  .tree .indent { width: 14px; flex: 0 0 14px; }
+  .tree .item .tag { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+  .dock-search {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px;
+    background: var(--surface-2); border: 1px solid transparent; border-radius: 8px; padding: 0 8px; height: 28px;
+    color: var(--text-3); font-size: var(--fs-ui);
+  }
+
+  /* ── 桌面端（提案：自绘标题栏 + 红绿灯内嵌 + 原生能力入口）────────── */
+  .win { display: flex; flex-direction: column; width: 100%; height: 100%; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-lg); border: 1px solid var(--line); }
+  .titlebar {
+    height: 34px; flex: 0 0 34px; display: flex; align-items: center; gap: 10px;
+    padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+    -webkit-app-region: drag;
+  }
+  .lights { display: flex; gap: 7px; flex: 0 0 auto; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .titlebar .t { font-size: var(--fs-ui); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+  .titlebar .t b { color: var(--text); font-weight: 600; }
+  .titlebar .grow { flex: 1; }
+  .titlebar .win-actions { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+  .native {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border-radius: 6px; font-size: var(--fs-ui); color: var(--text-2);
+  }
+  .native:hover { background: var(--surface-2); color: var(--text); }
+  .native-tag { font-size: 10px; color: var(--text-3); border: 1px solid var(--line); border-radius: 999px; padding: 0 5px; }
+
+  .tray-mock {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-md); font-size: var(--fs-row);
+  }
+  .tray-mock .glyph { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(145deg, var(--avatar-from), var(--avatar-to)); color: var(--on-accent); display: grid; place-items: center; font-family: var(--mono); font-size: 10px; }
+  .menu-mock { width: 250px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-lg); padding: 5px; font-size: var(--fs-row); }
+  .menu-mock .mi { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 6px; color: var(--text); }
+  .menu-mock .mi:hover { background: var(--accent); color: var(--on-accent); }
+  .menu-mock .mi .k { margin-left: auto; font-size: var(--fs-meta); color: var(--text-3); }
+  .menu-mock .mi:hover .k { color: var(--on-accent); }
+  .menu-mock .mi.dis { color: var(--text-3); }
+  .menu-mock .sep { height: 1px; background: var(--line); margin: 4px 6px; }
+  .dlg { width: 380px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-lg); padding: 18px 18px 14px; }
+  .dlg h5 { margin: 0 0 6px; font-size: var(--fs-body); font-weight: 620; }
+  .dlg p { margin: 0 0 14px; font-size: var(--fs-row); color: var(--text-2); line-height: 1.7; }
+  .dlg .acts { display: flex; justify-content: flex-end; gap: 8px; }
+  .diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; width: 100%; }
+  .diff-col h4 { margin: 0 0 8px; font-size: var(--fs-ui); color: var(--text-2); }
+  .diff-col .box { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; font-size: var(--fs-row); color: var(--text-2); line-height: 1.8; }
+  .diff-col .box.bad { border-color: color-mix(in srgb, var(--red) 30%, var(--line)); }
+  .diff-col .box.good { border-color: color-mix(in srgb, var(--green) 30%, var(--line)); }
+  .diff-col .box ul { margin: 0; padding-left: 18px; }
+  .stack { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+  .row-wrap { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .label { font-size: var(--fs-meta); color: var(--text-3); margin-bottom: 6px; }
+</style>
+</head>
+<body>
+
+<!-- ── 图标精灵：16px 网格 / 1.5 描边 / round 端点（提案：废除字形符号）── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-panel-left"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></g>
+    <g id="i-panel-right"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></g>
+    <g id="i-plus"><path d="M8 3.5v9M3.5 8h9"/></g>
+    <g id="i-search"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></g>
+    <g id="i-sliders"><path d="M2.5 5h7M11.5 5h2M2.5 11h2M6.5 11h7"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></g>
+    <g id="i-settings"><circle cx="8" cy="8" r="2.3"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9 5 5M11 11l1.1 1.1M3.9 12.1 5 11M11 5l1.1-1.1"/></g>
+    <g id="i-trajectory"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></g>
+    <g id="i-theme"><circle cx="8" cy="8" r="5"/><path d="M8 3v10"/></g>
+    <g id="i-share"><path d="M8 10.5V3M4.5 6.5 8 3l3.5 3.5M3 11v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V11"/></g>
+    <g id="i-more"><circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/></g>
+    <g id="i-team"><circle cx="6" cy="6" r="2.2"/><path d="M2.5 12.5c.4-2 1.8-3 3.5-3s3.1 1 3.5 3"/><circle cx="11.5" cy="6.5" r="1.6"/><path d="M11.5 9.5c1.2.2 2 1.1 2.3 2.5"/></g>
+    <g id="i-file"><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3"/></g>
+    <g id="i-doc"><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8h4M6 10.5h4"/></g>
+    <g id="i-folder"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></g>
+    <g id="i-terminal"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M4.5 6.5 6.8 8.5 4.5 10.5M8.5 11h3"/></g>
+    <g id="i-diff"><path d="M3 5h4M5 3v4M3 11h4M9 5h4M9 8h4M9 11h4"/></g>
+    <g id="i-branch"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5v1c0 1.5-1.5 2-3.5 2.5-1.5.4-3.5 1-3.5 2"/></g>
+    <g id="i-close"><path d="M4 4l8 8M12 4l-8 8"/></g>
+    <g id="i-chev-down"><path d="M4 6.5 8 10.5l4-4"/></g>
+    <g id="i-chev-right"><path d="M6.5 4 10.5 8l-4 4"/></g>
+    <g id="i-check"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></g>
+    <g id="i-alert"><path d="M8 2.5 14 13H2zM8 6.5v3M8 11.2v.3"/></g>
+    <g id="i-stop"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none"/></g>
+    <g id="i-arrow-up"><path d="M8 12.5V3.5M4 7.5 8 3.5l4 4"/></g>
+    <g id="i-shield"><path d="M8 2.5 13 4.5v3.5c0 2.6-2 4.4-5 5.5-3-1.1-5-2.9-5-5.5V4.5z"/></g>
+    <g id="i-plan"><rect x="3.5" y="3" width="9" height="10.5" rx="1.5"/><path d="M6 6.5h4M6 9h4M6 11.5h2.5"/></g>
+    <g id="i-fork"><circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2.2-2.2 2.6-4.2 3-1.6.3-2.8.8-2.8 1.8"/></g>
+    <g id="i-redo"><path d="M12.5 8a4.5 4.5 0 1 1-1.6-3.4M12.5 3v3h-3"/></g>
+    <g id="i-copy"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5V4A1.5 1.5 0 0 1 5 2.5h6.5"/></g>
+    <g id="i-clock"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></g>
+    <g id="i-play"><path d="M5.5 3.8v8.4l7-4.2z"/></g>
+    <g id="i-pause"><path d="M5.5 4v8M10.5 4v8"/></g>
+    <g id="i-external"><path d="M9.5 3H13v3.5M13 3 7.5 8.5M11 9.5v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1h3"/></g>
+    <g id="i-window"><rect x="2" y="3.5" width="9" height="8" rx="1.5"/><path d="M6 13.5h7a1.5 1.5 0 0 0 1.5-1.5V6"/></g>
+    <g id="i-tray"><path d="M3 9.5h10l-1 3.5H4zM5 9.5V5.5a3 3 0 0 1 6 0v4"/></g>
+    <g id="i-attach"><path d="M11.5 7.5 7.2 11.8a2.4 2.4 0 0 1-3.4-3.4l4.6-4.6a1.6 1.6 0 0 1 2.3 2.3L6.4 10.4a.8.8 0 0 1-1.1-1.1l3.9-3.9"/></g>
+    <g id="i-image"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><circle cx="6" cy="7" r="1.2"/><path d="M3.5 11.5 6.5 9l2.5 2 2-1.5 2 1.5"/></g>
+    <g id="i-spark"><path d="M8 2.5 9.2 6.8 13.5 8 9.2 9.2 8 13.5 6.8 9.2 2.5 8 6.8 6.8z"/></g>
+    <g id="i-eye"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></g>
+    <g id="i-refresh"><path d="M13 8a5 5 0 1 1-1.8-3.8M13 3v3h-3"/></g>
+    <g id="i-globe"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11"/></g>
+  </defs>
+</svg>
+
+<div class="board">
+  <div class="board-head">
+    <h1>模块 23 · Web / 桌面端 UI 与交互刷新（原型）</h1>
+    <p>覆盖四块：<b>整体视觉与信息层级</b> · <b>会话流阅读体验</b> · <b>输入区与运行反馈</b> · <b>桌面端专属体验</b>。逐帧看：<code>?only=N</code>；暗色：<code>?theme=dark</code>。</p>
+    <p class="meta">基准：token 逐字取自 <code>packages/web/src/styles/app-shell.css</code>（暖中性色板 D-24）；新增提案 token 单独成段标注。数据取自本机真 serve（3900 端口）的真实会话与工作区。</p>
+    <div class="toc">
+      <a href="#f01">01 视觉契约</a><a href="#f02">02 三栏骨架</a><a href="#f03">03 侧栏</a><a href="#f04">04 右栏开始页</a>
+      <a href="#f05">05 会话流·收起</a><a href="#f06">06 会话流·展开</a><a href="#f07">07 待确认卡</a>
+      <a href="#f08">08 输入区</a><a href="#f09">09 运行中</a><a href="#f10">10 权限档警示</a>
+      <a href="#f11">11 桌面窗口</a><a href="#f12">12 桌面壳层</a><a href="#f13">13 暗色</a>
+      <a href="#f14">14 设置·外观</a><a href="#f15">15 设置·提供方</a>
+    </div>
+  </div>
+
+  <div class="grid">
+
+  <!-- ══ 01 视觉契约 ══════════════════════════════════════════════ -->
+  <figure class="frame" id="f01">
+    <figcaption class="frame-head"><span class="num">01</span>视觉契约：图标体系 + 字号阶梯 + 间距阶梯<span class="note">这一帧是后面所有帧的判据来源</span></figcaption>
+    <div class="canvas auto">
+      <div class="spec">
+        <div class="card">
+          <h3>图标体系 · 16px 网格 / 1.5 描边 / round 端点（32 枚）</h3>
+          <div class="ico-grid">
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg><span class="nm">panel-left</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-right"/></svg><span class="nm">panel-right</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg><span class="nm">plus</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg><span class="nm">search</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sliders"/></svg><span class="nm">sliders</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span class="nm">settings</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg><span class="nm">trajectory</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg><span class="nm">theme</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-share"/></svg><span class="nm">share</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg><span class="nm">more</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-team"/></svg><span class="nm">team</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-file"/></svg><span class="nm">file</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg><span class="nm">doc</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg><span class="nm">folder</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg><span class="nm">terminal</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg><span class="nm">diff</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-branch"/></svg><span class="nm">branch</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-close"/></svg><span class="nm">close</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg><span class="nm">chev-down</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg><span class="nm">chev-right</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg><span class="nm">check</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg><span class="nm">alert</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-stop"/></svg><span class="nm">stop</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg><span class="nm">arrow-up</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg><span class="nm">shield</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg><span class="nm">plan</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg><span class="nm">fork</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-redo"/></svg><span class="nm">redo</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg><span class="nm">copy</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg><span class="nm">clock</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-play"/></svg><span class="nm">play</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-pause"/></svg><span class="nm">pause</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg><span class="nm">external</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-window"/></svg><span class="nm">window</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-tray"/></svg><span class="nm">tray</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-attach"/></svg><span class="nm">attach</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-image"/></svg><span class="nm">image</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg><span class="nm">spark</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye"/></svg><span class="nm">eye</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-refresh"/></svg><span class="nm">refresh</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg><span class="nm">globe</span></div>
+            <div class="ico-cell"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg><span class="nm">settings</span></div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="card">
+            <h3>字号阶梯 · 十档收敛成五档</h3>
+            <div class="scale-row"><span class="tag">--fs-meta 11</span><span class="demo" style="font-size:11px">10:35 · 3 天前 · ⌘K · 只读元信息</span></div>
+            <div class="scale-row"><span class="tag">--fs-ui 12</span><span class="demo" style="font-size:12px">工具行 / chip / 次要控件 / 菜单头</span></div>
+            <div class="scale-row"><span class="tag">--fs-row 13</span><span class="demo" style="font-size:13px">侧栏行 / 菜单项 / 文件树 / 卡片正文</span></div>
+            <div class="scale-row"><span class="tag">--fs-body 14</span><span class="demo" style="font-size:14px">会话正文与输入框 —— 全屏唯一的阅读重心</span></div>
+            <div class="scale-row"><span class="tag">--fs-title 20</span><span class="demo" style="font-size:20px;font-weight:660">有什么可以帮你的？</span></div>
+          </div>
+          <div class="card">
+            <h3>间距阶梯 · 4 的倍数</h3>
+            <div class="sp-row"><span class="tag">--sp-1 4</span><span class="bar" style="width:4px"></span></div>
+            <div class="sp-row"><span class="tag">--sp-2 8</span><span class="bar" style="width:8px"></span></div>
+            <div class="sp-row"><span class="tag">--sp-3 12</span><span class="bar" style="width:12px"></span></div>
+            <div class="sp-row"><span class="tag">--sp-4 16</span><span class="bar" style="width:16px"></span></div>
+            <div class="sp-row"><span class="tag">--sp-5 24</span><span class="bar" style="width:24px"></span></div>
+            <div class="sp-row"><span class="tag">--sp-6 32</span><span class="bar" style="width:32px"></span></div>
+          </div>
+          <div class="card">
+            <h3>三条硬规则</h3>
+            <ul class="rule-list">
+              <li><b>一屏一个重心</b>：只有会话正文用 14px；工具、元信息、控件一律退到 12 / 11px 且降对比。</li>
+              <li><b>图标只用这套 SVG</b>：界面里不再出现 <code>⧉ ▤ ◐ ↗ ⋯ ⛨ ▾ ⌕ ⚙ ● ✓ ■ ↵</code> 等字形符号（品牌字形 ✦ 属于启动页资产，不动）。</li>
+              <li><b>强调色只给三件事</b>：链接、运行中、危险档。选中态保持中性（D-24 已定，不改）。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>为什么先定这一帧</b>：现状的粗糙感不是单个组件的问题，而是<b>没有阶梯</b> —— 字号十档、间距散值、图标混用字形符号，三者叠加导致「每处都差一点」。落地时这一帧是判据来源：新增组件只允许引用这五个字号变量与六个间距变量；图标只允许从这套精灵取。</div>
+  </figure>
+
+  <!-- ══ 02 三栏骨架 ══════════════════════════════════════════════ -->
+  <figure class="frame" id="f02">
+    <figcaption class="frame-head"><span class="num">02</span>三栏骨架与顶栏<span class="note">36px 顶栏 · 图标统一 · 会话区是唯一重心</span></figcaption>
+    <div class="canvas">
+      <div class="app">
+        <aside class="sidebar">
+          <div class="brand">
+            <div class="brand-mark">✦</div>
+            <div class="brand-name">大罗</div>
+            <div class="brand-sub">v0.6.0</div>
+            <button class="icon-btn" title="收起侧栏"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg></button>
+          </div>
+          <div class="side-actions">
+            <button class="new-chat"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>新会话<kbd>⌘N</kbd></button>
+          </div>
+          <div class="search"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>搜索会话<kbd style="margin-left:auto">⌘K</kbd></div>
+          <div class="sessions">
+            <div class="group-label"><span class="dir">daluo</span><span class="here">当前</span><span class="count">8</span></div>
+            <div class="session active"><span class="live"></span><span class="title">你好</span><span class="meta">10:35</span></div>
+            <div class="session"><span class="title">跑一条 echo 看看</span><span class="meta">12-02</span></div>
+            <div class="session"><span class="title">smoke: 触发 session.start</span><span class="meta">12-01</span></div>
+            <div class="session"><span class="title">请用 bash 执行 echo，然后汇报</span><span class="meta">12-01</span></div>
+            <div class="session"><span class="title">11</span><span class="meta">11-30</span></div>
+            <div class="group-label"><span class="dir">daluo-check</span><span class="count">0</span></div>
+          </div>
+          <div class="sidebar-foot">
+            <button class="foot-item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg>设置<span class="spacer"></span><kbd>⌘,</kbd></button>
+          </div>
+        </aside>
+        <div class="main">
+          <div class="topbar">
+            <div class="topbar-seg" role="tablist">
+              <button class="seg-item" aria-selected="true"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg>应用</button>
+              <button class="seg-item" aria-selected="false">编辑</button>
+            </div>
+            <span class="chip live"><span class="pulse"></span>智能体团队 <span class="n">1</span></span>
+            <div class="grow"></div>
+            <button class="icon-btn" title="旁路对话"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-right"/></svg></button>
+            <button class="icon-btn" title="轨迹"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg></button>
+            <button class="icon-btn" title="主题"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg></button>
+            <button class="icon-btn" title="导出会话"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-share"/></svg></button>
+            <button class="icon-btn" title="更多（命令面板）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn user-turn"><div>
+              <div class="user-bubble">把仓库根目录下的 4 个未跟踪 md 文件移到 `.scratch/`，然后告诉我仓库现状。</div>
+              <div class="user-meta"><span>10:35</span></div>
+            </div></div>
+            <div class="turn"><div class="turn-rail">
+              <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+              <div class="body">
+                <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:35</span></div>
+                <div class="toolgroup">
+                  <button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">1</span> 条命令 · 读了 <span class="cnt">2</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button>
+                </div>
+                <div class="prose">
+                  <p>4 份文件现在都是未跟踪状态（<code>??</code>），我没有提交；根目录还有别人在改的 9 个文件，我没碰。要我把它们一起提交或挪进 <code>.scratch/</code> 之类的目录，说一声。</p>
+                </div>
+                <div class="ai-actions">
+                  <button class="icon-btn" title="复制回答"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg></button>
+                  <button class="icon-btn" title="从这条回答分叉"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg></button>
+                  <span class="hint">已完成 · 用时 5 秒</span>
+                </div>
+              </div>
+            </div></div>
+          </div></div>
+          <div class="composer-wrap">
+            <div class="composer">
+              <textarea rows="2" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+              <div class="composer-bar">
+                <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+                
+                
+                
+                <span class="grow"></span>
+                <button class="send" disabled><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+                <div class="composer-foot">
+                  <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                  <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                  <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                  <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>计划模式</span>
+                  <span class="grow"></span>
+                  <span class="pill model">sh/deepseek-flash<svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="dock">
+          <div class="dock-tabs">
+            <button class="dock-tab active">开始</button>
+            <button class="dock-tab">文件</button>
+            <button class="dock-tab">终端</button>
+            <button class="dock-tab">变更</button>
+            <span class="grow"></span>
+            <button class="icon-btn" title="新页签"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+          </div>
+          <div class="dock-body">
+            <div class="env-card">
+              <div class="row1"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>环境 · 本机</div>
+              <div class="name">daluo</div>
+              <div class="path">/Users/zhangzhi/Documents/myproject/daluo</div>
+              <div class="meta"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-branch"/></svg>master · 4 个改动<span class="link"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>在 Finder 中显示</span></div>
+            </div>
+            <div class="dock-group">
+              <h4>工作区</h4>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>文件<span class="d">浏览与打开</span></button>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>变更<span class="d">逐文件看 diff</span></button>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>终端<span class="d">开一个真 PTY</span></button>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>浏览器<span class="d">新标签打开本页</span></button>
+            </div>
+            <div class="dock-group">
+              <h4>诊断</h4>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg>会话轨迹<span class="d">当前会话</span></button>
+            </div>
+          </div>
+          <div class="dock-foot"><span class="pulse" style="width:6px;height:6px;border-radius:50%;background:var(--green);display:block"></span>master<span class="grow"></span>4 个改动 · 0 个终端运行中</div>
+        </aside>
+      </div>
+    </div>
+    <div class="cap"><b>骨架三处改动</b>：① 顶栏图标全部换成统一 SVG（原来 <code>⧉ ▤ ◐ ↗ ⋯</code> 五个字形符号粗细/基线各不相同）；② 右栏「开始」页从 <b>6 张大卡片 + 环境卡</b>改成<b>环境条 + 两个动作分组</b>（每行 34px，扫视成本从「读 6 张卡」降到「扫 5 行」）；③ 侧栏「当前」徽标从蓝色改成中性灰 —— 强调色只留给链接/运行中/危险档。</div>
+  </figure>
+
+  <!-- ══ 03 侧栏 ════════════════════════════════════════════════ -->
+  <figure class="frame" id="f03">
+    <figcaption class="frame-head"><span class="num">03</span>侧栏：密度与层级<span class="note">行高 32px · 分组头 11px · 会话标题 13px</span></figcaption>
+    <div class="canvas auto">
+      <div class="row-wrap">
+        <div>
+          <div class="label">默认态（行高 32px，标题 13px，元信息 11px）</div>
+          <aside class="sidebar" style="height:520px;border:1px solid var(--line);border-radius:12px">
+            <div class="brand">
+              <div class="brand-mark">✦</div><div class="brand-name">大罗</div><div class="brand-sub">v0.6.0</div>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg></button>
+            </div>
+            <div class="side-actions"><button class="new-chat"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>新会话<kbd>⌘N</kbd></button></div>
+            <div class="search"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>搜索会话<kbd style="margin-left:auto">⌘K</kbd></div>
+            <div class="sessions">
+              <div class="group-label"><span class="dir">daluo</span><span class="here">当前</span><span class="count">8</span></div>
+              <div class="session active"><span class="live"></span><span class="title">你好</span><span class="meta">10:35</span></div>
+              <div class="session"><span class="title">跑一条 echo 看看</span><span class="meta">12-02</span></div>
+              <div class="session"><span class="title">smoke: 触发 session.start</span><span class="meta">12-01</span></div>
+              <div class="session"><span class="title">请用 bash 执行 echo，然后汇报</span><span class="meta">12-01</span></div>
+              <div class="group-label"><span class="dir">daluo-check</span><span class="count">0</span></div>
+            </div>
+            <div class="sidebar-foot"><button class="foot-item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+          </aside>
+        </div>
+        <div>
+          <div class="label">搜索态（内容命中与标题命中分区；命中行给 snippet）</div>
+          <aside class="sidebar" style="height:520px;border:1px solid var(--line);border-radius:12px">
+            <div class="brand"><div class="brand-mark">✦</div><div class="brand-name">大罗</div></div>
+            <div class="search" style="border-color:var(--focus)"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>模块 19</div>
+            <div class="sessions">
+              <div class="group-label"><span class="dir">标题命中</span><span class="count">1</span></div>
+              <div class="session"><span class="title">模块 19 子智能体对话</span><span class="meta">11-05</span></div>
+              <div class="group-label"><span class="dir">内容命中</span><span class="count">2</span></div>
+              <div class="session" style="height:auto;padding:6px 8px;align-items:flex-start">
+                <span class="title" style="white-space:normal">
+                  <b style="font-weight:600">你好</b>
+                  <span style="display:block;font-size:11px;color:var(--text-3);margin-top:2px">用户 · #58 · 11-05</span>
+                  <span style="display:block;font-size:11.5px;color:var(--text-2);margin-top:2px;line-height:1.5">…右侧滑出子会话抽屉，成员身份 + 状态 + kind/职责…</span>
+                </span>
+              </div>
+              <div class="session" style="height:auto;padding:6px 8px;align-items:flex-start">
+                <span class="title" style="white-space:normal">
+                  <b style="font-weight:600">跑一条 echo 看看</b>
+                  <span style="display:block;font-size:11px;color:var(--text-3);margin-top:2px">助手 · #12 · 12-02</span>
+                  <span style="display:block;font-size:11.5px;color:var(--text-2);margin-top:2px;line-height:1.5">…模块 19 的三条端点在 team-panel.ts…</span>
+                </span>
+              </div>
+            </div>
+          </aside>
+        </div>
+        <div>
+          <div class="label">行操作（hover 浮现；菜单项与图标同一套）</div>
+          <aside class="sidebar" style="height:520px;border:1px solid var(--line);border-radius:12px;position:relative">
+            <div class="brand"><div class="brand-mark">✦</div><div class="brand-name">大罗</div></div>
+            <div class="sessions">
+              <div class="group-label"><span class="dir">daluo</span><span class="here">当前</span><span class="count">8</span></div>
+              <div class="session active"><span class="live"></span><span class="title">你好</span><span class="meta">10:35</span></div>
+              <div class="session" style="background:var(--surface-2)"><span class="title">跑一条 echo 看看</span><span class="meta" style="padding-right:20px">12-02</span>
+                <button class="icon-btn" style="position:absolute;right:6px;width:22px;height:22px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+              </div>
+            </div>
+            <div class="menu-mock" style="position:absolute;right:8px;top:118px;width:186px">
+              <div class="mi">重命名</div>
+              <div class="mi">置顶</div>
+              <div class="mi">复制链接</div>
+              <div class="sep"></div>
+              <div class="mi">标签…</div>
+              <div class="mi">归档</div>
+              <div class="sep"></div>
+              <div class="mi" style="color:var(--red)">删除</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>侧栏三处改动</b>：① 行高统一 32px、标题 13px、时间 11px —— 现状是 <code>padding:8px 10px</code> 撑出来的浮动高度，扫视时行距不齐；② 搜索结果把「标题命中 / 内容命中」分成两个组头，内容命中给两行 snippet（现状是标题与内容混在一列）；③ 行操作菜单项与图标同套，删除项用 <code>--red</code>（现状是 <code>⚙</code> <code>⋯</code> 等字形符号）。</div>
+  </figure>
+
+  <!-- ══ 04 右栏开始页 ══════════════════════════════════════════ -->
+  <figure class="frame" id="f04">
+    <figcaption class="frame-head"><span class="num">04</span>右栏：开始页与文件页<span class="note">6 张入口卡 → 环境条 + 动作分组</span></figcaption>
+    <div class="canvas auto">
+      <div class="row-wrap">
+        <div>
+          <div class="label">开始页（环境条 + 工作区 / 诊断两组）</div>
+          <aside class="dock" style="height:520px;border:1px solid var(--line);border-radius:12px">
+            <div class="dock-tabs">
+              <button class="dock-tab active">开始</button><button class="dock-tab">文件</button><button class="dock-tab">终端</button><button class="dock-tab">变更</button>
+              <span class="grow"></span><button class="icon-btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+            </div>
+            <div class="dock-body">
+              <div class="env-card">
+                <div class="row1"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>环境 · 本机</div>
+                <div class="name">daluo</div>
+                <div class="path">/Users/zhangzhi/Documents/myproject/daluo</div>
+                <div class="meta"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-branch"/></svg>master · 4 个改动<span class="link"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>在 Finder 中显示</span></div>
+              </div>
+              <div class="dock-group">
+                <h4>工作区</h4>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>文件<span class="d">浏览与打开</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>变更<span class="d">逐文件看 diff</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>终端<span class="d">开一个真 PTY</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>浏览器<span class="d">新标签打开本页</span></button>
+              </div>
+              <div class="dock-group">
+                <h4>诊断</h4>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg>会话轨迹<span class="d">当前会话</span></button>
+              </div>
+            </div>
+            <div class="dock-foot"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:block"></span>master<span class="grow"></span>4 个改动 · 0 个终端运行中</div>
+          </aside>
+        </div>
+        <div>
+          <div class="label">文件页（行高 26px；改动文件右侧给 +/− 角标）</div>
+          <aside class="dock" style="height:520px;border:1px solid var(--line);border-radius:12px">
+            <div class="dock-tabs">
+              <button class="dock-tab">开始</button><button class="dock-tab active">文件</button><button class="dock-tab">终端</button><button class="dock-tab">变更</button>
+            </div>
+            <div class="dock-body">
+              <div class="dock-search"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>筛选文件…<kbd style="margin-left:auto">⌘P</kbd></div>
+              <div class="tree">
+                <div class="item dir"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>packages</div>
+                <div class="item"><span class="indent"></span><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>web</div>
+                <div class="item"><span class="indent"></span><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>server</div>
+                <div class="item sel"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>AGENTS.md</div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>CLAUDE.md</div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>TODO.md</div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>agent-dispatch.md<span class="tag" style="color:var(--green)">新</span></div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>agent-loop.md<span class="tag" style="color:var(--green)">新</span></div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>session-runtime.md<span class="tag" style="color:var(--green)">新</span></div>
+                <div class="item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>package.json</div>
+                <div class="item dir"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>spec</div>
+                <div class="item dir"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>scripts</div>
+              </div>
+            </div>
+            <div class="dock-foot"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-refresh"/></svg>刷新目录<span class="grow"></span>1,204 项</div>
+          </aside>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>右栏的取舍</b>：现状「开始」页把 6 个入口画成 6 张带图标 + 标题 + 副标题的大卡片，加上环境卡共 7 个视觉块 —— 但它们<b>没有优先级差异</b>，全是同一层级。改成「环境条（唯一强调块）+ 两个分组清单」后，扫视成本下降，且「诊断」这类低频入口不再与「文件」抢注意力。文件树行高统一 26px，未跟踪文件在右侧给「新」角标（现状是绿色 <code>?</code> 字形）。</div>
+  </figure>
+
+  <!-- ══ 05 会话流·收起 ═════════════════════════════════════════ -->
+  <figure class="frame" id="f05">
+    <figcaption class="frame-head"><span class="num">05</span>会话流：一个回合 = 一条时间轴<span class="note">工具默认收成一行摘要；思考收成轨内灰字</span></figcaption>
+    <div class="canvas">
+      <div class="main" style="border:0">
+        <div class="thread"><div class="thread-inner">
+          <div class="turn user-turn"><div>
+            <div class="user-bubble">帮我把 `check:ledger` 的基线读数核对一遍，然后跑一次全量闸。</div>
+            <div class="user-meta"><span>10:35</span></div>
+          </div></div>
+
+          <div class="turn"><div class="turn-rail">
+            <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+            <div class="body">
+              <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:35</span></div>
+              <div class="toolgroup">
+                <button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">3</span> 条命令 · 读了 <span class="cnt">2</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button>
+              </div>
+              <div class="think"><span class="think-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg>思考</span> · 先确认基线口径再跑闸，避免把环境项的红当成回归。</div>
+              <div class="prose">
+                <p>基线口径已经按行重算过：<b>权威读数 517</b>（510 条 G1–G10 + S 批 7），已勾 515、待做 2。全量闸跑完是 <b>9 红</b>，全部落在 seatbelt 嵌套那三文件上（<code>7 failed | 25 passed | 1 skipped</code>），单跑三文件全绿 —— 是环境项，不是回归。</p>
+              </div>
+              <div class="ai-actions">
+                <button class="icon-btn" title="复制回答"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg></button>
+                <button class="icon-btn" title="从这条回答分叉"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg></button>
+                <span class="hint">已完成 · 用时 1 分 12 秒</span>
+              </div>
+            </div>
+          </div></div>
+
+          <div class="turn user-turn"><div>
+            <div class="user-bubble">那 2 条待做是哪两条？</div>
+            <div class="user-meta"><span>10:38</span></div>
+          </div></div>
+
+          <div class="turn"><div class="turn-rail">
+            <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+            <div class="body">
+              <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:38</span></div>
+              <div class="toolgroup">
+                <button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>搜了 <span class="cnt">1</span> 次 · 读了 <span class="cnt">1</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button>
+              </div>
+              <div class="prose">
+                <p>剩下两条：</p>
+                <ul>
+                  <li><code>G1-42</code> —— 工具选择准确率；实测 300 次调用 / 40+ 工具 / 0 次选错，判定为非缺口。</li>
+                  <li><code>G7-11</code> —— scorecard，不属首批范围。</li>
+                </ul>
+              </div>
+              <div class="ai-actions">
+                <button class="icon-btn" title="复制回答"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg></button>
+                <button class="icon-btn" title="从这条回答分叉"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg></button>
+                <span class="hint">已完成 · 用时 8 秒</span>
+              </div>
+            </div>
+          </div></div>
+        </div></div>
+      </div>
+    </div>
+    <div class="cap"><b>阅读体验的三处改动</b>：① <b>回合收成一条时间轴</b> —— 左轨放头像与一条竖线，回合内所有内容（工具 / 思考 / 回答 / 卡片 / 动作行）都挂在轨右侧；现状每块各自 <code>margin-bottom:26px</code>，回合边界要靠间距猜。② <b>工具默认收成一行摘要</b>「跑了 3 条命令 · 读了 2 个文件」—— 现状默认摊开每条工具行，一屏里工具行比回答还多。③ <b>思考收成轨内灰字引用</b>，不再是等宽底色的独立块。</div>
+  </figure>
+
+  <!-- ══ 06 会话流·展开 ═════════════════════════════════════════ -->
+  <figure class="frame" id="f06">
+    <figcaption class="frame-head"><span class="num">06</span>会话流：展开态 + 三类卡共用三段式<span class="note">改动 / 审批 / 提问 = 头 / 体 / 脚；计划卡不在流里</span></figcaption>
+    <div class="canvas">
+      <div class="main" style="border:0">
+        <div class="thread"><div class="thread-inner">
+          <div class="turn"><div class="turn-rail">
+            <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+            <div class="body">
+              <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:35</span></div>
+
+              <div class="toolgroup">
+                <button class="toolgroup-sum" style="border-color:var(--line)"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">3</span> 条命令 · 读了 <span class="cnt">2</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></button>
+                <div class="toolgroup-list">
+                  <div class="tool-row"><span class="name">bash</span><span class="target">npx tsx scripts/check-ledger.ts</span><span class="state ok"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>0.8 秒</span></div>
+                  <div class="tool-row"><span class="name">read</span><span class="target">TODO.md</span><span class="state ok"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>读 1,204 行</span></div>
+                  <div class="tool-row"><span class="name">read</span><span class="target">scripts/check-ledger.ts</span><span class="state ok"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>读 312 行</span></div>
+                  <div class="tool-row"><span class="name">bash</span><span class="target">npm run check</span><span class="state run"><span class="spinner"></span>运行中 · 42 秒</span></div>
+                  <div class="tool-row"><span class="name">bash</span><span class="target">npx vitest run packages/server/test/routes.test.ts</span><span class="state err"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg>失败 · 1 条断言</span></div>
+                </div>
+              </div>
+
+              <div class="flow-note"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>执行计划 3 / 4，已钉在输入卡上方</div>
+
+              <div class="card">
+                <div class="card-head"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>已编辑 3 个文件<span class="badge">+116 −4</span></div>
+                <div class="card-body" style="padding:6px">
+                  <div class="change-line"><span class="st M">M</span><span class="p">packages/server/src/turn-changes.ts</span><span class="num"><span class="add">+62</span> <span class="del">−4</span></span></div>
+                  <div class="change-line"><span class="st M">M</span><span class="p">packages/web/src/components/TurnChangesCard.tsx</span><span class="num"><span class="add">+38</span></span></div>
+                  <div class="change-line"><span class="st A">A</span><span class="p">packages/web/test/turnChangesWindow.test.ts</span><span class="num"><span class="add">+16</span></span></div>
+                </div>
+                <div class="card-foot">
+                  <span style="font-size:11px;color:var(--text-3)">只算本会话本轮的窗口</span>
+                  <span class="grow"></span>
+                  <button class="btn">查看变更</button>
+                  <button class="btn danger">撤销本轮</button>
+                </div>
+              </div>
+
+              <div class="prose">
+                <p>闸跑完了，9 条红我逐条定性过：7 条落在 seatbelt 嵌套的三文件上（单跑全绿），另 2 条是 <code>routes.test.ts</code> 的端点计数 —— 那条要等这一轮改完再核。</p>
+              </div>
+            </div>
+          </div></div>
+        </div></div>
+      </div>
+    </div>
+    <div class="cap"><b>流里只留三类卡</b>：改动卡 / 审批卡 / 提问卡共用「头（图标 + 标题 + 右侧读数）· 体（内容）· 脚（次要说明 + 动作）」三段式 —— 现状三类卡各有各的边框、圆角、内边距与按钮样式（<code>.approval</code> / <code>.turn-changes</code> / <code>.ask</code> 三套），放在一起时像三个产品。改动卡的增删数从「文本」改成 <b>绿/红等宽数字</b>，一眼能分清方向。<b>执行计划卡从流里移走</b>（见帧 07）：它是「跨回合的当前状态」而不是「这条回答的一部分」，留在流里会被后续内容顶走、看不到还剩几步。</div>
+  </figure>
+
+  <!-- ══ 07 待确认卡 ════════════════════════════════════════════ -->
+  <figure class="frame" id="f07">
+    <figcaption class="frame-head"><span class="num">07</span>钉在输入卡上方：执行计划 + 待确认<span class="note">流里各留一行占位（沿用决策 95）</span></figcaption>
+    <div class="canvas">
+      <div class="main" style="border:0">
+        <div class="thread"><div class="thread-inner">
+          <div class="turn"><div class="turn-rail">
+            <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+            <div class="body">
+              <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:41</span></div>
+              <div class="toolgroup">
+                <button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">2</span> 条命令<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button>
+              </div>
+              <div class="prose"><p>要动工作区外的路径，先问你一句。</p></div>
+              <div class="flow-note"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>执行计划 3 / 4，已钉在输入卡上方</div>
+              <div class="flow-note"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>有一条待确认，已钉在输入卡上方</div>
+            </div>
+          </div></div>
+        </div></div>
+        <div class="composer-wrap">
+          <div class="pinned">
+            <div class="card warn">
+              <div class="card-head"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg>需要你确认 · 写工作区外的路径<span class="badge">权限档：完全放开</span></div>
+              <div class="card-body">
+                <div class="cmd-box">git -C /Users/zhangzhi/Documents/myproject/daluo-handoff add -A</div>
+                <div class="flow-note">目标在当前工作区之外（<code>daluo-handoff/</code>），当前权限档不覆盖。</div>
+              </div>
+              <div class="card-foot">
+                <span style="font-size:11px;color:var(--text-3)">允许后本会话记住这一条</span>
+                <span class="grow"></span>
+                <button class="btn">拒绝</button>
+                <button class="btn">改写命令</button>
+                <button class="btn primary">允许一次</button>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>执行计划<span class="badge">3 / 4<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></span></div>
+              <div class="card-body" style="padding:6px">
+                <ul class="plan-list">
+                  <li class="done"><span class="tick"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span>重算基线读数<span class="step-note">已完成</span></li>
+                  <li class="done"><span class="tick"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg></span>跑全量闸<span class="step-note">已完成</span></li>
+                  <li class="doing"><span class="tick"></span>逐条定性红的来源<span class="step-note">进行中</span></li>
+                  <li><span class="tick"></span>给出结论与下一步<span class="step-note">待办</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <textarea rows="1" placeholder="回答上面的问题，或直接说下一件事…"></textarea>
+            <div class="composer-bar">
+              <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+              
+              <span class="grow"></span>
+              <button class="send" disabled><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+              <div class="composer-foot">
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                <span class="grow"></span>
+                <span class="pill model">sh/deepseek-flash</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>执行计划也钉在输入卡上方</b>：它与待确认卡同属「当前状态」，不属于任何一条回答 —— 留在流里会被后续内容顶走，用户看不到还剩几步。钉住区自上而下按<b>紧急度</b>排：<b>待确认</b>（挡着不动）→ <b>执行计划</b>（进行中）→ <b>队列</b>（见帧 09）；同屏最多两张卡，再多就折叠成一行。计划卡沿用与待确认卡相同的三段式与「流里只留一行占位」的做法（决策 95），占位行写明「3 / 4」以便回看时知道当时进度。待确认卡本轮只统一<b>形态</b>：按钮顺序固定为「拒绝 · 改写 · 允许一次」（主操作在右）、危险命令用等宽代码块而不是行内 <code>code</code>。</div>
+  </figure>
+
+  <!-- ══ 08 输入区 ══════════════════════════════════════════════ -->
+  <figure class="frame" id="f08">
+    <figcaption class="frame-head"><span class="num">08</span>输入区：输入 + 一行底栏<span class="note">左：+ 与权限 / 环境 · 右：上下文 · 模型 · 发送</span></figcaption>
+    <div class="canvas auto">
+      <div class="stack" style="width:100%">
+        <div style="width:100%;max-width:860px">
+          <div class="label">默认态：输入区 + 一行底栏（左 + / 权限 / 环境，右 上下文 · 模型 · 发送）</div>
+          <div class="composer">
+            <textarea rows="2" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+            <div class="composer-bar">
+              <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+              
+              
+              
+              <span class="grow"></span>
+              <button class="send" disabled><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+              <div class="composer-foot">
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                <span class="ctx"><span class="ctx-ring"><i></i></span>62% · 620k / 1M</span>
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>计划模式</span>
+                <span class="grow"></span>
+                <span class="pill model">sh/deepseek-flash<svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">计划模式开启：标记上移到输入卡右上，底栏不再重复</div>
+          <div class="composer" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line-strong))">
+            <div class="composer-top">
+              <span class="mode-badge plan"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>计划模式 · 只读探索，不写文件</span>
+              <span class="grow" style="flex:1"></span>
+              <span style="font-size:11px;color:var(--text-3)">跑中不能切</span>
+            </div>
+            <textarea rows="2" placeholder="先说要看什么，我读完给你一份计划…"></textarea>
+            <div class="composer-bar">
+              <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+              
+              <span class="grow"></span>
+              <button class="send"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+              <div class="composer-foot">
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>工作区可写</span>
+                <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                <span class="grow"></span>
+                <span class="pill model">sh/deepseek-flash</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">带附件与引用：芯片行在输入之上，附件给缩略图</div>
+          <div class="composer">
+            <div class="composer-top" style="flex-wrap:wrap;gap:6px">
+              <span class="pill" style="font-family:var(--mono);font-size:11.5px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-image"/></svg>粘贴图片-103512.png<svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-close"/></svg></span>
+              <span class="pill" style="font-family:var(--mono);font-size:11.5px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-doc"/></svg>@packages/server/src/turn-changes.ts<svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-close"/></svg></span>
+            </div>
+            <textarea rows="2">这个改动窗口为什么把上一轮的文件也算进来了？</textarea>
+            <div class="composer-bar">
+              <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+              
+              <span class="grow"></span>
+              <button class="send"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+              <div class="composer-foot">
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                <span class="grow"></span>
+                <span class="pill model">sh/deepseek-flash</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>输入卡重做</b>：① <b>底栏收成一行</b> —— 左：圆形 <code>+</code>（附件 / 引用 / 命令 / 技能全收进这一个入口）+ 权限 + 环境；右：上下文环、模型名、圆形发送键。原来「工具键一排 + 读数一排」两行四五个控件，视觉重心全在控件上。② <b><code>@ ! /</code> 不再做成按钮</b>，改由占位文案教（「/ 调用指令，@ 文件或对话」），要用了直接敲 —— 三个常驻按钮换来的信息量不如一句话。③ <b>卡片降噪</b>：边框 <code>--line</code>、阴影一档、圆角 22；聚焦才出强调色描边环。④ <b>发送键两态同色</b>：可发 = 强调色实心，禁用 = 同色 32% 淡底 —— 不再是「另一颗灰按钮」，一眼看得出是同一个键。⑤ <b>计划模式开启时标记上移</b>到输入卡右上并说明「跑中不能切」。⑥ <b>上下文环补上绝对量</b>「62% · 620k / 1M」。⑦ 底栏那枚 <b>计划模式</b>是权限开关（只读探索、不写文件），与帧 07 钉在输入卡上方的<b>执行计划</b>卡是两回事。</div>
+  </figure>
+
+  <!-- ══ 09 运行中 ══════════════════════════════════════════════ -->
+  <figure class="frame" id="f09">
+    <figcaption class="frame-head"><span class="num">09</span>运行中：顶沿进度线 + 一行读数 + 队列<span class="note">停止键在卡内；队列折叠在卡上方</span></figcaption>
+    <div class="canvas auto">
+      <div class="stack" style="width:100%">
+        <div style="width:100%;max-width:860px">
+          <div class="label">运行中（第一段文本还没来）：顶沿走一条进度线，卡下方一行读数</div>
+          <div class="composer">
+            <div class="prog"></div>
+            <textarea rows="1" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+            <div class="composer-bar">
+              <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+              
+              <span class="grow"></span>
+              <button class="stop" title="停止"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-stop"/></svg></button>
+              <div class="composer-foot">
+                <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                <span class="ctx"><span class="ctx-ring"><i></i></span>64%</span>
+                <span class="grow"></span>
+                <span class="pill model">sh/deepseek-flash</span>
+              </div>
+            </div>
+          </div>
+          <div class="run-line">
+            <span class="spinner"></span>思考中 · 已 <span class="sec">18</span> 秒
+            <span class="right"><span>Enter 排队 · Shift+Enter 插话</span></span>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">长时间无新输出：如实说「已 N 秒无新输出（仍在跑，可停止）」</div>
+          <div class="run-line" style="border:1px solid color-mix(in srgb, var(--amber) 40%, var(--line));border-radius:10px;padding:8px 12px;background:color-mix(in srgb, var(--amber) 6%, var(--panel))">
+            <svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--amber)"><use href="#i-clock"/></svg>
+            <span style="color:var(--text-2)">已 <b style="color:var(--text)">42</b> 秒无新输出（仍在跑，可停止）· 已 1 分 5 秒</span>
+            <span class="right"><button class="btn">停止</button></span>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">钉住区顺序：待确认 → 执行计划（折叠成一行）→ 队列</div>
+          <div class="pinned" style="margin:0 0 8px">
+            <div class="card">
+              <div class="plan-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plan"/></svg>执行计划<span class="now">· 逐条定性红的来源</span><span class="badge">3 / 4<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></span></div>
+            </div>
+          </div>
+          <div class="queue-card">
+            <div class="queue-head"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg><span class="n">2</span> 条排队消息<span style="margin-left:auto;display:flex;gap:4px"><button class="icon-btn" style="width:22px;height:22px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-down"/></svg></button></button></span></div>
+            <div class="queue-row"><span class="idx">1</span><span class="txt">顺便把 routes.test.ts 的端点计数也核一遍</span><button class="icon-btn" style="width:22px;height:22px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button></div>
+            <div class="queue-row"><span class="idx">2</span><span class="txt">跑完把结论写进 TODO-archive</span><span class="tag">插话</span><button class="icon-btn" style="width:22px;height:22px"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button></div>
+            <div class="queue-foot"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> 插话发送全部排队消息</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>运行反馈的三处改动</b>：① <b>进度线上移</b>到输入卡顶沿（2px 走光），卡下方只留一行读数「思考中 · 已 18 秒」+ 右侧操作提示 —— 现状的 <code>composer-status</code> 只是一行灰字，跑起来时视觉上没有任何「在动」的信号。② <b>静默超过 15 秒</b>时读数换成琥珀色一行并给「停止」按钮（沿用现有语义，只是把它变成看得见的状态）。③ <b>队列卡片化</b>：编号 + 内容 + 行操作，「插话」项单独标；现状队列行与输入卡同宽混排，容易和正文混。<b>钉住区顺序固定</b>：待确认 → 执行计划 → 队列；计划卡在钉住区里默认<b>折叠成一行</b>（标题 + 当前步骤 + 进度），点开才展开清单 —— 钉住区是常驻的，不能默认占掉半屏。</div>
+  </figure>
+
+  <!-- ══ 10 权限档警示 ══════════════════════════════════════════ -->
+  <figure class="frame" id="f10">
+    <figcaption class="frame-head"><span class="num">10</span>权限档与上下文：三档一眼可分<span class="note">危险档用红、工作区档用琥珀、只读档中性</span></figcaption>
+    <div class="canvas auto">
+      <div class="stack" style="width:100%">
+        <div style="width:100%;max-width:860px">
+          <div class="label">三档并置（同一枚 pill 的三种态）</div>
+          <div class="row-wrap">
+            <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>只读</span>
+            <span class="pill warn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>工作区可写</span>
+            <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+            <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+            <span class="ctx warn"><span class="ctx-ring"><i></i></span>82%</span>
+            <span class="ctx danger"><span class="ctx-ring"><i></i></span>94%</span>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">权限档菜单（切档写进事件日志，下一轮生效）</div>
+          <div class="menu-mock" style="width:340px">
+            <div class="mi dis" style="font-size:11px;height:22px">会话权限档 · 只影响这个会话</div>
+            <div class="mi"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>只读<span class="k">不写文件</span></div>
+            <div class="mi"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>工作区可写<span class="k">只写工作区内</span></div>
+            <div class="mi" style="color:var(--red)"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开<span class="k">工作区外也写</span></div>
+            <div class="sep"></div>
+            <div class="mi dis" style="font-size:11px;height:22px">切档写进事件日志，下一轮请求生效</div>
+          </div>
+        </div>
+
+        <div style="width:100%;max-width:860px">
+          <div class="label">切到「完全放开」的二次确认（现已有，形态统一为对话框）</div>
+          <div class="dlg">
+            <h5>切到「完全放开」？</h5>
+            <p>这个会话将可以写入工作区之外的路径、执行任意命令。切档会写进事件日志，下一轮请求生效。</p>
+            <div class="acts"><button class="btn">取消</button><button class="btn danger">切到完全放开</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>为什么强调这一帧</b>：权限档是这一屏里<b>风险最高</b>的控件，但现状三档只靠文字区分（<code>缺省档 / 工作区可写 / 完全放开</code>），颜色只有「完全放开」是红。改成<b>三档三色</b>（中性 / 琥珀 / 红）后，扫一眼就知道当前会话能写到哪里；上下文环同步三档配色（62% 中性、82% 琥珀、94% 红），两者并排时状态一致。</div>
+  </figure>
+
+  <!-- ══ 11 桌面窗口 ════════════════════════════════════════════ -->
+  <figure class="frame" id="f11">
+    <figcaption class="frame-head"><span class="num">11</span>桌面端：自绘标题栏 + 红绿灯内嵌 + 原生能力入口<span class="note">与 web 端同一套 UI，差别只在壳层</span></figcaption>
+    <div class="canvas tall" style="padding:18px;align-items:center;justify-content:center">
+      <div class="win">
+        <div class="titlebar">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <div class="t"><b>大罗</b> · daluo<span style="color:var(--text-3)">/Users/zhangzhi/Documents/myproject/daluo</span></div>
+          <div class="grow"></div>
+          <div class="win-actions">
+            <button class="native" title="原生目录选择"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>打开工作目录</button>
+            <button class="native" title="在 Finder 中显示"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>Finder</button>
+            <button class="native" title="新窗口（另一个项目）"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-window"/></svg>新窗口</button>
+          </div>
+        </div>
+        <div class="app" style="flex:1;min-height:0">
+          <aside class="sidebar">
+            <div class="brand" style="padding-top:10px">
+              <div class="brand-mark">✦</div><div class="brand-name">大罗</div><div class="brand-sub">v0.6.0</div>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg></button>
+            </div>
+            <div class="side-actions"><button class="new-chat"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>新会话<kbd>⌘N</kbd></button></div>
+            <div class="search"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>搜索会话<kbd style="margin-left:auto">⌘K</kbd></div>
+            <div class="sessions">
+              <div class="group-label"><span class="dir">daluo</span><span class="here">当前</span><span class="count">8</span></div>
+              <div class="session active"><span class="live"></span><span class="title">你好</span><span class="meta">10:35</span></div>
+              <div class="session"><span class="title">跑一条 echo 看看</span><span class="meta">12-02</span></div>
+              <div class="session"><span class="title">smoke: 触发 session.start</span><span class="meta">12-01</span></div>
+            </div>
+            <div class="sidebar-foot"><button class="foot-item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+          </aside>
+          <div class="main">
+            <div class="topbar">
+              <div class="topbar-seg"><button class="seg-item" aria-selected="true"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg>应用</button><button class="seg-item" aria-selected="false">编辑</button></div>
+              <span class="chip live"><span class="pulse"></span>智能体团队 <span class="n">1</span></span>
+              <div class="grow"></div>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-right"/></svg></button>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg></button>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg></button>
+              <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+            </div>
+            <div class="thread"><div class="thread-inner">
+              <div class="turn user-turn"><div>
+                <div class="user-bubble">把桌面端窗口标题改成带项目名的，然后截个图给我看。</div>
+                <div class="user-meta"><span>10:35</span></div>
+              </div></div>
+              <div class="turn"><div class="turn-rail">
+                <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+                <div class="body">
+                  <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:35</span></div>
+                  <div class="toolgroup"><button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">2</span> 条命令 · 改了 <span class="cnt">1</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button></div>
+                  <div class="prose"><p>标题栏已经自绘：红绿灯内嵌在左上，标题是「大罗 · 项目名」，右侧三枚是<b>只有桌面端才有</b>的原生能力入口。</p></div>
+                  <div class="ai-actions">
+                    <button class="icon-btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg></button>
+                    <button class="icon-btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg></button>
+                    <span class="hint">已完成 · 用时 3 秒</span>
+                  </div>
+                </div>
+              </div></div>
+            </div></div>
+            <div class="composer-wrap">
+              <div class="composer">
+                <textarea rows="1" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+                <div class="composer-bar">
+                  <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+                  
+                  <span class="grow"></span>
+                  <button class="send" disabled><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+                  <div class="composer-foot">
+                    <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                    <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                    <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                    <span class="grow"></span>
+                    <span class="pill model">sh/deepseek-flash</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside class="dock">
+            <div class="dock-tabs"><button class="dock-tab active">开始</button><button class="dock-tab">文件</button><button class="dock-tab">终端</button><button class="dock-tab">变更</button></div>
+            <div class="dock-body">
+              <div class="env-card">
+                <div class="row1"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>环境 · 本机</div>
+                <div class="name">daluo</div>
+                <div class="path">/Users/zhangzhi/Documents/myproject/daluo</div>
+                <div class="meta"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-branch"/></svg>master · 4 个改动</div>
+              </div>
+              <div class="dock-group">
+                <h4>工作区</h4>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>文件<span class="d">浏览与打开</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>变更<span class="d">逐文件看 diff</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>终端<span class="d">开一个真 PTY</span></button>
+              </div>
+              <div class="dock-group">
+                <h4>桌面端专属</h4>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>切换工作目录<span class="d">原生选择</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>在 Finder 中显示<span class="d">当前项目</span></button>
+                <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-window"/></svg>新窗口开另一个项目</button>
+              </div>
+            </div>
+            <div class="dock-foot"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:block"></span>master<span class="grow"></span>4 个改动</div>
+          </aside>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>桌面端与 web 的差异只放在壳层</b>：① <b>自绘标题栏</b>（34px，红绿灯内嵌、标题带项目名与根路径、右侧三枚原生入口）—— 现状是原生标题栏 + 应用菜单，窗口内没有「这个窗口开的是哪个项目」的常驻读数；② 右栏多一组<b>「桌面端专属」</b>：原生目录选择 / Finder 显示 / 新窗口开另一个项目 —— <b>web 端这三行不画</b>（没有桥就没有能力，不摆空壳）；③ 其余（三栏、输入卡、图标、配色）与 web <b>逐字相同</b>，不做第二套界面。</div>
+  </figure>
+
+  <!-- ══ 12 桌面壳层 ════════════════════════════════════════════ -->
+  <figure class="frame" id="f12">
+    <figcaption class="frame-head"><span class="num">12</span>桌面壳层：托盘 / 菜单 / 关窗确认 / 启动页<span class="note">读数如实；空态不挂 0</span></figcaption>
+    <div class="canvas auto">
+      <div class="row-wrap" style="width:100%">
+        <div>
+          <div class="label">菜单栏托盘（有东西在跑）</div>
+          <div class="tray-mock"><span class="glyph">✦</span><span>在跑 2 个回合</span><span style="color:var(--text-3)">·</span><span>待审批 1 个</span></div>
+          <div class="label" style="margin-top:14px">菜单栏托盘（空闲：不挂 0，标题只写产品名）</div>
+          <div class="tray-mock"><span class="glyph">✦</span><span>大罗</span></div>
+          <div class="label" style="margin-top:14px">托盘右键菜单</div>
+          <div class="menu-mock">
+            <div class="mi">显示主窗口</div>
+            <div class="sep"></div>
+            <div class="mi dis">在跑 2 个 · 待审批 1 个</div>
+            <div class="sep"></div>
+            <div class="mi">退出大罗</div>
+          </div>
+        </div>
+        <div>
+          <div class="label">应用菜单（每一项都有动作；编辑项走 role）</div>
+          <div class="menu-mock" style="width:270px">
+            <div class="mi">关于大罗</div>
+            <div class="mi">设置…<span class="k">⌘,</span></div>
+            <div class="sep"></div>
+            <div class="mi">打开工作目录…<span class="k">⌘O</span></div>
+            <div class="mi">新窗口<span class="k">⌘N</span></div>
+            <div class="mi">最近项目<span class="k">›</span></div>
+            <div class="mi">连接远程…</div>
+            <div class="sep"></div>
+            <div class="mi">在 Finder 中显示当前项目</div>
+            <div class="mi">打开日志目录</div>
+            <div class="sep"></div>
+            <div class="mi">重新加载<span class="k">⌘R</span></div>
+            <div class="mi">开发者工具<span class="k">⌥⌘I</span></div>
+            <div class="sep"></div>
+            <div class="mi">退出大罗<span class="k">⌘Q</span></div>
+          </div>
+        </div>
+        <div>
+          <div class="label">关窗确认（有回合或后台任务在跑才问）</div>
+          <div class="dlg">
+            <h5>现在关掉窗口？</h5>
+            <p>还有 <b>2 个回合</b>在跑、<b>1 个后台任务</b>未结束。关掉会中断它们（已完成的改动不会丢）。</p>
+            <div class="acts"><button class="btn">收进托盘</button><button class="btn">仍然关闭</button><button class="btn primary">取消</button></div>
+          </div>
+          <div class="label" style="margin-top:14px">后台任务完成通知（窗口不在前台才弹）</div>
+          <div class="tray-mock" style="align-items:flex-start">
+            <span class="glyph">✦</span>
+            <span style="display:flex;flex-direction:column;gap:2px">
+              <b style="font-weight:600;color:var(--text)">后台任务已结束</b>
+              <span style="font-size:12px;color:var(--text-2)">npm run check · 失败（9 条红）</span>
+            </span>
+          </div>
+        </div>
+        <div>
+          <div class="label">启动页（沿用现有 ASCII 品牌字形，不动）</div>
+          <div style="width:300px;border-radius:16px;background:#14141a;color:#f2f1ee;border:1px solid #2a2a33;padding:26px 24px 22px;display:flex;flex-direction:column;align-items:center;gap:12px">
+            <pre style="margin:0;font:12px/1.15 var(--mono);color:#969ba2;white-space:pre">      <span style="color:#5ad6ea">✦</span>
+  ╭───────╮
+  │ · <span style="color:#5ad6ea">◆</span> · │
+╭─┴───────┴─╮
+│ ·  <span style="color:#5ad6ea">✦</span>  · <span style="color:#5ad6ea">✦</span> · │
+╰───────────╯</pre>
+            <div style="font-size:19px;letter-spacing:.12em">大 罗</div>
+            <div style="width:120px;height:3px;border-radius:2px;background:#2a2a33;overflow:hidden"><i style="display:block;width:40%;height:100%;border-radius:2px;background:#c9b27c"></i></div>
+            <div style="font-size:12px;color:#9a9aa6">正在启动宿主…</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>壳层四处</b>：① 托盘标题<b>空闲时不挂 0</b>（只写产品名），有在跑时才写「在跑 N 个回合 · 待审批 M 个」；② 托盘右键菜单保留「此刻现场」一行读数（用户主动点开才看到，写 0 是如实）；③ 关窗确认只在<b>真有事在跑</b>时出现，按钮顺序「收进托盘 · 仍然关闭 · 取消」（主操作是取消）；④ 启动页沿用现有 ASCII 品牌字形 —— <b>品牌资产不动</b>，只把它换算进新的暗色 token。</div>
+  </figure>
+
+  <!-- ══ 13 暗色 ════════════════════════════════════════════════ -->
+  <figure class="frame" id="f13">
+    <figcaption class="frame-head"><span class="num">13</span>暗色：同套 token，不另画一套<span class="note">看这一帧请加 ?theme=dark</span></figcaption>
+    <div class="canvas">
+      <div class="app">
+        <aside class="sidebar">
+          <div class="brand"><div class="brand-mark">✦</div><div class="brand-name">大罗</div><div class="brand-sub">v0.6.0</div>
+            <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg></button></div>
+          <div class="side-actions"><button class="new-chat"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>新会话<kbd>⌘N</kbd></button></div>
+          <div class="search"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>搜索会话<kbd style="margin-left:auto">⌘K</kbd></div>
+          <div class="sessions">
+            <div class="group-label"><span class="dir">daluo</span><span class="here">当前</span><span class="count">8</span></div>
+            <div class="session active"><span class="live"></span><span class="title">你好</span><span class="meta">10:35</span></div>
+            <div class="session"><span class="title">跑一条 echo 看看</span><span class="meta">12-02</span></div>
+            <div class="session"><span class="title">smoke: 触发 session.start</span><span class="meta">12-01</span></div>
+          </div>
+          <div class="sidebar-foot"><button class="foot-item"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-settings"/></svg>设置<span class="spacer"></span><kbd>⌘,</kbd></button></div>
+        </aside>
+        <div class="main">
+          <div class="topbar">
+            <div class="topbar-seg"><button class="seg-item" aria-selected="true"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-left"/></svg>应用</button><button class="seg-item" aria-selected="false">编辑</button></div>
+            <span class="chip live"><span class="pulse"></span>智能体团队 <span class="n">1</span></span>
+            <div class="grow"></div>
+            <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-panel-right"/></svg></button>
+            <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trajectory"/></svg></button>
+            <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg></button>
+            <button class="icon-btn"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+          </div>
+          <div class="thread"><div class="thread-inner">
+            <div class="turn user-turn"><div>
+              <div class="user-bubble">把闸的 9 条红逐条定性一下。</div>
+              <div class="user-meta"><span>10:35</span></div>
+            </div></div>
+            <div class="turn"><div class="turn-rail">
+              <div class="rail"><div class="av">✦</div><div class="line"></div></div>
+              <div class="body">
+                <div class="ai-head"><span class="ai-name">大罗</span><span class="ai-model">sh/deepseek-flash</span><span class="ai-time">10:35</span></div>
+                <div class="toolgroup"><button class="toolgroup-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>跑了 <span class="cnt">3</span> 条命令 · 读了 <span class="cnt">2</span> 个文件<svg class="ico sm chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chev-right"/></svg></button></div>
+                <div class="think"><span class="think-sum"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg>思考</span> · 先确认基线口径再跑闸。</div>
+                <div class="prose"><p>9 条红全部落在 seatbelt 嵌套那三文件上，单跑全绿 —— 环境项，不是回归。</p></div>
+                <div class="card">
+                  <div class="card-head"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>已编辑 3 个文件<span class="badge">+116 −4</span></div>
+                  <div class="card-body" style="padding:6px">
+                    <div class="change-line"><span class="st M">M</span><span class="p">packages/server/src/turn-changes.ts</span><span class="num"><span class="add">+62</span> <span class="del">−4</span></span></div>
+                    <div class="change-line"><span class="st M">M</span><span class="p">packages/web/src/components/TurnChangesCard.tsx</span><span class="num"><span class="add">+38</span></span></div>
+                    <div class="change-line"><span class="st A">A</span><span class="p">packages/web/test/turnChangesWindow.test.ts</span><span class="num"><span class="add">+16</span></span></div>
+                  </div>
+                  <div class="card-foot"><span style="font-size:11px;color:var(--text-3)">只算本会话本轮的窗口</span><span class="grow"></span><button class="btn">查看变更</button><button class="btn danger">撤销本轮</button></div>
+                </div>
+                <div class="ai-actions">
+                  <button class="icon-btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg></button>
+                  <button class="icon-btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-fork"/></svg></button>
+                  <span class="hint">已完成 · 用时 1 分 12 秒</span>
+                </div>
+              </div>
+            </div></div>
+          </div></div>
+          <div class="composer-wrap">
+            <div class="composer">
+              <textarea rows="1" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+              <div class="composer-bar">
+                <button class="tool-btn plus" title="添加附件 · 引用文件 @ · 跑本机命令 ! · 技能与指令 /"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg></button>
+                
+                <span class="grow"></span>
+                <button class="send" disabled><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-arrow-up"/></svg></button>
+                <div class="composer-foot">
+                  <span class="pill"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>本机</span>
+                  <span class="pill danger"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shield"/></svg>完全放开</span>
+                  <span class="ctx"><span class="ctx-ring"><i></i></span>62%</span>
+                  <span class="grow"></span>
+                  <span class="pill model">sh/deepseek-flash</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="dock">
+          <div class="dock-tabs"><button class="dock-tab active">开始</button><button class="dock-tab">文件</button><button class="dock-tab">终端</button><button class="dock-tab">变更</button></div>
+          <div class="dock-body">
+            <div class="env-card">
+              <div class="row1"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-globe"/></svg>环境 · 本机</div>
+              <div class="name">daluo</div>
+              <div class="path">/Users/zhangzhi/Documents/myproject/daluo</div>
+              <div class="meta"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-branch"/></svg>master · 4 个改动</div>
+            </div>
+            <div class="dock-group">
+              <h4>工作区</h4>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>文件<span class="d">浏览与打开</span></button>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-diff"/></svg>变更<span class="d">逐文件看 diff</span></button>
+              <button class="dock-item"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-terminal"/></svg>终端<span class="d">开一个真 PTY</span></button>
+            </div>
+          </div>
+          <div class="dock-foot"><span style="width:6px;height:6px;border-radius:50%;background:var(--green);display:block"></span>master<span class="grow"></span>4 个改动</div>
+        </aside>
+      </div>
+    </div>
+    <div class="cap"><b>暗色只换 token</b>：全部颜色仍从 <code>:root[data-theme="dark"]</code> 那套出，组件层不写任何主题相关字面量。校验方式：本帧在亮/暗两档下<b>结构与层级完全一致</b>，只有色值变 —— 若某一档需要额外补丁才能看清，说明组件用了主题相关的硬编码，要改组件而不是加补丁。</div>
+  </figure>
+
+  <!-- ══ 14 设置页·外观 ═══════════════════════════════════════════ -->
+  <figure class="frame" id="f14">
+    <figcaption class="frame-head"><span class="num">14</span>设置页：左导航 + 行式设置项<span class="note">不再每项一张大卡 · 内容区限宽 760</span></figcaption>
+    <div class="canvas auto">
+      <div class="set">
+        <nav class="set-nav">
+          <h5>通用</h5>
+          <button class="on"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg>外观</button>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sliders"/></svg>模型与提供方</button>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>关于</button>
+          <h5>扩展</h5>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg>插件</button>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-team"/></svg>POPO 机器人通道</button>
+        </nav>
+        <div class="set-main">
+          <div class="set-head">
+            <div>
+              <h2>外观</h2>
+              <p>只影响这台机器上的这个浏览器 · 立即生效，不需要保存</p>
+            </div>
+            <span class="grow"></span>
+            <button class="btn ghost"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-refresh"/></svg>恢复默认</button>
+          </div>
+
+          <div class="set-sec">
+            <h3>显示</h3>
+            <div class="set-row">
+              <div class="k"><b>主题</b><span>深色 / 浅色都会写进设置文件（<code>/settings</code>），换浏览器也一致</span></div>
+              <div class="seg">
+                <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg>浅色</button>
+                <button class="on"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg>深色</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <div class="k"><b>字号</b><span>消息与工具卡的基础字号（会随主题一起写盘）</span></div>
+              <div class="seg">
+                <button>紧凑</button><button class="on">标准</button><button>宽松</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <div class="k"><b>会话流密度</b><span>工具卡与思考块的默认展开程度</span></div>
+              <div class="seg">
+                <button>全部收起</button><button class="on">工具收成一行</button><button>全部展开</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="set-sec">
+            <h3>本机</h3>
+            <div class="set-row">
+              <div class="k"><b>配置文件</b><span><code>/Users/zhangzhi/.config/daluo/config.json</code></span></div>
+              <button class="btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>在编辑器中打开</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>设置页三处改动</b>：① <b>设置项改成行式</b>（左：名称 + 一句说明；右：控件），不再「一项一张大卡」—— 现状外观页只有两个控件却占满一屏、下方半屏空白。② <b>内容区限宽 760</b>，左对齐；现状内容区宽 890 但控件都挤在左侧，右侧全是空白。③ <b>左导航分两组</b>（通用 / 扩展）并统一用 SVG 图标 —— 现状导航项用 <code>◐ ◇ ✧ ⓘ</code> 字形符号，且「设置」「插件设置」两个灰小字标题层级混乱、看不出谁是谁的父级。分段控件改成带底槽的 segmented（选中项白底 + 细阴影），不再是一排平铺按钮。</div>
+  </figure>
+
+  <!-- ══ 15 设置页·模型与提供方 ═══════════════════════════════════ -->
+  <figure class="frame" id="f15">
+    <figcaption class="frame-head"><span class="num">15</span>设置页：模型与提供方<span class="note">危险操作收进「⋯」· 表单两列 · 主操作不孤悬右下</span></figcaption>
+    <div class="canvas auto">
+      <div class="set">
+        <nav class="set-nav">
+          <h5>通用</h5>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-theme"/></svg>外观</button>
+          <button class="on"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sliders"/></svg>模型与提供方</button>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>关于</button>
+          <h5>扩展</h5>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg>插件</button>
+          <button><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-team"/></svg>POPO 机器人通道</button>
+        </nav>
+        <div class="set-main">
+          <div class="set-head">
+            <div>
+              <h2>模型与提供方</h2>
+              <p>可配多套，随时切换 · 密钥只显示末四位</p>
+            </div>
+            <span class="grow"></span>
+            <button class="btn primary"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>新增提供方</button>
+          </div>
+
+          <div class="set-sec">
+            <h3>提供方（1 套）</h3>
+            <div class="prov on">
+              <div class="grow">
+                <div class="nm">Magpie<span class="tag ok">当前</span><span class="tag">18 个模型</span></div>
+                <div class="url">http://127.0.0.1:3425/v1 · 密钥已配置 ·······auo</div>
+              </div>
+              <button class="btn">测试连通</button>
+              <button class="btn">编辑</button>
+              <button class="icon-btn" title="更多：获取模型 / 停用 / 删除"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-more"/></svg></button>
+            </div>
+            <div class="set-row" style="border-top:0;padding-bottom:0">
+              <div class="k"><span>进程实际连接：<code>http://127.0.0.1:3425/v1/sh/deepseek-flash</code> · 环境变量覆盖：<code>DALUO_LLM_BASE_URL</code> / <code>DALUO_LLM_API_KEY</code> / <code>DALUO_LLM_MODEL</code></span></div>
+            </div>
+          </div>
+
+          <div class="set-sec">
+            <h3>新增提供方</h3>
+            <div class="form-grid">
+              <div class="field"><label>名称</label><input value="DeepSeek / 公司网关"></div>
+              <div class="field"><label>baseURL</label><input value="https://api.deepseek.com/v1"></div>
+              <div class="field"><label>密钥</label><input value="sk-······"><span class="hint">可留空，用环境变量</span></div>
+              <div class="field"><label>上下文窗口</label><input value="1000000"><span class="hint">可留空</span></div>
+            </div>
+            <div class="set-row" style="border-top:0">
+              <div class="k"><b>模型目录</b><span>还没有模型 · 手填一行，或用上面那行的「获取模型」从接口拉</span></div>
+              <button class="btn"><svg class="ico sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>添加模型</button>
+            </div>
+            <div class="set-row">
+              <div class="k"><span>模型清单从提供方接口拉取（<code>/provider/test</code> 的 <code>models</code>），勾选后可写进配置 —— 列表只显示已添加的；窗口与「输入类型」在下面编辑卡里逐行改。</span></div>
+              <button class="btn primary" disabled>新增</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap"><b>这一页四处改动</b>：① <b>六个平铺按钮收成「测试连通 · 编辑 · ⋯」</b> —— 现状一行塞了「测试连通 / 获取模型 / 启用 / 编辑 / 停用 / 删除」六枚，红色「删除」和其他五枚同权重；低频与危险操作（获取模型 / 停用 / 删除）进「⋯」菜单。② <b>提供方行只留三行信息</b>：名称 + 状态标签、baseURL + 密钥末四位、右侧操作；现状把环境变量覆盖、配置文件路径全摊在卡片里。③ <b>表单两列网格</b>，输入框统一 32px 高、标签在上、说明在输入下方；现状标签字号过小、输入框高低不一。④ <b>主操作「新增提供方」提到页头右侧</b>，表单底部的「新增」跟随该行内容而不是孤悬在卡片右下角。</div>
+  </figure>
+
+  </div>
+
+  <div class="pg-foot">
+    <h2>定稿口径（本原型已按此收敛，无待确认项）</h2>
+    <p>① <b>视觉</b>：字号十档收敛为五档、间距收敛为 4 的倍数、图标统一为 16px/1.5 描边 SVG；强调色只留给链接 / 运行中 / 危险档。</p>
+    <p>② <b>会话流</b>：一个回合 = 一条时间轴（左轨 + 首块带头像），工具调用默认收成一行摘要「N 条命令 · M 个文件」，展开后是紧凑清单；思考收成轨内灰字引用；<b>改动 / 审批 / 提问</b>三类卡共用「头 / 体 / 脚」三段式，<b>执行计划卡不在流里</b>（钉在输入卡上方，流里只留一行占位）。</p>
+    <p>③ <b>输入区</b>：输入区 + <b>一行底栏</b> —— 左：圆形 <code>+</code>（附件 / 引用 / 命令 / 技能全收进一个入口）、权限、环境；右：上下文环、模型名、圆形发送键（可发 = 强调色实心，禁用 = 同色淡底）。<code>@ ! /</code> 不做按钮，由占位文案教。运行中在输入卡<b>顶沿</b>走一条进度线，卡下方一行读数（已跑秒数 · 停止）。<b>钉住区</b>（输入卡上方）自上而下固定为：待确认 → 执行计划 → 队列；计划卡默认折叠成一行。</p>
+    <p>④ <b>桌面端</b>：自绘标题栏（红绿灯内嵌、标题带项目名），原生能力入口（目录选择 / Finder 显示 / 拖入真实路径）<b>只在桌面端画</b>，web 端不摆；托盘与菜单按「在跑几个 · 待审批几个」如实读数。</p>
+    <p>⑤ <b>设置页</b>：左导航分「通用 / 扩展」两组并统一 SVG 图标；设置项改<b>行式</b>（左名称 + 说明、右控件），不再一项一张大卡；内容区限宽 760；危险与低频操作收进「⋯」菜单，主操作提到页头右侧。</p>
+    <p class="pg-q">数据来源：本机真 serve（<code>daluo web 3900</code>）的 <code>/sessions?grouped=1</code>、右栏文件树与变更列表、设置页与当前会话 thread；文案沿用产品现有措辞，未新造概念。样式基准 = <code>packages/web/src/styles/app-shell.css</code> 的 token，新增提案 token 在文件头单独成段。</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  const 参数 = new URLSearchParams(location.search)
+  const only = 参数.get('only')
+  if (only !== null) {
+    document.querySelector('.board').classList.add('only')
+    document.querySelectorAll('figure.frame').forEach((element, index) => {
+      if (String(index + 1) !== only) element.remove()
+    })
+  }
+  if (参数.get('theme') === 'dark') {
+    document.documentElement.dataset.theme = 'dark'
+    document.body.dataset.theme = 'dark'
+  }
+})()
+</script>
+</body>
+</html>

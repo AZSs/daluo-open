@@ -20,6 +20,8 @@ interface ComposerProps {
   /** 发送：正文 + 随这句附的图（`images` 只带上传响应里的相对路径；服务端自己认类型/尺寸）。 */
   readonly onSend: (text: string, images?: readonly { readonly path: string }[]) => void
   readonly contextLabel: string
+  /** 绝对量（帧 08 ⑥）：`620k / 1M`；缺省不画（没有分母就不编）。 */
+  readonly 绝对量?: string
   readonly empty?: boolean
   /** 运行中：发送键变 ■ 停止，Enter 改为入队。 */
   readonly busy?: boolean
@@ -61,17 +63,18 @@ type Menu =
  * 环按百分比画弧（`stroke-dasharray`/`offset`，不引图表库）；中心是读数，鼠标悬停给完整文案。
  * 读数解析不出（`ctx —`）时画空环 + 「—」——不猜百分比。
  */
-function ContextRing({ label }: { readonly label: string }) {
+function ContextRing({ label, 绝对量 }: { readonly label: string; readonly 绝对量?: string }) {
   const 百分比 = 解析上下文百分比(label)
   const 档 = 上下文档位(百分比)
   const 半径 = 9.5
   const 周长 = 2 * Math.PI * 半径
   const 进度 = 百分比 === null ? 0 : 百分比 / 100
-  const 颜色 = 档 === 'danger' ? 'var(--red)' : 档 === 'warn' ? 'var(--amber)' : 档 === 'none' ? 'var(--text-3)' : 'var(--accent)'
+  // 帧 10：上下文环与权限档同步三档 —— 正常档用中性色（它是读数，不是品牌强调色）
+  const 颜色 = 档 === 'danger' ? 'var(--red)' : 档 === 'warn' ? 'var(--amber)' : 'var(--text-3)'
   return (
     <button
-      className={`ctx-ring ${档}`}
-      title={`上下文用量：${label.replace(/^ctx\s*/u, '')}（环形图；≥80% 提醒、≥95% 危险）`}
+      className={`ctx-ring ${档}${绝对量 === undefined ? '' : ' with-abs'}`}
+      title={`上下文用量：${label.replace(/^ctx\s*/u, '')}${绝对量 === undefined ? '' : `（${绝对量}）`}（环形图；≥80% 提醒、≥90% 危险）`}
       aria-label={`上下文用量 ${label}`}
     >
       <span className="ctx-ring-wrap">
@@ -94,13 +97,14 @@ function ContextRing({ label }: { readonly label: string }) {
         {/* 读数放在**圆圈内部**（用户口径）；没有读数就只画空环，不再在旁边补一根横线 */}
         {百分比 === null ? null : <span className="ctx-pct">{`${String(Math.round(百分比))}%`}</span>}
       </span>
+      {绝对量 === undefined ? null : <span className="ctx-abs">{绝对量}</span>}
     </button>
   )
 }
 
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { value, onChange, onSend, contextLabel, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session, planMode = false, planDisabled = false, onTogglePlan },
+  { value, onChange, onSend, contextLabel, 绝对量, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session, planMode = false, planDisabled = false, onTogglePlan },
   ref,
 ) {
   const profileWrap = useRef<HTMLSpanElement>(null)
@@ -402,6 +406,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   return (
     <div className={empty ? 'composer empty-composer' : 'composer'}>
+      {/* 帧 09：跑起来时输入卡顶沿走一条 2px 进度线 —— 比在卡下另印一行「运行中」更像「在动」 */}
+      {busy ? <div className="prog" aria-hidden="true" /> : null}
+      {/* 帧 08 ⑤：计划模式是「这个会话此刻的权限开关」，开启时标记上移到输入卡右上 */}
+      {planMode ? (
+        <div className="composer-top">
+          <span className="mode-badge plan">
+            <Icon name="plan" className="sm" />
+            计划模式{planDisabled ? ' · 跑中不能切' : ''}
+          </span>
+        </div>
+      ) : null}
       {refs.length > 0 || 附件.length > 0 ? (
         <div className="chips">
           {refs.map((ref) => (
@@ -625,7 +640,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         {onProfile === undefined ? null : (
           <span style={{ position: 'relative' }} ref={profileWrap}>
             <button
-              className={profile === 'danger-full' ? 'model-chip profile-chip danger' : 'model-chip profile-chip'}
+              className={profile === 'danger-full' ? 'model-chip profile-chip danger' : profile === 'workspace' ? 'model-chip profile-chip warn' : 'model-chip profile-chip'}
               title="切换这个会话的权限档（写 policy/profile，下一轮生效）"
               onClick={() => {
                 setProfileMenu((open) => !open)
@@ -633,7 +648,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setMenu(null)
               }}
             >
-              <Icon name="lock" className="sm" />
+              <Icon name="shield" className="sm" />
               {profile === undefined ? '缺省档' : 档名[profile]}
             </button>
             {profileMenu ? (
@@ -641,7 +656,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <div className="menu-head">会话权限档 · 只影响这个会话</div>
                 {(['read-only', 'workspace', 'danger-full'] as const).map((value) => (
                   <button
-                    className={value === profile ? 'menu-item sel' : 'menu-item'}
+                    className={value === profile ? 'menu-item sel' : value === 'danger-full' ? 'menu-item mi-danger' : 'menu-item'}
                     key={value}
                     onClick={() => {
                       setProfileMenu(false)
@@ -653,9 +668,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       onProfile(value)
                     }}
                   >
-                    <span className="g">{value === profile ? '●' : '○'}</span>
+                    <Icon name="shield" className="sm" />
                     {档名[value]}
                     <span className="key">{档说明[value]}</span>
+                    {value === profile ? <Icon name="check" className="sm" /> : null}
                   </button>
                 ))}
                 <div className="menu-head" style={{ borderTop: '1px solid var(--border)', paddingTop: '6px' }}>
@@ -665,7 +681,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ) : null}
           </span>
         )}
-        <ContextRing label={contextLabel} />
+        <ContextRing label={contextLabel} 绝对量={绝对量} />
         <button
           className={planMode === true ? 'plan-toggle on' : 'plan-toggle'}
           type="button"
@@ -785,7 +801,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   )
 })
 
-const 档名 = { 'read-only': '只读', workspace: '可写工作区', 'danger-full': '完全放开' } as const
+const 档名 = { 'read-only': '只读', workspace: '工作区可写', 'danger-full': '完全放开' } as const
 const 档说明 = {
   'read-only': '只能读',
   workspace: '工作区内可写',

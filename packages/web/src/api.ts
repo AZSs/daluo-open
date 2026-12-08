@@ -330,6 +330,15 @@ export interface ThreadData {
    * 最后一条时由服务端交付（之后又落了消息 = 这一轮继续了，不再是当前态）。
    */
   readonly aborted?: { readonly seq: number; readonly ts: string; readonly reason: 'app-exit' }
+  /** 最后一次上下文水位（`context/report` 的读侧；缺失 = 这份日志没报过）。 */
+  readonly context?: {
+    readonly seq: number
+    readonly ts?: string
+    readonly tokens: number
+    readonly historyTokens?: number
+    readonly window?: number
+    readonly threshold?: number
+  }
 }
 
 /** 会话页一份完整投影（`GET /thread`）。404 = 日志不存在（服务端不伪装成空会话）。 */

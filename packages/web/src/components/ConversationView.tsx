@@ -11,6 +11,7 @@ import { PermissionBar, PinnedQuestions, type ExpiredAsk } from './AskCards.tsx'
 import { PanelChips, TaskPanelPopover } from './TaskPanels.tsx'
 import { Composer, type ComposerHandle } from './Composer.tsx'
 import { ComposerStatus } from './ComposerStatus.tsx'
+import { 上下文百分比, 上下文绝对量 } from '../ctxUsage.ts'
 import { PluginSlot, 页面槽位 } from '../pluginClient/slots.tsx'
 import { ModBand } from './ModBand.tsx'
 import { GoalBar } from './GoalBar.tsx'
@@ -296,6 +297,17 @@ export function ConversationView({ view, onView, session, thread, onToggleTheme,
     }
   }
 
+  /**
+   * 上下文读数（帧 08 ⑥）：百分比进环、绝对量进旁边一行（`62% · 620k / 1M`）。
+   * 数据来自 `/thread` 投影里最后一条 `context/report`；没有就如实 `ctx —`，不猜。
+   */
+  const 上下文行 = thread.view?.context
+  const 水位读数 = 上下文行 === undefined
+    ? null
+    : { tokens: 上下文行.tokens, ...(上下文行.window === undefined ? {} : { window: 上下文行.window }) }
+  const 上下文比 = 水位读数 === null ? null : 上下文百分比(水位读数)
+  const 上下文量 = 水位读数 === null ? null : 上下文绝对量(水位读数)
+
   return (
     <div className="view" style={{ display: 'flex' }} {...drop.handlers}>
       <TopBar
@@ -368,13 +380,14 @@ export function ConversationView({ view, onView, session, thread, onToggleTheme,
             onClear={() => { 目标操作('clear') }}
           />
         )}
-        {/* 执行计划常驻条（决策 91）：目标 → 计划 → 待确认，同一条带上，讨论/打断同一视野 */}
-        {thread.view === null ? null : <PlanBar todos={thread.view.todos} />}
+        {/* 钉住区顺序（模块 23 帧 07/09）：待确认（挡着不动）→ 执行计划（进行中）→ 队列 */}
         {permission === undefined ? null : (
           <PermissionBar ask={permission} count={permissions.length} onAnswer={应答} />
         )}
         {/* 提问卡也钉在这一带（决策 95）：审批与提问都挡着这一轮，离输入卡一样远 */}
         <PinnedQuestions asks={questions} onAnswer={应答} />
+        {/* 执行计划常驻条（决策 91）：排在待确认之后 —— 挡路的先给出，进度放其次 */}
+        {thread.view === null ? null : <PlanBar todos={thread.view.todos} />}
 
         {session === null ? null : (
           <QueueDock
@@ -387,10 +400,6 @@ export function ConversationView({ view, onView, session, thread, onToggleTheme,
         {/* 队列操作的失败原话：独立于卡片（待发项被清空时卡片会消失，错误不能跟着消失） */}
         {queueError === null ? null : <div className="q-error standalone">{queueError}</div>}
 
-        {busy ? (
-          <ComposerStatus 等待确认={permissions.length} 排队={thread.view?.inbox.pending.length ?? 0} />
-        ) : null}
-
         {/* 插件 mod 带（`X-03`）：与 TUI 的输入框上方状态带同位置 */}
         <ModBand />
 
@@ -400,7 +409,8 @@ export function ConversationView({ view, onView, session, thread, onToggleTheme,
           ref={composerRef}
           value={draft}
           onChange={setDraft}
-          contextLabel="ctx —"
+          contextLabel={上下文比 === null ? 'ctx —' : `ctx ${String(Math.round(上下文比))}%`}
+          {...(上下文量 === null ? {} : { 绝对量: 上下文量 })}
           session={session ?? undefined}
           profile={thread.view?.profile}
           onProfile={切档}
@@ -411,6 +421,16 @@ export function ConversationView({ view, onView, session, thread, onToggleTheme,
           planMode={thread.view?.planMode === true}
           planDisabled={busy}
           onTogglePlan={切计划}
+          onStop={() => {
+            setSending(false)
+            onStop()
+          }}
+        />
+
+        {/* 帧 09：卡下方一行运行读数（静默告警 + 停止）；不在跑时整行不渲染 */}
+        <ComposerStatus
+          在跑={busy}
+          活动键={`${String(thread.view?.total ?? 0)}:${thread.liveText}:${String(questions.length)}`}
           onStop={() => {
             setSending(false)
             onStop()

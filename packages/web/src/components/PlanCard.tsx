@@ -1,15 +1,17 @@
 import { useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import type { ThreadTodoData } from '../api.ts'
 
 /**
- * 执行计划的两种呈现（`spec/web-ui.md` 决策 91）：
+ * 执行计划的呈现（`spec/web-ui.md` 决策 91，模块 23 帧 06/07 修订）：
  *
- * - `PlanCard`：会话流顶部那张卡 —— **历史**（回看、分叉、重答时它是那段流的一部分）。
- * - `PlanBar`：输入卡上方的常驻条 —— **实时进度**（与「运行中 · Ns」「排队消息」同屏）。
+ * - `PlanMoved`：会话流里的一行**占位** —— 计划卡不再留在流里（它是跨回合的当前状态，
+ *   留在流里会被后续内容顶走、看不到还剩几步）。占位行写明「N / M，已钉在输入卡上方」，
+ *   回看时仍知道当时进度。
+ * - `PlanBar`：输入卡上方的常驻条 —— 实时进度（与「待确认」「排队消息」同屏）。
  *
- * 两处共用同一份 `view.todos`（`todo_write` 的 fold 投影），不另立状态：
- * 条上的进度永远等于卡上的进度，刷新/轮询后自动一致。
+ * 两处共用同一份 `view.todos`（`todo_write` 的 fold 投影），不另立状态。
  */
 
 /** 状态 → 行的 class（完成划线、当前步高亮）。 */
@@ -46,17 +48,17 @@ export function PlanList({ todos }: { readonly todos: readonly ThreadTodoData[] 
   )
 }
 
-/** 流内卡：空清单不渲染（会话没有计划时这里什么都不出）。 */
-export function PlanCard({ todos }: { readonly todos: readonly ThreadTodoData[] }) {
+/**
+ * 会话流里的**一行占位**（模块 23 帧 06）：计划卡搬去输入卡上方后，
+ * 原位置只说明「这里有个计划、当时走到 N / M」，不再画一张能展开的卡。
+ * 空清单不渲染（会话没有计划时这里什么都不出）。
+ */
+export function PlanMoved({ todos }: { readonly todos: readonly ThreadTodoData[] }) {
   if (todos.length === 0) return null
   return (
-    <div className="plan" data-dsh-part="plan-card">
-      <div className="plan-head">
-        <span className="g">◆</span>
-        <span>执行计划</span>
-        <span className="badge chip">{已完成数(todos)} / {todos.length}</span>
-      </div>
-      <PlanList todos={todos} />
+    <div className="flow-note plan-moved" data-dsh-part="plan-moved">
+      <Icon name="plan" className="sm" />
+      执行计划 {已完成数(todos)} / {todos.length}，已钉在输入卡上方
     </div>
   )
 }

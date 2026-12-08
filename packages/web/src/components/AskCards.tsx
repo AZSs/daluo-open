@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { Icon } from '../icons.tsx'
 import type { AnswerBody, AskData } from '../api.ts'
 
 /** 过期/失效的确认记录（409 后留在流里作追溯；不静默消失——用户定稿）。 */
@@ -57,41 +58,48 @@ export function PermissionBar({ ask, count, onAnswer }: AnswerProps & { readonly
     }
   }
 
+  // 权限选项的展示顺序固定：拒绝 → 改写 → 允许一次（主操作在最右）。
+  // 服务端返回的顺序可能按能力集排，不保证这条口径；这里只影响显示，提交仍按 optionId。
+  const 选项序 = (id: string): number => (id === 'deny' ? 0 : id === 'modify' ? 1 : id === 'allow-once' ? 2 : 3)
+  const 有序选项 = [...options].sort((a, b) => 选项序(a.optionId) - 选项序(b.optionId))
+  const 来源 =
+    ask.origin === undefined
+      ? '主代理'
+      : `来自 ${ask.origin.kind === 'subagent' ? '子代理' : ask.origin.kind === 'workflow-node' ? '工作流节点' : '团队成员'} ${ask.origin.agentType ?? ask.origin.agentId}`
+
   return (
     <div className={danger ? 'perm danger' : 'perm'}>
       <div className="t">
-        <span className="g">!</span>
-        需要你确认 · {ask.question}
-        <span style={{ marginLeft: 'auto', color: 'var(--text-3)', fontWeight: 400 }}>
-          {ask.origin === undefined
-            ? '主代理'
-            : `来自 ${ask.origin.kind === 'subagent' ? '子代理' : ask.origin.kind === 'workflow-node' ? '工作流节点' : '团队成员'} ${ask.origin.agentType ?? ask.origin.agentId}`}
+        <Icon name="alert" className="sm" />
+        <span>需要你确认 · {ask.question}</span>
+        <span className="badge">
+          {风险名[risk] ?? risk}
           {ask.toolName === undefined ? '' : ` · ${ask.toolName}`}
         </span>
       </div>
-      <div className="perm-tool">
-        <span className={danger ? 'badge high' : 'badge'}>{风险名[risk] ?? risk}</span>
-        {target === '' ? null : <code>{target}</code>}
-        {count > 1 ? <span style={{ marginLeft: 'auto', color: 'var(--text-3)' }}>还有 {count} 个等待确认</span> : null}
-      </div>
-      {danger ? (
-        <div className="hint">这是破坏性操作：执行后可能删改工作区内容。看清楚命令再点。</div>
-      ) : null}
-      {ask.expiresAt === undefined ? null : (
-        <div className="hint">截止：{new Date(ask.expiresAt).toLocaleTimeString('zh-CN')}（超时按拒绝处理）</div>
-      )}
-      {modifyOpen ? (
-        <div className="perm-modify">
-          <textarea value={draft} onChange={(event) => { setDraft(event.target.value) }} spellCheck={false} />
-          {parseError === null ? null : <div className="err">{parseError}</div>}
-          <div className="a">
-            <button className="btn" onClick={() => { setModifyOpen(false) }}>取消</button>
-            <button className="btn primary" disabled={busy} onClick={改后批准}>提交改后的输入</button>
+      <div className="body">
+        {target === '' ? null : <div className="cmd-box">{target}</div>}
+        {danger ? <div className="flow-note">破坏性操作：执行后可能删改工作区内容，看清楚命令再点。</div> : null}
+        {ask.expiresAt === undefined ? null : (
+          <div className="flow-note">截止：{new Date(ask.expiresAt).toLocaleTimeString('zh-CN')}（超时按拒绝处理）</div>
+        )}
+        {count > 1 ? <div className="flow-note">还有 {count} 个等待确认</div> : null}
+        {modifyOpen ? (
+          <div className="perm-modify">
+            <textarea value={draft} onChange={(event) => { setDraft(event.target.value) }} spellCheck={false} />
+            {parseError === null ? null : <div className="err">{parseError}</div>}
+            <div className="a">
+              <button className="btn" onClick={() => { setModifyOpen(false) }}>取消</button>
+              <button className="btn primary" disabled={busy} onClick={改后批准}>提交改后的输入</button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="a">
-          {options.length === 0 ? (
+        ) : null}
+      </div>
+      {modifyOpen ? null : (
+        <div className="foot">
+          <span>{来源}</span>
+          <span className="grow" />
+          {有序选项.length === 0 ? (
             <>
               <button className="btn" disabled={busy} onClick={() => { 提交({ allow: false }) }}>拒绝</button>
               {ask.allowModify === true ? (
@@ -100,10 +108,10 @@ export function PermissionBar({ ask, count, onAnswer }: AnswerProps & { readonly
               <button className="btn primary" disabled={busy} onClick={() => { 提交({ allow: true }) }}>允许执行</button>
             </>
           ) : (
-            options.map((option) => (
+            有序选项.map((option) => (
               <button
                 key={option.optionId}
-                className={option.optionId === 'deny' ? 'btn danger' : option.optionId === 'allow-once' ? 'btn primary' : 'btn'}
+                className={option.optionId === 'deny' ? 'btn' : option.optionId === 'allow-once' ? 'btn primary' : 'btn'}
                 title={option.description ?? option.label}
                 disabled={busy}
                 onClick={() => {
@@ -149,22 +157,28 @@ export function QuestionCard({ ask, onAnswer }: AnswerProps & { readonly ask: As
 
   return (
     <div className="ask">
-      <div className="t"><span className="g">?</span>需要你回答 · {multi ? `多选${selected.length === 0 ? '' : `（${String(selected.length)} 项已选）`}` : '单选'}</div>
-      <div className="q">{ask.question}</div>
-      {options.length === 0 ? null : (
-        <div className="opts">
-          {options.map((option) => {
-            const sel = selected.includes(option.label)
-            return (
-              <button key={option.label} className={sel ? 'opt sel' : 'opt'} disabled={busy} onClick={() => { toggle(option.label) }}>
-                <span className={multi ? 'box' : 'box radio'}>{sel ? '✓' : ''}</span>
-                {option.label}
-                {option.description === undefined ? null : <span className="desc">{option.description}</span>}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <div className="t">
+        <Icon name="info" className="sm" />
+        <span>需要你回答 · {multi ? `多选${selected.length === 0 ? '' : `（${String(selected.length)} 项已选）`}` : '单选'}</span>
+        {options.length === 0 ? null : <span className="badge">{options.length} 个选项</span>}
+      </div>
+      <div className="body">
+        <div className="q">{ask.question}</div>
+        {options.length === 0 ? null : (
+          <div className="opts">
+            {options.map((option) => {
+              const sel = selected.includes(option.label)
+              return (
+                <button key={option.label} className={sel ? 'opt sel' : 'opt'} disabled={busy} onClick={() => { toggle(option.label) }}>
+                  <span className={multi ? 'box' : 'box radio'}>{sel ? '✓' : ''}</span>
+                  {option.label}
+                  {option.description === undefined ? null : <span className="desc">{option.description}</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
       <div className="foot">
         <input
           className="free"
@@ -218,13 +232,11 @@ export function ExpiredAskCard({ record }: { readonly record: ExpiredAsk }) {
   return (
     <div className="perm expired">
       <div className="t">
-        <span className="g" style={{ color: 'var(--text-3)' }}>⌛</span>
-        已失效 · {record.reason}
-        <span style={{ marginLeft: 'auto', color: 'var(--text-3)', fontWeight: 400 }}>
-          {new Date(record.atMs).toLocaleTimeString('zh-CN')}
-        </span>
+        <Icon name="clock" className="sm" />
+        <span>已失效 · {record.reason}</span>
+        <span className="badge">{new Date(record.atMs).toLocaleTimeString('zh-CN')}</span>
       </div>
-      <div className="hint">{record.kind === 'permission' ? '审批' : '提问'}：{record.question}</div>
+      <div className="body">{record.kind === 'permission' ? '审批' : '提问'}：{record.question}</div>
     </div>
   )
 }
