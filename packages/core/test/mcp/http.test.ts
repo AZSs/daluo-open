@@ -110,6 +110,159 @@ describe('McpHttpClient（fetch mock 边界）', () => {
     client.close()
   })
 
+  it('★ #155 close() 立即中断在途 HTTP exchange，不等 timeout', async () => {
+    let seenSignal: AbortSignal | undefined
+    const mock = vi.fn(async (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        seenSignal = init.signal ?? undefined
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+    ) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 300, fetch: mock })
+    const 起 = Date.now()
+    const p = client.listTools()
+    await new Promise((r) => setTimeout(r, 30))
+    client.close()
+    const err = await p.catch((e: unknown) => e)
+    const 耗时 = Date.now() - 起
+    expect(seenSignal?.aborted, 'close 必须 abort 在途 exchange').toBe(true)
+    expect(耗时, '不能继续等到 300ms 超时').toBeLessThan(200)
+    expect(String(err), '错误要说明客户端已关闭').toContain('MCP 已关闭')
+  })
+
+  it('★ #155 同步 close（发起后立即关）也不漏 abort', async () => {
+    let seenSignal: AbortSignal | undefined
+    const mock = vi.fn(async (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        seenSignal = init.signal ?? undefined
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+    ) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 300, fetch: mock })
+    const 起 = Date.now()
+    const p = client.listTools()
+    client.close() // 不等 30ms：专门打 closed 检查 → inflight.add 的窗口
+    const err = await p.catch((e: unknown) => e)
+    expect(seenSignal?.aborted).toBe(true)
+    expect(Date.now() - 起).toBeLessThan(200)
+    expect(String(err)).toContain('MCP 已关闭')
+  })
+
+  it('★ #155 close() 也 abort 在途通知（notifications/initialized）', async () => {
+    let notifySignal: AbortSignal | undefined
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { method?: string }
+      if (body.method === 'initialize') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+        })
+      }
+      if (body.method === 'notifications/initialized') {
+        notifySignal = init.signal ?? undefined
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 500, fetch: mock, stateless: true })
+    const 起 = Date.now()
+    const p = client.listTools()
+    await new Promise((r) => setTimeout(r, 30))
+    client.close()
+    const err = await p.catch((e: unknown) => e)
+    expect(notifySignal?.aborted, '在途通知也必须 abort').toBe(true)
+    expect(Date.now() - 起).toBeLessThan(250)
+    expect(String(err)).toContain('MCP 已关闭')
+  })
+
+  it('★ #155 close() abort 所有在途调用，不只第一个', async () => {
+    const signals: AbortSignal[] = []
+    let opened = false
+    const mock = vi.fn(async (url: string, init: RequestInit) => {
+      void url
+      if (!opened) {
+        opened = true
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+        })
+      }
+      signals.push(init.signal!)
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 500, fetch: mock })
+    await client.open()
+    const 起 = Date.now()
+    const ps = [client.callTool('a', {}), client.callTool('b', {})]
+    await new Promise((r) => setTimeout(r, 30))
+    client.close()
+    const rs = await Promise.allSettled(ps)
+    expect(signals.length, '两条业务请求 + initialized 通知都在途').toBeGreaterThanOrEqual(2)
+    expect(signals.every((s) => s.aborted), '两个 signal 都必须 abort').toBe(true)
+    expect(Date.now() - 起).toBeLessThan(250)
+    expect(rs.every((r) => r.status === 'rejected' && String(r.reason).includes('MCP 已关闭'))).toBe(true)
+  })
+
+  it('★ #155 响应头已到、body 流挂住时 close 也能立即结束（不依赖 fetch 自己 abort 流）', async () => {
+    let opened = false
+    const mock = vi.fn(async (_url: string, _init: RequestInit) => {
+      if (!opened) {
+        opened = true
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+        })
+      }
+      // 故意返回一个只给一段、不 close 的 body，且不监听 signal：模拟注入 fetch/某些实现的流
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0",'))
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 500, fetch: mock })
+    await client.open()
+    const 起 = Date.now()
+    const p = client.listTools()
+    await new Promise((r) => setTimeout(r, 30))
+    client.close()
+    const err = await p.catch((e: unknown) => e)
+    expect(Date.now() - 起).toBeLessThan(250)
+    expect(String(err)).toContain('MCP 已关闭')
+  })
+
+  it('★ #155 超时先发生、close 后到 ⇒ 仍报超时（不被全局 closed 误归因）', async () => {
+    const mock = vi.fn(async (_url: string, init: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+    ) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 60, fetch: mock })
+    const p = client.listTools().catch((e: unknown) => e)
+    await new Promise((r) => setTimeout(r, 75))
+    client.close()
+    const err = await p
+    expect(String(err)).toContain('超时')
+    expect(String(err)).not.toContain('MCP 已关闭')
+  })
+
+  it('★ #155 close 落在 initialize 响应返回后、open 续体前 ⇒ open 不得又成功', async () => {
+    let client!: McpHttpClient
+    const mock = vi.fn(async () => {
+      client.close()
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', timeoutMs: 500, fetch: mock })
+    await expect(client.open()).rejects.toThrow(/MCP 已关闭/)
+    await expect(client.open()).rejects.toThrow(/MCP 已关闭/)
+  })
+
   it('202 Accepted（空响应，请求被当 notification）→ 清晰错不静默成功', async () => {
     const mock = vi.fn(async () => new Response('', { status: 202 })) as unknown as typeof fetch
     const client = clientWith(mock)
@@ -178,6 +331,33 @@ describe('McpHttpClient（自审回归：SSE keep-alive + session/protocol）', 
     expect(Date.now() - started).toBeLessThan(4000) // 不阻塞等流关闭（cancel 已释放）
     client.close()
   }, 12000)
+
+  it('SSE keep-alive 匹配后必须真正 reader.cancel（不只靠耗时短）', async () => {
+    let cancelled = false
+    const mock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { id?: number; method?: string }
+      if (body.method === 'initialize') {
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-03-26' } }), {
+          status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-1' },
+        })
+      }
+      if (body.method === 'notifications/initialized') return new Response('', { status: 202 })
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { tools: [] } })}\n\n`))
+          // 故意不 close：server 保持流开放
+        },
+        cancel() { cancelled = true },
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    }) as unknown as typeof fetch
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: mock, timeoutMs: 2000 })
+    try {
+      expect(await client.listTools()).toEqual([])
+      expect(cancelled, '匹配到响应后必须取消 reader，释放 keep-alive 连接').toBe(true)
+    } finally {
+      client.close()
+    }
+  })
 
   it('initialize 带 Mcp-Session-Id → 后续请求回显该头；protocolVersion 不同 → 接受不硬拒', async () => {
     const outbound: string[][] = []
@@ -440,6 +620,13 @@ describe('V-04 审查修复', () => {
     } finally {
       client.close()
     }
+  })
+
+  it('P2#4：stateful close 后 open() 明确拒绝（不能静默成功）', async () => {
+    const a = 假server()
+    const client = new McpHttpClient({ transport: 'http', url: 'https://x/mcp', fetch: a.mock })
+    client.close()
+    await expect(client.open()).rejects.toThrow(/MCP 已关闭/)
   })
 
   it('P2#4：setRuntimeHeaders({}) 与 undefined 一样回静态', async () => {

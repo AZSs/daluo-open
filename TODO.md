@@ -146,6 +146,7 @@
 | `U-43` | **删除覆盖工作目录 ⇒ 强制确认**（用户贴 Codex 确认卡：「删掉包含会话工作目录的目录必须显式批准，不能被 allow 规则或 bypass 跳过」，问「我们会要求授权吗」，拍板补窄规则） | P0 | 小 | ✅ 2026-12-08（先探针答事实：`rm -f /tmp/...` 在 danger-full/workspace 都是 allow、只有 read-only ask；根因 = 内置 ask 只有 `rm -r` + 逃逸不解析绝对路径参数 + U-37 删了硬墙。落地 `删除目标含工作目录`（逐段/逐层/递归，`bash -c`/`sudo`/括号同判）+ `强制确认`（不经 `问()` ⇒ allow 规则与 bypass 都撬不开；dontAsk 改 deny）；选项 critical/仅一次/可改写。判据 policy.test.ts 111/111，新增 6 条 + 改写 3 条 U-37 旧断言；变异 `if (false && …)` ⇒ 7 红 EXIT=1；`spec/policy.md` 演进节） |
 | `U-44` | **`daluo ports` 把同一监听端口的 IPv4/IPv6 socket 输出成重复条目**（GitHub #156：`--json` 出现完全相同的对象，端口计数按 socket 放大） | P1 | 小 | ✅ 2026-12-08（根因：`解析lsof()` 丢弃 `TYPE` 后两行字段完全相同，CLI 又直接按数组输出。修法：core 新增 `去重监听项`（按 `pid + 地址 + 端口` 保序去重），`解析lsof` 与 CLI 入口同用；地址不同的 IPv4/IPv6 监听仍保留；`读基线` 兼容旧重复基线；对抗探针又抓到并发写基线会半写，`写基线` 改为 tmp+rename 原子替换。判据：core ports 8/8、CLI ports 6/6，新增 #156 双栈重复 / 旧基线去重 / 跨进程并发读 / 人读路径去重 / 双 pid 同端口基线计数；变异撤掉去重或改回非原子写均真红；`spec/ports.md` 决策 4；`postmortem/0021`） |
 | `U-45` | **侧文件并发局部更新互相覆盖**（GitHub #132/#131/#130：并发 `/settings` 丢键、`/reminders` 丢提醒、`/read-position` 丢读位） | P0 | 中 | ✅ 2026-12-08（根因：三处都是「读整份 JSON → 改一块 → 原子替换整份」；原子写只防半截、不防丢更新。修法：core 文件锁原语 `withFileLock(file)` = 进程内 `byKey` + 跨进程 `<file>.lock` + 同 async 上下文重入；`updateSettings(file, mutate)` 统一收口所有 settings 写点（server 路由 + CLI persona/auth/权限/TUI），reminders/read-position 也进同一锁；锁超时映射 409 `busy`；锁键向上找最近存在祖先 realpath、坏锁超 10s 清理、陈旧锁接管改 `<lock>.takeover` 原子互斥 + 复核原文。判据：真 HTTP 并发 6 路 settings / 6 条 reminders / 6 个 read-position 全保留；`/settings` × `/sessions/order` 交叉写者不互抹；跨进程计数器 2×10 次 ++ 最终 20；4 进程 updateSettings 各 10 次最终 40；预置陈旧锁 + 12 进程并发接管两轮各 12；软链/真身/缺失父目录共用锁；DELETE/ack 并发不互抹；既有 server/CLI 回归全绿；`spec/settings.md`、`spec/web-desktop-shell.md`；`postmortem/0022`） |
+| `U-46` | **MCP HTTP `close()` 不中断在途请求**（GitHub #155：close 后 `listTools()` 仍等满 timeout） | P1 | 小 | ✅ 2026-12-08（根因：`McpHttpClient.exchange/notifyVoid` 每请求建 AbortController 但实例不保存，close 只置 `closed/opened`。修法：实例维护 `inflight` Set，close 一次性 abort 全部 exchange/通知；`AbortSignal.reason` 归因，超时后 close 不会误报已关闭；body/SSE reader 也走可中止包装；open 续体前复核 closed。判据：close 后 32ms 内 reject、signal aborted、错误含「MCP 已关闭」；通知同样被 abort；同步 close、body 挂流、多并发、timeout-then-close、close 后 stateful open、SSE reader cancel 全有判据；MCP 全套 97/97；`spec/mcp-client.md`；`postmortem/0023`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3252,3 +3253,18 @@ core / CLI 新判据均真红。
 **对抗复现并修掉**：首轮最终复审用 24 真进程预置陈旧锁，6 轮有 3 轮丢更新；根因是「读锁 → 裸 unlink」双删窗口。改 `<lock>.takeover` 目录（mkdir 原子）后复核锁原文再删，12 进程两轮均 12/12。
 
 **再加固（2026-12-08 用户追问 P2）**：锁内容记录进程启动标识（Linux `/proc` starttime / macOS `ps lstart`），pid 活着但标识变 ⇒ 按复用接管；嵌套多锁强制字典序，反向取锁立即 `锁序错误`；接管位写 owner token，释放只删自己那份，陈旧接管位先 rename 隔离再核 owner。**残余（如实记）**：接管位陈旧清理仍以 mtime + rename 两步完成，理论上仍有极端交错窗口（最终对抗未能复现）；真正的无窗口 CAS 需要 fcntl/flock 类 OS 原语。
+
+### `U-46` MCP HTTP `close()` 不中断在途请求（GitHub #155）✅ 已修（2026-12-08）
+
+**报障形态**：本地 HTTP server 写半截 body 后挂住；`McpHttpClient.listTools()` 发起后约 30ms 调 `close()`，
+promise 仍等满 `timeoutMs` 才以「MCP HTTP 请求超时」reject，底层 fetch 的 signal 在 close 后仍是 `aborted:false`。
+
+**根因**：`exchange()` 与 `notifyVoid()` 每次请求各建一个 AbortController，但实例没有保存这些 controller；
+`close()` 只设置 `closed/opened` 标志，没有 abort 在途请求，也没有主动让对应 promise settle。
+
+**实现**：`McpHttpClient` 维护 `inflight: Set<AbortController>`；exchange/通知发起时注册、finally 注销；
+`close()` 遍历并 abort 全部在途 controller。abort 归因：`closed=true` ⇒ `MCP 已关闭`，否则才是超时。
+
+**判据与证据**：`packages/core/test/mcp/http.test.ts` 新增 7 条——close 后 `listTools()` 在 32ms 内 reject
+且 signal aborted；在途通知被 abort；同步 close；响应 body 挂住时 close；多路并发全 abort；超时后再 close 仍报超时；close 后 stateful `open()` 拒绝；SSE keep-alive 匹配后 reader.cancel 真调用。MCP 全套 7 文件 97/97 绿。
+`spec/mcp-client.md` 的 close 语义已同步。
