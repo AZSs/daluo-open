@@ -214,6 +214,181 @@ describe('分帧客户端 ↔ 载体', () => {
     pair.close()
   })
 
+  it('★ #149 同 ID 在途重发 ⇒ 协议 fail(duplicate-id)，只跑一次 fetch，并立即 abort 首请求', async () => {
+    const pair = createDuplexPair()
+    let calls = 0
+    let open = 0
+    const signals: AbortSignal[] = []
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async (request) => {
+        calls++
+        open++
+        signals.push(request.signal)
+        return new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => {
+            open--
+            reject(new DOMException('Aborted', 'AbortError'))
+          }, { once: true })
+        })
+      },
+    })
+    const 收到: ProtocolMessage[] = []
+    const 解 = new FrameDecoder()
+    const 裸 = await pair.right({
+      onData: (chunk) => {
+        for (const 帧 of 解.push(chunk)) 收到.push(decodeMessage(帧))
+      },
+      onClose: () => {},
+      onError: () => {},
+    })
+    await 裸.send(encodeFramedMessage({ type: 'hello', version: 1 }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'DUP', method: 'GET', path: '/slow' }))
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'DUP', method: 'GET', path: '/slow' }))
+    await 让()
+    expect(calls, '同 ID 在途第二次不能开第二个 fetch').toBe(1)
+    const dupFails = 收到.filter((m) => m.type === 'fail' && m.id === 'DUP')
+    expect(dupFails, '必须且只能明确回一次 fail').toHaveLength(1)
+    expect(dupFails[0]).toMatchObject({ type: 'fail', id: 'DUP', error: { code: 'duplicate-id' } })
+    expect(signals[0]?.aborted, '重复是协议错误：首请求必须被真正 abort，不能留下不可达 fetch').toBe(true)
+    expect(open, '不可留下未结算 fetch').toBe(0)
+    carrier.close()
+    await 让()
+    pair.close()
+  })
+
+  it('★ #149 旧请求已在流式输出时收到重复 ID：abort + cancel，不再漏旧 chunk/end', async () => {
+    const pair = createDuplexPair()
+    let calls = 0
+    let 旧流被取消 = false
+    const signals: AbortSignal[] = []
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async (request) => {
+        calls++
+        signals.push(request.signal)
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('旧块'))
+          },
+          cancel() { 旧流被取消 = true },
+        }), { status: 200 })
+      },
+    })
+    const 收到: ProtocolMessage[] = []
+    const 解 = new FrameDecoder()
+    const 裸 = await pair.right({
+      onData: (chunk) => {
+        for (const 帧 of 解.push(chunk)) 收到.push(decodeMessage(帧))
+      },
+      onClose: () => {},
+      onError: () => {},
+    })
+    await 裸.send(encodeFramedMessage({ type: 'hello', version: 1 }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'DUP-STREAM', method: 'GET', path: '/slow' }))
+    await 让(20)
+    expect(收到.filter((m) => m.type === 'chunk' && m.id === 'DUP-STREAM')).toHaveLength(1)
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'DUP-STREAM', method: 'GET', path: '/slow' }))
+    await 让(20)
+    expect(calls, '不能启动第二个 fetch').toBe(1)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(旧流被取消, '旧响应体必须被 cancel').toBe(true)
+    expect(收到.filter((m) => m.type === 'chunk' && m.id === 'DUP-STREAM'), '重复后不得再漏旧 chunk').toHaveLength(1)
+    expect(收到.filter((m) => m.type === 'end' && m.id === 'DUP-STREAM'), '重复后不得漏旧 end').toHaveLength(0)
+    expect(收到.filter((m) => m.type === 'fail' && m.id === 'DUP-STREAM')).toHaveLength(1)
+    carrier.close()
+    pair.close()
+  })
+
+  it('★ #149 首请求完成后允许复用同 ID（只拒绝**在途**重复）', async () => {
+    const pair = createDuplexPair()
+    let calls = 0
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async () => {
+        calls++
+        return new Response('ok', { status: 200 })
+      },
+    })
+    const 收到: ProtocolMessage[] = []
+    const 解 = new FrameDecoder()
+    const 裸 = await pair.right({
+      onData: (chunk) => {
+        for (const 帧 of 解.push(chunk)) 收到.push(decodeMessage(帧))
+      },
+      onClose: () => {},
+      onError: () => {},
+    })
+    await 裸.send(encodeFramedMessage({ type: 'hello', version: 1 }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'REUSE', method: 'GET', path: '/a' }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'REUSE', method: 'GET', path: '/b' }))
+    await 让()
+    expect(calls).toBe(2)
+    expect(收到.filter((m) => m.type === 'end' && m.id === 'REUSE')).toHaveLength(2)
+    carrier.close()
+    pair.close()
+  })
+
+  it('★ #149 cancel 后复用同 ID：旧请求迟到帧不污染新请求，close 仍 abort 新请求', async () => {
+    const pair = createDuplexPair()
+    let calls = 0
+    let 放行旧!: (r: Response) => void
+    const signals: AbortSignal[] = []
+    let 新流被取消 = false
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async (request) => {
+        calls++
+        signals.push(request.signal)
+        if (calls === 1) {
+          // 故意忽略 abort：验证出站帧靠身份守卫，而不是靠 fetch 自觉停止
+          return new Promise<Response>((resolve) => { 放行旧 = resolve })
+        }
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('新块'))
+            // 不 close：留着流验证 close 会 cancel
+          },
+          cancel() { 新流被取消 = true },
+        }), { status: 201 })
+      },
+    })
+    const 收到: ProtocolMessage[] = []
+    const 解 = new FrameDecoder()
+    const 裸 = await pair.right({
+      onData: (chunk) => {
+        for (const 帧 of 解.push(chunk)) 收到.push(decodeMessage(帧))
+      },
+      onClose: () => {},
+      onError: () => {},
+    })
+    await 裸.send(encodeFramedMessage({ type: 'hello', version: 1 }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'REUSE2', method: 'GET', path: '/old' }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'cancel', id: 'REUSE2' }))
+    await 让()
+    await 裸.send(encodeFramedMessage({ type: 'request', id: 'REUSE2', method: 'GET', path: '/new' }))
+    await 让()
+    // 旧 fetch 无视 abort，迟到 resolve：不得发 response_start(200)/end 污染新请求
+    放行旧(new Response('旧内容', { status: 200 }))
+    await 让(20)
+    const starts = 收到.filter((m) => m.type === 'response_start' && m.id === 'REUSE2')
+    expect(starts, '同 ID 只能有一套属于新请求的响应帧').toHaveLength(1)
+    expect(starts[0]).toMatchObject({ type: 'response_start', id: 'REUSE2', status: 201 })
+    expect(收到.filter((m) => m.type === 'end' && m.id === 'REUSE2'), '旧请求迟到不得发 end').toHaveLength(0)
+
+    carrier.close()
+    await 让()
+    expect(signals[1]?.aborted, 'close 必须 abort 新请求（身份清理不能删错条目）').toBe(true)
+    expect(新流被取消, 'close 也要 cancel 新响应体').toBe(true)
+    pair.close()
+  })
+
   it('★ 坏帧不崩载体：喂一段非法帧 ⇒ 传输被关掉（而不是进程炸）', async () => {
     const pair = createDuplexPair()
     const carrier = attachFramedCarrier(pair.left, {

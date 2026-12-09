@@ -62,7 +62,10 @@ export function attachFramedCarrier(工厂: ByteTransportFactory, options: Frame
   function 关(): void {
     if (已关) return
     已关 = true
-    for (const 项 of 在飞.values()) 项.控制器.abort()
+    for (const 项 of 在飞.values()) {
+      项.控制器.abort()
+      void 项.读?.cancel().catch(() => {})
+    }
     在飞.clear()
     void 连接
       .then((t) => t.close())
@@ -75,10 +78,15 @@ export function attachFramedCarrier(工厂: ByteTransportFactory, options: Frame
       .catch(() => 关())
   }
 
+  /** 只摘自己那一条：完成/失败的旧请求不得删掉同 id 的新条目。 */
+  function 摘除(id: string, 项: 在飞请求): void {
+    if (在飞.get(id) === 项) 在飞.delete(id)
+  }
+
   function 取消(id: string): void {
     const 项 = 在飞.get(id)
     if (项 === undefined) return
-    在飞.delete(id)
+    摘除(id, 项)
     项.控制器.abort()
     void 项.读?.cancel().catch(() => {})
   }
@@ -90,9 +98,21 @@ export function attachFramedCarrier(工厂: ByteTransportFactory, options: Frame
     headers?: Record<string, string>,
     body?: string,
   ): Promise<void> {
+    // 同一 id 只能有一个在途请求：重复是协议错误 ⇒ 先真正取消首请求，再回一次 fail。
+    // 只回 fail 不 abort 会留下一个不可达 fetch，且客户端会误以为原请求失败但服务端仍在跑。
+    const 前项 = 在飞.get(id)
+    if (前项 !== undefined) {
+      在飞.delete(id)
+      前项.控制器.abort()
+      void 前项.读?.cancel().catch(() => {})
+      发({ type: 'fail', id, error: { code: 'duplicate-id', message: `同一请求 id 已在途：${id}` } })
+      return
+    }
     const 控制器 = new AbortController()
     const 项: 在飞请求 = { 控制器 }
     在飞.set(id, 项)
+    /** 出站帧只能由「仍是当前条目且未取消」的请求发：防 cancel→复用 id 后旧请求污染新请求。 */
+    const 仍有效 = (): boolean => !控制器.signal.aborted && 在飞.get(id) === 项
 
     const init: RequestInit = {
       method,
@@ -106,18 +126,24 @@ export function attachFramedCarrier(工厂: ByteTransportFactory, options: Frame
     try {
       应答 = await options.fetch(new Request(`http://${options.authority}${path}`, init))
     } catch (错误) {
-      在飞.delete(id)
-      if (控制器.signal.aborted) return // 取消是正常路径，不回 fail
+      const 有效 = 仍有效()
+      摘除(id, 项)
+      if (!有效) return // 取消/替换是正常路径，不回 fail
       发({ type: 'fail', id, error: { code: 'fetch', message: 描述(错误) } })
       return
     }
 
+    if (!仍有效()) {
+      void 应答.body?.cancel().catch(() => {})
+      摘除(id, 项)
+      return
+    }
     发({ type: 'response_start', id, status: 应答.status, headers: 头表(应答.headers) })
 
     const 读 = 应答.body?.getReader()
     if (读 === undefined) {
-      在飞.delete(id)
-      发({ type: 'end', id })
+      if (仍有效()) 发({ type: 'end', id })
+      摘除(id, 项)
       return
     }
     项.读 = 读
@@ -125,14 +151,20 @@ export function attachFramedCarrier(工厂: ByteTransportFactory, options: Frame
     try {
       for (;;) {
         const { done, value } = await 读.read()
+        if (!仍有效()) {
+          void 读.cancel().catch(() => {})
+          摘除(id, 项)
+          return
+        }
         if (done) break
         if (value !== undefined && value.byteLength > 0) 发({ type: 'chunk', id, data: toBase64(value) })
       }
-      在飞.delete(id)
-      发({ type: 'end', id })
+      if (仍有效()) 发({ type: 'end', id })
+      摘除(id, 项)
     } catch (错误) {
-      在飞.delete(id)
-      if (控制器.signal.aborted) return // 同上：取消不回 fail
+      const 有效 = 仍有效()
+      摘除(id, 项)
+      if (!有效) return // 同上：取消不回 fail
       发({ type: 'fail', id, error: { code: 'stream', message: 描述(错误) } })
     }
   }
