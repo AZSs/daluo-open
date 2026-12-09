@@ -92,6 +92,52 @@ describe('飞书发送器', () => {
     await expect(创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl: 假 }).send({ conversationId: 'c', text: 'x' })).rejects.toThrow(/500/)
   })
 
+  it('★ #154 单个字形簇超过单条上限 ⇒ 显式失败，不发出超大段/不取 token', async () => {
+    const 巨型簇 = 'a' + '\u0301'.repeat(80_000) // 一个 grapheme，序列化后约 160KB
+    expect(() => 切片(巨型簇)).toThrow(飞书发送错误)
+    expect(() => 切片(巨型簇)).toThrow(/单个字形簇超长/)
+    // 边界簇：请求体约 149463B，已超 149000 但远小于 155000——防「把阈值放宽 6KB」的变异
+    const 边界簇 = 'a' + '\u0301'.repeat(74_700)
+    expect(() => 切片(边界簇)).toThrow(/单个字形簇超长/)
+    // 前面已有长文本时，内嵌巨型簇也必须整段预计算并失败，不能先把前缀发出去
+    expect(() => 切片('x'.repeat(160_000) + 巨型簇)).toThrow(/单个字形簇超长/)
+    const 假 = 假fetch(() => ({ code: 0, tenant_access_token: 't', expire: 7200 }))
+    const 发送 = 创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl: 假.fetchImpl })
+    await expect(发送.send({ conversationId: 'c', text: 巨型簇 })).rejects.toBeInstanceOf(飞书发送错误)
+    expect(假.记录, '不可安全切分时必须在取 token / 发请求之前失败').toHaveLength(0)
+  })
+
+  it('★ #154 按最终 HTTP body 计费：引号/反斜杠密集文本每段都不超上限', async () => {
+    const 文本 = '"\\'.repeat(40_000)
+    const 片 = 切片(文本, 'oc_123')
+    expect(片.length).toBeGreaterThan(1)
+    for (const 段 of 片) {
+      const body = JSON.stringify({ receive_id: 'oc_123', msg_type: 'text', content: JSON.stringify({ text: 段 }) })
+      expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(单条上限字节)
+    }
+    expect(片.join('')).toBe(文本)
+    const 假 = 假fetch(() => ({ code: 0, tenant_access_token: 't', expire: 7200 }))
+    await 创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl: 假.fetchImpl, 段间隔Ms: 0 })
+      .send({ conversationId: 'oc_123', text: 文本 })
+    const 消息体 = 假.记录.filter((r) => r.url.includes('/im/v1/messages'))
+    expect(消息体.length).toBe(片.length)
+    for (const r of 消息体) expect(Buffer.byteLength(String(r.init.body), 'utf8')).toBeLessThanOrEqual(单条上限字节)
+  })
+
+  it('★ 多段发送中途失败 ⇒ 错误写明已发 N/M 段（不假装整条成功）', async () => {
+    let 消息序号 = 0
+    const 文本 = 'ü'.repeat(80_000)
+    const 片数 = 切片(文本, 'c').length
+    expect(片数).toBeGreaterThan(1)
+    const 假 = 假fetch((url) => {
+      if (url.includes('tenant_access_token')) return { code: 0, tenant_access_token: 't', expire: 7200 }
+      消息序号 += 1
+      return 消息序号 === 1 ? { code: 0 } : { code: 230025, msg: 'content too large' }
+    })
+    await expect(创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl: 假.fetchImpl, 段间隔Ms: 0 }).send({ conversationId: 'c', text: 文本 }))
+      .rejects.toThrow(new RegExp(`已发出 1/${String(片数)} 段`))
+  })
+
   it('★ 超长文本按 UTF-8 字节切、不切坏多字节字符', () => {
     const 长 = 'ü'.repeat(80_000)  // 160000 字节 > 上限
     const 片 = 切片(长)

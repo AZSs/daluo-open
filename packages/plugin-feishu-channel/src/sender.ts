@@ -9,29 +9,50 @@
  */
 import type { ChannelAdapter } from '@daluo/channel'
 
-/** 单条消息的 text 内容上限（字节）。留 1KB 余量给 `{"text":…}` 的包裹。 */
+/** 单条消息的 **HTTP 请求体**上限（字节）。留余量给平台真实 150 KB 上限。 */
 export const 单条上限字节 = 149_000
 
 const 编码 = new TextEncoder()
 
 /** 按 UTF-8 字节边界切片（不切坏多字节字符）。空串 ⇒ 空数组。 */
-export function 切片(text: string): string[] {
+export function 切片(text: string, receiveId = ''): string[] {
   if (text === '') return []
   const 片: string[] = []
   let 当前 = ''
-  let 当前字节 = 0
+  const 请求体字节 = (段: string): number =>
+    编码.encode(JSON.stringify({ receive_id: receiveId, msg_type: 'text', content: JSON.stringify({ text: 段 }) })).length
+  const 空包裹字节 = 请求体字节('')
+  let 当前字节 = 空包裹字节
+  const 推段 = (): void => {
+    if (当前 === '') return
+    const 实际字节 = 请求体字节(当前)
+    if (实际字节 > 单条上限字节) {
+      throw new 飞书发送错误(
+        `分段请求体超长（${String(实际字节)} 字节 > 单条上限 ${String(单条上限字节)} 字节），拒绝发送`,
+      )
+    }
+    片.push(当前)
+    当前 = ''
+    当前字节 = 空包裹字节
+  }
   for (const 字 of 字形簇(text)) {
     // 上限按**序列化后**的字节算：真正发出去的是 `JSON.stringify({text})`，转义密集的文本会更长
-    const 字节 = 编码.encode(JSON.stringify({ text: 字 })).length - 编码.encode(JSON.stringify({ text: '' })).length
-    if (当前字节 + 字节 > 单条上限字节 && 当前 !== '') {
-      片.push(当前)
-      当前 = ''
-      当前字节 = 0
+    const 单簇请求体字节 = 请求体字节(字)
+    const 字节 = 单簇请求体字节 - 空包裹字节
+    /**
+     * 单个字形簇本身已超限 ⇒ 不能再按 grapheme 安全切（切开会破坏组合音标 / ZWJ emoji），
+     * 也不能硬发超大请求。显式失败，且发生在取 token / 发请求之前。
+     */
+    if (单簇请求体字节 > 单条上限字节) {
+      throw new 飞书发送错误(
+        `单个字形簇超长（请求体多 ${String(字节)} 字节 > 单条上限 ${String(单条上限字节)} 字节），无法安全切分，拒绝发送`,
+      )
     }
+    if (当前字节 + 字节 > 单条上限字节 && 当前 !== '') 推段()
     当前 += 字
     当前字节 += 字节
   }
-  if (当前 !== '') 片.push(当前)
+  推段()
   return 片
 }
 
@@ -112,7 +133,7 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
 
   return {
     async send(to) {
-      const 片 = 切片(to.text)
+      const 片 = 切片(to.text, to.conversationId)
       if (片.length === 0) throw new 飞书发送错误('要发送的文本是空的（空串不该发出去）')
       let 已发 = 0
       try {
