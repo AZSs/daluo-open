@@ -157,6 +157,7 @@
 | `U-54` | **同名 basename 的工作区切换 500**（GitHub #147：第二个 `same` 登记时 title 冲突，合法目录切不过去） | P1 | 小 | ✅ 2026-12-08（根因：`POST /workspace` 用 basename 当全局唯一 title，`WorkspaceLog.create` 重名拒。修法：`uniqueWorkspaceTitle` 冲突时派生 `same (父目录)`/`same (2)`；`ensureRegistered` 与切根共用；`createWorkspaceWithUniqueTitle` 对并发标题冲突重新 restore 重试。判据：同 basename 切换 200 且标题/菜单名/头部名唯一；已有同名条目仍可切；并发登记两个同名根都落表；空白目录名归一；改名后 GET/select 显示名一致；active 占位在已登记后回真实 id/title；workspace 面 51/51；`spec/settings.md`；`postmortem/0031`） |
 | `U-55` | **并发工作区写交错：注销当前根 / rename+unregister 500**（GitHub #146 复审） | P1 | 小 | ✅ 2026-12-08（根因：unregister 的 entry/当前根检查是锁外快照，select/rename 与注册表写不串行；rename 失败也未映射。修法：按注册表文件的**可重入全局写链**覆盖四条写路由 + `GET /workspaces`/`GET /sessions` 自动登记；rename/unregister 失败重读最新注册表，已消失⇒404，重名⇒409，锁超时⇒409。判据：并发注销一个 200/一个 404；当前根 409；select+unregister 不注销当前根；rename+unregister 不 500；自动登记与 rename 并发只许 200/409；锁占用 409 busy；workspace 面 57/57；`spec/workspace.md`；`postmortem/0032`） |
 | `U-56` | **并发 forget 双写 invalidate**（GitHub #145：两个进程都通过锁外校验，锁内追平后不复查，重复封口同一 key） | P1 | 小 | ✅ 2026-12-08（根因：`forget` 的存在/人格/current/取代目标校验都在锁外；锁内只追平算 seq 就 append。修法：四项校验抽成闭包，锁外快速失败 + 锁内追平后强制复验。判据：双实例+手动锁屏障并发 forget ⇒ 仅一个成功、另一个报已失效、日志仅一条 invalidate；memory 213/213；`spec/a4-memory.md`；`postmortem/0033`） |
+| `U-57` | **真实多进程记忆锁重复 seq**（GitHub #144：8 个 Node 子进程并发写同一 memory.jsonl，偶发 seq 重复） | P1 | 小 | ✅ 2026-12-08（根因双层：①手写 `open(wx)+mtime` 陈旧锁接管会误删活锁；②`restore()` 先读日志、后 stat 记水位，读期间追加会让下一次追平误判已同步。修法：记忆锁改用 `withFileLock`（owner token/进程身份/原子接管/只删自己锁，等待 5s）；`loadEventLines` 返回**本次读快照实际覆盖字节**（残行修复时=有效前缀），`MemoryLog`/`WorkspaceLog` 的 restore/追平都用水位。判据：活 pid 老 mtime 不接管；restore/refresh 读后追加、残行等长回填三种确定性竞态 + BOM+残行水位精度；8 个真 Node 子进程各写 10 条 ⇒ seq 1..80 唯一连续；memory 219/219；`spec/a4-memory.md`；`postmortem/0034`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3440,3 +3441,22 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 **判据与证据**：`packages/memory/test/memory.test.ts` 新增一条双实例 + 手动锁屏障的确定性并发判据：
 两个 `forget()` 都先在锁外排队，释放锁后只有一个 fulfilled、另一个 reject（含“已失效”），重开日志只有
 一条 `memory/invalidate`。memory 全套 213/213，`spec/a4-memory.md` 并发边界同步。
+
+### `U-57` 真实多进程记忆锁重复 seq（GitHub #144）✅ 已修（2026-12-08）
+
+**报障形态**：8 个真实独立 Node 子进程各写 10 条 `memory/write`，50 轮压力中偶发 `seq` 重复
+（如 1,2,3,4,4,5…），80 条 key 都在但唯一序号不变量已破。
+
+**根因（两层）**：①记忆日志自己实现 `open(<file>.lock,'wx') + mtime` 锁，陈旧判定只按 mtime、接管
+直接 unlink，活锁持有者最后又无条件 unlink 同路径锁——可能误删活锁并级联双持；②即使锁正确，
+`restore()` 先读日志、后 stat 记 `已知字节`，读期间别的进程追加会被算进水位但不在 events 里，
+下一次 `追平盘上()` 误判已同步，按旧末条算 seq。
+
+**实现**：`带记忆锁` 改为复用 core 的 `withFileLock`：owner token + 进程启动标识 + 原子接管目录，
+只删自己那把锁；活进程永不按 mtime 误接管；等待上限 5s。`loadEventLines` 增 `onSnapshot(bytes)`：无残行=读到的字节，残行=截断后的有效前缀。`MemoryLog`/`WorkspaceLog`
+的 restore/追平水位都用这个值；追加或截断都会让下一次 `当前.size !== 已知字节` 并重放。
+
+**判据与证据**：新增三条——`concurrency.test.ts`：活 pid 的锁即使 mtime 超 10s 也不接管；8 个真实
+Node 子进程各写 10 条，80 条事件 `seq=1..80` 唯一连续、80 个 key 齐全（连跑 5 轮全绿）。
+`restore-race.test.ts`：三条确定性竞态——restore 读后追加 ⇒ seq 1,2,3；refresh 重放期间追加 ⇒ seq 1..4；
+残行修复后等长回填 ⇒ seq 1..4。memory 全套 218/218，`spec/a4-memory.md` 同步锁与水位语义。

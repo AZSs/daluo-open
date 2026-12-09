@@ -252,10 +252,14 @@ export class WorkspaceLog {
 
   /** 从磁盘恢复（不存在 → 空注册表；存在 → 全量重放 fold）。 */
   static async restore(file: string): Promise<WorkspaceLog> {
-    // 与注册表同一纪律：读侧容忍残行后立即截断，避免下次 append 把它变成中间坏行
-    const events = await loadEventLinesRepairing(file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
+    // 水位来自这次读快照实际覆盖的字节；读前/读后 stat 都会在追加或残行修复时产生错配。
+    let 快照字节 = 0
+    const events = await loadEventLinesRepairing(file, (raw) => WorkspaceEvent.parse(raw), {
+      label: 'workspace',
+      onSnapshot: (bytes) => { 快照字节 = bytes },
+    })
     const log = new WorkspaceLog(file, events, foldWorkspaceRegistry(events))
-    log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
+    log.已知字节 = 快照字节
     return log
   }
 
@@ -351,14 +355,17 @@ export class WorkspaceLog {
    * 且 `findByRoot` 看不到别的进程刚登记的项（幂等判定失效）。
    */
   private async 追平盘上(): Promise<void> {
-    const st = await stat(this.file).catch(() => undefined)
-    if (st === undefined || st.size === this.已知字节) return
-    const events = await loadEventLinesRepairing(this.file, (raw) => WorkspaceEvent.parse(raw), { label: 'workspace' })
+    const 当前 = await stat(this.file).catch(() => undefined)
+    if (当前 === undefined || 当前.size === this.已知字节) return
+    let 快照字节 = this.已知字节
+    const events = await loadEventLinesRepairing(this.file, (raw) => WorkspaceEvent.parse(raw), {
+      label: 'workspace',
+      onSnapshot: (bytes) => { 快照字节 = bytes },
+    })
     this.events.length = 0
     this.events.push(...events)
     this.current = foldWorkspaceRegistry(events)
-    // 读后重新 stat：残行修复会让文件变小，用修复前的 st.size 会多一次无谓全量重读
-    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? 0
+    this.已知字节 = 快照字节
   }
 
   /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */

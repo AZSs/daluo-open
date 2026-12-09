@@ -89,6 +89,8 @@ export interface LoadEventLinesOptions {
   tolerateTornTail?: boolean
   /** 截断发生时的回调（供上层提示/记录——不静默吞）。 */
   onTruncated?: (info: TornTailInfo) => void
+  /** 本次读快照实际覆盖的字节数（残行被截掉时 = 有效前缀，不是读前文件大小）。 */
+  onSnapshot?: (bytes: number) => void
 }
 
 /** 读全部事件行（版本头剥离 + 宽容空行 + 超版本 fail loud；ENOENT → []；损坏行 → throw）。 */
@@ -97,15 +99,19 @@ export async function loadEventLines<T>(
   parse: (raw: Record<string, unknown>) => T,
   options: LoadEventLinesOptions,
 ): Promise<T[]> {
-  let text: string
+  let raw: string
   try {
-    // 剥首行 BOM（issue #26）：记忆/工作区日志与会话日志同一格式，同一类塌陷。
-    text = stripBOM(await readFile(file, 'utf8'))
+    raw = await readFile(file, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
+  // 剥首行 BOM（issue #26）：记忆/工作区日志与会话日志同一格式，同一类塌陷。
+  const text = stripBOM(raw)
   const lines = text.split('\n')
+  // 默认快照水位 = 本次实际读到的文件字节数；若末行是 torn tail，会改成有效前缀的字节数。
+  const BOM字节 = Buffer.byteLength(raw, 'utf8') - Buffer.byteLength(text, 'utf8')
+  let snapshotBytes = Buffer.byteLength(raw, 'utf8')
   let startIdx = 0
   const firstLine = lines[0]
   if (firstLine !== undefined) {
@@ -142,6 +148,8 @@ export async function loadEventLines<T>(
       // 仅**末行**且**前面已有成功解析的事件**（崩溃锚点）才容忍——
       // 崩溃残行必然追加在完整日志之后；整个文件都不是 JSON（如 `not-json`）是真损坏，必须暴露。
       if (tolerate && i === lastContentIdx && events.length > 0) {
+        // 快照只到残行前一行的换行为止：repairTornTail 也会把文件截到这个位置。
+        snapshotBytes = BOM字节 + (i === 0 ? 0 : Buffer.byteLength(lines.slice(0, i).join('\n') + '\n', 'utf8'))
         options.onTruncated?.({
           file,
           line: i + 1,
@@ -158,6 +166,7 @@ export async function loadEventLines<T>(
       throw new Error(`corrupt ${options.label} log at ${file}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+  options.onSnapshot?.(snapshotBytes)
   return events
 }
 
