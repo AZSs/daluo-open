@@ -148,6 +148,7 @@
 | `U-45` | **侧文件并发局部更新互相覆盖**（GitHub #132/#131/#130：并发 `/settings` 丢键、`/reminders` 丢提醒、`/read-position` 丢读位） | P0 | 中 | ✅ 2026-12-08（根因：三处都是「读整份 JSON → 改一块 → 原子替换整份」；原子写只防半截、不防丢更新。修法：core 文件锁原语 `withFileLock(file)` = 进程内 `byKey` + 跨进程 `<file>.lock` + 同 async 上下文重入；`updateSettings(file, mutate)` 统一收口所有 settings 写点（server 路由 + CLI persona/auth/权限/TUI），reminders/read-position 也进同一锁；锁超时映射 409 `busy`；锁键向上找最近存在祖先 realpath、坏锁超 10s 清理、陈旧锁接管改 `<lock>.takeover` 原子互斥 + 复核原文。判据：真 HTTP 并发 6 路 settings / 6 条 reminders / 6 个 read-position 全保留；`/settings` × `/sessions/order` 交叉写者不互抹；跨进程计数器 2×10 次 ++ 最终 20；4 进程 updateSettings 各 10 次最终 40；预置陈旧锁 + 12 进程并发接管两轮各 12；软链/真身/缺失父目录共用锁；DELETE/ack 并发不互抹；既有 server/CLI 回归全绿；`spec/settings.md`、`spec/web-desktop-shell.md`；`postmortem/0022`） |
 | `U-46` | **MCP HTTP `close()` 不中断在途请求**（GitHub #155：close 后 `listTools()` 仍等满 timeout） | P1 | 小 | ✅ 2026-12-08（根因：`McpHttpClient.exchange/notifyVoid` 每请求建 AbortController 但实例不保存，close 只置 `closed/opened`。修法：实例维护 `inflight` Set，close 一次性 abort 全部 exchange/通知；`AbortSignal.reason` 归因，超时后 close 不会误报已关闭；body/SSE reader 也走可中止包装；open 续体前复核 closed。判据：close 后 32ms 内 reject、signal aborted、错误含「MCP 已关闭」；通知同样被 abort；同步 close、body 挂流、多并发、timeout-then-close、close 后 stateful open、SSE reader cancel 全有判据；MCP 全套 97/97；`spec/mcp-client.md`；`postmortem/0023`） |
 | `U-47` | **飞书单个超大 grapheme 绕过消息字节上限**（GitHub #154：一个组合音标簇 160KB 仍作为一段发出） | P1 | 小 | ✅ 2026-12-08（根因：`切片()` 只在 grapheme 之间 flush，没有检查单簇自身是否已超 `单条上限字节`。修法：按**最终 HTTP 请求体**计费（含 `receive_id/msg_type/content` 二次转义）；逐簇算贡献，单簇超限或 flush 段超限都抛 `飞书发送错误`；`send()` 在取 token 前失败。判据：巨型/边界组合簇抛错、前缀后接巨型簇整段拒绝、`send()` 零请求；引号/反斜杠密集文本每段最终 body ≤149000；多段中途失败文案保留已发 N/M；plugin-feishu 59/59；`spec/im-channels.md`；`postmortem/0024`） |
+| `U-48` | **飞书重复事件把成功回复计数放大**（GitHub #153：同 event_id 重推被去重，却仍 `计数.回复++`） | P1 | 小 | ✅ 2026-12-08（根因：`plugin.ts` 对每个 resolve 的 `桥.处理()` 都计回复，忽略重复也 resolve。修法：状态计数新增 `重复`，按返回 kind **穷尽分流**：已回复→回复、已拒绝→忽略、已忽略重复→重复；重复不计回复也不刷新快照。判据：同 event_id 投两次 ⇒ 模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单 ⇒ 回复 0、忽略 1；失败 ⇒ 回复 0、失败 1；plugin-feishu 62/62；`spec/im-channels.md`；`postmortem/0025`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3286,3 +3287,16 @@ promise 仍等满 `timeoutMs` 才以「MCP HTTP 请求超时」reject，底层 f
 
 **判据与证据**：`packages/plugin-feishu-channel/test/sender.test.ts` 新增 3 条（巨型/边界组合簇与内嵌巨型簇切片抛错、send 零请求；引号/反斜杠密集文本每段最终 body ≤149000；多段中途失败写明已发 N/M）；既有「超长普通文本分片且拼接无损」保持绿；plugin-feishu 全套 59/59。
 `spec/im-channels.md` 验收第 9 条改为「单簇超限显式失败」。
+
+### `U-48` 飞书重复事件把成功回复计数放大（GitHub #153）✅ 已修（2026-12-08）
+
+**报障形态**：同一 `event_id` / `message_id` 的飞书事件投两次，模型只跑一次、只回投一条，但状态页报
+`{收到:2,忽略:0,失败:0,回复:2}`。重复事件被正确去重，却被计成一次成功回复。
+
+**根因**：`plugin.ts` 对每个 resolve 的 `桥.处理()` 都 `.then(() => 计数.回复++)`；`飞书桥.处理()`
+对重复事件正常 resolve `{kind:'已忽略重复'}`，调用方丢掉了结果 kind。
+
+**实现**：状态计数新增 `重复`；`.then((结果) => ...)` 按 kind **穷尽 switch**——`已回复` 才计回复并刷新快照；`已拒绝` 计忽略（模型没跑、只发拒绝文案）；`已忽略重复` 只计重复。三处状态初始化（坏配置/关闭/正常）都补 `重复:0`。
+
+**判据与证据**：`packages/plugin-feishu-channel/test/plugin.test.ts` 新增三条——同 `event_id` 重推：模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单：模型 0 次、仍回投拒绝文案、计数 `{收到:1,回复:0,忽略:1,重复:0,失败:0}`；`/chat` 抛错：失败 1、回复 0。plugin-feishu 全套 62/62。
+`spec/im-channels.md` 的状态计数说明同步为五字段。
