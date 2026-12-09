@@ -132,6 +132,8 @@ export class PopoLongConnection {
   private lastError = ''
   private robotUidFromToken = ''
   private readonly seen = new Map<string, true>()
+  /** 正在处理中的 messageId → 本次 onEvent 的结算 promise。 */
+  private readonly inFlight = new Map<string, Promise<void>>()
 
   constructor(deps: LongConnectionDeps) {
     this.deps = deps
@@ -339,13 +341,12 @@ export class PopoLongConnection {
       return
     }
     const id = typeof envelope.messageId === 'string' ? envelope.messageId : ''
-    if (id !== '') {
-      if (this.seen.has(id)) return
-      this.seen.set(id, true)
-      if (this.seen.size > DEDUP_LIMIT) {
-        const oldest = this.seen.keys().next().value
-        if (oldest !== undefined) this.seen.delete(oldest)
-      }
+    // 已成功处理过的 ID 可直接短路；但**畸形/过期/解密失败的首帧绝不能提前入集合**（#151）。
+    if (id !== '' && this.seen.has(id)) {
+      const 在途 = this.inFlight.get(id)
+      // 首帧还在处理中：先不并发重入；若它最终失败，再把这次重推补跑一次。
+      if (在途 !== undefined) void 在途.catch(() => this.handleMessage(body))
+      return
     }
     const timestamp = Number(envelope.timestamp ?? 0)
     if (timestamp > 0 && Date.now() - timestamp > MAX_MESSAGE_AGE_MS) {
@@ -357,15 +358,42 @@ export class PopoLongConnection {
       安全日志(this.deps.logger, 'warn', '事件解密失败：检查 aesKey 是否为 32 字符、与机器人后台一致')
       return
     }
-    try {
-      const result = this.deps.onEvent(event)
-      if (result !== undefined && typeof result.catch === 'function') {
-        result.catch((error: unknown) => {
-          安全日志(this.deps.logger, 'warn', `事件处理失败：${error instanceof Error ? error.message : String(error)}`)
-        })
+    if (id !== '') {
+      // 到这里才是「成功解码且未过期」：合法重推此后才应被去重。
+      this.seen.set(id, true)
+      if (this.seen.size > DEDUP_LIMIT) {
+        const oldest = this.seen.keys().next().value
+        if (oldest !== undefined) this.seen.delete(oldest)
       }
+    }
+    let result: void | Promise<void>
+    try {
+      result = this.deps.onEvent(event)
     } catch (error) {
+      // 处理失败 ≠ 成功处理过：释放 ID，让平台的 at-least-once 重推有机会再来
+      if (id !== '') this.seen.delete(id)
       安全日志(this.deps.logger, 'warn', `事件处理抛错：${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    if (id !== '') {
+      const 本次 = Promise.resolve(result).then(
+        () => {
+          if (this.inFlight.get(id) === 本次) this.inFlight.delete(id)
+        },
+        (error: unknown) => {
+          if (this.inFlight.get(id) === 本次) this.inFlight.delete(id)
+          this.seen.delete(id)
+          安全日志(this.deps.logger, 'warn', `事件处理失败：${error instanceof Error ? error.message : String(error)}`)
+          throw error
+        },
+      )
+      this.inFlight.set(id, 本次)
+      // 没有重推等待者时也不能留下 unhandled rejection；真正的重推由上面的 catch 再接一次。
+      void 本次.catch(() => undefined)
+    } else if (result !== undefined && typeof result.catch === 'function') {
+      result.catch((error: unknown) => {
+        安全日志(this.deps.logger, 'warn', `事件处理失败：${error instanceof Error ? error.message : String(error)}`)
+      })
     }
   }
 }
