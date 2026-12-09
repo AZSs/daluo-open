@@ -173,7 +173,7 @@ withModel 真换一次跟变 + 换回还原、坏条目抛；变异 3 条（`.sc
    - `listTools` / `callTool` **每次调用各自新建一次会话**：`initialize` → `notifications/initialized` → 该请求。
    - 会话 id 只在本次调用内传播（显式参数传给 `exchange`/`notifyVoid`），**不写回实例**
      ——「不跨调用复用」是结构性的，不靠调用方自觉。`initialize` 也**不带**上一次的 `Mcp-Session-Id`。
-   - `open()` 在无状态模式是 no-op（没有可复用的会话）；`close()` 只置 `closed`。
+   - `open()` 无状态 = no-op；`close()` 置 `closed` + abort 在途请求/通知。
    - **不发 DELETE 终止会话**：无状态语义下 server 通常会话为零或自有过期；本仓不为它多造一条协议面。
      会话清理是 server 侧职责（边界如实记）。
    - 判据（`packages/core/test/mcp/http.test.ts`）：两次 `callTool` ⇒ 2 次 `initialize`、两次 `tools/call`

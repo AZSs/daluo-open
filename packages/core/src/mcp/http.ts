@@ -47,6 +47,20 @@ interface Exchange {
 
 /** streamable-http 协议版本（stdio 用 2024-11-05，各自常量不统一）。 */
 const PROTOCOL_VERSION = '2025-03-26'
+const 关闭原因 = Symbol('MCP 已关闭')
+
+/** 让「读 body/SSE reader」也能被 close 的 signal 中止（注入 fetch / 某些实现不把 abort 传给流）。 */
+function 可中止<T>(任务: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const 中止 = (): void => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    if (signal.aborted) { 中止(); return }
+    signal.addEventListener('abort', 中止, { once: true })
+    void 任务.then(
+      (值) => { signal.removeEventListener('abort', 中止); resolve(值) },
+      (错误) => { signal.removeEventListener('abort', 中止); reject(错误) },
+    )
+  })
+}
 
 export class McpHttpClient implements McpRpcClient {
   private readonly cfg: McpHttpConfig
@@ -56,6 +70,8 @@ export class McpHttpClient implements McpRpcClient {
   private opening: Promise<void> | undefined
   private sessionId: string | undefined
   private closed = false
+  /** 在途 exchange / notify 的 AbortController：close() 一次性 abort，不等各自 timeout。 */
+  private readonly inflight = new Set<AbortController>()
   private nextId = 1
   /**
    * 运行时附加 header（`setRuntimeHeaders` 整体替换）。
@@ -90,6 +106,7 @@ export class McpHttpClient implements McpRpcClient {
         capabilities: {},
         clientInfo: { name: 'daluo', version: '0.1.0' },
       })
+      if (this.closed) throw new Error('MCP 已关闭')
       if (ex.sessionHeader) this.sessionId = ex.sessionHeader
       const pv = (ex.result as { protocolVersion?: string } | null)?.protocolVersion
       if (pv && pv !== PROTOCOL_VERSION) this.log(`[warn] server protocolVersion=${pv}（client 用 ${PROTOCOL_VERSION}，接受不硬拒）`)
@@ -127,10 +144,12 @@ export class McpHttpClient implements McpRpcClient {
     )
   }
 
-  /** 关连接（标记 closed；在飞请求靠各自 AbortController 由超时/取消终止）。 */
+  /** 关连接：标记 closed 并**立即 abort 所有在途 HTTP exchange/通知**。 */
   close(): void {
     this.closed = true
     this.opened = false
+    for (const controller of this.inflight) controller.abort(关闭原因)
+    this.inflight.clear()
   }
 
   /**
@@ -181,6 +200,8 @@ export class McpHttpClient implements McpRpcClient {
      * 通知是 best-effort：超时/失败**只记日志、继续**（stateful 那条 `void` 发后不管，同一个语义）。
      */
     const controller = new AbortController()
+    this.inflight.add(controller)
+    if (this.closed) controller.abort() // close 与 add 的竞态：加入后必须复核
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     try {
       const response = await this.doFetch(this.cfg.url, {
@@ -196,12 +217,13 @@ export class McpHttpClient implements McpRpcClient {
         signal: controller.signal,
       })
       // 读掉 body（防连接不释放）；结果一律忽略
-      await response.text().catch(() => '')
+      await 可中止(response.text(), controller.signal).catch(() => '')
     } catch (error) {
       // best-effort——通知失败不影响会话（部分 server 不依赖 initialized）
       this.log(`[warn] ${method} 通知失败（忽略）：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       clearTimeout(timer)
+      this.inflight.delete(controller)
     }
   }
 
@@ -222,6 +244,8 @@ export class McpHttpClient implements McpRpcClient {
     const sessionId = opts.sessionId === null ? undefined : (opts.sessionId ?? this.sessionId)
     const runtimeHeaders = this.runtimeHeaders // 发起时快照（set 换对象，不影响在途）
     const controller = new AbortController()
+    this.inflight.add(controller)
+    if (this.closed) controller.abort() // close 与 add 的竞态：加入后必须复核
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     try {
       const response = await this.doFetch(this.cfg.url, {
@@ -246,20 +270,22 @@ export class McpHttpClient implements McpRpcClient {
       }
       const ctype = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
       const result =
-        ctype === 'text/event-stream' ? await this.readSseResult(response, id) : await this.readJsonResult(response)
+        ctype === 'text/event-stream' ? await this.readSseResult(response, id, controller.signal) : await this.readJsonResult(response, controller.signal)
       return { result, sessionHeader }
     } catch (error) {
       if (controller.signal.aborted) {
+        if (controller.signal.reason === 关闭原因) throw new Error('MCP 已关闭')
         throw new Error(`MCP HTTP 请求超时（${this.timeoutMs}ms）：${method}`)
       }
       throw error
     } finally {
       clearTimeout(timer)
+      this.inflight.delete(controller)
     }
   }
 
-  private async readJsonResult(response: Response): Promise<unknown> {
-    const text = await response.text()
+  private async readJsonResult(response: Response, signal: AbortSignal): Promise<unknown> {
+    const text = await 可中止(response.text(), signal)
     const trimmed = text.trim()
     if (!trimmed) throw new Error('MCP HTTP：空响应（server 可能需 session 初始化或把请求当 notification）')
     let msg: { result?: unknown; error?: { code: number; message: string } }
@@ -273,7 +299,7 @@ export class McpHttpClient implements McpRpcClient {
   }
 
   /** 读 SSE 响应体，扫 data: 行，找到本请求 id 的 JSON-RPC → resolve；[DONE]/[heartbeat]/注释忽略。 */
-  private async readSseResult(response: Response, wantId: number): Promise<unknown> {
+  private async readSseResult(response: Response, wantId: number, signal: AbortSignal): Promise<unknown> {
     if (!response.body) throw new Error('MCP HTTP：SSE 响应无 body')
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -282,7 +308,7 @@ export class McpHttpClient implements McpRpcClient {
     let found = false
     try {
       for (;;) {
-        const { done, value } = await reader.read()
+        const { done, value } = await 可中止(reader.read(), signal)
         if (done) break
         buf += decoder.decode(value, { stream: true })
         let idx: number
