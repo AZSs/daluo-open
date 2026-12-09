@@ -153,6 +153,7 @@
 | `U-50` | **POPO 畸形事件消耗 messageId，合法重试被去重丢弃**（GitHub #151：畸形首帧占 ID，后续同 ID 合法重推零回调） | P1 | 小 | ✅ 2026-12-08（根因：`handleMessage()` 先 `seen.set(id)` 再做 timestamp/解密校验。修法：入口只做 `seen.has` 短路；过期/解密失败直接 return；成功解码且未过期后才入集合；onEvent 同步抛错/异步 reject 时删掉 ID；处理中同 ID 重推挂在 `inFlight` promise 上，首个失败后自动补跑一次。判据：畸形/过期首帧后同 ID 合法重推各回调 1 次；onEvent 失败后同 ID 重试成功；处理中重推在首帧失败后补跑；成功后同 ID 再推仍去重；plugin-popo 93/93；`spec/popo-channel.md`；`postmortem/0027`） |
 | `U-51` | **POPO 迟到回复在 `/new` 后恢复旧会话绑定**（GitHub #150：`/new` 清空后旧回合 resolve 又 `put` 旧 logFile） | P1 | 小 | ✅ 2026-12-08（根因：`/new` 绕过队列立刻 remove 绑定，但 `process()` 回合结束无条件 `state.put`。修法：每会话 generation；process 捕获代际，`/new` 先递增再 remove，写绑定前后复核代际，变了就跳过/回滚删除；`/new` 期间用 `cleared` 隐藏旧内存绑定，立即 stopWatch + 清 pending，watcher 回调校验 generation。判据：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；remove 未落盘时新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题；plugin-popo 96/96；`postmortem/0028`） |
 | `U-52` | **protocol 重复请求 ID 覆盖在途 carrier 工作**（GitHub #149：同 ID 第二个 request 覆盖 `在飞`，首 fetch 失去取消路径且响应歧义） | P1 | 小 | ✅ 2026-12-08（根因：`跑一次()` 无条件 `在飞.set(id)`。修法：入口检测同 ID 在途 ⇒ **先 abort 首请求**再回一次 `fail(duplicate-id)`，不启动第二个 fetch；所有清理点按条目身份守卫，只删自己；所有出站帧先校验「未取消且 map 仍是自己」；完成后允许复用 ID。判据：重复在途只 1 次 fetch、首请求立即 abort、只回一次 duplicate-id；完成后同 ID 可复用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；流式旧请求遇重复后不再漏 chunk/end；protocol 35/35；`spec/framed-transport.md`；`postmortem/0029`） |
+| `U-53` | **并发插件开关静默丢更新**（GitHub #148：两个不同用户插件并发停用，后写覆盖前写） | P1 | 小 | ✅ 2026-12-08（生产修法已在 `3620047d` 统一收口到 `updateSettings`，本次补缺失的真 HTTP 并发回归：两个不同用户插件并发停用 ⇒ 响应 200、持久化 disabled 同时含两者、GET /plugins 两张卡都 disabled；响应 disabled 改从已提交设置重读；变异回锁外读改写必红；plugins 8/8；`postmortem/0030`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3368,3 +3369,18 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 
 **判据与证据**：`packages/protocol/test/client.test.ts` 新增 3 条——同 ID 在途重发只调用一次 fetch、首请求立即 abort、只回一次 `fail(duplicate-id)`；首请求完成后同 ID 可再次使用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；旧请求已在流式输出时遇重复 ID ⇒ abort+cancel，不再漏旧 chunk/end。protocol 全套 35/35。
 `spec/framed-transport.md` 的载体契约补上 `duplicate-id`。
+
+### `U-53` 并发插件开关静默丢更新（GitHub #148）✅ 已修（2026-12-08）
+
+**报障形态**：两个不同用户插件并发 `POST /plugins/toggle`，两个都 200，但持久化 `plugins.disabled` 只剩
+后一个 ID；页面下次装配把先停用的插件又装回来。
+
+**根因**：旧实现 `停用列表(file)` 在锁外读、改本地 Set、再 `saveSettings` 写回；两个请求读到同一旧数组，
+后写覆盖前写。原子替换只能防半截文件，防不了丢更新。
+
+**实现**：生产修复已在 `3620047d` 把 `plugins.disabled` 的读改写整段收进 `updateSettings(file, ...)`；
+本次把响应里的 `disabled` 改为从 `updateSettings` 返回的**已提交设置**重读，并补一条真 HTTP 并发回归。
+该测试对旧形状做了变异验证：退回锁外读、延迟、写后，稳定红在 `Set{'two'} ≠ {'one','two'}`。
+
+**判据与证据**：`packages/server/test/plugins.test.ts` 新增「两个不同用户插件并发停用」：两个响应都 200、
+响应 union 含两者、settings 落盘含两者、GET /plugins 两张卡都 disabled。plugins 8/8 通过。

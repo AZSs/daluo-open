@@ -17,6 +17,7 @@ import { createDaluoServer } from '../src/server.ts'
  */
 
 const FIXTURE = join(import.meta.dirname, '../../../fixtures/plugins/bash-guard-switch.ts')
+const CLIENT_DEMO = join(import.meta.dirname, '../../../fixtures/plugins/client-demo.ts')
 
 const dirs: string[] = []
 const savedEnv = new Map<string, string | undefined>()
@@ -244,6 +245,39 @@ describe('POST /plugins/toggle', () => {
       await h.close()
     }
   }, 90_000)
+
+  it('★ #148 并发停用两个不同用户插件：两次修改都必须保留', async () => {
+    await usePlugins([
+      { id: 'one', name: FIXTURE },
+      { id: 'two', name: CLIENT_DEMO },
+    ])
+    const root = await tempDir()
+    const configHome = await tempDir()
+    const h = await startServer(root, fakeLlm(), configHome)
+    try {
+      const [甲, 乙] = await Promise.all([
+        点开关(h, { id: 'one', enabled: false }),
+        点开关(h, { id: 'two', enabled: false }),
+      ])
+      expect(甲.status).toBe(200)
+      expect(乙.status).toBe(200)
+      const 体甲 = (await 甲.json()) as { disabled: string[] }
+      const 体乙 = (await 乙.json()) as { disabled: string[] }
+      expect(体甲.disabled).toContain('one')
+      expect(体乙.disabled).toContain('two')
+      expect(new Set([...体甲.disabled, ...体乙.disabled])).toEqual(new Set(['one', 'two']))
+
+      const 设置 = JSON.parse(await readFile(join(configHome, 'settings.json'), 'utf8')) as { values: Record<string, unknown> }
+      expect(new Set(设置.values['plugins.disabled'] as string[])).toEqual(new Set(['one', 'two']))
+
+      const 卡片 = await GET插件(h)
+      const 用户 = 卡片.user as 卡片[]
+      expect(用户.find((c) => c.id === 'one')?.state).toBe('disabled')
+      expect(用户.find((c) => c.id === 'two')?.state).toBe('disabled')
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
 
   it('未认证 → 401（不新开免认证面）', async () => {
     const root = await tempDir()

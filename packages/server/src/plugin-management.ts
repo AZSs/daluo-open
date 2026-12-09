@@ -242,13 +242,14 @@ export function pluginManagementRoutes(deps: PluginManagementDeps): readonly Rou
         const file = deps.settingsFile()
         let 停用: string[] = []
         try {
-          await updateSettings(file, (当前) => {
+          // 读改写整段在 updateSettings 的锁内；响应从**已提交设置**重读，不依赖 mutator 的副作用。
+          const 提交后 = await updateSettings(file, (当前) => {
             const 现 = new Set(stringListSetting(当前, SETTING_PLUGINS_DISABLED) ?? [])
             if (patch.enabled) 现.delete(id)
             else 现.add(id)
-            停用 = [...现]
-            return setSetting(当前, SETTING_PLUGINS_DISABLED, 停用)
+            return setSetting(当前, SETTING_PLUGINS_DISABLED, [...现])
           })
+          停用 = stringListSetting(提交后, SETTING_PLUGINS_DISABLED) ?? []
         } catch (error) {
           const 分类 = classifiedErrorResponse(error)
           if (分类 !== undefined) return 分类
