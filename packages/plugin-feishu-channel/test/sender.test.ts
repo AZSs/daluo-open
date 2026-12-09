@@ -40,6 +40,97 @@ describe('飞书发送器', () => {
     expect(JSON.parse(String(发消息[0]!.init.body))).toEqual({ receive_id: 'oc_1', msg_type: 'text', content: JSON.stringify({ text: '一' }) })
   })
 
+  it('★ #152 12 个并发 send 共享一次 token 刷新（single-flight）', async () => {
+    let tokenCalls = 0
+    let messageCalls = 0
+    let 放行token!: () => void
+    let 已开始token!: () => void
+    const tokenGate = new Promise<void>((r) => { 放行token = r })
+    const tokenStarted = new Promise<void>((r) => { 已开始token = r })
+    const fetchImpl = (async (url: string | URL | Request) => {
+      if (String(url).includes('tenant_access_token')) {
+        tokenCalls++
+        已开始token()
+        await tokenGate
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: 't-shared', expire: 7200 }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        })
+      }
+      messageCalls++
+      return new Response(JSON.stringify({ code: 0 }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const 发送 = 创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl, 段间隔Ms: 0 })
+    const ps = Array.from({ length: 12 }, (_, i) => 发送.send({ conversationId: 'c', text: `x${String(i)}` }))
+    await tokenStarted
+    expect(tokenCalls, 'token 响应未返回前，后续发送必须等同一个 in-flight 刷新').toBe(1)
+    放行token()
+    await Promise.all(ps)
+    expect(tokenCalls, '12 条消息只换一次 token').toBe(1)
+    expect(messageCalls, '12 条消息都发出去').toBe(12)
+  })
+
+  it('★ #152 token 刷新失败不缓存：并发共享一次失败，下一次重试成功', async () => {
+    let tokenCalls = 0
+    let messageCalls = 0
+    const fetchImpl = (async (url: string | URL | Request) => {
+      if (String(url).includes('tenant_access_token')) {
+        tokenCalls++
+        return new Response(JSON.stringify(tokenCalls === 1 ? { code: 99991663, msg: 'rate limited' } : { code: 0, tenant_access_token: 't-ok', expire: 7200 }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        })
+      }
+      messageCalls++
+      return new Response(JSON.stringify({ code: 0 }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const 发送 = 创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl, 段间隔Ms: 0 })
+    const rs = await Promise.allSettled([发送.send({ conversationId: 'c', text: 'a' }), 发送.send({ conversationId: 'c', text: 'b' })])
+    expect(rs.every((r) => r.status === 'rejected')).toBe(true)
+    expect(tokenCalls, '并发失败共享同一次刷新').toBe(1)
+    expect(messageCalls).toBe(0)
+    await 发送.send({ conversationId: 'c', text: 'c' })
+    expect(tokenCalls, '失败不被缓存，下一次重取').toBe(2)
+    expect(messageCalls).toBe(1)
+  })
+
+  it('★ #152 旧 token 的迟到 99991663 不刷新掉新 token', async () => {
+    let now = 0
+    let tokenCalls = 0
+    let messageCalls = 0
+    let 放行首条!: () => void
+    let 首条已到!: () => void
+    const 首条门 = new Promise<void>((r) => { 放行首条 = r })
+    const 首条到达 = new Promise<void>((r) => { 首条已到 = r })
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes('tenant_access_token')) {
+        tokenCalls++
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: `t-${String(tokenCalls)}`, expire: 3600 }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        })
+      }
+      messageCalls++
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization
+      if (auth === 'Bearer t-1') {
+        首条已到()
+        await 首条门
+        return new Response(JSON.stringify({ code: 99991663, msg: 'invalid access token' }), {
+          status: 200, headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ code: 0 }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as unknown as typeof fetch
+    const 发送 = 创建飞书发送器({ appId: 'a', appSecret: 's', fetchImpl, 现在: () => now, 段间隔Ms: 0 })
+    const 首条 = 发送.send({ conversationId: 'c', text: 'a' }).catch((e: unknown) => e)
+    await 首条到达
+    now = 3600 * 1000 // t-1 过期，触发刷新到 t-2
+    await 发送.send({ conversationId: 'c', text: 'b' })
+    expect(tokenCalls).toBe(2)
+    放行首条()
+    expect(String(await 首条)).toContain('99991663')
+    await 发送.send({ conversationId: 'c', text: 'c' })
+    expect(tokenCalls, '旧 token 的迟到失败不得清掉 t-2').toBe(2)
+    expect(messageCalls).toBe(3)
+  })
+
   it('★ token 过期后重取', async () => {
     let now = 0
     let n = 0

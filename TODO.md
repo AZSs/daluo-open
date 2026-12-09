@@ -149,6 +149,7 @@
 | `U-46` | **MCP HTTP `close()` 不中断在途请求**（GitHub #155：close 后 `listTools()` 仍等满 timeout） | P1 | 小 | ✅ 2026-12-08（根因：`McpHttpClient.exchange/notifyVoid` 每请求建 AbortController 但实例不保存，close 只置 `closed/opened`。修法：实例维护 `inflight` Set，close 一次性 abort 全部 exchange/通知；`AbortSignal.reason` 归因，超时后 close 不会误报已关闭；body/SSE reader 也走可中止包装；open 续体前复核 closed。判据：close 后 32ms 内 reject、signal aborted、错误含「MCP 已关闭」；通知同样被 abort；同步 close、body 挂流、多并发、timeout-then-close、close 后 stateful open、SSE reader cancel 全有判据；MCP 全套 97/97；`spec/mcp-client.md`；`postmortem/0023`） |
 | `U-47` | **飞书单个超大 grapheme 绕过消息字节上限**（GitHub #154：一个组合音标簇 160KB 仍作为一段发出） | P1 | 小 | ✅ 2026-12-08（根因：`切片()` 只在 grapheme 之间 flush，没有检查单簇自身是否已超 `单条上限字节`。修法：按**最终 HTTP 请求体**计费（含 `receive_id/msg_type/content` 二次转义）；逐簇算贡献，单簇超限或 flush 段超限都抛 `飞书发送错误`；`send()` 在取 token 前失败。判据：巨型/边界组合簇抛错、前缀后接巨型簇整段拒绝、`send()` 零请求；引号/反斜杠密集文本每段最终 body ≤149000；多段中途失败文案保留已发 N/M；plugin-feishu 59/59；`spec/im-channels.md`；`postmortem/0024`） |
 | `U-48` | **飞书重复事件把成功回复计数放大**（GitHub #153：同 event_id 重推被去重，却仍 `计数.回复++`） | P1 | 小 | ✅ 2026-12-08（根因：`plugin.ts` 对每个 resolve 的 `桥.处理()` 都计回复，忽略重复也 resolve。修法：状态计数新增 `重复`，按返回 kind **穷尽分流**：已回复→回复、已拒绝→忽略、已忽略重复→重复；重复不计回复也不刷新快照。判据：同 event_id 投两次 ⇒ 模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单 ⇒ 回复 0、忽略 1；失败 ⇒ 回复 0、失败 1；plugin-feishu 62/62；`spec/im-channels.md`；`postmortem/0025`） |
+| `U-49` | **飞书并发发送打爆 tenant_access_token 端点**（GitHub #152：12 个并发 send 各换一次 token） | P1 | 小 | ✅ 2026-12-08（根因：`取token()` 缓存未命中就直接 fetch，没有保存 in-flight promise。修法：`取token中` single-flight，并发共享一次刷新；成功/失败后清空，失败可重试；过期/99991663 仍清缓存。判据：12 并发只 1 次 token + 12 次消息；并发刷新失败共享 1 次、下一次重试成功；旧 token 迟到 99991663 不清新 token；plugin-feishu 65/65；`spec/im-channels.md`；`postmortem/0026`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3300,3 +3301,18 @@ promise 仍等满 `timeoutMs` 才以「MCP HTTP 请求超时」reject，底层 f
 
 **判据与证据**：`packages/plugin-feishu-channel/test/plugin.test.ts` 新增三条——同 `event_id` 重推：模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单：模型 0 次、仍回投拒绝文案、计数 `{收到:1,回复:0,忽略:1,重复:0,失败:0}`；`/chat` 抛错：失败 1、回复 0。plugin-feishu 全套 62/62。
 `spec/im-channels.md` 的状态计数说明同步为五字段。
+
+### `U-49` 飞书并发发送打爆 tenant_access_token 端点（GitHub #152）✅ 已修（2026-12-08）
+
+**报障形态**：token 缓存为空/过期时并发 12 个 `send()`，实测 12 次 token 请求、1 次消息请求；
+模拟限流时 11 条消息在发送前就失败。无模拟限流时 32 并发也打 32 次 token。
+
+**根因**：`取token()` 只判断缓存是否有效；无效就直接 `fetchImpl()`，没有保存/等待 in-flight 刷新 promise。
+每个并发调用都独立进入 token 端点，形成 stampede。
+
+**实现**：新增 `取token中: Promise<string>`；缓存未命中时只有第一个调用创建刷新 promise，其余直接 await；
+成功或失败后 `finally` 清空（仅当仍是自己那份），失败的下一次可重试。token 失效码仍清空缓存。
+
+**判据与证据**：`packages/plugin-feishu-channel/test/sender.test.ts` 新增 3 条——12 并发 send 只发 1 次
+token、12 次消息；并发刷新失败共享 1 次失败且 0 次消息，下一次发送重取成功；旧 token 的迟到 99991663 不得清掉已刷新的新 token。plugin-feishu 全套 65/65。
+`spec/im-channels.md` 发送面第 9 条改为「token 并发单飞」。
