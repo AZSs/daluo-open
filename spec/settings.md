@@ -51,7 +51,7 @@
 
 - `GET /workspace` → `{ root, name, registered }`（页面头部据此显示项目名）。
 - `POST /workspace {path}` 一次做三件、每件都有判据：
-  1. **登记**（`WorkspaceLog.create({ root: realpath(path), title: basename })`，M1-2 的注册表，**幂等**）
+  1. **登记**（`create({root: realpath(path), title: basename})`；同名自动加父目录/序号，**幂等**）
      ——「他选哪个，就存哪个」；
   2. **记住**（写设置 `workspace.activeRoot`）——下次启动/刷新还是它；
   3. **当场生效**：切换本进程的活动根，并**作废并关闭缓存的工具装配**（装配里捕获了旧的 cwd：

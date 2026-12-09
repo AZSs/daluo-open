@@ -154,6 +154,7 @@
 | `U-51` | **POPO 迟到回复在 `/new` 后恢复旧会话绑定**（GitHub #150：`/new` 清空后旧回合 resolve 又 `put` 旧 logFile） | P1 | 小 | ✅ 2026-12-08（根因：`/new` 绕过队列立刻 remove 绑定，但 `process()` 回合结束无条件 `state.put`。修法：每会话 generation；process 捕获代际，`/new` 先递增再 remove，写绑定前后复核代际，变了就跳过/回滚删除；`/new` 期间用 `cleared` 隐藏旧内存绑定，立即 stopWatch + 清 pending，watcher 回调校验 generation。判据：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；remove 未落盘时新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题；plugin-popo 96/96；`postmortem/0028`） |
 | `U-52` | **protocol 重复请求 ID 覆盖在途 carrier 工作**（GitHub #149：同 ID 第二个 request 覆盖 `在飞`，首 fetch 失去取消路径且响应歧义） | P1 | 小 | ✅ 2026-12-08（根因：`跑一次()` 无条件 `在飞.set(id)`。修法：入口检测同 ID 在途 ⇒ **先 abort 首请求**再回一次 `fail(duplicate-id)`，不启动第二个 fetch；所有清理点按条目身份守卫，只删自己；所有出站帧先校验「未取消且 map 仍是自己」；完成后允许复用 ID。判据：重复在途只 1 次 fetch、首请求立即 abort、只回一次 duplicate-id；完成后同 ID 可复用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；流式旧请求遇重复后不再漏 chunk/end；protocol 35/35；`spec/framed-transport.md`；`postmortem/0029`） |
 | `U-53` | **并发插件开关静默丢更新**（GitHub #148：两个不同用户插件并发停用，后写覆盖前写） | P1 | 小 | ✅ 2026-12-08（生产修法已在 `3620047d` 统一收口到 `updateSettings`，本次补缺失的真 HTTP 并发回归：两个不同用户插件并发停用 ⇒ 响应 200、持久化 disabled 同时含两者、GET /plugins 两张卡都 disabled；响应 disabled 改从已提交设置重读；变异回锁外读改写必红；plugins 8/8；`postmortem/0030`） |
+| `U-54` | **同名 basename 的工作区切换 500**（GitHub #147：第二个 `same` 登记时 title 冲突，合法目录切不过去） | P1 | 小 | ✅ 2026-12-08（根因：`POST /workspace` 用 basename 当全局唯一 title，`WorkspaceLog.create` 重名拒。修法：`uniqueWorkspaceTitle` 冲突时派生 `same (父目录)`/`same (2)`；`ensureRegistered` 与切根共用；`createWorkspaceWithUniqueTitle` 对并发标题冲突重新 restore 重试。判据：同 basename 切换 200 且标题/菜单名/头部名唯一；已有同名条目仍可切；并发登记两个同名根都落表；空白目录名归一；改名后 GET/select 显示名一致；active 占位在已登记后回真实 id/title；workspace 面 51/51；`spec/settings.md`；`postmortem/0031`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3384,3 +3385,22 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 
 **判据与证据**：`packages/server/test/plugins.test.ts` 新增「两个不同用户插件并发停用」：两个响应都 200、
 响应 union 含两者、settings 落盘含两者、GET /plugins 两张卡都 disabled。plugins 8/8 通过。
+
+### `U-54` 同名 basename 的工作区切换 500（GitHub #147）✅ 已修（2026-12-08）
+
+**报障形态**：`~/one/same` 与 `~/two/same` 两个合法目录。当前根是第一个，`POST /workspace` 切第二个
+返回 500：`workspace/created 的 title 已被占用：same`。活动根没变，用户无法切到同名目录。
+
+**根因**：切根路由用 `projectNameOf(target)`（basename）当注册表标题，而工作区标题是**全局唯一**硬约束。
+旧根自动登记先占用了 `same`，目标登记再传 `same` 就被 fold 拒；路由没处理这个可预期的命名冲突。
+
+**实现**：新增 `uniqueWorkspaceTitle`：basename 空闲用原名；冲突用 `same (父目录名)`；仍冲突递增
+`same (2)/(3)…`。`ensureActiveRootRegistered` 与 `POST /workspace` 共用。并发窗口用
+`createWorkspaceWithUniqueTitle` 收口：标题冲突后重新 restore 最新注册表再选下一个标题，最多重试 32 次；
+其他错误不吞。切根响应的 `name` 改为已提交的 `created.title`。
+
+**对抗补刀**：Claude 复审未发现 P0/P1，但指出两个可修 P2：改名后 `GET /workspace`/`select` 仍回旧 basename；空白目录名无判据。已修：三处显示名统一读注册表 title；补空白目录名用例；并发重试从匹配中文错误文案改成「重读最新注册表，确认标题确被占用才重试」。
+
+**判据与证据**：`packages/server/test/workspace-lifecycle.test.ts` 新增 4 条——同 basename 切换 200、
+注册表/菜单/头部标题唯一且响应名正确；注册表已有同名条目时自动登记旧根+切新根都 200；并发登记两个
+同名根都落表；空白目录名归一后仍能消歧；根已登记后 `active` 占位回真实 id/title。workspace 相关面 51/51，`spec/settings.md` 决策 3 同步。

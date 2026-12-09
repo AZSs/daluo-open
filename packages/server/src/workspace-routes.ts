@@ -51,6 +51,7 @@ import { fileErrorStatus } from './files.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { listChildDirs, pickerRoots, projectNameOf, realpathOrUndefined, resolvePickableDir, switchableRoots } from './project.ts'
 import type { RouteDef } from './routes.ts'
+import { createWorkspaceWithUniqueTitle } from './workspace-registry.ts'
 import type { PublicTrustPolicy } from './trust.ts'
 
 export interface WorkspaceRoutesDeps {
@@ -123,12 +124,14 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         const roots = await pickerRoots(stringListSetting(settings, SETTING_PICKER_ROOTS))
         const real = await realpathOrUndefined(root())
         const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const 登记项 = real === undefined ? undefined : findWorkspaceByRoot(log.state, real)
         return json(200, {
           root: root(),
-          name: projectNameOf(root()),
+          // 已登记时用注册表标题：改名/同名消歧之后，头部、菜单、select 回执必须是同一个名字。
+          name: 登记项?.title ?? projectNameOf(root()),
           roots,
           lastActive: stringSetting(settings, SETTING_ACTIVE_WORKSPACE_ROOT) ?? null,
-          registered: real !== undefined && findWorkspaceByRoot(log.state, real) !== undefined,
+          registered: 登记项 !== undefined,
         }, NOSNIFF)
       },
     },
@@ -233,16 +236,14 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         // 用户切过去就再也切不回来，且列表上看不出「你刚才还在那儿」。这正是 `ensureRegistered`
         // 存在的理由（它自己的注释写着「不登记就切走之后再也回不去」），只是切根路径没调它。
         await ensureRegistered(root())
-        // `ensureRegistered` 会**另起一个** `WorkspaceLog` 实例写同一份账本 ⇒ 上面那份 `registry`
-        // 的 state 与 seq 当场过期（`append` 的串行化只保护**同一个实例**）。必须重新 restore，
-        // 否则下一步 `create` 会按旧 seq 写一条同号事件（账本被写坏，且 fold 不做序号查重）。
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
-        const created = await log.create({ root: target, title: projectNameOf(target) })
+        // `ensureRegistered` 会另起 `WorkspaceLog` 写同一份账本 ⇒ 这里必须重新 restore。
+        // 标题选择也在锁外，两个并发登记同名根可能撞标题；helper 在冲突后从盘上重读再选下一个。
+        const created = await createWorkspaceWithUniqueTitle(globalWorkspaceRegistryFile(configDir()), target)
         await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
         return json(200, {
           root: root(),
-          name: projectNameOf(root()),
+          name: created.title,
           workspaceId: created.workspaceId,
           registered: true,
         }, NOSNIFF)
@@ -274,8 +275,16 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         // （与 `switchableRoots` 那条「不许有假 affordance」同一个态度）：它切到**当前根**，
         // 已经在那儿 ⇒ 直接回现状，**不重建资源**（重建会白白关掉 LSP/MCP 再连一次）。
         if (wanted.workspaceId === 'active') {
+          // `'active'` 只在该根**未登记**时才是合成占位；已登记就回真实 id/title，
+          // 否则改名/同名消歧后这里会回一个与菜单不一致的旧 basename（GitHub #147 复审）。
+          const real = await realpathOrUndefined(root())
+          const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+          const 当前 = real === undefined ? undefined : findWorkspaceByRoot(log.state, real)
           return json(200, {
-            root: root(), name: projectNameOf(root()), workspaceId: 'active', registered: false,
+            root: root(),
+            name: 当前?.title ?? projectNameOf(root()),
+            workspaceId: 当前?.workspaceId ?? 'active',
+            registered: 当前 !== undefined,
           }, NOSNIFF)
         }
         const settingsFile = globalSettingsFile(configDir())
@@ -307,7 +316,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         await updateSettings(settingsFile, (当前) => setSetting(当前, SETTING_ACTIVE_WORKSPACE_ROOT, target))
         await switchRoot(target)
         return json(200, {
-          root: root(), name: projectNameOf(root()), workspaceId: entry.workspaceId, registered: true,
+          root: root(), name: entry.title, workspaceId: entry.workspaceId, registered: true,
         }, NOSNIFF)
       },
     },
