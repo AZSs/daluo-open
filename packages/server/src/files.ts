@@ -12,11 +12,12 @@
  * 路径门与 `resolveSessionFile` 同款三层（相对路径 / isWithinDir / realpath 包含判定），一个都不能少：
  * 少最后一道，工作区里一个指向 `/etc` 的软链就读得到外面（那条洞在会话那条路上自审实测修过）。
  */
-import { lstat, open, realpath, readdir, stat } from 'node:fs/promises'
+import { lstat, realpath, readdir, stat } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 
 import { isWithinDir } from '@daluo/core/internal'
 import type { ErrorCode } from './error-codes.ts'
+import { openVerifiedStaticFile } from './static.ts'
 
 /** 列表条目上限：超了**截断并报** `truncated`（列表的语义本来就是「一部分」）。 */
 export const MAX_ENTRIES = 2000
@@ -114,6 +115,19 @@ export async function resolveWorkspacePath(root: string, rel: string): Promise<s
   return file
 }
 
+/**
+ * 打开并锁定工作区里的目标文件：路径门先给出候选，真正读取只认**身份复核过的 fd**。
+ * 校验到 open 之间 symlink 被 rename 替换时，openVerifiedStaticFile 的 realpath/lstat/identity 复核会拒。
+ */
+async function 打开工作区文件(root: string, rel: string, file: string) {
+  const 开 = await openVerifiedStaticFile(file, root)
+  if (!开.ok) {
+    if (开.原因 === '不是普通文件') throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
+    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
+  }
+  return 开
+}
+
 /** 条目的线上形态：**只带名字与元数据**，绝不动绝对路径（别把工作区根泄露给页面）。 */
 async function entryOf(dir: string, name: string): Promise<DirEntry> {
   const full = join(dir, name)
@@ -171,16 +185,8 @@ export async function readWorkspaceText(
   if (!Number.isSafeInteger(limit) || limit < 1) throw new FileApiError(400, 'bad-request', `limit 必须是 >= 1 的整数：${opts.limit}`)
   if (limit > MAX_LINES) throw new FileApiError(400, 'bad-request', `limit 超过上限 ${MAX_LINES}（要更多请分页）`)
 
-  let link
-  try {
-    link = await lstat(file)
-  } catch {
-    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
-  }
-  if (!link.isFile() && !link.isSymbolicLink()) throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
-  // 跟随后复核（上游 `locateFile` 的第二段）：解析后必须仍是常规文件（软链指向目录/断链在这里被挡）
-  const followed = await stat(file)
-  if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
+  // 校验通过后**只从身份复核过的 fd 读**：路径在校验与 open 之间被换链时，fd 与路径 identity 对不上会拒。
+  const 打开 = await 打开工作区文件(root, rel, file)
 
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const last = offset + limit - 1
@@ -190,7 +196,7 @@ export async function readWorkspaceText(
   let position = 0
   let pageBytes = 0
   let eof = true
-  const handle = await open(file, 'r')
+  const handle = 打开.handle
   try {
     for (;;) {
       const size = (await handle.stat()).size
@@ -249,7 +255,7 @@ export async function readWorkspaceText(
   }
   const text = lines.join('\n')
   if (text.includes('\0')) throw new FileApiError(415, 'not-text', `${rel} 含 NUL 字节（二进制）`)
-  return { path: rel, text, lines: lines.length, offset, eof, bytes: followed.size, version: followed.mtimeMs }
+  return { path: rel, text, lines: lines.length, offset, eof, bytes: 打开.size, version: 打开.mtimeMs }
 }
 
 /**
@@ -259,16 +265,12 @@ export async function readWorkspaceText(
 export async function statWorkspaceVersion(root: string, rel: string): Promise<{ version: number; size: number }> {
   if (rel.trim() === '') throw new FileApiError(400, 'bad-request', 'path 必填（相对工作区根的文件路径）')
   const file = await resolveWorkspacePath(root, rel)
-  let link
+  const 打开 = await 打开工作区文件(root, rel, file)
   try {
-    link = await lstat(file)
-  } catch {
-    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
+    return { version: 打开.mtimeMs, size: 打开.size }
+  } finally {
+    await 打开.handle.close().catch(() => undefined)
   }
-  if (!link.isFile() && !link.isSymbolicLink()) throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
-  const followed = await stat(file)
-  if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
-  return { version: followed.mtimeMs, size: followed.size }
 }
 
 /**
@@ -294,22 +296,16 @@ export async function readWorkspaceBytes(
     throw new FileApiError(400, 'bad-request', `maxBytes 必须是 >= 1 的整数：${String(opts.maxBytes)}`)
   }
   const file = await resolveWorkspacePath(root, rel)
-  let link
-  try {
-    link = await lstat(file)
-  } catch {
-    throw new FileApiError(404, 'not-found', `没有这个文件：${rel}`)
-  }
-  if (!link.isFile() && !link.isSymbolicLink()) throw new FileApiError(400, 'not-regular-file', `${rel} 不是常规文件`)
-  const followed = await stat(file)
-  if (!followed.isFile()) throw new FileApiError(400, 'not-regular-file', `${rel} 解析后不是常规文件`)
-  // 预判：比上限大的文件一个字节都不读（`stat` 说谎/文件在长大时下面的循环还会兜住）
-  if (followed.size > maxBytes) {
-    throw new FileApiError(413, 'payload-too-large', `${rel} 有 ${followed.size} 字节，超过 ${maxBytes} 字节上限（原始字节读面不截断）`)
+  // 校验通过后只认身份复核过的 fd；size/mtime 也来自该 fd 的 fstat，不再按路径 stat。
+  const 打开 = await 打开工作区文件(root, rel, file)
+  // 预判：比上限大的文件一个字节都不读（文件在 fstat 后长大时下面循环还会兜住）
+  if (打开.size > maxBytes) {
+    await 打开.handle.close().catch(() => undefined)
+    throw new FileApiError(413, 'payload-too-large', `${rel} 有 ${打开.size} 字节，超过 ${maxBytes} 字节上限（原始字节读面不截断）`)
   }
   const chunks: Buffer[] = []
   let total = 0
-  const handle = await open(file, 'r')
+  const handle = 打开.handle
   try {
     for (;;) {
       // 最多再读 1 字节越过上限：刚好在上限处收尾与「又长了」区分得开

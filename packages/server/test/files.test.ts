@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -472,4 +472,65 @@ describe('原始字节读面（GET /file/raw；P1 图片 + P2 PDF）', () => {
       await h.close()
     }
   })
+
+describe('symlink 原子替换下的文件面（GitHub #142）', () => {
+  it.skipIf(!有软链权限)('★ /file、/file/raw、/file-version 都不得被换链带出工作区', async () => {
+    const 根 = await tempDir()
+    const 外面 = await tempDir()
+    const 安全 = join(根, 'safe.txt')
+    const 秘密 = join(外面, 'secret.txt')
+    const 枢轴 = join(根, 'pivot.txt')
+    const 安全内容 = 'SAFE_CONTENT\n'
+    const 秘密内容 = 'RAW_OUTSIDE_SECRET'
+    await writeFile(安全, 安全内容)
+    await writeFile(秘密, 秘密内容)
+    const 安全信息 = await stat(安全)
+    const 安全字节 = Buffer.byteLength(安全内容)
+    await symlink(安全, 枢轴)
+    const h = await startServer(根)
+    let 停 = false
+    let 目标 = 安全
+    let 序号 = 0
+    const 翻转 = (async () => {
+      while (!停) {
+        const 临时 = join(根, `.flip-${String(序号++)}`)
+        try {
+          await symlink(目标, 临时)
+          await rename(临时, 枢轴)
+          目标 = 目标 === 安全 ? 秘密 : 安全
+        } catch {
+          // 翻转线程与清理/其它 rename 撞车：下一轮再来
+        }
+      }
+    })()
+    try {
+      for (let i = 0; i < 120; i++) {
+        const 文本 = await get(h, '/file?path=pivot.txt')
+        expect(文本.status, `文本面不许 500：${JSON.stringify(文本.body)}`).not.toBe(500)
+        expect(JSON.stringify(文本.body), '文本面泄漏了工作区外内容').not.toContain('OUTSIDE_SECRET')
+        if (文本.status === 200) {
+          expect(文本.body['bytes'], '/file 的 size 必须来自 fd fstat，不是路径 stat').toBe(安全字节)
+          expect(文本.body['version'], '/file 的 version 必须来自 fd fstat').toBe(安全信息.mtimeMs)
+        }
+
+        const 原始 = await fetch(`${h.base}/file/raw?path=pivot.txt`, { headers: { cookie: h.cookie } })
+        const 原始文 = await 原始.text()
+        expect(原始.status, '原始字节面不许 500').not.toBe(500)
+        expect(原始文, '原始字节面泄漏了工作区外内容').not.toContain('OUTSIDE_SECRET')
+        if (原始.status === 200) expect(原始文, '原始字节面读到的必须是安全文件').toBe(安全内容)
+
+        const 版本 = await get(h, '/file-version?path=pivot.txt')
+        expect(版本.status, '版本探针不许 500').not.toBe(500)
+        if (版本.status === 200) {
+          expect(版本.body['size'], '/file-version 的 size 必须来自 fd fstat，不是路径 stat').toBe(安全字节)
+          expect(版本.body['version'], '/file-version 的 version 必须来自 fd fstat').toBe(安全信息.mtimeMs)
+        }
+      }
+    } finally {
+      停 = true
+      await 翻转
+      await h.close()
+    }
+  }, 60_000)
+})
 })
