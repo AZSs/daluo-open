@@ -355,6 +355,28 @@ describe('memory/invalidate 写入口（失效 ≠ 删除）', () => {
     expect(m.snapshot()).toEqual([]) // 一个事件都没落
   })
 
+  it('★ #145 两个实例跨锁并发 forget：只一个成功、只一条 invalidate', async () => {
+    const file = join(await tempDir(), 'memory.jsonl')
+    const seed = await MemoryLog.restore(file)
+    await seed.remember({ key: 'race-key', content: 'v', origin: USER_ORIGIN })
+    const 甲 = await MemoryLog.restore(file)
+    const 乙 = await MemoryLog.restore(file)
+    const 锁 = `${file}.lock`
+    // 手动占锁：让两个实例都先通过锁外校验，再一起在锁外排队（GitHub #145 的确定性现场）
+    await writeFile(锁, `${String(process.pid)}\n`)
+    const p甲 = 甲.forget({ key: 'race-key', reason: 'forgotten' })
+    const p乙 = 乙.forget({ key: 'race-key', reason: 'forgotten' })
+    await new Promise((r) => setTimeout(r, 100))
+    await rm(锁)
+    const results = await Promise.allSettled([p甲, p乙])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const 失败 = results.find((r) => r.status === 'rejected') as PromiseRejectedResult
+    expect(String(失败.reason)).toContain('已失效')
+
+    const reopened = await MemoryLog.restore(file)
+    expect(reopened.snapshot().filter((e) => e.type === 'memory/invalidate')).toHaveLength(1)
+  })
+
   it('重复 forget → 拒绝（该条已失效，不该再落一条事件）', async () => {
     const m = await MemoryLog.restore(join(await tempDir(), 'memory.jsonl'))
     await m.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })

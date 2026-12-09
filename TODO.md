@@ -156,6 +156,7 @@
 | `U-53` | **并发插件开关静默丢更新**（GitHub #148：两个不同用户插件并发停用，后写覆盖前写） | P1 | 小 | ✅ 2026-12-08（生产修法已在 `3620047d` 统一收口到 `updateSettings`，本次补缺失的真 HTTP 并发回归：两个不同用户插件并发停用 ⇒ 响应 200、持久化 disabled 同时含两者、GET /plugins 两张卡都 disabled；响应 disabled 改从已提交设置重读；变异回锁外读改写必红；plugins 8/8；`postmortem/0030`） |
 | `U-54` | **同名 basename 的工作区切换 500**（GitHub #147：第二个 `same` 登记时 title 冲突，合法目录切不过去） | P1 | 小 | ✅ 2026-12-08（根因：`POST /workspace` 用 basename 当全局唯一 title，`WorkspaceLog.create` 重名拒。修法：`uniqueWorkspaceTitle` 冲突时派生 `same (父目录)`/`same (2)`；`ensureRegistered` 与切根共用；`createWorkspaceWithUniqueTitle` 对并发标题冲突重新 restore 重试。判据：同 basename 切换 200 且标题/菜单名/头部名唯一；已有同名条目仍可切；并发登记两个同名根都落表；空白目录名归一；改名后 GET/select 显示名一致；active 占位在已登记后回真实 id/title；workspace 面 51/51；`spec/settings.md`；`postmortem/0031`） |
 | `U-55` | **并发工作区写交错：注销当前根 / rename+unregister 500**（GitHub #146 复审） | P1 | 小 | ✅ 2026-12-08（根因：unregister 的 entry/当前根检查是锁外快照，select/rename 与注册表写不串行；rename 失败也未映射。修法：按注册表文件的**可重入全局写链**覆盖四条写路由 + `GET /workspaces`/`GET /sessions` 自动登记；rename/unregister 失败重读最新注册表，已消失⇒404，重名⇒409，锁超时⇒409。判据：并发注销一个 200/一个 404；当前根 409；select+unregister 不注销当前根；rename+unregister 不 500；自动登记与 rename 并发只许 200/409；锁占用 409 busy；workspace 面 57/57；`spec/workspace.md`；`postmortem/0032`） |
+| `U-56` | **并发 forget 双写 invalidate**（GitHub #145：两个进程都通过锁外校验，锁内追平后不复查，重复封口同一 key） | P1 | 小 | ✅ 2026-12-08（根因：`forget` 的存在/人格/current/取代目标校验都在锁外；锁内只追平算 seq 就 append。修法：四项校验抽成闭包，锁外快速失败 + 锁内追平后强制复验。判据：双实例+手动锁屏障并发 forget ⇒ 仅一个成功、另一个报已失效、日志仅一条 invalidate；memory 213/213；`spec/a4-memory.md`；`postmortem/0033`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3424,3 +3425,18 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 当前根注销 409；并发 select+unregister 后当前根仍登记；并发 rename+unregister 不 500（rename 要么 200
 要么 404）；自动登记与 rename 并发只许 200/409（不许 500）；手动持注册表锁时 unregister 回 409 busy 且条目不动。workspace 相关面 57/57，
 `spec/workspace.md` 的注销口径补「并发已注销也 404」。
+
+### `U-56` 并发 forget 双写 invalidate（GitHub #145）✅ 已修（2026-12-08）
+
+**报障形态**：两个进程/实例对同一个 key 并发 `forget()`。两边都通过锁外检查，随后各自拿到锁、追平磁盘、
+追加 `memory/invalidate`；日志出现两条成功失效事件，两个调用方都以为自己是唯一的封口者。
+
+**根因**：存在性、人格隔离、`isCurrentFact`、`supersededBy` 完整性四类校验都在 `带记忆锁` 之外；
+锁内只做 `追平盘上()` 以计算 seq，没有用刷新后的投影重新校验。跨进程锁只保护 seq/append，不保护业务前提。
+
+**实现**：四项校验抽成 `校验可失效` 闭包。锁外追平后先跑一次快速失败；拿到锁、追平磁盘后再跑同一闭包，
+后到者看到 `invalidatedAt` 已置位 ⇒ 抛“已失效”，不落第二条事件。人格隔离与取代链完整性同样在锁内复验。
+
+**判据与证据**：`packages/memory/test/memory.test.ts` 新增一条双实例 + 手动锁屏障的确定性并发判据：
+两个 `forget()` 都先在锁外排队，释放锁后只有一个 fulfilled、另一个 reject（含“已失效”），重开日志只有
+一条 `memory/invalidate`。memory 全套 213/213，`spec/a4-memory.md` 并发边界同步。

@@ -52,7 +52,7 @@ memory/write: { seq, ts, key, content }   // key: 语义键（如 'test-cmd'）�
 
 - `src/memory/memory.ts`：版本头（复用 `DALUO_FORMAT_VERSION`）+ append/load（IO 独立于 SessionEvent storage——记忆事件 schema 独立）；restore 全量重放 fold。
 - `remember({key, content})`：**seq 自动递增**（调用方不手算）——内部 zod 校验脏事件先拒（未落盘）→ 先落盘 fsync → 增量 fold `map.set(key, latest)`。
-- **串行 append**：executeCall 并行跑多个工具（两个 remember 并行）会并发算 seq 撞车——`remember` 用 promise chain 串行化（同 A3 makeAnnotator 模式）；**并发安全边界 = 同 file 共享同一 MemoryLog 实例**（装配方保证：CLI/测试建单例传工具工厂）。
+- **串行 append**：同实例用 promise chain 串行；跨进程用文件锁 + 写前追平；`forget` 的锁外校验必须在锁内追平后复验（#145）。
 - `recall(query)`：key 或 content 含 query（大小写不敏感）→ 命中 facts 按 seq 稳定序。
 - fold → `MemoryState.facts: Map<key, MemoryFact>`（facts 是 key→latest，`emptyMemory()` 起步、确定性纯函数、restore 等价测试）。
 

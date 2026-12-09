@@ -639,41 +639,50 @@ export class MemoryLog {
     const run = this.chain.then(async () => {
       // 校验前先追平磁盘：`找不到这条记忆` / `取代目标不存在` 都得按**磁盘最新**判 ——
       // 别的进程刚写的条目，在本进程的旧投影里等于不存在（`G4-37` 的完整性门会误拒）。
-      await this.追平盘上()
-      const existing = this.current.facts.get(input.key)
-      // 报错文案**不写工具名**（`remember`/`forget` 都是工具名单一来源里的无歧义名，写进字面量会被
-      // `tool-names.test.ts` 的结构门判违规）——这里说清「该做什么」而不是「用哪个工具做」。
-      if (!existing) throw new Error(`MemoryLog: 找不到记忆 '${input.key}'（该 key 从未写入过：先写入，再失效）`)
-      // **人格记忆隔离**：不得让另一个人格（或公共侧）的记忆失效——一条遗忘就能抹掉别人的知识。
-      if (existing.persona !== input.persona) {
-        const 归属 = (p: string | undefined): string => (p === undefined ? '公共记忆' : `人格 '${p}'`)
-        throw new Error(`MemoryLog: 记忆 '${input.key}' 属于${归属(existing.persona)}，${归属(input.persona)}不得使其失效（人格记忆隔离）`)
-      }
-      if (!isCurrentFact(existing)) {
-        throw new Error(`MemoryLog: 记忆 '${input.key}' 已失效（${existing.invalidatedReason ?? 'superseded'}），无需重复失效`)
-      }
       /**
-       * **取代链的完整性**（`G4-37`）：`supersededBy` 指向的 key **必须已经存在**。
-       *
-       * 为什么这是硬门而不是提醒：封口之后旧条目对召回**不可见**，而新 key 若不存在，
-       * 这条知识就**没有家了**——投影里只剩「某条旧记忆说它被 X 取代」，X 却查不到 ⇒
-       * **静默丢失**（本仓最忌讳的失败形态）。所以要么先写新条目再封口旧的，要么别写 `supersededBy`。
-       * 自指的 `supersededBy` 同理（等价于「把自己取代掉」，知识一样消失），一并拒。
+       * 全部写入前校验集中在这里：锁外先快速失败，**锁内追平后必须再跑一遍**（GitHub #145）。
+       * 两个进程可能都通过锁外校验；后拿到锁的实例必须以磁盘最新投影为准，发现已失效就拒。
        */
-      if (input.supersededBy !== undefined) {
-        if (input.supersededBy === input.key) {
-          throw new Error(`MemoryLog: 记忆 '${input.key}' 不能取代自己（那等于把自己删掉）；要么先写入新条目，要么不带取代关系地失效`)
+      const 校验可失效 = (): void => {
+        const existing = this.current.facts.get(input.key)
+        // 报错文案**不写工具名**（`remember`/`forget` 都是工具名单一来源里的无歧义名，写进字面量会被
+        // `tool-names.test.ts` 的结构门判违规）——这里说清「该做什么」而不是「用哪个工具做」。
+        if (!existing) throw new Error(`MemoryLog: 找不到记忆 '${input.key}'（该 key 从未写入过：先写入，再失效）`)
+        // **人格记忆隔离**：不得让另一个人格（或公共侧）的记忆失效——一条遗忘就能抹掉别人的知识。
+        if (existing.persona !== input.persona) {
+          const 归属 = (p: string | undefined): string => (p === undefined ? '公共记忆' : `人格 '${p}'`)
+          throw new Error(`MemoryLog: 记忆 '${input.key}' 属于${归属(existing.persona)}，${归属(input.persona)}不得使其失效（人格记忆隔离）`)
         }
-        if (!this.current.facts.has(input.supersededBy)) {
-          throw new Error(
-            `MemoryLog: 取代目标 '${input.supersededBy}' 不存在——先把新条目写进来、再封口旧的`
-              + `（顺序反过来会变成「旧的说被 X 取代、X 却查不到」⇒ 知识静默消失）`,
-          )
+        if (!isCurrentFact(existing)) {
+          throw new Error(`MemoryLog: 记忆 '${input.key}' 已失效（${existing.invalidatedReason ?? 'superseded'}），无需重复失效`)
+        }
+        /**
+         * **取代链的完整性**（`G4-37`）：`supersededBy` 指向的 key **必须已经存在**。
+         *
+         * 为什么这是硬门而不是提醒：封口之后旧条目对召回**不可见**，而新 key 若不存在，
+         * 这条知识就**没有家了**——投影里只剩「某条旧记忆说它被 X 取代」，X 却查不到 ⇒
+         * **静默丢失**（本仓最忌讳的失败形态）。所以要么先写新条目再封口旧的，要么别写 `supersededBy`。
+         * 自指的 `supersededBy` 同理（等价于「把自己取代掉」，知识一样消失），一并拒。
+         */
+        if (input.supersededBy !== undefined) {
+          if (input.supersededBy === input.key) {
+            throw new Error(`MemoryLog: 记忆 '${input.key}' 不能取代自己（那等于把自己删掉）；要么先写入新条目，要么不带取代关系地失效`)
+          }
+          if (!this.current.facts.has(input.supersededBy)) {
+            throw new Error(
+              `MemoryLog: 取代目标 '${input.supersededBy}' 不存在——先把新条目写进来、再封口旧的`
+                + `（顺序反过来会变成「旧的说被 X 取代、X 却查不到」⇒ 知识静默消失）`,
+            )
+          }
         }
       }
+      await this.追平盘上()
+      校验可失效()
       // 互斥 + 写前追平（同 remember）：seq 要按磁盘末条算，跨进程才不会撞号。
       await 带记忆锁(this.file, async () => {
         await this.追平盘上()
+        // 关键：锁外校验与拿到锁之间可能已被另一个进程失效（#145）。
+        校验可失效()
         const seq = (this.events[this.events.length - 1]?.seq ?? 0) + 1
         const ts = new Date().toISOString()
         const event = {
