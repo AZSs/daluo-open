@@ -16,7 +16,7 @@
  * 起（缺 PTY 时 `loadPty()` 返回 null，工具 open 如实报错指路 bash——不静默换档）。
  */
 export { TerminalRegistry } from './registry.ts'
-export { TERMINAL_DEFAULTS, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './session.ts'
+export { TERMINAL_DEFAULTS, TerminalSendBusyError, TerminalSession, controlledTerminalEnv, terminalLaunchSpec } from './session.ts'
 export { ansiLines, hasSgr } from './ansi.ts'
 export { cleanupShellLaunch, markerSnippet, prepareShellLaunch, rcContent } from './rc.ts'
 export type { TerminalLaunchSpec, TerminalReadResult, TerminalSendOperation, TerminalSendResult, TerminalSessionOptions, TerminalSessionStatus, TerminalSignal, TerminalWaitReason } from './session.ts'

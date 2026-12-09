@@ -19,7 +19,7 @@
  */
 import type { Tool, ToolOutcome } from '@daluo/core/internal'
 import { TerminalRegistry } from './registry.ts'
-import type { TerminalSession, TerminalSignal } from './session.ts'
+import { TerminalSendBusyError, type TerminalSession, type TerminalSignal } from './session.ts'
 import { loadPty } from './pty.ts'
 import { sandboxEffectiveKind, sandboxRefusal } from '@daluo/core/internal'
 
@@ -191,7 +191,13 @@ export function createTerminalTool(config: TerminalToolConfig): Tool {
       if (action === 'send') {
         const text = typeof input.text === 'string' ? input.text : ''
         const timeoutMs = typeof input.timeout_ms === 'number' ? input.timeout_ms : undefined
-        const op = entry.session.send(text, { submit: input.submit !== false, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+        let op
+        try {
+          op = entry.session.send(text, { submit: input.submit !== false, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+        } catch (error) {
+          if (error instanceof TerminalSendBusyError) return { kind: 'error', message: error.message }
+          throw error
+        }
         const settled = await op.done
         const output = clipTerminalOutput(op.readOutput().delta)
         return {
