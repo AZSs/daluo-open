@@ -71,11 +71,15 @@ export async function runPolicyCheckCommand(input: {
   if (verb !== 'check') {
     return { exitCode: EXIT.input, out: `daluo policy: 未知动作 ${verb ?? '(缺)'}（目前只有 check）\n用法：daluo policy check '<命令>' [--profile read-only|workspace|danger-full]\n` }
   }
-  const 命令 = 余.find((a) => !a.startsWith('--') && a !== 取值(余, '--profile'))
+  const 参数 = 解析参数(余)
+  if (参数.error !== undefined) {
+    return { exitCode: EXIT.input, out: `daluo policy check: ${参数.error}\n用法：daluo policy check '<命令>' [--profile ${档位们.join('|')}]\n` }
+  }
+  const 命令 = 参数.command
   if (命令 === undefined || 命令.trim() === '') {
     return { exitCode: EXIT.input, out: `daluo policy check: 缺要预检的命令\n用法：daluo policy check 'rm -rf /'\n` }
   }
-  const 指定 = 取值(余, '--profile')
+  const 指定 = 参数.profile
   if (指定 !== undefined && !档位们.includes(指定 as PolicyProfile)) {
     return { exitCode: EXIT.input, out: `daluo policy check: --profile 只认 ${档位们.join(' | ')}（收到 ${指定}）\n` }
   }
@@ -117,7 +121,41 @@ export async function runPolicyCheckCommand(input: {
   }
 }
 
-function 取值(args: readonly string[], flag: string): string | undefined {
-  const i = args.indexOf(flag)
-  return i < 0 ? undefined : args[i + 1]
+interface 解析后的参数 {
+  readonly command?: string
+  readonly profile?: string
+  readonly error?: string
+}
+
+/**
+ * 解析 `check` 之后的参数。**按位置消费 flag 的值**：`--profile` 后缺值（尾部/下个 flag/等号后空）
+ * 必须报输入错误，不能被当成「未指定」再回落到 env（GitHub #141）。命令值恰好等于档位名也不能被误吞。
+ */
+function 解析参数(args: readonly string[]): 解析后的参数 {
+  let command: string | undefined
+  let profile: string | undefined
+  let 只认位置 = false
+  for (let i = 0; i < args.length; i++) {
+    const 当前 = args[i]!
+    if (!只认位置 && 当前 === '--') {
+      只认位置 = true
+      continue
+    }
+    if (!只认位置 && 当前 === '--profile') {
+      const 值 = args[i + 1]
+      if (值 === undefined || 值 === '' || 值.startsWith('--')) return { error: '--profile 缺值（应给 read-only | workspace | danger-full）' }
+      profile = 值
+      i++
+      continue
+    }
+    if (!只认位置 && 当前.startsWith('--profile=')) {
+      const 值 = 当前.slice('--profile='.length)
+      if (值 === '') return { error: '--profile 缺值（应给 read-only | workspace | danger-full）' }
+      profile = 值
+      continue
+    }
+    if (!只认位置 && 当前.startsWith('--')) return { error: `未知选项：${当前}（本命令只认 --profile）` }
+    if (command === undefined) command = 当前
+  }
+  return { ...(command === undefined ? {} : { command }), ...(profile === undefined ? {} : { profile }) }
 }

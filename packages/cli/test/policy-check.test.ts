@@ -1,6 +1,7 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { renderPolicyCheck, runPolicyCheckCommand } from '../src/policy-check.ts'
@@ -80,6 +81,52 @@ describe('daluo policy check（权限预检）', () => {
       expect(r.exitCode, `${args.join(' ')} 应拒`).not.toBe(0)
       expect(r.out).toMatch(/只认|缺要预检|未知动作/)
     }
+  })
+
+  it('★ #141 --profile 缺值必须报输入错误，不能回落 env 继续预检', async () => {
+    const cwd = await tempDir()
+    for (const args of [
+      ['check', 'echo hi', '--profile'],
+      ['check', 'echo hi', '--profile', '--foo'],
+      ['check', 'echo hi', '--profile='],
+      ['check', 'echo hi', '--profile', ''],
+    ]) {
+      const r = await runPolicyCheckCommand({ args, cwd, env: { DALUO_PROFILE: 'read-only' } })
+      expect(r.exitCode, `${args.join(' ')} 应为输入错误`).toBe(42)
+      expect(r.out).toContain('--profile 缺值')
+      expect(r.out, '缺值不能输出看似有效的预检结论').not.toContain('权限预检：')
+      expect(r.out).not.toContain('结论：')
+    }
+  })
+
+  it('★ #141 拼错的 --flag 不许被忽略后把值当命令；`--` 后可显式传命令', async () => {
+    const cwd = await tempDir()
+    const 拼错 = await runPolicyCheckCommand({ args: ['check', '--prof', 'read-only', 'rm -rf /'], cwd, env: {} })
+    expect(拼错.exitCode).toBe(42)
+    expect(拼错.out).toContain('未知选项')
+    expect(拼错.out).not.toContain('权限预检：')
+
+    const 分隔 = await runPolicyCheckCommand({ args: ['check', '--', '--weird'], cwd, env: {} })
+    expect(分隔.exitCode).toBe(0)
+    expect(分隔.out).toContain('权限预检：')
+  })
+
+  it('★ #141 命令值可以恰好等于档位名（按位置消费 profile 值，不误吞命令）', async () => {
+    const cwd = await tempDir()
+    const r = await runPolicyCheckCommand({ args: ['check', 'read-only', '--profile', 'read-only'], cwd, env: {} })
+    expect(r.exitCode).toBe(0)
+    expect(r.out).toContain('档位 read-only')
+  })
+
+  it('★ #141 真 CLI 入口：DALUO_PROFILE=read-only + 尾部 --profile ⇒ exit 42 且无预检结论', () => {
+    const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+    const r = spawnSync(process.execPath, [CLI, 'policy', 'check', 'echo hi', '--profile'], {
+      encoding: 'utf8',
+      env: { ...process.env, DALUO_PROFILE: 'read-only' },
+    })
+    expect(r.status, `stderr/stdout: ${r.stderr}${r.stdout}`).toBe(42)
+    expect(`${r.stdout}${r.stderr}`).toContain('--profile 缺值')
+    expect(`${r.stdout}${r.stderr}`).not.toContain('权限预检：')
   })
 
   it('renderPolicyCheck 三态各自的说明（纯函数口径）', () => {

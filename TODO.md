@@ -160,6 +160,7 @@
 | `U-57` | **真实多进程记忆锁重复 seq**（GitHub #144：8 个 Node 子进程并发写同一 memory.jsonl，偶发 seq 重复） | P1 | 小 | ✅ 2026-12-08（根因双层：①手写 `open(wx)+mtime` 陈旧锁接管会误删活锁；②`restore()` 先读日志、后 stat 记水位，读期间追加会让下一次追平误判已同步。修法：记忆锁改用 `withFileLock`（owner token/进程身份/原子接管/只删自己锁，等待 5s）；`loadEventLines` 返回**本次读快照实际覆盖字节**（残行修复时=有效前缀），`MemoryLog`/`WorkspaceLog` 的 restore/追平都用水位。判据：活 pid 老 mtime 不接管；restore/refresh 读后追加、残行等长回填三种确定性竞态 + BOM+残行水位精度；8 个真 Node 子进程各写 10 条 ⇒ seq 1..80 唯一连续；memory 219/219；`spec/a4-memory.md`；`postmortem/0034`） |
 | `U-58` | **静态挂载 symlink TOCTOU 可读根外文件**（GitHub #143：realpath/stat 校验后按路径 open，rename 替换 pivot 即逃逸） | P1 | 小 | ✅ 2026-12-08（根因：校验返回路径字符串，读取再按路径解析。修法：`openVerifiedStaticFile(file,root)` fd 打开→fstat→realpath 在根内→stat(real) identity=fd；`readStaticFile` 只读该 fd；插件资产 Range 用 `FileHandle.createReadStream`。判据：resolve 后换外部 symlink 必拒、内部软链仍可读、fd/路径 identity 不符与 realpath 后末段换链必拒、FIFO 不吊死；静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿）；`spec/web-static.md`/`plugin-page.md`；`postmortem/0035`） |
 | `U-59` | **工作区文件面 symlink TOCTOU 越界读/泄露元数据**（GitHub #142：`/file`、`/file/raw`、`/file-version` 校验后按路径重开） | P1 | 小 | ✅ 2026-12-08（根因：`resolveWorkspacePath` realpath 后 `open/stat(path)` 再解析。修法：三条面统一 `openVerifiedStaticFile(file,root)`，文本/原始字节只读 fd、版本用 fd fstat；错误映射 404/400。判据：真实 HTTP 原子换链压力三端点不泄漏；files/static/tool-assembly 38/38；`spec/web-files.md`；`postmortem/0036`） |
+| `U-60` | **CLI policy check 尾部 `--profile` 缺值静默回落 env**（GitHub #141：exit 0 并输出有效预检） | P1 | 小 | ✅ 2026-12-08（根因：`取值()` indexOf+next 无法区分 flag 缺失与无值，后续只判 undefined。修法：按位置解析 `--profile`/`--profile=`，缺值/下个 flag/空值 ⇒ EXIT.input 42；命令值可与档位名相同。判据：4 组缺值、未知选项、`--` 分隔、命令=档位名、真 CLI exit42 无结论；CLI 参数面 20/20；`spec/policy.md`；`postmortem/0037`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3501,3 +3502,19 @@ Node 子进程各写 10 条，80 条事件 `seq=1..80` 唯一连续、80 个 key
 **判据与证据**：`packages/server/test/files.test.ts` 新增真实 HTTP 原子换链压力——`/file`、`/file/raw`、
 `/file-version` 各 120 轮，不得返回 `OUTSIDE_SECRET`、不得 500、版本不得等于外部文件尺寸。
 files/static/tool-assembly 38/38，`spec/web-files.md` 路径门补 fd 身份复核。
+
+### `U-60` CLI policy check 尾部 `--profile` 缺值静默回落 env（GitHub #141）✅ 已修（2026-12-08）
+
+**报障形态**：`DALUO_PROFILE=read-only daluo policy check 'echo hi' --profile` 返回 exit 0，
+打印“档位 read-only、放行”的完整预检结论。调用者以为显式指定了 profile，实际尾部 flag 被忽略。
+
+**根因**：`取值(args, '--profile')` 只做 `indexOf` 再取 `args[i+1]`，无法区分“没给这个 flag”和
+“flag 存在但无值”；后续 `指定 !== undefined` 才校验，于是尾部缺值默默回落环境变量。
+
+**实现**：新增 `解析参数()`，按位置消费 `--profile <值>` 与 `--profile=<值>`：
+尾部缺值、下一项是 flag、等号后空值都返回 `--profile 缺值` 并走 `EXIT.input`（42）；
+命令位置独立记录，命令值恰好等于档位名不会被当作 profile 值吞掉。
+
+**判据与证据**：CLI 参数面新增四类缺值、未知选项、`--` 分隔、命令=`read-only` 的合法用例，以及真 `run.ts` 子进程：
+`DALUO_PROFILE=read-only` + 尾部 `--profile` ⇒ exit 42、stdout 无“权限预检/结论”。
+CLI 参数相关面 20/20，`spec/policy.md` 同步。
