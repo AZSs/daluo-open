@@ -152,6 +152,58 @@ describe('飞书插件入口', () => {
     expect(状态.计数.回复).toBe(1)
   })
 
+  it('★ #153 同一 event_id 重推：去重不计成功回复，只加「重复」', async () => {
+    const h = 搭()
+    apply(h.ctx, 好配置, h.依赖)
+    h.事件(拍平事件())
+    h.事件(拍平事件()) // 同 event_id / message_id
+    await new Promise((r) => setTimeout(r, 20))
+    const 状态 = h.页面.当前?.() as {
+      计数: { 收到: number; 忽略: number; 失败: number; 回复: number; 重复: number }
+    }
+    expect(h.调用, '模型只跑一次').toHaveLength(1)
+    expect(h.发出, '只回投一条').toHaveLength(1)
+    expect(状态.计数).toMatchObject({ 收到: 2, 忽略: 0, 失败: 0, 回复: 1, 重复: 1 })
+  })
+
+  it('★ #153 白名单拒绝：只记忽略，不冒充成功回复', async () => {
+    const h = 搭()
+    apply(h.ctx, 好配置, h.依赖)
+    const 原 = 拍平事件() as {
+      event_id: string
+      sender: { sender_id: { open_id: string } }
+      message: { message_id: string }
+    }
+    h.事件({
+      ...原,
+      event_id: 'ev_denied',
+      sender: { sender_id: { open_id: 'ou_bob' } },
+      message: { ...原.message, message_id: 'om_denied' },
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    const 状态 = h.页面.当前?.() as {
+      计数: { 收到: number; 忽略: number; 失败: number; 回复: number; 重复: number }
+    }
+    expect(h.调用, '非白名单不进会话').toHaveLength(0)
+    expect(h.发出, '仍要回投拒绝文案').toHaveLength(1)
+    expect(状态.计数).toMatchObject({ 收到: 1, 忽略: 1, 失败: 0, 回复: 0, 重复: 0 })
+  })
+
+  it('★ #153 桥处理失败：只计失败，不计回复', async () => {
+    const h = 搭()
+    apply(h.ctx, 好配置, {
+      ...h.依赖,
+      客户端: { 跑一轮: async () => { throw new Error('模型连接失败') } },
+    })
+    h.事件(拍平事件())
+    await new Promise((r) => setTimeout(r, 20))
+    const 状态 = h.页面.当前?.() as {
+      计数: { 收到: number; 忽略: number; 失败: number; 回复: number; 重复: number }
+    }
+    expect(状态.计数).toMatchObject({ 收到: 1, 忽略: 0, 失败: 1, 回复: 0, 重复: 0 })
+    expect(h.发出.at(-1)?.text, '仍要回投失败文案').toContain('大罗出错了')
+  })
+
   it('插件身份常量', () => {
     expect(PLUGIN_NAME).toBe('feishu-channel')
   })

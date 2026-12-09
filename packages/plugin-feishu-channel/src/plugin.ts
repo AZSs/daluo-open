@@ -59,7 +59,7 @@ export interface 飞书插件状态 {
   readonly 绑定读取错误?: string
   readonly 绑定: Readonly<Record<string, ChannelBinding>>
   /** 事件计数：静默丢弃是事故，不是"没发生"（2026-11-30 真机：post 消息被忽略后用户只觉得"发了没回复"）。 */
-  readonly 计数: { readonly 收到: number; readonly 忽略: number; readonly 失败: number; readonly 回复: number }
+  readonly 计数: { readonly 收到: number; readonly 忽略: number; readonly 失败: number; readonly 回复: number; readonly 重复: number }
   /** 配置错误（坏配置不再炸整机装配，而是**在这里可见**）。 */
   readonly 配置错误?: string
 }
@@ -96,7 +96,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         群触发: 'prefix',
         绑定读取态: '未读取',
         绑定: {},
-        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 },
+        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0, 重复: 0 },
       }),
     })
     return () => {
@@ -119,7 +119,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
         群触发: 配置.groupTrigger,
         绑定读取态: '未读取',
         绑定: {},
-        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 },
+        计数: { 收到: 0, 忽略: 0, 失败: 0, 回复: 0, 重复: 0 },
       }),
     })
     日志('通道已关闭（enabled:false），不建连接')
@@ -148,7 +148,7 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
   // 并把**读取态**一起报出去（首屏为空与"读取失败"不能让用户分不清）
   let 绑定快照: Readonly<Record<string, ChannelBinding>> = {}
   let 绑定读取态: '未读取' | '读取中' | '就绪' | '失败' = '读取中'
-  const 计数 = { 收到: 0, 忽略: 0, 失败: 0, 回复: 0 }
+  const 计数 = { 收到: 0, 忽略: 0, 失败: 0, 回复: 0, 重复: 0 }
   let 绑定读取错误: string | undefined
   const 刷新快照 = (): void => {
     const 带全部 = 绑定 as BindingStore & { 全部?(): Promise<Record<string, ChannelBinding>> }
@@ -187,9 +187,24 @@ export function apply(ctx: 飞书插件宿主, rawConfig: unknown = {}, 依赖: 
     }
     void 桥
       .处理(转换.inbound, 转换.eventId ?? 转换.inbound.messageId)
-      .then(() => {
-        计数.回复++
-        刷新快照()
+      .then((结果) => {
+        // **穷尽结果 kind**：resolve ≠ 成功回复。重复单独计；白名单拒绝记忽略；只有已回复才算回复。
+        switch (结果.kind) {
+          case '已回复':
+            计数.回复++
+            刷新快照()
+            break
+          case '已拒绝':
+            计数.忽略++
+            break
+          case '已忽略重复':
+            计数.重复++
+            break
+          default: {
+            const 不可能: never = 结果
+            void 不可能
+          }
+        }
       })
       .catch((error: unknown) => {
         计数.失败++
