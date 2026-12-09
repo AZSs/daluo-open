@@ -141,7 +141,7 @@ pid 复用理论上有极小概率误判为活着——那也只是多等一次�
    并补了一条**绕开 `tmpdir()`** 的真跑判据（详见 `spec/web-ui.md` 决策 61）。
 2. **死根没有移除入口** ⇒ 只能手改 jsonl。core 的 `WorkspaceLog.unregister`（`workspace/unregistered` 墓碑）
    早就存在，**属于「已实现未接线」**。接上 `POST /workspaces/unregister`：按 `workspaceId`；
-   当前工作区 409 明拒（那等于抹掉「我正在这儿」）；未知 id 404、缺 id 400；
+   当前工作区 409 明拒（等于抹掉当前根）；未知/并发已注销 id 404、缺 id 400；
    `GET /workspaces` 现在**回 `workspaceId`**（菜单靠它认人；活动根那条是合成条目，id 是 `'active'`）。
    **注销是墓碑不是删除**：同 root 之后再登记得到新 id（决策 1 的口径，本面不另立语义）。
 

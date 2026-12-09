@@ -11,6 +11,7 @@
  * 漏了 `/tmp`（macOS 上那是另一个目录、realpath 后 `/private/tmp`）——本机实测又攒了 4 条。
  * 所以「系统临时目录」在这里是**一组**，`/var/tmp` 不收（按 FHS 它跨重启保留，不属于「注定变死根」那一类）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { tmpdir } from 'node:os'
 import { dirname, sep } from 'node:path'
 import { findWorkspaceByRoot, globalWorkspaceRegistryFile, WorkspaceLog, type WorkspaceCreateResult } from '@daluo/core/internal'
@@ -82,6 +83,32 @@ export function uniqueWorkspaceTitle(
 }
 
 /**
+ * 同一份注册表文件的**进程内可重入写链**。所有会改注册表的入口都必须走这里：
+ * 四条工作区写路由、`GET /workspaces` 与 `GET /sessions` 的自动登记。
+ *
+ * 为什么不用各模块自己的 promise 队列：它们在同一个进程里，却看不到彼此的队列；
+ * 自动登记插进 rename 的「预判重名 → 写入」之间，会把本该 409 的重名冒成 500（GitHub #146 复审）。
+ * 可重入：外层持锁时再调 `ensureActiveRootRegistered` 不能自己等自己。
+ */
+const 写链 = new Map<string, Promise<unknown>>()
+const 当前写上下文 = new AsyncLocalStorage<ReadonlySet<string>>()
+export function withWorkspaceWrite<T>(file: string, task: () => Promise<T>): Promise<T> {
+  const 已持 = 当前写上下文.getStore()
+  if (已持?.has(file) === true) return task()
+  const 执行 = async (): Promise<T> => {
+    const 集 = new Set(已持 ?? [])
+    集.add(file)
+    return 当前写上下文.run(集, task)
+  }
+  const 前 = 写链.get(file) ?? Promise.resolve()
+  const run = 前.then(执行, 执行)
+  const tail = run.then(() => undefined, () => undefined)
+  写链.set(file, tail)
+  void tail.then(() => { if (写链.get(file) === tail) 写链.delete(file) })
+  return run
+}
+
+/**
  * 登记一个工作区；**标题冲突时重新读最新注册表再试**（GitHub #147 的并发窗口）。
  *
  * `uniqueWorkspaceTitle` 的读取在 `WorkspaceLog.create` 的锁外：两个进程/两个请求同时登记同名根时，
@@ -134,7 +161,8 @@ export async function ensureActiveRootRegistered(root: string, configDir: string
     const real = await realpathOrUndefined(root)
     if (real === undefined) return
     if (!shouldAutoRegister(real, await tempRoots())) return
-    await createWorkspaceWithUniqueTitle(globalWorkspaceRegistryFile(configDir), real)
+    const file = globalWorkspaceRegistryFile(configDir)
+    await withWorkspaceWrite(file, () => createWorkspaceWithUniqueTitle(file, real))
   } catch {
     // 登记失败不该拦住列工作区（它是便利，不是真相）：列表照旧
   }

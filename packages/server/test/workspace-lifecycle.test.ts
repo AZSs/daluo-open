@@ -5,9 +5,9 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
-import { globalWorkspaceRegistryFile, WorkspaceLog } from '@daluo/core/internal'
+import { globalWorkspaceRegistryFile, withFileLock, WorkspaceLog } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
-import { createWorkspaceWithUniqueTitle } from '../src/workspace-registry.ts'
+import { createWorkspaceWithUniqueTitle, ensureActiveRootRegistered } from '../src/workspace-registry.ts'
 
 /**
  * 工作区实体面（spec/web-desktop.md 的「多工作区管理」宿主侧；实体面第 1 刀）。
@@ -290,6 +290,139 @@ describe('同名目录切换（GitHub #147）', () => {
       await h.close()
     }
   })
+})
+
+describe('并发注销（GitHub #146）', () => {
+  it('★ 同一工作区两条并发 unregister：一个 200、一个 404，不许 500', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+      expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+      const b项 = (await 登记表(h)).find((w) => w.root === b)!
+      const [甲, 乙] = await Promise.all([
+        post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId }),
+        post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId }),
+      ])
+      const 状态 = [甲.status, 乙.status].sort((x, y) => x - y)
+      expect(状态, `并发注销只许一个成功、另一个稳定 404：${JSON.stringify([甲, 乙])}`).toEqual([200, 404])
+      const 失败 = [甲, 乙].find((r) => r.status === 404)!
+      expect(失败.body['code']).toBe('not-found')
+      expect((await 登记表(h)).some((w) => w.workspaceId === b项.workspaceId), '注销后的条目不再活跃').toBe(false)
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('并发工作区写（GitHub #146 复审）', () => {
+  it('★ 当前工作区注销 ⇒ 409 busy（不是 500）', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+      const b项 = (await 登记表(h)).find((w) => w.root === b)!
+      const res = await post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId })
+      expect(res.status).toBe(409)
+      expect(res.body['code']).toBe('busy')
+      expect((await get(h, '/workspace')).body['registered'], '当前根仍登记').toBe(true)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 并发 select + unregister：不许把当前根注销掉', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      for (let 轮 = 0; 轮 < 5; 轮++) {
+        expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+        expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+        const b项 = (await 登记表(h)).find((w) => w.root === b)!
+        const [注销, 选择] = await Promise.all([
+          post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId }),
+          post(h, '/workspace/select', { workspaceId: b项.workspaceId }),
+        ])
+        expect([注销.status, 选择.status], `第 ${String(轮)} 轮不许 500`).not.toContain(500)
+        expect((await get(h, '/workspace')).body['registered'], `第 ${String(轮)} 轮当前根仍在登记表`).toBe(true)
+      }
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 并发 rename + unregister 同一 id：要么都成功，要么 rename 404；不许 500', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      for (let 轮 = 0; 轮 < 5; 轮++) {
+        expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+        expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+        const b项 = (await 登记表(h)).find((w) => w.root === b)!
+        const [改名, 注销] = await Promise.all([
+          post(h, '/workspaces/rename', { workspaceId: b项.workspaceId, title: `乙-${String(轮)}` }),
+          post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId }),
+        ])
+        expect([改名.status, 注销.status], `第 ${String(轮)} 轮不许 500：${JSON.stringify([改名, 注销])}`).not.toContain(500)
+        expect(注销.status).toBe(200)
+        if (改名.status === 404) expect(改名.body['code']).toBe('not-found')
+        else expect(改名.status).toBe(200)
+        expect((await 登记表(h)).some((w) => w.workspaceId === b项.workspaceId), '最终已注销').toBe(false)
+      }
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 自动登记与 rename 并发：重名只能 409，不许被插成 500', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+      expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+      const b项 = (await 登记表(h)).find((w) => w.root === b)!
+      const 配置目录 = join(home, '.config', 'daluo')
+      for (let 轮 = 0; 轮 < 5; 轮++) {
+        const x = join(home, `x${String(轮)}`)
+        await mkdir(x)
+        const 真 = await realpath(x)
+        const [改名] = await Promise.all([
+          post(h, '/workspaces/rename', { workspaceId: b项.workspaceId, title: `x${String(轮)}` }),
+          ensureActiveRootRegistered(真, 配置目录),
+        ])
+        expect([200, 409], `第 ${String(轮)} 轮只许成功或明确重名：${JSON.stringify(改名)}`).toContain(改名.status)
+        if (改名.status === 409) expect(改名.body['code']).toBe('conflict')
+      }
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 注册表写锁被占用：unregister 回 409 busy，不是 404/500', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+      expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+      const b项 = (await 登记表(h)).find((w) => w.root === b)!
+      const file = globalWorkspaceRegistryFile(join(home, '.config', 'daluo'))
+      const 持有 = withFileLock(file, async () => { await new Promise((r) => setTimeout(r, 5_600)) })
+      await new Promise((r) => setTimeout(r, 100))
+      const res = await post(h, '/workspaces/unregister', { workspaceId: b项.workspaceId })
+      await 持有
+      expect(res.status, `锁占用应明说 busy：${JSON.stringify(res.body)}`).toBe(409)
+      expect(res.body['code']).toBe('busy')
+      expect((await 登记表(h)).some((w) => w.workspaceId === b项.workspaceId), '失败不许注销').toBe(true)
+    } finally {
+      await h.close()
+    }
+  }, 15_000)
 })
 
 describe('工作区实体面：改名（`POST /workspaces/rename`）', () => {

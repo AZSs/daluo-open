@@ -155,6 +155,7 @@
 | `U-52` | **protocol 重复请求 ID 覆盖在途 carrier 工作**（GitHub #149：同 ID 第二个 request 覆盖 `在飞`，首 fetch 失去取消路径且响应歧义） | P1 | 小 | ✅ 2026-12-08（根因：`跑一次()` 无条件 `在飞.set(id)`。修法：入口检测同 ID 在途 ⇒ **先 abort 首请求**再回一次 `fail(duplicate-id)`，不启动第二个 fetch；所有清理点按条目身份守卫，只删自己；所有出站帧先校验「未取消且 map 仍是自己」；完成后允许复用 ID。判据：重复在途只 1 次 fetch、首请求立即 abort、只回一次 duplicate-id；完成后同 ID 可复用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；流式旧请求遇重复后不再漏 chunk/end；protocol 35/35；`spec/framed-transport.md`；`postmortem/0029`） |
 | `U-53` | **并发插件开关静默丢更新**（GitHub #148：两个不同用户插件并发停用，后写覆盖前写） | P1 | 小 | ✅ 2026-12-08（生产修法已在 `3620047d` 统一收口到 `updateSettings`，本次补缺失的真 HTTP 并发回归：两个不同用户插件并发停用 ⇒ 响应 200、持久化 disabled 同时含两者、GET /plugins 两张卡都 disabled；响应 disabled 改从已提交设置重读；变异回锁外读改写必红；plugins 8/8；`postmortem/0030`） |
 | `U-54` | **同名 basename 的工作区切换 500**（GitHub #147：第二个 `same` 登记时 title 冲突，合法目录切不过去） | P1 | 小 | ✅ 2026-12-08（根因：`POST /workspace` 用 basename 当全局唯一 title，`WorkspaceLog.create` 重名拒。修法：`uniqueWorkspaceTitle` 冲突时派生 `same (父目录)`/`same (2)`；`ensureRegistered` 与切根共用；`createWorkspaceWithUniqueTitle` 对并发标题冲突重新 restore 重试。判据：同 basename 切换 200 且标题/菜单名/头部名唯一；已有同名条目仍可切；并发登记两个同名根都落表；空白目录名归一；改名后 GET/select 显示名一致；active 占位在已登记后回真实 id/title；workspace 面 51/51；`spec/settings.md`；`postmortem/0031`） |
+| `U-55` | **并发工作区写交错：注销当前根 / rename+unregister 500**（GitHub #146 复审） | P1 | 小 | ✅ 2026-12-08（根因：unregister 的 entry/当前根检查是锁外快照，select/rename 与注册表写不串行；rename 失败也未映射。修法：按注册表文件的**可重入全局写链**覆盖四条写路由 + `GET /workspaces`/`GET /sessions` 自动登记；rename/unregister 失败重读最新注册表，已消失⇒404，重名⇒409，锁超时⇒409。判据：并发注销一个 200/一个 404；当前根 409；select+unregister 不注销当前根；rename+unregister 不 500；自动登记与 rename 并发只许 200/409；锁占用 409 busy；workspace 面 57/57；`spec/workspace.md`；`postmortem/0032`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3404,3 +3405,22 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 **判据与证据**：`packages/server/test/workspace-lifecycle.test.ts` 新增 4 条——同 basename 切换 200、
 注册表/菜单/头部标题唯一且响应名正确；注册表已有同名条目时自动登记旧根+切新根都 200；并发登记两个
 同名根都落表；空白目录名归一后仍能消歧；根已登记后 `active` 占位回真实 id/title。workspace 相关面 51/51，`spec/settings.md` 决策 3 同步。
+
+### `U-55` 并发工作区写交错：注销当前根 / rename+unregister 500（GitHub #146 复审）✅ 已修（2026-12-08）
+
+**报障形态**：两条并发 `POST /workspaces/unregister` 同一 id，一个 200、一个 500；复审又复现两条更深的
+交错：并发 `select + unregister` 会把刚切过去的**当前根**注销掉；并发 `rename + unregister` 同一 id
+仍会 500。
+
+**根因**：unregister 的 `entry` 存在性与“是否当前根”判定基于**锁外快照**；select 的 `switchRoot` 与
+注册表写不共享串行边界。rename 直接 `await log.rename()`，并发注销后 fold 抛“指向未登记 id”直达 500。
+
+**实现**：按注册表文件的**可重入全局写链**覆盖四条写路由（按路径切根、按 id 切根、改名、注销）以及
+`GET /workspaces`/`GET /sessions` 触发的自动登记；rename/unregister 失败统一重读最新注册表——id 已不在
+活跃表 ⇒ 404 not-found；目标标题已被别人占用 ⇒ 409 conflict；写锁超时等已知冲突交给 `classifiedErrorResponse`
+⇒ 409 busy；分类不认识才继续上抛。当前根判定与注销、自动登记与改名因此不再交错。
+
+**判据与证据**：`packages/server/test/workspace-lifecycle.test.ts` 新增 6 条——并发注销一个 200/一个 404；
+当前根注销 409；并发 select+unregister 后当前根仍登记；并发 rename+unregister 不 500（rename 要么 200
+要么 404）；自动登记与 rename 并发只许 200/409（不许 500）；手动持注册表锁时 unregister 回 409 busy 且条目不动。workspace 相关面 57/57，
+`spec/workspace.md` 的注销口径补「并发已注销也 404」。

@@ -47,11 +47,12 @@ import {
   stringSetting,
 } from '@daluo/core/internal'
 
+import { classifiedErrorResponse } from './error-classify.ts'
 import { fileErrorStatus } from './files.ts'
 import { NOSNIFF, json } from './http-primitives.ts'
 import { listChildDirs, pickerRoots, projectNameOf, realpathOrUndefined, resolvePickableDir, switchableRoots } from './project.ts'
 import type { RouteDef } from './routes.ts'
-import { createWorkspaceWithUniqueTitle } from './workspace-registry.ts'
+import { createWorkspaceWithUniqueTitle, withWorkspaceWrite } from './workspace-registry.ts'
 import type { PublicTrustPolicy } from './trust.ts'
 
 export interface WorkspaceRoutesDeps {
@@ -108,8 +109,33 @@ function 切根门(deps: WorkspaceRoutesDeps): Response | undefined {
   return 许可.ok ? undefined : json(403, { error: 许可.reason, code: 'forbidden' })
 }
 
+/**
+ * 注册表写失败的统一映射：重读最新态，若 id 已不在活跃表 ⇒ 404（并发已注销/改名目标消失）；
+ * 否则交给统一分类（写锁超时 ⇒ 409 busy）；分类不认识才让调用方继续上抛（500 internal）。
+ */
+async function 并发写错误(error: unknown, file: string, workspaceId: string, title?: string): Promise<Response | undefined> {
+  const 最新 = await WorkspaceLog.restore(file).catch(() => undefined)
+  if (最新 !== undefined && !最新.state.workspaces.some((w) => w.workspaceId === workspaceId)) {
+    return json(404, { error: '没有这条工作区（可能已并发注销；见 GET /workspaces）', code: 'not-found' })
+  }
+  if (title !== undefined && 最新 !== undefined) {
+    const 占用 = 最新.state.workspaces.find((w) => w.workspaceId !== workspaceId && w.title === title)
+    if (占用 !== undefined) {
+      return json(409, { error: `这个名字已被占用：${title}（另一项是 ${占用.root}）`, code: 'conflict' })
+    }
+  }
+  return classifiedErrorResponse(error)
+}
+
 export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
   const { root, configDir, switchRoot, ensureRegistered, runningCount, pendingAsks } = deps
+  /**
+   * 四条写路由**进程内串行**：切根改的是 `root()` 这个进程级 let，而 rename/unregister 的
+   * 「先查快照、再写注册表」无法单独原子化。串起来之后，`unregister` 的当前根检查与 `switchRoot`
+   * 不会交错（GitHub #146 复审：独立快照曾让并发 select+unregister 注销掉当前根）。
+   */
+  const 串行写 = <T>(任务: () => Promise<T>): Promise<T> =>
+    withWorkspaceWrite(globalWorkspaceRegistryFile(configDir()), 任务)
   return [
     {
       method: 'GET',
@@ -193,7 +219,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
-      run: async (request, ctx) => {
+      run: (request, ctx) => 串行写(async () => {
         // 门（spec/web-transport-public-deploy.md 二）：对外模式下根是进程级的——默认拒，且在**读 body / 登记 / 写设置之前**
         const 拒 = 切根门(deps)
         if (拒 !== undefined) return 拒
@@ -247,7 +273,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
           workspaceId: created.workspaceId,
           registered: true,
         }, NOSNIFF)
-      },
+      }),
     },
     {
       method: 'POST',
@@ -256,7 +282,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
-      run: async (request, ctx) => {
+      run: (request, ctx) => 串行写(async () => {
         // 门（同上）：按 id 切根也在「id 存不存在」之前拒——拒绝时不泄漏任何状态
         const 拒 = 切根门(deps)
         if (拒 !== undefined) return 拒
@@ -318,7 +344,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         return json(200, {
           root: root(), name: entry.title, workspaceId: entry.workspaceId, registered: true,
         }, NOSNIFF)
-      },
+      }),
     },
     {
       method: 'POST',
@@ -327,7 +353,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
-      run: async (request, ctx) => {
+      run: (request, ctx) => 串行写(async () => {
         const raw = await request.text()
         let body: unknown
         try {
@@ -343,7 +369,8 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         const title = wanted.title.trim()
         // 空名在这里就拒（不靠 `rename` 抛异常变成 500）：**前端得到的是「名字不能为空」，不是内部错误**
         if (title === '') return json(400, { error: 'title 不能为空', code: 'bad-request' })
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const file = globalWorkspaceRegistryFile(configDir())
+        const log = await WorkspaceLog.restore(file)
         const entry = log.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
         if (entry === undefined) return json(404, { error: '没有这条工作区（可能已注销；见 GET /workspaces）', code: 'not-found' })
         /**
@@ -358,9 +385,13 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         if (冲突 !== undefined) {
           return json(409, { error: `这个名字已被占用：${title}（另一项是 ${冲突.root}）`, code: 'conflict' })
         }
-        await log.rename(entry.workspaceId, title)
+        try {
+          await log.rename(entry.workspaceId, title)
+        } catch (error) {
+          return (await 并发写错误(error, file, entry.workspaceId, title)) ?? (() => { throw error })()
+        }
         return json(200, { workspaceId: entry.workspaceId, name: title }, NOSNIFF)
-      },
+      }),
     },
     {
       method: 'POST',
@@ -369,7 +400,7 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
       // 迁移前只有 cookie 一条通道（全局闸门），按路由声明时顺手把 Bearer 补上（需求清单 R6 的原话：
       // 「API 调用走 Authorization: Bearer；**同时兼容** cookie 会话」）。
       auth: 'any',
-      run: async (request, ctx) => {
+      run: (request, ctx) => 串行写(async () => {
         const { url, method } = ctx
         const raw = await request.text()
         let body: unknown
@@ -382,16 +413,21 @@ export function workspaceRoutes(deps: WorkspaceRoutesDeps): RouteDef[] {
         if (typeof wanted.workspaceId !== 'string' || wanted.workspaceId === '') {
           return json(400, { error: '缺 workspaceId（要注销的登记项，见 GET /workspaces）', code: 'bad-request' })
         }
-        const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir()))
+        const file = globalWorkspaceRegistryFile(configDir())
+        const log = await WorkspaceLog.restore(file)
         const entry = log.state.workspaces.find((w) => w.workspaceId === wanted.workspaceId)
         if (entry === undefined) return json(404, { error: '没有这条登记（可能已经注销过）', code: 'not-found' })
         const real = await realpathOrUndefined(root())
         if (real !== undefined && entry.root === real) {
           return json(409, { error: '这是当前工作区：先切到别处再注销', code: 'busy' })
         }
-        await log.unregister(entry.workspaceId)
+        try {
+          await log.unregister(entry.workspaceId)
+        } catch (error) {
+          return (await 并发写错误(error, file, entry.workspaceId)) ?? (() => { throw error })()
+        }
         return json(200, { workspaceId: entry.workspaceId, root: entry.root }, NOSNIFF)
-      },
+      }),
     },
   ]
 }
