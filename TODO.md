@@ -159,6 +159,7 @@
 | `U-56` | **并发 forget 双写 invalidate**（GitHub #145：两个进程都通过锁外校验，锁内追平后不复查，重复封口同一 key） | P1 | 小 | ✅ 2026-12-08（根因：`forget` 的存在/人格/current/取代目标校验都在锁外；锁内只追平算 seq 就 append。修法：四项校验抽成闭包，锁外快速失败 + 锁内追平后强制复验。判据：双实例+手动锁屏障并发 forget ⇒ 仅一个成功、另一个报已失效、日志仅一条 invalidate；memory 213/213；`spec/a4-memory.md`；`postmortem/0033`） |
 | `U-57` | **真实多进程记忆锁重复 seq**（GitHub #144：8 个 Node 子进程并发写同一 memory.jsonl，偶发 seq 重复） | P1 | 小 | ✅ 2026-12-08（根因双层：①手写 `open(wx)+mtime` 陈旧锁接管会误删活锁；②`restore()` 先读日志、后 stat 记水位，读期间追加会让下一次追平误判已同步。修法：记忆锁改用 `withFileLock`（owner token/进程身份/原子接管/只删自己锁，等待 5s）；`loadEventLines` 返回**本次读快照实际覆盖字节**（残行修复时=有效前缀），`MemoryLog`/`WorkspaceLog` 的 restore/追平都用水位。判据：活 pid 老 mtime 不接管；restore/refresh 读后追加、残行等长回填三种确定性竞态 + BOM+残行水位精度；8 个真 Node 子进程各写 10 条 ⇒ seq 1..80 唯一连续；memory 219/219；`spec/a4-memory.md`；`postmortem/0034`） |
 | `U-58` | **静态挂载 symlink TOCTOU 可读根外文件**（GitHub #143：realpath/stat 校验后按路径 open，rename 替换 pivot 即逃逸） | P1 | 小 | ✅ 2026-12-08（根因：校验返回路径字符串，读取再按路径解析。修法：`openVerifiedStaticFile(file,root)` fd 打开→fstat→realpath 在根内→stat(real) identity=fd；`readStaticFile` 只读该 fd；插件资产 Range 用 `FileHandle.createReadStream`。判据：resolve 后换外部 symlink 必拒、内部软链仍可读、fd/路径 identity 不符与 realpath 后末段换链必拒、FIFO 不吊死；静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿）；`spec/web-static.md`/`plugin-page.md`；`postmortem/0035`） |
+| `U-59` | **工作区文件面 symlink TOCTOU 越界读/泄露元数据**（GitHub #142：`/file`、`/file/raw`、`/file-version` 校验后按路径重开） | P1 | 小 | ✅ 2026-12-08（根因：`resolveWorkspacePath` realpath 后 `open/stat(path)` 再解析。修法：三条面统一 `openVerifiedStaticFile(file,root)`，文本/原始字节只读 fd、版本用 fd fstat；错误映射 404/400。判据：真实 HTTP 原子换链压力三端点不泄漏；files/static/tool-assembly 38/38；`spec/web-files.md`；`postmortem/0036`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3482,3 +3483,21 @@ Node 子进程各写 10 条，80 条事件 `seq=1..80` 唯一连续、80 个 key
 **判据与证据**：`packages/server/test/static.test.ts` 新增确定性判据：内部软链先读成功；`resolveStaticTarget`
 通过后把 pivot 换成根外 symlink，`readStaticFile` 必须拒绝且不回 secret。静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿），
 `spec/web-static.md` 与 `spec/plugin-page.md` 同步 fd 身份复核语义。
+
+### `U-59` 工作区文件面 symlink TOCTOU 越界读/泄露元数据（GitHub #142）✅ 已修（2026-12-08）
+
+**报障形态**：工作区 `pivot.txt` 在“根内安全文件”和“根外 secret”之间原子换链。真实 HTTP `/file`
+500 次请求中第 68 次回吐 `OUTSIDE_SECRET`；`/file/raw` 700 次第 1 次回原始字节；`/file-version`
+1000 次第 228 次泄露外部文件 `size=38`。
+
+**根因**：`resolveWorkspacePath` 用 realpath 做包含判定并返回**路径字符串**；随后
+`readWorkspaceText`/`readWorkspaceBytes` 按路径 `open`，`statWorkspaceVersion` 按路径 `stat`。
+校验与使用之间 symlink 被 rename 替换，二次解析落到工作区外。
+
+**实现**：三条面统一先过路径门，再调 `openVerifiedStaticFile(file, root)` 拿身份复核过的 fd：
+文本/原始字节只从 fd 读；版本探针用 fd 的 fstat（size/mtime）；不再按路径二次 open/stat。
+错误映射：fd 非普通文件 ⇒ 400 not-regular-file，其余打不开/身份不符 ⇒ 404 not-found。
+
+**判据与证据**：`packages/server/test/files.test.ts` 新增真实 HTTP 原子换链压力——`/file`、`/file/raw`、
+`/file-version` 各 120 轮，不得返回 `OUTSIDE_SECRET`、不得 500、版本不得等于外部文件尺寸。
+files/static/tool-assembly 38/38，`spec/web-files.md` 路径门补 fd 身份复核。

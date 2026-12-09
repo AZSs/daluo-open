@@ -273,7 +273,7 @@ export async function resolveStaticTarget(mount: StaticMount, subPath: string): 
 }
 
 export type StaticOpen =
-  | { ok: true; handle: FileHandle; size: number; real: string }
+  | { ok: true; handle: FileHandle; size: number; mtimeMs: number; real: string }
   | { ok: false; 原因: string }
 
 /**
@@ -298,7 +298,7 @@ export async function verifyOpenedStaticPath(
   handle: FileHandle,
   real: string,
   root: string,
-): Promise<{ ok: true; size: number } | { ok: false; 原因: string }> {
+): Promise<{ ok: true; size: number; mtimeMs: number } | { ok: false; 原因: string }> {
   try {
     const st = await handle.stat()
     // **先确认是普通文件再读**：FIFO 上的 read 会一直挂着（把连接吊死），设备文件会读出奇怪东西
@@ -311,7 +311,7 @@ export async function verifyOpenedStaticPath(
     if (复核.dev !== st.dev || 复核.ino !== st.ino) return { ok: false, 原因: '身份不符' }
     // 中间目录若被换成软链，realpath(real) 会离开 canonical 路径。
     if (await realpath(real) !== real) return { ok: false, 原因: '身份不符' }
-    return { ok: true, size: st.size }
+    return { ok: true, size: st.size, mtimeMs: st.mtimeMs }
   } catch {
     return { ok: false, 原因: '读失败' }
   }
@@ -330,7 +330,7 @@ export async function openVerifiedStaticFile(file: string, root: string): Promis
     const 复核 = await verifyOpenedStaticPath(handle, real, root)
     if (!复核.ok) return 复核
     交接 = true
-    return { ok: true, handle, size: 复核.size, real }
+    return { ok: true, handle, size: 复核.size, mtimeMs: 复核.mtimeMs, real }
   } catch {
     return { ok: false, 原因: '读失败' }
   } finally {

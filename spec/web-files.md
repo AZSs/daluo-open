@@ -58,9 +58,7 @@ reads as the whole page*）：
 3. `join(cwd, rel)` 后过 `isWithinDir`（第二道，防将来放宽成允许子路径）。
 4. **解析后判包含**：文件存在则 `realpath` 必须落在 `realpath(cwd)` 之内 ⇒ 工作区里一个指向 `/etc` 的
    软链读不到外面（与 `resolveSessionFile` 自审修过的那条同一个洞、同一道补丁）。
-5. **先 lstat 再跟随、跟随后再复核类型**（上游 `inspect`/`locateFile` 的两段式，原话是
-   *Gate on the path itself before anything follows it* + stat re-checks what lstat saw）：
-   路径本身不存在 → 404；解析后类型变了（file ⇄ dir 掉包）→ 400。列表要求 `directory`、读要求 `file`。
+5. **fd 身份复核**：fd 的 realpath 在根内、lstat(real) 非软链、dev/ino 与 fd 一致；列表要求 `directory`、读要求 `file`，只从 fd 读（#142）。
 
 ### 决策 4：状态码与 `code` 分离（UI 能按 code 分支，不用猜中文）
 
