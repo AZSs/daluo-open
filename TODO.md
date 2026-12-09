@@ -158,6 +158,7 @@
 | `U-55` | **并发工作区写交错：注销当前根 / rename+unregister 500**（GitHub #146 复审） | P1 | 小 | ✅ 2026-12-08（根因：unregister 的 entry/当前根检查是锁外快照，select/rename 与注册表写不串行；rename 失败也未映射。修法：按注册表文件的**可重入全局写链**覆盖四条写路由 + `GET /workspaces`/`GET /sessions` 自动登记；rename/unregister 失败重读最新注册表，已消失⇒404，重名⇒409，锁超时⇒409。判据：并发注销一个 200/一个 404；当前根 409；select+unregister 不注销当前根；rename+unregister 不 500；自动登记与 rename 并发只许 200/409；锁占用 409 busy；workspace 面 57/57；`spec/workspace.md`；`postmortem/0032`） |
 | `U-56` | **并发 forget 双写 invalidate**（GitHub #145：两个进程都通过锁外校验，锁内追平后不复查，重复封口同一 key） | P1 | 小 | ✅ 2026-12-08（根因：`forget` 的存在/人格/current/取代目标校验都在锁外；锁内只追平算 seq 就 append。修法：四项校验抽成闭包，锁外快速失败 + 锁内追平后强制复验。判据：双实例+手动锁屏障并发 forget ⇒ 仅一个成功、另一个报已失效、日志仅一条 invalidate；memory 213/213；`spec/a4-memory.md`；`postmortem/0033`） |
 | `U-57` | **真实多进程记忆锁重复 seq**（GitHub #144：8 个 Node 子进程并发写同一 memory.jsonl，偶发 seq 重复） | P1 | 小 | ✅ 2026-12-08（根因双层：①手写 `open(wx)+mtime` 陈旧锁接管会误删活锁；②`restore()` 先读日志、后 stat 记水位，读期间追加会让下一次追平误判已同步。修法：记忆锁改用 `withFileLock`（owner token/进程身份/原子接管/只删自己锁，等待 5s）；`loadEventLines` 返回**本次读快照实际覆盖字节**（残行修复时=有效前缀），`MemoryLog`/`WorkspaceLog` 的 restore/追平都用水位。判据：活 pid 老 mtime 不接管；restore/refresh 读后追加、残行等长回填三种确定性竞态 + BOM+残行水位精度；8 个真 Node 子进程各写 10 条 ⇒ seq 1..80 唯一连续；memory 219/219；`spec/a4-memory.md`；`postmortem/0034`） |
+| `U-58` | **静态挂载 symlink TOCTOU 可读根外文件**（GitHub #143：realpath/stat 校验后按路径 open，rename 替换 pivot 即逃逸） | P1 | 小 | ✅ 2026-12-08（根因：校验返回路径字符串，读取再按路径解析。修法：`openVerifiedStaticFile(file,root)` fd 打开→fstat→realpath 在根内→stat(real) identity=fd；`readStaticFile` 只读该 fd；插件资产 Range 用 `FileHandle.createReadStream`。判据：resolve 后换外部 symlink 必拒、内部软链仍可读、fd/路径 identity 不符与 realpath 后末段换链必拒、FIFO 不吊死；静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿）；`spec/web-static.md`/`plugin-page.md`；`postmortem/0035`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3460,3 +3461,24 @@ README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
 Node 子进程各写 10 条，80 条事件 `seq=1..80` 唯一连续、80 个 key 齐全（连跑 5 轮全绿）。
 `restore-race.test.ts`：三条确定性竞态——restore 读后追加 ⇒ seq 1,2,3；refresh 重放期间追加 ⇒ seq 1..4；
 残行修复后等长回填 ⇒ seq 1..4。memory 全套 218/218，`spec/a4-memory.md` 同步锁与水位语义。
+
+### `U-58` 静态挂载 symlink TOCTOU 可读根外文件（GitHub #143）✅ 已修（2026-12-08）
+
+**报障形态**：public 静态挂载下，工作区进程不断用 rename 把 `pivot.txt` 在“根内安全文件”和“根外 secret”
+之间替换。真实 HTTP 700 次请求中命中一次 200，回吐 `STATIC_OUTSIDE_SECRET`。
+
+**根因**：`resolveStaticTarget` 只做 realpath/stat 校验并返回**路径字符串**；`readStaticFile` 随后再按路径
+`open`，插件资产的 `servePluginAsset` 也是校验后 `stat` + `createReadStream(path)`。校验与打开之间 symlink
+被替换，最终 fd 指向根外。
+
+**实现**：新增 `openVerifiedStaticFile(file, root)`：
+1. `O_NONBLOCK` 打开候选；
+2. `fstat(fd)` 必须普通文件；
+3. `realpath(file)` 必须仍在 `root` 真身内；
+4. `stat(real).dev/ino` 必须等于 fd 的 identity。
+返回 handle，后续**只准从这个 fd 读**。`readStaticFile` 用 fd 整读；插件资产 Range 用
+`FileHandle.createReadStream`，不再按路径二次解析。所有生产调用方都传挂载根。
+
+**判据与证据**：`packages/server/test/static.test.ts` 新增确定性判据：内部软链先读成功；`resolveStaticTarget`
+通过后把 pivot 换成根外 symlink，`readStaticFile` 必须拒绝且不回 secret。静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿），
+`spec/web-static.md` 与 `spec/plugin-page.md` 同步 fd 身份复核语义。

@@ -93,7 +93,7 @@ disposer 全部幂等；`listScripts()` 按**注册顺序**返回（宿主按序
 - **Range**：只做单段。`bytes=a-b` / `bytes=a-` / `bytes=-n` → `206` + `content-range` + `accept-ranges: bytes`；
   越界/不可满足 → `416` + `content-range: bytes */<size>`；多段（`bytes=0-1,3-4`）与非 `bytes` 单位
   **忽略 Range 回整文件**（RFC 9110 §14.2 允许；没有浏览器用它取视频）。
-- **流式**：`createReadStream` → `Readable.toWeb`，**不整读进内存**（`readStaticFile` 那条 16 MiB 上限的路
+- **流式**：`openVerifiedStaticFile` 的 fd → `createReadStream` → `Readable.toWeb`，**不整读进内存**（`readStaticFile` 的 16 MiB 上限路
   撑不住几十 MB 视频，也会让拖动变成重新下载）。
 - 头：`cache-control: no-store`（URL 无版本指纹）+ `x-content-type-options: nosniff` + 按扩展名 MIME
   （`static.ts` 的 MIME 表扩了视频/音频类型——认不出扩展名时浏览器会当八位字节流，有些浏览器就不播）。

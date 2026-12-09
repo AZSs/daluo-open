@@ -73,7 +73,6 @@ import {
   MAX_STATIC_BYTES,
   matchStaticMount,
   mimeOf,
-  readStaticFile,
   resolveStaticTarget,
   type StaticMount,
 } from './static.ts'
