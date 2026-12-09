@@ -111,8 +111,8 @@ node:http（`server.ts:4069` 的 `createDaluoServer`）只是这个 seam 的**�
 
 - `hello` → 回 `hello`（版本不符回 `hello_error`）；
 - `request` → `new Request(\`http://${authority}${path}\`, {method, headers: {host: authority, ...headers}, body})`
-  → `fetch` → `response_start` + `chunk`* + `end`（响应体的 `ReadableStream` **逐块**转出去）；
-  `fetch` 抛 ⇒ `fail`（**不是静默断连**）；
+  → `fetch` → `response_start` + `chunk`* + `end`（`ReadableStream` 逐块转出）；
+  `fetch` 抛或同 id 在途重复 ⇒ `fail`（code 分别 fetch/duplicate-id）；
 - `cancel` / 传输断 ⇒ `AbortController.abort()` 并 `response.body.cancel()`——
   `spec/web-transport.md:110` 那条「取消必须真的停」在**这条载体上**同样成立。
 
@@ -151,7 +151,7 @@ node:http（`server.ts:4069` 的 `createDaluoServer`）只是这个 seam 的**�
 - ★ **超上限**：声明长度 > 上限 ⇒ **读到载荷之前**就抛；`failed` 后再次 push **仍抛**（失败粘住）。
 - ★ **帧安全**：载荷带 `\n`、带二进制（`0x00..0xff`）⇒ 原样进出（对照 `events.ts:9` 的「靠转义」老路）。
 - **消息**：每种消息 round-trip；坏 JSON / 未知 `type` ⇒ 抛。
-- **客户端状态机（对假服务端）**：握手顺序、版本不符 reject、`fail` 传成 reject、`stream` 的 `cancel()`。
+- **客户端状态机**：握手顺序、版本不符 reject、`fail` 传成 reject、`stream.cancel()`、重复 id 的 `fail`。
 
 `packages/server/test/framed-carrier.test.ts`（**真消费方**）：
 

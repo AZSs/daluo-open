@@ -152,6 +152,7 @@
 | `U-49` | **飞书并发发送打爆 tenant_access_token 端点**（GitHub #152：12 个并发 send 各换一次 token） | P1 | 小 | ✅ 2026-12-08（根因：`取token()` 缓存未命中就直接 fetch，没有保存 in-flight promise。修法：`取token中` single-flight，并发共享一次刷新；成功/失败后清空，失败可重试；过期/99991663 仍清缓存。判据：12 并发只 1 次 token + 12 次消息；并发刷新失败共享 1 次、下一次重试成功；旧 token 迟到 99991663 不清新 token；plugin-feishu 65/65；`spec/im-channels.md`；`postmortem/0026`） |
 | `U-50` | **POPO 畸形事件消耗 messageId，合法重试被去重丢弃**（GitHub #151：畸形首帧占 ID，后续同 ID 合法重推零回调） | P1 | 小 | ✅ 2026-12-08（根因：`handleMessage()` 先 `seen.set(id)` 再做 timestamp/解密校验。修法：入口只做 `seen.has` 短路；过期/解密失败直接 return；成功解码且未过期后才入集合；onEvent 同步抛错/异步 reject 时删掉 ID；处理中同 ID 重推挂在 `inFlight` promise 上，首个失败后自动补跑一次。判据：畸形/过期首帧后同 ID 合法重推各回调 1 次；onEvent 失败后同 ID 重试成功；处理中重推在首帧失败后补跑；成功后同 ID 再推仍去重；plugin-popo 93/93；`spec/popo-channel.md`；`postmortem/0027`） |
 | `U-51` | **POPO 迟到回复在 `/new` 后恢复旧会话绑定**（GitHub #150：`/new` 清空后旧回合 resolve 又 `put` 旧 logFile） | P1 | 小 | ✅ 2026-12-08（根因：`/new` 绕过队列立刻 remove 绑定，但 `process()` 回合结束无条件 `state.put`。修法：每会话 generation；process 捕获代际，`/new` 先递增再 remove，写绑定前后复核代际，变了就跳过/回滚删除；`/new` 期间用 `cleared` 隐藏旧内存绑定，立即 stopWatch + 清 pending，watcher 回调校验 generation。判据：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；remove 未落盘时新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题；plugin-popo 96/96；`postmortem/0028`） |
+| `U-52` | **protocol 重复请求 ID 覆盖在途 carrier 工作**（GitHub #149：同 ID 第二个 request 覆盖 `在飞`，首 fetch 失去取消路径且响应歧义） | P1 | 小 | ✅ 2026-12-08（根因：`跑一次()` 无条件 `在飞.set(id)`。修法：入口检测同 ID 在途 ⇒ **先 abort 首请求**再回一次 `fail(duplicate-id)`，不启动第二个 fetch；所有清理点按条目身份守卫，只删自己；所有出站帧先校验「未取消且 map 仍是自己」；完成后允许复用 ID。判据：重复在途只 1 次 fetch、首请求立即 abort、只回一次 duplicate-id；完成后同 ID 可复用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；流式旧请求遇重复后不再漏 chunk/end；protocol 35/35；`spec/framed-transport.md`；`postmortem/0029`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3350,3 +3351,20 @@ resolve 后无条件 `state.put(key, result.logFile)`，没有代际/版本检�
 
 **判据与证据**：`packages/plugin-popo-channel/test/bridge.test.ts` 新增三条：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；延迟 remove 窗口内新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题。plugin-popo 全套 96/96。
 README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
+
+### `U-52` protocol 重复请求 ID 覆盖在途 carrier 工作（GitHub #149）✅ 已修（2026-12-08）
+
+**报障形态**：同一 `id` 的两个 `request` 帧在首个 fetch 未结束时到达。载体启动两次 fetch，但 `在飞` map
+只保留第二项；`close()` 只 abort 第二个，首个 fetch 永远悬挂。两个请求都完成时还会发出两份同 ID 的
+`response_start/chunk/end`，对端无法对应。
+
+**根因**：`跑一次()` 无条件 `在飞.set(id, 项)`，没有在途重复检查；完成/失败路径也无条件 `delete(id)`，
+旧请求的结果可能删掉新条目的取消路径。
+
+**实现**：`跑一次()` 入口检测 `在飞.has(id)`，有则立即回 `fail(duplicate-id)` 并且不启动第二个 fetch；
+所有清理点改用 `摘除(id, 项)`，仅当 map 里仍是自己这项才删除。请求正常完成后 ID 可再次复用。
+
+**对抗补刀**：Claude 复审抓到 3 个 P1：① 只回 fail 不 abort 首请求，客户端会误以为失败但服务端仍在跑；② cancel→复用 ID 时旧请求迟到仍可能发 `end/chunk` 污染新请求；③ 身份清理无判据。已修：重复即 abort 前项；所有出站帧校验「未取消且 map 仍是自己」；close 也 cancel body reader。
+
+**判据与证据**：`packages/protocol/test/client.test.ts` 新增 3 条——同 ID 在途重发只调用一次 fetch、首请求立即 abort、只回一次 `fail(duplicate-id)`；首请求完成后同 ID 可再次使用；cancel→复用后旧迟到帧不污染新请求、close 仍 abort 新请求；旧请求已在流式输出时遇重复 ID ⇒ abort+cancel，不再漏旧 chunk/end。protocol 全套 35/35。
+`spec/framed-transport.md` 的载体契约补上 `duplicate-id`。
