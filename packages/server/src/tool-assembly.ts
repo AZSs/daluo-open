@@ -430,7 +430,7 @@ export function createToolAssembly(deps: ToolBridgeDeps): ToolBridge {
       if (解.status === 400) return json(400, { error: `静态路径不合法：${解.原因}`, code: 'bad-request' })
       return json(404, { error: `not found: ${method} ${pathname}`, code: 'not-found' })
     }
-    const 读 = await readStaticFile(解.hit.file, mount.maxBytes)
+    const 读 = await readStaticFile(解.hit.file, mount.dir, mount.maxBytes)
     if (!读.ok) {
       if (读.原因 === 'too-large') {
         const 上限 = mount.maxBytes ?? MAX_STATIC_BYTES

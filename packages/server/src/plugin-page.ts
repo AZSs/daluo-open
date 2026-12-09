@@ -12,12 +12,11 @@
  * 也会让「拖进度条」退化成重新下载。Range 的语义按 RFC 9110 只做**单段**；
  * 多段请求（`bytes=0-1,3-4`）**忽略 Range 回整个文件**（合法且简单——没有浏览器用它取视频）。
  */
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 
 import { PluginPageError, type DecisionAssembly, type PluginPageAsset, type PluginPageRegistry } from '@daluo/core/internal'
-import { mimeOf, resolveStaticTarget } from './static.ts'
+import { mimeOf, openVerifiedStaticFile, resolveStaticTarget } from './static.ts'
 import type { RouteDef } from './routes.ts'
 
 /** 素材响应的公共头：不缓存（URL 无版本指纹）+ 禁嗅探（同 `static.ts` 的理由）。 */
@@ -73,9 +72,12 @@ export function parseRange(header: string | null, size: number): RangeSpan | nul
   return { start, end: Math.min(原始止, size - 1) }
 }
 
-/** 读文件的一段（`end` 含）→ web `ReadableStream`。 */
-function streamSlice(file: string, span?: RangeSpan): ReadableStream {
-  const stream = span === undefined ? createReadStream(file) : createReadStream(file, { start: span.start, end: span.end })
+/** 读**已身份复核的 fd** 的一段（`end` 含）→ web `ReadableStream`（autoClose 负责收 fd）。 */
+function streamSlice(handle: FileHandle, span?: RangeSpan): ReadableStream {
+  const stream = handle.createReadStream({
+    autoClose: true,
+    ...(span === undefined ? {} : { start: span.start, end: span.end }),
+  })
   return Readable.toWeb(stream) as unknown as ReadableStream
 }
 
@@ -97,17 +99,14 @@ export async function servePluginAsset(mount: PluginPageAsset, fileRaw: string, 
     return 问题(解析.status, 消息, 解析.status === 400 ? 'bad-request' : 解析.status === 404 ? 'not-found' : 'mount-broken')
   }
 
-  let size: number
-  try {
-    const st = await stat(解析.hit.file)
-    if (!st.isFile()) return 问题(404, '没有这个文件', 'not-found')
-    size = st.size
-  } catch {
-    return 问题(404, '没有这个文件', 'not-found')
-  }
+  // 只从身份复核过的 fd 提供内容：resolve 后 symlink 被换到根外时，openVerified 会拒或 fstat 对不上。
+  const 开 = await openVerifiedStaticFile(解析.hit.file, mount.dir)
+  if (!开.ok) return 问题(404, '没有这个文件', 'not-found')
+  const size = 开.size
 
   const 区间 = parseRange(request.headers.get('range'), size)
   if (区间 === null) {
+    await 开.handle.close().catch(() => undefined)
     return new Response(null, {
       status: 416,
       headers: { ...ASSET_HEADERS, 'content-range': `bytes */${size}`, 'content-type': 'text/plain; charset=utf-8' },
@@ -115,21 +114,26 @@ export async function servePluginAsset(mount: PluginPageAsset, fileRaw: string, 
   }
 
   const 类型 = mimeOf(解析.hit.file)
-  if (区间 === undefined) {
-    return new Response(streamSlice(解析.hit.file), {
-      status: 200,
-      headers: { ...ASSET_HEADERS, 'content-type': 类型, 'content-length': String(size) },
+  try {
+    if (区间 === undefined) {
+      return new Response(streamSlice(开.handle), {
+        status: 200,
+        headers: { ...ASSET_HEADERS, 'content-type': 类型, 'content-length': String(size) },
+      })
+    }
+    return new Response(streamSlice(开.handle, 区间), {
+      status: 206,
+      headers: {
+        ...ASSET_HEADERS,
+        'content-type': 类型,
+        'content-length': String(区间.end - 区间.start + 1),
+        'content-range': `bytes ${区间.start}-${区间.end}/${size}`,
+      },
     })
+  } catch (error) {
+    await 开.handle.close().catch(() => undefined)
+    throw error
   }
-  return new Response(streamSlice(解析.hit.file, 区间), {
-    status: 206,
-    headers: {
-      ...ASSET_HEADERS,
-      'content-type': 类型,
-      'content-length': String(区间.end - 区间.start + 1),
-      'content-range': `bytes ${区间.start}-${区间.end}/${size}`,
-    },
-  })
 }
 
 /**

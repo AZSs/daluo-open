@@ -237,7 +237,7 @@ export async function serveWebAsset(fileRaw: string, webDir: string = resolveWeb
     if (解析.status === 400) return 问题(400, `web 资源路径不合法：${解析.原因}`, 'bad-request')
     return 问题(404, `没有这个资源：${fileRaw}`, 'not-found')
   }
-  const 读 = await readStaticFile(解析.hit.file)
+  const 读 = await readStaticFile(解析.hit.file, assetsDir)
   if (!读.ok) {
     if (读.原因 === 'too-large') return 问题(413, '资源超过静态上限', 'payload-too-large')
     return 问题(404, `没有这个资源：${fileRaw}`, 'not-found')

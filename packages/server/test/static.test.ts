@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
@@ -12,7 +14,9 @@ import {
   matchStaticMount,
   mimeOf,
   normalizeMountPrefix,
+  readStaticFile,
   resolveStaticTarget,
+  verifyOpenedStaticPath,
   staticSubPath,
   type StaticMount,
 } from '../src/static.ts'
@@ -171,6 +175,32 @@ describe('静态挂载：纯函数层（前缀 / 匹配 / 路径门 / MIME）', 
     expect(configRelPath('index.html')).toEqual(['index.html'])
     expect(configRelPath('sub/index.html')).toEqual(['sub', 'index.html'])
     expect(configRelPath('../../etc/passwd')).toBeUndefined()
+  })
+
+  it('★ #143 解析后把 symlink 换成外部目标：readStaticFile 必须拒绝，不许回吐 secret', async () => {
+    const 根 = await tempDir()
+    const 外面 = await tempDir('daluo-static-out-')
+    const 安全 = join(根, 'safe.txt')
+    const 秘密 = join(外面, 'secret.txt')
+    const 枢轴 = join(根, 'pivot.txt')
+    await writeFile(安全, 'SAFE')
+    await writeFile(秘密, 'STATIC_OUTSIDE_SECRET')
+    await symlink(安全, 枢轴)
+    const mount: StaticMount = { prefix: '/s', dir: 根 }
+    const 解 = await resolveStaticTarget(mount, '/pivot.txt')
+    expect(解.ok).toBe(true)
+    if (!解.ok) return
+    const 内读 = await readStaticFile(解.hit.file, 根)
+    expect(内读.ok, '内部软链仍应可读（不能为修 TOCTOU 把正常软链全禁）').toBe(true)
+    if (内读.ok) expect(new TextDecoder().decode(内读.bytes)).toBe('SAFE')
+
+    // 校验已通过；现在把枢轴原子换成外部目标（等价于攻击者的 rename 窗口）
+    await rm(枢轴)
+    await symlink(秘密, 枢轴)
+
+    const 读 = await readStaticFile(解.hit.file, 根)
+    expect(读.ok, '身份复核失败时必须拒绝读取').toBe(false)
+    if (读.ok) expect(new TextDecoder().decode(读.bytes)).not.toContain('STATIC_OUTSIDE_SECRET')
   })
 
   it('★ MIME 白名单：认识的给准，**认不出的一律 octet-stream**（绝不猜 text/html）', () => {
@@ -546,6 +576,62 @@ describe('静态挂载：接在 seam 上（真 HTTP + 真目录）', () => {
       expect((await 取(h, '/app')).status).toBe(200)
     } finally {
       await h.close()
+    }
+  })
+
+  it('★ #143 fd 身份复核：路径与 fd 不符 / realpath 后末段换软链都必须拒', async () => {
+    // 必须用规范路径：macOS 的 /var 是 /private/var 软链；用非规范路径会让“越界”先拒，identity 判据空转。
+    const 根 = await realpath(await tempDir())
+    const 外面 = await realpath(await tempDir('daluo-static-out-'))
+    const 安全 = join(根, 'safe.txt')
+    const 秘密 = join(外面, 'secret.txt')
+    await writeFile(安全, 'SAFE')
+    await writeFile(秘密, 'STATIC_OUTSIDE_SECRET')
+
+    // ① fd 是 secret、路径是根内 safe：identity 必须对不上
+    const 外fd = await open(秘密, 'r')
+    try {
+      const 判 = await verifyOpenedStaticPath(外fd, 安全, 根)
+      expect(判.ok, 'fd 与路径不是同一个 inode ⇒ 拒').toBe(false)
+    } finally {
+      await 外fd.close()
+    }
+
+    // ② realpath 已给出 safe；随后末段被换成软链：lstat 必须看见并拒（stat 会跟过去）
+    const 内fd = await open(安全, 'r')
+    try {
+      await rm(安全)
+      await symlink(秘密, 安全)
+      const 判 = await verifyOpenedStaticPath(内fd, 安全, 根)
+      expect(判.ok, 'realpath 之后末段被换链 ⇒ 拒').toBe(false)
+    } finally {
+      await 内fd.close()
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('★ #143 FIFO 不能把静态读取吊死（O_NONBLOCK + 非普通文件拒绝）', async () => {
+    const 根 = await tempDir()
+    const 管道 = join(根, 'pipe')
+    await promisify(execFile)('mkfifo', [管道])
+    const 起 = Date.now()
+    const 读 = await readStaticFile(管道, 根)
+    expect(读.ok).toBe(false)
+    expect(Date.now() - 起, 'FIFO 必须在打开/检查阶段立即拒，不能等写端').toBeLessThan(1000)
+  })
+
+  it('★ #143 中间目录换软链：fd 与末段 identity 相同时仍要拒（realpath(real) 必须仍在根内）', async () => {
+    const 根 = await realpath(await tempDir())
+    const 外面 = await realpath(await tempDir('daluo-static-out-'))
+    await writeFile(join(外面, 'secret.txt'), 'STATIC_OUTSIDE_SECRET')
+    const 桥 = join(根, 'sub')
+    await symlink(外面, 桥)
+    const fd = await open(join(外面, 'secret.txt'), 'r')
+    try {
+      // real 字符串在根内，但中间 sub 是指向外的软链；fd 与末段 identity 相同也不能放行。
+      const 判 = await verifyOpenedStaticPath(fd, join(桥, 'secret.txt'), 根)
+      expect(判.ok).toBe(false)
+    } finally {
+      await fd.close()
     }
   })
 })

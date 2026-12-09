@@ -9,7 +9,9 @@
  * 它是**百分号编码的**，`%2e%2e` 就是 `..`、`%2f` 就是 `/`、`%00` 就是 NUL。
  * 「先判后解码」等于没判，所以这里**先逐段解码、再逐段拒**（顺序本身就是一道门）。
  */
-import { open, realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import { extname, isAbsolute, join, sep } from 'node:path'
 
 import { isWithinDir } from '@daluo/core/internal'
@@ -270,26 +272,99 @@ export async function resolveStaticTarget(mount: StaticMount, subPath: string): 
   return { ok: false, status: 404, 原因: '没有这个文件' }
 }
 
-/** 读文件（带上限检查）。超过 `maxBytes` 回 `{ ok: false, 原因: 'too-large' }`。 */
-export async function readStaticFile(
-  file: string,
-  maxBytes: number = MAX_STATIC_BYTES,
-): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; 原因: string }> {
-  let handle
-  try {
-    handle = await open(file, 'r')
-  } catch {
-    return { ok: false, 原因: '打不开' }
-  }
+export type StaticOpen =
+  | { ok: true; handle: FileHandle; size: number; real: string }
+  | { ok: false; 原因: string }
+
+/**
+ * **打开并身份复核**一个已解析的静态文件（GitHub #143）。
+ *
+ * `resolveStaticTarget` 只返回路径字符串；校验与实际读取之间若 symlink 被 rename 替换，按路径再 open
+ * 就会读穿到挂载根外。这里把安全边界压到 fd 上：
+ * 1. `O_NONBLOCK` 打开（FIFO 不会把请求吊死）；
+ * 2. `fstat` 拿到**真正要读的 inode**，必须普通文件；
+ * 3. `realpath(file)` 必须仍在 `root` 真身内；
+ * 4. `stat(real)` 的 dev/ino 必须与 fd 一致（中间再换 symlink 就对不上）。
+ * 返回后调用方**只准从这个 handle 读**，不得再按路径打开。
+ */
+/**
+ * 复核一个**已经打开的 fd** 是否仍对应 `real` 这个界内路径。
+ *
+ * `real` 必须是调用方刚 `realpath` 出来的规范路径。这里用 `lstat` 而不是 `stat`：
+ * `realpath` 的结果本不应再是软链；若末段被换成软链，`lstat` 会在不跟随的情况下看见并拒绝。
+ * 再做 `realpath(real) === real`，防中间目录被换成软链；最后要求 stat 身份与 fd 一致。
+ */
+export async function verifyOpenedStaticPath(
+  handle: FileHandle,
+  real: string,
+  root: string,
+): Promise<{ ok: true; size: number } | { ok: false; 原因: string }> {
   try {
     const st = await handle.stat()
     // **先确认是普通文件再读**：FIFO 上的 read 会一直挂着（把连接吊死），设备文件会读出奇怪东西
     if (!st.isFile()) return { ok: false, 原因: '不是普通文件' }
-    if (st.size > maxBytes) return { ok: false, 原因: 'too-large' }
-    return { ok: true, bytes: new Uint8Array(await handle.readFile()) }
+    const realRoot = await realpath(root)
+    if (!(real === realRoot || real.startsWith(realRoot + sep))) return { ok: false, 原因: '越界' }
+    // 不跟随末段：realpath 的结果若又被换成软链，这里必须看见软链本身并拒绝。
+    const 复核 = await lstat(real)
+    if (!复核.isFile()) return { ok: false, 原因: '身份不符' }
+    if (复核.dev !== st.dev || 复核.ino !== st.ino) return { ok: false, 原因: '身份不符' }
+    // 中间目录若被换成软链，realpath(real) 会离开 canonical 路径。
+    if (await realpath(real) !== real) return { ok: false, 原因: '身份不符' }
+    return { ok: true, size: st.size }
+  } catch {
+    return { ok: false, 原因: '读失败' }
+  }
+}
+
+export async function openVerifiedStaticFile(file: string, root: string): Promise<StaticOpen> {
+  let handle: FileHandle | undefined
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch {
+    return { ok: false, 原因: '打不开' }
+  }
+  let 交接 = false
+  try {
+    const real = await realpath(file)
+    const 复核 = await verifyOpenedStaticPath(handle, real, root)
+    if (!复核.ok) return 复核
+    交接 = true
+    return { ok: true, handle, size: 复核.size, real }
   } catch {
     return { ok: false, 原因: '读失败' }
   } finally {
-    await handle.close().catch(() => undefined)
+    if (!交接) await handle.close().catch(() => undefined)
+  }
+}
+
+/** 读文件（带上限检查；只从**身份复核过的 fd**读）。超过 `maxBytes` 回 `{ ok: false, 原因: 'too-large' }`。 */
+export async function readStaticFile(
+  file: string,
+  root: string,
+  maxBytes: number = MAX_STATIC_BYTES,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; 原因: string }> {
+  const 开 = await openVerifiedStaticFile(file, root)
+  if (!开.ok) return 开
+  try {
+    if (开.size > maxBytes) return { ok: false, 原因: 'too-large' }
+    // 按 fstat 的上限**分块读**：文件可能在 fstat 之后增长，不能 readFile 整块吃进内存再判。
+    const 块: Buffer[] = []
+    let 总 = 0
+    for (;;) {
+      const 余 = maxBytes + 1 - 总
+      if (余 <= 0) return { ok: false, 原因: 'too-large' }
+      const buf = Buffer.allocUnsafe(Math.min(64 * 1024, 余))
+      const { bytesRead } = await 开.handle.read(buf, 0, buf.length, null)
+      if (bytesRead === 0) break
+      总 += bytesRead
+      if (总 > maxBytes) return { ok: false, 原因: 'too-large' }
+      块.push(buf.subarray(0, bytesRead))
+    }
+    return { ok: true, bytes: new Uint8Array(Buffer.concat(块, 总)) }
+  } catch {
+    return { ok: false, 原因: '读失败' }
+  } finally {
+    await 开.handle.close().catch(() => undefined)
   }
 }
