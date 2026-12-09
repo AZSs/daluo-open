@@ -161,6 +161,7 @@
 | `U-58` | **静态挂载 symlink TOCTOU 可读根外文件**（GitHub #143：realpath/stat 校验后按路径 open，rename 替换 pivot 即逃逸） | P1 | 小 | ✅ 2026-12-08（根因：校验返回路径字符串，读取再按路径解析。修法：`openVerifiedStaticFile(file,root)` fd 打开→fstat→realpath 在根内→stat(real) identity=fd；`readStaticFile` 只读该 fd；插件资产 Range 用 `FileHandle.createReadStream`。判据：resolve 后换外部 symlink 必拒、内部软链仍可读、fd/路径 identity 不符与 realpath 后末段换链必拒、FIFO 不吊死；静态/插件/Web 核心面 49/49（完整相关面 119 条中既有 SSE 取消抖动 1 条，单跑绿）；`spec/web-static.md`/`plugin-page.md`；`postmortem/0035`） |
 | `U-59` | **工作区文件面 symlink TOCTOU 越界读/泄露元数据**（GitHub #142：`/file`、`/file/raw`、`/file-version` 校验后按路径重开） | P1 | 小 | ✅ 2026-12-08（根因：`resolveWorkspacePath` realpath 后 `open/stat(path)` 再解析。修法：三条面统一 `openVerifiedStaticFile(file,root)`，文本/原始字节只读 fd、版本用 fd fstat；错误映射 404/400。判据：真实 HTTP 原子换链压力三端点不泄漏；files/static/tool-assembly 38/38；`spec/web-files.md`；`postmortem/0036`） |
 | `U-60` | **CLI policy check 尾部 `--profile` 缺值静默回落 env**（GitHub #141：exit 0 并输出有效预检） | P1 | 小 | ✅ 2026-12-08（根因：`取值()` indexOf+next 无法区分 flag 缺失与无值，后续只判 undefined。修法：按位置解析 `--profile`/`--profile=`，缺值/下个 flag/空值 ⇒ EXIT.input 42；命令值可与档位名相同。判据：4 组缺值、未知选项、`--` 分隔、命令=档位名、真 CLI exit42 无结论；CLI 参数面 20/20；`spec/policy.md`；`postmortem/0037`） |
+| `U-61` | **external-subagent stdout 单行无界增长**（GitHub #140：32MiB 未换行一行被整行读入） | P1 | 小 | ✅ 2026-12-08（根因：pending 只按 `\n` 分行，无单行上限。修法：`MAX_STDOUT_LINE_BYTES=1_000_000`，按 UTF-8 字节累计；超限清缓冲、销毁 stdout、杀进程树，统一交给 classify：aborted > 终态 > timeout/stdout-limit。判据：真子进程超限一行 ⇒ invalid-result 且 <5s；无换行常驻进程早停；30 万 emoji 按字节计也早停；恰好 1MB 放行；终态先到仍成功、abort/timeout 先到仍按其类别结算；无换行边界恰好 1MB 放行、超限杀整棵树；external-subagent 53/53；`spec/external-subagent.md`；`postmortem/0038`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3518,3 +3519,22 @@ files/static/tool-assembly 38/38，`spec/web-files.md` 路径门补 fd 身份复
 **判据与证据**：CLI 参数面新增四类缺值、未知选项、`--` 分隔、命令=`read-only` 的合法用例，以及真 `run.ts` 子进程：
 `DALUO_PROFILE=read-only` + 尾部 `--profile` ⇒ exit 42、stdout 无“权限预检/结论”。
 CLI 参数相关面 20/20，`spec/policy.md` 同步。
+
+### `U-61` external-subagent stdout 单行无界增长（GitHub #140）✅ 已修（2026-12-08）
+
+**报障形态**：外部 agent 先写 32 MiB 单行 stdout、再写终态行。`runExternal` 返回成功，但第一行
+33,554,432 字符被完整拼进 `pending`——未换行前内存无界增长。
+
+**根因**：stdout handler 只按 `\n` 分行，`pending += chunk` 没有单行字节预算；stderr 有 2KB 尾部限制，
+stdout 没有对应资源预算。
+
+**实现**：新增 `MAX_STDOUT_LINE_BYTES = 1_000_000`。stdout 半行缓冲按 UTF-8 字节累计；超过上限立即：
+清空缓冲与计数、杀整棵进程树、`settle({ok:false,category:'invalid-result',detail:'stdout 单行超过…'})`，
+后续 data 直接丢弃。结算不等待 `'close'`，不会因超长流继续占用内存或墙钟。
+
+**判据与证据**：`packages/plugin-external-subagent/test/external-subagent.test.ts` 新增真子进程用例：
+写 `MAX+1` 字节单行后再写 `END` 终态，结果必须是 `invalid-result`、detail 含“单行超过”、且 5s 内结束
+（证明不是等 32MiB 写完或 timeout）。另补三条：1.5MB 单行且进程常驻必须早停而非 timeout；30 万 emoji
+（1.2MB UTF-8）必须按字节早停；恰好 1MB 的合法行必须成功（边界是 `>`）；已收到成功终态后出现超大尾行仍报成功；
+abort/timeout 先发生、随后才超限时仍按 aborted/timeout 结算；无换行分支恰好 1MB 边界放行；
+超限后孙进程心跳停止（整树已杀）。external-subagent 全套 53/53。

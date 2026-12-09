@@ -342,7 +342,7 @@ export { claudeArgv, parseClaudeLine, runClaudeCode, type ClaudeRunSpec } from '
 export { classifyCodexFailure, codexArgv, createCodexTerminalParser, runCodexCode, type CodexRunSpec } from './codex.ts'
 export { detectAgent, parseVersion, usableCandidates, versionAtLeast, MINIMUM_VERSIONS } from './detect.ts'
 export { externalAgentEnv } from './env.ts'
-export { failureText, runExternal, type ExternalFailure, type TerminalOutcome } from './run.ts'
+export { failureText, MAX_STDOUT_LINE_BYTES, runExternal, type ExternalFailure, type TerminalOutcome } from './run.ts'
 export type { DetectedAgent, DetectResult } from './detect.ts'
 
 export default plugin

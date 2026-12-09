@@ -59,6 +59,9 @@ export type RunExternalResult =
   | { readonly ok: true; readonly reply: string }
   | { readonly ok: false; readonly category: ExternalFailure; readonly detail: string }
 
+/** stdout **单行**字节上限（外部 agent 的 stdout 是不受信任输入；一项 JSONL 不该无限长）。 */
+export const MAX_STDOUT_LINE_BYTES = 1_000_000
+
 /** 杀进程的宽限（先 SIGTERM，给产品自己收尾的机会，再 SIGKILL）。 */
 const KILL_GRACE_MS = 3_000
 
@@ -112,10 +115,13 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
     let terminal: TerminalOutcome | undefined
     let exitCode: number | null = null
     let exitSignal: string | null = null
-    let killedFor: 'timeout' | 'aborted' | undefined
+    let killedFor: 'timeout' | 'aborted' | 'stdout-limit' | undefined
     let stderrTail = ''
-    /** 半行缓冲：流会把一行切成多块，凑齐了再解析。 */
+    /** 半行缓冲：流会把一行切成多块，凑齐了再解析；**按 UTF-8 字节计**上限。 */
     let pending = ''
+    let pendingBytes = 0
+    let stdoutTooLong = false
+    let stdoutLimitDetail = ''
 
     const settle = (result: RunExternalResult): void => {
       if (settled) return
@@ -145,7 +151,8 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
     }
 
     const onAbort = (): void => {
-      killedFor ??= 'aborted'
+      // 用户取消是最高优先级：即使之前已因超限/超时开始收尾，也以 aborted 结算。
+      killedFor = 'aborted'
       terminate()
     }
 
@@ -188,15 +195,53 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
 
     spec.signal?.addEventListener('abort', onAbort, { once: true })
 
+    /**
+     * 超限：清缓冲、销毁 stdout、杀进程树，**统一交给 classify() 结算**。
+     * 不能在这里直接 settle：已到手的终态、abort、timeout 都有自己的优先级（终态 > 超时；abort 最高）。
+     * 销毁 stdout 后即使子进程无视信号继续写，父进程也不会再收到 data ⇒ 内存峰值由这里封顶。
+     */
+    const stdoutOverLimit = (): void => {
+      if (stdoutTooLong) return
+      stdoutTooLong = true
+      pending = ''
+      pendingBytes = 0
+      stdoutLimitDetail = `stdout 单行超过 ${MAX_STDOUT_LINE_BYTES} 字节上限，已终止`
+      killedFor ??= 'stdout-limit'
+      try {
+        child.stdout.destroy()
+      } catch {
+        // 已关闭也无妨：下面的 terminate 仍会收进程树
+      }
+      terminate()
+    }
+
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
-      pending += chunk
-      let index = pending.indexOf('\n')
-      while (index !== -1) {
-        const line = pending.slice(0, index)
-        pending = pending.slice(index + 1)
+      if (stdoutTooLong) return
+      let rest = chunk
+      for (;;) {
+        const index = rest.indexOf('\n')
+        if (index === -1) {
+          pendingBytes += Buffer.byteLength(rest, 'utf8')
+          if (pendingBytes > MAX_STDOUT_LINE_BYTES) {
+            stdoutOverLimit()
+            return
+          }
+          pending += rest
+          return
+        }
+        const part = rest.slice(0, index)
+        pendingBytes += Buffer.byteLength(part, 'utf8')
+        if (pendingBytes > MAX_STDOUT_LINE_BYTES) {
+          stdoutOverLimit()
+          return
+        }
+        pending += part
+        const line = pending
+        pending = ''
+        pendingBytes = 0
         handleLine(line)
-        index = pending.indexOf('\n')
+        rest = rest.slice(index + 1)
       }
     })
 
@@ -216,6 +261,7 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
       if (pending === '') return
       const rest = pending
       pending = ''
+      pendingBytes = 0
       handleLine(rest)
     }
 
@@ -265,6 +311,7 @@ export async function runExternal(spec: RunExternalSpec): Promise<RunExternalRes
       }
 
       if (killedFor === 'timeout') return { ok: false, category: 'timeout', detail: `超过墙钟上限 ${Math.round(spec.timeoutMs / 1000)}s，已终止` }
+      if (killedFor === 'stdout-limit') return { ok: false, category: 'invalid-result', detail: stdoutLimitDetail }
 
       // 没有终态行：进程怎么死的才是事实。
       const how = exitSignal !== null ? `被信号 ${exitSignal} 终止` : `退出码 ${exitCode ?? '未知'}`
