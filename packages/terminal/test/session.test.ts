@@ -16,6 +16,7 @@ import {
   TerminalSession,
   controlledTerminalEnv,
   terminalLaunchSpec,
+  trimRawSnapshot,
 } from '../src/session.ts'
 
 /**
@@ -119,6 +120,27 @@ describe('终端启动规格与受控环境（纯函数）', () => {
     expect(zsh).toContain('unsetopt monitor')
     // 不许再出现我们自己设的提示符（要的就是他自己的那一个）
     expect(bash + zsh, '不许覆盖 PS1').not.toContain('PS1=')
+  })
+
+  it('★ #137 原始快照按 UTF-8 字节裁剪：不超限、不从代理对中间切', () => {
+    const text = '😀aé漢'
+    for (let max = 0; max <= 20; max += 1) {
+      const tail = trimRawSnapshot(text, max)
+      expect(Buffer.byteLength(tail, 'utf8'), `max=${max}`).toBeLessThanOrEqual(max)
+      expect(tail.isWellFormed(), `max=${max} 不能切出半个代理对`).toBe(true)
+      expect(text.endsWith(tail), `max=${max} 必须是原文本的尾部`).toBe(true)
+    }
+    // 恰好等于上限：不许因为 `<`/`<=` 写反而把合法整串裁短。
+    expect(trimRawSnapshot('ab\ncd', 5)).toBe('ab\ncd')
+    // 超限且能从换行后起留：这是既有展示口径，不能被改成从半个转义/行中间起。
+    expect(trimRawSnapshot('ab\ncd', 4)).toBe('cd')
+    // 非整数上限向下取整（4.9 ⇒ 4 字节，只能留下 ASCII 的 a）。
+    expect(trimRawSnapshot('😀a', 4.9)).toBe('a')
+    // 未超限的 ill-formed 输入也必须修成 well-formed，不能把孤立代理漏进快照。
+    expect(trimRawSnapshot('a\uD800b', 100).isWellFormed()).toBe(true)
+    // NaN 是坏配置，不能让它绕过预算返回全文；Infinity 则合理表示不限。
+    expect(trimRawSnapshot('😀', Number.NaN)).toBe('')
+    expect(trimRawSnapshot('😀', Number.POSITIVE_INFINITY)).toBe('😀')
   })
 
   it('★ 受控环境：不再设 PS1/PROMPT_COMMAND/TERM（那是 rc 与宿主的事）', () => {
@@ -445,6 +467,20 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
       expect(result.waitReason, '中断生效 ⇒ 下一条命令很快就绪（不是等到超时）').toBe('stdin_read')
       expect(result.viewport, '中断后 shell 仍能跑下一条命令').toContain('after-interrupt')
       expect(result.sessionStatus.kind, '顶层 shell 没被一起杀掉').toBe('running')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #137 真 PTY emoji 输出：rawSnapshot 字节数不超配置上限', async () => {
+    const t = await session({ rawSnapshotMaxBytes: 128 })
+    try {
+      const result = await t.send("printf '😀%.0s' {1..300}").done
+      expect(result.waitReason).toBe('stdin_read')
+      const snap = t.rawSnapshot()
+      expect(Buffer.byteLength(snap, 'utf8'), '快照必须按 UTF-8 字节受限，不是 UTF-16 字符数').toBeLessThanOrEqual(128)
+      expect(snap.isWellFormed(), '尾部不能切出损坏字符').toBe(true)
+      expect(snap.length, '应保留尾部内容（不是空串）').toBeGreaterThan(0)
     } finally {
       await t.dispose()
     }

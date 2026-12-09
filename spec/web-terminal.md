@@ -115,15 +115,15 @@
 
 ## 演进：真终端（2026-09-18，用户口径「终端要这种真实的哦」）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
 
 ## 演进：真 PTY + 屏幕仿真（2026-09-18，用户口径「那就做真的」）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
 
 ## 演进：输入面按模式编码（DECCKM / 括号粘贴 / 鼠标上报，2026-09-18）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
 
 ## 仍未做（**②排低，不是不做**）
 
@@ -151,13 +151,17 @@
 
 ## 演进：面板换 xterm.js + 原始字节流（模块 10 P0，2026-11-04）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
 
 ## 演进：面板上下分屏（模块 10 P2，2026-11-04）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
 
 
 ## 演进：terminal 拆成能力包（2026-11-05，内核边界收敛第 3 刀）
 
-> 这一节已迁出（2026-11）：正文见 `web-terminal-history.md`（同名小节）。
+> 已迁出：见 `web-terminal-history.md`。
+
+## 演进：原始快照按 UTF-8 字节（#137）
+
+`rawSnapshotMaxBytes` 按 UTF-8 字节取尾部，跳过续字节，保证 well-formed 且不超限。

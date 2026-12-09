@@ -226,6 +226,26 @@ interface ResolvedTerminalOptions {
   disposeGraceMs: number
 }
 
+/**
+ * 原始快照按 **UTF-8 字节**取尾部。`String.slice` 的单位是 UTF-16 code unit：
+ * 用它当字节预算会让中文/emoji 超限，还可能从代理对中间切开（GitHub #137）。
+ * 从字节尾部返回，跳过落在续字节上的起点；结果一定是 well-formed 字符串且 <= maxBytes。
+ * 未超限时也走 `toWellFormed()`：外部/异常输入里的孤立代理不能原样漏进快照。
+ */
+export function trimRawSnapshot(text: string, maxBytes: number): string {
+  const max = Number.isNaN(maxBytes) ? 0 : Math.max(0, Math.floor(maxBytes))
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= max) return text.toWellFormed()
+  let start = bytes.length - max
+  // UTF-8 续字节形如 10xxxxxx：落在其中必须往后挪到下一个字符起点。
+  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1
+  let tail = bytes.subarray(start).toString('utf8')
+  // 保留原有「从下一个换行之后开始」口径：宁可少一行，也别从半个转义序列开头。
+  const newline = tail.indexOf('\n')
+  if (newline >= 0 && newline < tail.length - 1) tail = tail.slice(newline + 1)
+  return tail
+}
+
 /** 有界文本缓冲：超行数或超字节就从**前面**丢（保最新），并记下「丢过」。 */
 class BoundedText {
   private text = ''
@@ -675,14 +695,7 @@ export class TerminalSession {
    * xterm 首屏会多出几枚乱码（宁可少前面几行，也不要坏序列）。
    */
   private ingestRaw(raw: string): void {
-    this.rawBuffer += raw
-    const max = this.options.rawSnapshotMaxBytes
-    if (Buffer.byteLength(this.rawBuffer, 'utf8') > max) {
-      let tail = this.rawBuffer.slice(-max)
-      const newline = tail.indexOf('\n')
-      if (newline >= 0 && newline < tail.length - 1) tail = tail.slice(newline + 1)
-      this.rawBuffer = tail
-    }
+    this.rawBuffer = trimRawSnapshot(this.rawBuffer + raw, this.options.rawSnapshotMaxBytes)
     for (const listener of this.rawListeners) listener(raw)
   }
 

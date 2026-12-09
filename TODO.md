@@ -164,6 +164,7 @@
 | `U-61` | **external-subagent stdout 单行无界增长**（GitHub #140：32MiB 未换行一行被整行读入） | P1 | 小 | ✅ 2026-12-08（根因：pending 只按 `\n` 分行，无单行上限。修法：`MAX_STDOUT_LINE_BYTES=1_000_000`，按 UTF-8 字节累计；超限清缓冲、销毁 stdout、杀进程树，统一交给 classify：aborted > 终态 > timeout/stdout-limit。判据：真子进程超限一行 ⇒ invalid-result 且 <5s；无换行常驻进程早停；30 万 emoji 按字节计也早停；恰好 1MB 放行；终态先到仍成功、abort/timeout 先到仍按其类别结算；无换行边界恰好 1MB 放行、超限杀整棵树；external-subagent 53/53；`spec/external-subagent.md`；`postmortem/0038`） |
 | `U-62` | **终端并发 send 覆盖共享等待**（GitHub #139：第二次 send 覆盖 active/sentinelWait，首条 timeout、串收输出） | P1 | 小 | ✅ 2026-12-08（根因：send 无并发门；提示符标记还会误结 sentinel 等待。修法：send 写 stdin 前 `active!==null` ⇒ `TerminalSendBusyError`，tool 转 kind:error；提示符不结 sentinel；每 send 唯一 token，只结算匹配令牌；send 在飞时 waitForPrompt 立即忙。判据：真 PTY 第二次立即拒、首条 stdin_read/A、B 未执行、后续 C 可发；迟到哨兵不结下条；waitForPrompt 忙；长静默不被 idle 提前结；已退出 send/waitForPrompt 立即 session_exit；cancel 立即 cancelled 且只认自己的 active；token 不可猜；tool 面 error；terminal 63/63；`spec/web-terminal.md`；`postmortem/0039`） |
 | `U-63` | **terminal closed session send 仍等满 timeout**（GitHub #138：dispose 后 send 等 400ms/30s 才报 session_exit） | P1 | 小 | ✅ 2026-12-08（由 #139 的 `be9721ee` 一并修复：send 在创建等待前检查 `closed`/`state!=running`，立即返回 session_exit；`waitForPrompt` 同样快返。判据：真实模块复现 elapsed=0、sessionStatus=exited；显式 400ms 与缺省 timeout 两次 send 均 <100ms；terminal 63/63；`spec/web-terminal.md`；`postmortem/0040`） |
+| `U-64` | **rawSnapshotMaxBytes 用 UTF-16 slice 导致 emoji 快照超限/切代理对**（GitHub #137：128 字节上限实测 248 字节） | P1 | 小 | ✅ 2026-12-08（根因：`ingestRaw` 用 `rawBuffer.slice(-max)`，单位是 UTF-16 code unit。修法：`trimRawSnapshot` 在 UTF-8 字节空间取尾、跳过续字节，保留换行后起留；`ingestRaw` 只用它。判据：max=0..20、恰等上限、换行起点、非整数/NaN、孤立代理；真 PTY 300 emoji <=128 字节；terminal 65/65；`spec/web-terminal.md`；`postmortem/0041`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3586,3 +3587,20 @@ sanitizer 同块多枚 token 全保留。terminal 全套 63/63（连跑 3 次）
 `packages/terminal/test/session.test.ts` 的 #138/#139 用例显式断言 `sessionStatus.kind='exited'`，
 并验证显式 400ms 与缺省 timeout 的第二次 send 都 <100ms；`waitForPrompt` 也 <100ms。
 terminal 全套 63/63，`spec/web-terminal.md` 同步，复盘见 `postmortem/0040`。
+
+### `U-64` rawSnapshotMaxBytes 用 UTF-16 slice 导致 emoji 快照超限（GitHub #137）✅ 已修（2026-12-08）
+
+**报障形态**：`rawSnapshotMaxBytes: 128` 的真 PTY 会话输出 300 个 emoji 后，
+`Buffer.byteLength(rawSnapshot())` 实测 248、字符数 128——字节预算被 UTF-16 code unit 当成单位。
+
+**根因**：`ingestRaw()` 在超限时执行 `this.rawBuffer.slice(-max)`。`String.slice` 数的是 UTF-16
+code unit，不是 UTF-8 字节；emoji/中文会按 1 个 unit 计但占 4/3 字节，且可能从代理对中间切开。
+
+**实现**：新增 `trimRawSnapshot(text, maxBytes)`：`Buffer.from(text,'utf8')` 后从字节尾部取
+`maxBytes`，起点若落在 `10xxxxxx` 续字节上就后移到下一个字符起点，再 `toString('utf8')`；
+保留原有“从下一个换行之后开始”的展示口径。`ingestRaw` 只调用它，不再用 `String.slice` 做预算。
+
+**判据与证据**：纯函数对 `max=0..20` 逐值断言 `Buffer.byteLength <= max`、`isWellFormed()` 为真、结果是原文本尾部；
+另钉恰等上限、换行后起留、非整数向下取整、NaN 钳 0、孤立代理修成 well-formed。真 PTY 输出 300 个 emoji，
+`rawSnapshot()` 字节数 <=128 且 well-formed。
+terminal 全套 65/65，`spec/web-terminal.md` 同步，复盘见 `postmortem/0041`。
