@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { globalWorkspaceRegistryFile, WorkspaceLog } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
+import { createWorkspaceWithUniqueTitle } from '../src/workspace-registry.ts'
 
 /**
  * 工作区实体面（spec/web-desktop.md 的「多工作区管理」宿主侧；实体面第 1 刀）。
@@ -185,6 +186,106 @@ describe('工作区实体面：按 id 切根（`POST /workspace/select`）', () 
       expect(切.status).toBe(200)
       expect(切.body['root']).toBe(a)
       expect(切.body['registered'], '合成条目不是登记项——如实说').toBe(false)
+
+      // 根一旦被自动登记，active 占位就不再是「未登记」：回真实 id/title，不装旧 basename
+      expect((await get(h, '/workspaces')).status).toBe(200)
+      const 登记 = (await 登记表(h)).find((w) => w.root === a)!
+      const 再切 = await post(h, '/workspace/select', { workspaceId: 'active' })
+      expect(再切.status).toBe(200)
+      expect(再切.body).toMatchObject({ root: a, registered: true, workspaceId: 登记.workspaceId, name: 登记.title })
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('同名目录切换（GitHub #147）', () => {
+  it('★ 两个不同父目录下的 same：切得过去，登记标题自动区分', async () => {
+    const home = await tempHome()
+    const 甲 = join(home, 'one', 'same')
+    const 乙 = join(home, 'two', 'same')
+    await mkdir(甲, { recursive: true })
+    await mkdir(乙, { recursive: true })
+    const 甲真 = await realpath(甲)
+    const 乙真 = await realpath(乙)
+    const h = await startServer(甲真)
+    try {
+      const 切 = await post(h, '/workspace', { path: 乙真 })
+      expect(切.status, `同名目录切换不该 500：${JSON.stringify(切.body)}`).toBe(200)
+      expect(切.body['root']).toBe(乙真)
+
+      const 表 = await 登记表(h)
+      expect(表.map((w) => w.root).sort()).toEqual([甲真, 乙真].sort())
+      const 标题 = 表.map((w) => w.title)
+      expect(new Set(标题).size, '标题必须全局唯一').toBe(2)
+      expect(标题.every((t) => t.startsWith('same'))).toBe(true)
+      expect(切.body['name'], '回执里的显示名必须是消歧后的标题').toBe(表.find((w) => w.root === 乙真)?.title)
+
+      const 列 = await get(h, '/workspaces')
+      const 名 = (列.body['workspaces'] as { name: string }[]).map((w) => w.name)
+      expect(new Set(名).size, '菜单里的显示名也必须可区分').toBe(2)
+      const 当前 = await get(h, '/workspace')
+      expect(当前.body['name'], 'GET /workspace 的头像名也必须用注册表标题').toBe(切.body['name'])
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('★ 目录名带前导空白：标题归一后仍能消歧（不能靠错误文案循环重试）', async () => {
+    const home = await tempHome()
+    const 一 = join(home, 'one', 'same')
+    const 二 = join(home, 'two', 'same')
+    const 空白 = join(home, 'two', ' same')
+    await mkdir(一, { recursive: true })
+    await mkdir(二, { recursive: true })
+    await mkdir(空白, { recursive: true })
+    const 文件 = globalWorkspaceRegistryFile(join(home, '.config', 'daluo'))
+    const a = await createWorkspaceWithUniqueTitle(文件, await realpath(一))
+    const b = await createWorkspaceWithUniqueTitle(文件, await realpath(二))
+    const c = await createWorkspaceWithUniqueTitle(文件, await realpath(空白))
+    expect(new Set([a.title, b.title, c.title]).size).toBe(3)
+    expect(c.title).toBe('same (2)')
+  })
+
+  it('★ 并发登记两个同名根：标题冲突自动重试，两个都落表', async () => {
+    const home = await tempHome()
+    const 甲 = join(home, 'one', 'same')
+    const 乙 = join(home, 'two', 'same')
+    await mkdir(甲, { recursive: true })
+    await mkdir(乙, { recursive: true })
+    const 文件 = globalWorkspaceRegistryFile(join(home, '.config', 'daluo'))
+    const [a, b] = await Promise.all([
+      createWorkspaceWithUniqueTitle(文件, await realpath(甲)),
+      createWorkspaceWithUniqueTitle(文件, await realpath(乙)),
+    ])
+    expect(a.created).toBe(true)
+    expect(b.created).toBe(true)
+    const log = await WorkspaceLog.restore(文件)
+    expect(log.state.workspaces).toHaveLength(2)
+    expect(new Set(log.state.workspaces.map((w) => w.title)).size).toBe(2)
+  })
+
+  it('★ 注册表已有同名条目：自动登记旧根与切新根都不得 500', async () => {
+    const home = await tempHome()
+    const 已有 = join(home, 'zero', 'same')
+    const 甲 = join(home, 'one', 'same')
+    const 乙 = join(home, 'two', 'same')
+    await mkdir(已有, { recursive: true })
+    await mkdir(甲, { recursive: true })
+    await mkdir(乙, { recursive: true })
+    const 已有真 = await realpath(已有)
+    const 甲真 = await realpath(甲)
+    const 乙真 = await realpath(乙)
+    const 注册表 = await WorkspaceLog.restore(globalWorkspaceRegistryFile(join(home, '.config', 'daluo')))
+    await 注册表.create({ root: 已有真, title: 'same' })
+
+    const h = await startServer(甲真)
+    try {
+      const 切 = await post(h, '/workspace', { path: 乙真 })
+      expect(切.status, `已有同名登记时切换不该 500：${JSON.stringify(切.body)}`).toBe(200)
+      const 表 = await 登记表(h)
+      expect(表.map((w) => w.root).sort()).toEqual([已有真, 甲真, 乙真].sort())
+      expect(new Set(表.map((w) => w.title)).size).toBe(3)
     } finally {
       await h.close()
     }
@@ -207,6 +308,10 @@ describe('工作区实体面：改名（`POST /workspaces/rename`）', () => {
       // 列表也跟着变（菜单读的是这个端点）
       const 项 = (await get(h, '/workspaces')).body['workspaces'] as { root: string; name: string }[]
       expect(项.find((w) => w.root === b)?.name).toBe('乙项目')
+      expect((await get(h, '/workspace')).body['name'], '改名后头部也读注册表标题').toBe('乙项目')
+      const 按id = await post(h, '/workspace/select', { workspaceId: b项.workspaceId })
+      expect(按id.status).toBe(200)
+      expect(按id.body['name'], '按 id 切根回执与注册表一致').toBe('乙项目')
     } finally {
       await h.close()
     }

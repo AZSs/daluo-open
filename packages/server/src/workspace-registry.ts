@@ -12,8 +12,8 @@
  * 所以「系统临时目录」在这里是**一组**，`/var/tmp` 不收（按 FHS 它跨重启保留，不属于「注定变死根」那一类）。
  */
 import { tmpdir } from 'node:os'
-import { sep } from 'node:path'
-import { findWorkspaceByRoot, globalWorkspaceRegistryFile, WorkspaceLog } from '@daluo/core/internal'
+import { dirname, sep } from 'node:path'
+import { findWorkspaceByRoot, globalWorkspaceRegistryFile, WorkspaceLog, type WorkspaceCreateResult } from '@daluo/core/internal'
 import { projectNameOf, realpathOrUndefined } from './project.ts'
 
 /**
@@ -59,6 +59,66 @@ export async function tempRoots(): Promise<string[]> {
 }
 
 /**
+ * 给新登记的工作区挑一个**全局唯一**的显示名（GitHub #147）。
+ *
+ * 缺省仍是 basename；同一 basename 已存在时用 `same (父目录名)` 区分，仍撞再加 `(2)/(3)…`。
+ * 标题唯一是 `foldWorkspaceEvent` 的硬约束——这里负责在调用 `create` 前消解冲突，
+ * 不能把用户一次合法的目录切换变成 500。
+ */
+export function uniqueWorkspaceTitle(
+  workspaces: readonly { readonly title: string }[],
+  root: string,
+): string {
+  const 已用 = new Set(workspaces.map((w) => w.title))
+  const 基础 = projectNameOf(root).trim() || root
+  if (!已用.has(基础)) return 基础
+  const 父 = projectNameOf(dirname(root)).trim() || root
+  const 带父 = `${基础} (${父})`
+  if (!已用.has(带父)) return 带父
+  for (let n = 2; ; n++) {
+    const 候选 = `${基础} (${String(n)})`
+    if (!已用.has(候选)) return 候选
+  }
+}
+
+/**
+ * 登记一个工作区；**标题冲突时重新读最新注册表再试**（GitHub #147 的并发窗口）。
+ *
+ * `uniqueWorkspaceTitle` 的读取在 `WorkspaceLog.create` 的锁外：两个进程/两个请求同时登记同名根时，
+ * 可能都选中同一个标题，后到者被 fold 拒。这里只在「title 已被占用」上重试；其他错误原样抛，
+ * 不把真正的坏账本/坏路径吞成一次重试。
+ */
+export async function createWorkspaceWithUniqueTitle(
+  file: string,
+  root: string,
+): Promise<WorkspaceCreateResult> {
+  let 最后错误: Error | undefined
+  for (let 尝试 = 0; 尝试 < 32; 尝试++) {
+    const log = await WorkspaceLog.restore(file)
+    const existing = findWorkspaceByRoot(log.state, root)
+    if (existing !== undefined) {
+      return { workspaceId: existing.workspaceId, root: existing.root, title: existing.title, created: false }
+    }
+    const 尝试标题 = uniqueWorkspaceTitle(log.state.workspaces, root)
+    try {
+      return await log.create({ root, title: 尝试标题 })
+    } catch (error) {
+      最后错误 = error instanceof Error ? error : new Error(String(error))
+      // 不用错误文案正则判冲突：重读盘上最新态，只有「同 root 已被别人登记」或
+      // 「刚选的标题已被别人占用」才是可重试的并发冲突；坏账本/坏路径原样抛。
+      const 最新 = await WorkspaceLog.restore(file).catch(() => undefined)
+      if (最新 === undefined) throw 最后错误
+      const 已登记 = findWorkspaceByRoot(最新.state, root)
+      if (已登记 !== undefined) {
+        return { workspaceId: 已登记.workspaceId, root: 已登记.root, title: 已登记.title, created: false }
+      }
+      if (!最新.state.workspaces.some((w) => w.title === 尝试标题)) throw 最后错误
+    }
+  }
+  throw 最后错误 ?? new Error(`登记工作区失败：${root}`)
+}
+
+/**
  * 把**当前活动根**补进工作区登记表（幂等：`WorkspaceLog.create` 对同 root 不重复写）。
  *
  * 为什么需要：启动时用的根（`--cwd`/设置/cwd 决定的那个）**不一定会被登记**，
@@ -74,9 +134,7 @@ export async function ensureActiveRootRegistered(root: string, configDir: string
     const real = await realpathOrUndefined(root)
     if (real === undefined) return
     if (!shouldAutoRegister(real, await tempRoots())) return
-    const log = await WorkspaceLog.restore(globalWorkspaceRegistryFile(configDir))
-    if (findWorkspaceByRoot(log.state, real) !== undefined) return
-    await log.create({ root: real, title: projectNameOf(real) })
+    await createWorkspaceWithUniqueTitle(globalWorkspaceRegistryFile(configDir), real)
   } catch {
     // 登记失败不该拦住列工作区（它是便利，不是真相）：列表照旧
   }
