@@ -24,7 +24,7 @@
   失败把可读原因回投到群并上抛
 - 审批 fail-closed 回投：请求带 `noApprovalChannel`（服务端不装审批通道）⇒ 需要审批的操作**立即**被拒，
   `/chat` 回 `deniedWithoutChannel`，群里先看到「需在本机批准」
-- 发送面：租户 token 缓存（过期/失效重取）+ `POST /open-apis/im/v1/messages`，超长文本按 UTF-8 字形簇分片；单个字形簇自身超限时显式失败
+- 发送面：租户 token 缓存 + 并发单飞刷新（过期/失效重取）+ `POST /open-apis/im/v1/messages`，超长文本按 UTF-8 字形簇分片；单个字形簇自身超限时显式失败
 - 插件入口：`apply(ctx, config, 依赖?)`（坏配置抛、`enabled:false` 不建连、状态页列绑定、dispose 幂等）
 
 ## 未做（下一步）

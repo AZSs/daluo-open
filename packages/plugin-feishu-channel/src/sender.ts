@@ -95,22 +95,33 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
   const 段间隔Ms = 选项.段间隔Ms ?? 250
   let token: string | undefined
   let 过期at = 0
+  /** 单飞：缓存未命中时，所有并发发送共享同一次 token 刷新（GitHub #152）。 */
+  let 取token中: Promise<string> | undefined
 
   const 取token = async (): Promise<string> => {
     if (token !== undefined && 现在() < 过期at) return token
-    const res = await fetchImpl(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ app_id: 选项.appId, app_secret: 选项.appSecret }),
-    })
-    const 体 = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; tenant_access_token?: string; expire?: number }
-    if (!res.ok || 体.code !== 0 || typeof 体.tenant_access_token !== 'string' || 体.tenant_access_token === '') {
-      throw new 飞书发送错误(`换 tenant_access_token 失败：code=${String(体.code ?? res.status)} ${体.msg ?? ''}`.trim())
+    if (取token中 !== undefined) return 取token中
+    const 刷新 = (async (): Promise<string> => {
+      const res = await fetchImpl(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ app_id: 选项.appId, app_secret: 选项.appSecret }),
+      })
+      const 体 = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; tenant_access_token?: string; expire?: number }
+      if (!res.ok || 体.code !== 0 || typeof 体.tenant_access_token !== 'string' || 体.tenant_access_token === '') {
+        throw new 飞书发送错误(`换 tenant_access_token 失败：code=${String(体.code ?? res.status)} ${体.msg ?? ''}`.trim())
+      }
+      token = 体.tenant_access_token
+      // `expire` 单位按秒（未在官方页取源）；<120 秒时不再外推，宁可早取一次
+      过期at = 现在() + Math.max(0, (体.expire ?? 7200) - 60) * 1000
+      return token
+    })()
+    取token中 = 刷新
+    try {
+      return await 刷新
+    } finally {
+      if (取token中 === 刷新) 取token中 = undefined
     }
-    token = 体.tenant_access_token
-    // `expire` 单位按秒（未在官方页取源）；<120 秒时不再外推，宁可早取一次
-    过期at = 现在() + Math.max(0, (体.expire ?? 7200) - 60) * 1000
-    return token
   }
 
   const 发一条 = async (conversationId: string, text: string): Promise<void> => {
@@ -123,7 +134,8 @@ export function 创建飞书发送器(选项: 发送器选项): 发送器 {
     const 体 = (await res.json().catch(() => ({}))) as { code?: number; msg?: string }
     if (!res.ok || 体.code !== 0) {
       // token 失效 ⇒ 丢掉缓存让下次重取（不在这里重试：重试会重复发消息）
-      if (体.code === 99991663 || 体.code === 99991661) {
+      if ((体.code === 99991663 || 体.code === 99991661) && token === 凭据) {
+        // 只有当前缓存仍是**这条消息实际用的 token** 才清；旧 token 的迟到失败不能清掉新 token
         token = undefined
         过期at = 0
       }
