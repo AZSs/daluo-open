@@ -151,6 +151,7 @@
 | `U-48` | **飞书重复事件把成功回复计数放大**（GitHub #153：同 event_id 重推被去重，却仍 `计数.回复++`） | P1 | 小 | ✅ 2026-12-08（根因：`plugin.ts` 对每个 resolve 的 `桥.处理()` 都计回复，忽略重复也 resolve。修法：状态计数新增 `重复`，按返回 kind **穷尽分流**：已回复→回复、已拒绝→忽略、已忽略重复→重复；重复不计回复也不刷新快照。判据：同 event_id 投两次 ⇒ 模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单 ⇒ 回复 0、忽略 1；失败 ⇒ 回复 0、失败 1；plugin-feishu 62/62；`spec/im-channels.md`；`postmortem/0025`） |
 | `U-49` | **飞书并发发送打爆 tenant_access_token 端点**（GitHub #152：12 个并发 send 各换一次 token） | P1 | 小 | ✅ 2026-12-08（根因：`取token()` 缓存未命中就直接 fetch，没有保存 in-flight promise。修法：`取token中` single-flight，并发共享一次刷新；成功/失败后清空，失败可重试；过期/99991663 仍清缓存。判据：12 并发只 1 次 token + 12 次消息；并发刷新失败共享 1 次、下一次重试成功；旧 token 迟到 99991663 不清新 token；plugin-feishu 65/65；`spec/im-channels.md`；`postmortem/0026`） |
 | `U-50` | **POPO 畸形事件消耗 messageId，合法重试被去重丢弃**（GitHub #151：畸形首帧占 ID，后续同 ID 合法重推零回调） | P1 | 小 | ✅ 2026-12-08（根因：`handleMessage()` 先 `seen.set(id)` 再做 timestamp/解密校验。修法：入口只做 `seen.has` 短路；过期/解密失败直接 return；成功解码且未过期后才入集合；onEvent 同步抛错/异步 reject 时删掉 ID；处理中同 ID 重推挂在 `inFlight` promise 上，首个失败后自动补跑一次。判据：畸形/过期首帧后同 ID 合法重推各回调 1 次；onEvent 失败后同 ID 重试成功；处理中重推在首帧失败后补跑；成功后同 ID 再推仍去重；plugin-popo 93/93；`spec/popo-channel.md`；`postmortem/0027`） |
+| `U-51` | **POPO 迟到回复在 `/new` 后恢复旧会话绑定**（GitHub #150：`/new` 清空后旧回合 resolve 又 `put` 旧 logFile） | P1 | 小 | ✅ 2026-12-08（根因：`/new` 绕过队列立刻 remove 绑定，但 `process()` 回合结束无条件 `state.put`。修法：每会话 generation；process 捕获代际，`/new` 先递增再 remove，写绑定前后复核代际，变了就跳过/回滚删除；`/new` 期间用 `cleared` 隐藏旧内存绑定，立即 stopWatch + 清 pending，watcher 回调校验 generation。判据：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；remove 未落盘时新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题；plugin-popo 96/96；`postmortem/0028`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3332,3 +3333,20 @@ token、12 次消息；并发刷新失败共享 1 次失败且 0 次消息，下
 **判据与证据**：`packages/plugin-popo-channel/test/long-connection.test.ts` 新增三条：畸形/过期首帧后同 ID
 合法重推各回调 1 次、成功后同 ID 再推仍不回调；onEvent 同步抛错与异步 reject 后同 ID 重试均成功；首个处理中时的同 ID 重推在首个失败后自动补跑。plugin-popo 全套 93/93。
 `spec/popo-channel.md` 去重口径同步为「仅成功解码且未过期后入集合」。
+
+### `U-51` POPO 迟到回复在 `/new` 后恢复旧会话绑定（GitHub #150）✅ 已修（2026-12-08）
+
+**报障形态**：普通消息回合还在跑时执行 `/new`。`/new` 立即删掉聊天绑定并回复「下一条消息会创建新会话」；
+旧回合随后 resolve，又把旧 `logFile` 写回绑定。下一条消息实际续跑旧会话，与 `/new` 的承诺相反。
+
+**根因**：`/new` 为了不被长回合卡住，绕过每会话队列直接 `state.remove(key)`；`process()` 在 `chat()`
+resolve 后无条件 `state.put(key, result.logFile)`，没有代际/版本检查，旧完成覆盖了新状态。
+
+**实现**：每会话维护 `generations`；`process()` 开始时捕获当前代际；`/new` 先递增代际再 remove；
+回合完成后只有代际未变才写绑定，并在 `state.put` 之后再复核一次（若期间 `/new` 插入则 `state.remove(key)` 回滚）。
+旧回复仍可投递，但不再有资格恢复旧绑定。
+
+**对抗补刀**：Claude 复审又抓到两个并发窗口：① `state.remove` 先落盘后清内存，新消息在中间进入仍读旧绑定；② `/new` 没停旧 watcher，迟到 ask 会重新写 pending 吞掉新问题。已加 `cleared` 失效标记、`/new` 立即 stopWatch、watcher generation 校验。
+
+**判据与证据**：`packages/plugin-popo-channel/test/bridge.test.ts` 新增三条：旧回合 pending 时 `/new`，迟到 resolve 后绑定仍空；延迟 remove 窗口内新消息不续旧绑定；旧 watcher 迟到 ask 不吞新问题。plugin-popo 全套 96/96。
+README 的 `/new` 说明同步为「在途旧回合不会恢复旧绑定」。
