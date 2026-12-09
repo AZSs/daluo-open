@@ -69,6 +69,10 @@ function harness(options: {
   返回logFile?: string
   /** 关掉事件订阅（测不需要审批的路径）。 */
   watch?: boolean
+  /** 自定义 chat 实现（测迟到回复/代际竞态时自己控制落定时机）。 */
+  chatImpl?: (prompt: string, logFile?: string) => Promise<ChatTurnResult>
+  /** 自定义状态存储（测 remove 落盘窗口）。 */
+  state?: ChatStateStore
 } = {}): Harness {
   const chats: Harness['chats'] = []
   const sent: Harness['sent'] = []
@@ -76,10 +80,11 @@ function harness(options: {
   const interrupted: string[] = []
   let emit = (_event: Record<string, unknown>): void => undefined
   const stateFile = options.stateFile ?? stateFilePath(mkdtempSync(join(tmpdir(), 'daluo-popo-bridge-state-')))
-  const store = new ChatStateStore(stateFile, { version: 1, chats: {} }, { maxChats: options.maxChats ?? 16 })
+  const store = options.state ?? new ChatStateStore(stateFile, { version: 1, chats: {} }, { maxChats: options.maxChats ?? 16 })
   const bridge = new PopoBridge({
     chat: async (prompt, logFile) => {
       chats.push({ prompt, ...(logFile === undefined ? {} : { logFile }) })
+      if (options.chatImpl !== undefined) return options.chatImpl(prompt, logFile)
       if (options.error !== undefined) throw options.error
       // 真服务端把传入的 logFile 原样（basename）返回；这里照此模拟，便于断言「先起名再跑」。
       const result: ChatTurnResult = { reply: options.reply ?? '好的', logFile: options.返回logFile ?? logFile ?? 's-1.jsonl' }
@@ -196,6 +201,82 @@ describe('会话指令（只认已知命令）', () => {
     expect(a).toMatch(/^s-popo-[0-9a-f]{8}-1000\.jsonl$/)
     expect(a.split('-')[1]).toBe(b.split('-')[1])
     expect(a).not.toBe(b)
+  })
+
+  it('★ #150 旧回合 pending 时 /new：迟到完成不得恢复旧绑定，下一条开新会话', async () => {
+    const dir = await 临时目录()
+    const file = stateFilePath(dir)
+    let 放行旧回合!: (result: ChatTurnResult) => void
+    let 第几轮 = 0
+    const h = harness({
+      stateFile: file,
+      watch: false,
+      chatImpl: async (prompt, logFile) => {
+        第几轮++
+        if (第几轮 === 1) return new Promise<ChatTurnResult>((resolve) => { 放行旧回合 = resolve })
+        return { reply: '新回复', logFile: logFile ?? 's-new.jsonl' }
+      },
+    })
+    const 旧回合 = h.bridge.handleEvent(事件())
+    await vi.waitFor(() => expect(h.chats).toHaveLength(1))
+    const 旧候选 = h.chats[0]!.logFile
+    expect(旧候选).toBeDefined()
+    await h.bridge.handleEvent(事件({ data: { notify: '/new' } }))
+    expect(loadState(file).state.chats['1:u1@example.com']).toBeUndefined()
+    放行旧回合({ reply: '旧回复', logFile: 's-old.jsonl' })
+    await 旧回合
+    expect(loadState(file).state.chats['1:u1@example.com'], '/new 之后旧回合不得把绑定写回来').toBeUndefined()
+
+    await h.bridge.handleEvent(事件({ data: { notify: '新问题' } }))
+    expect(h.chats).toHaveLength(2)
+    expect(h.chats[1]!.logFile, '下一条消息必须创建新的大罗会话').not.toBe(旧候选)
+    expect(loadState(file).state.chats['1:u1@example.com']?.logFile).toBe(h.chats[1]!.logFile)
+  })
+
+  it('★ #150 /new 的 remove 尚未落盘时，新消息也不得续用旧绑定', async () => {
+    const dir = await 临时目录()
+    const file = stateFilePath(dir)
+    class 延迟删除Store extends ChatStateStore {
+      override async remove(key: string): Promise<void> {
+        await new Promise((r) => setTimeout(r, 30))
+        return super.remove(key)
+      }
+    }
+    const store = new 延迟删除Store(file, { version: 1, chats: {} })
+    await store.put('1:u1@example.com', { chatId: 'u1@example.com', sessionType: 1, logFile: 's-old.jsonl', lastUsed: '2024-11-20T00:00:00.000Z' })
+    const h = harness({ stateFile: file, state: store, watch: false })
+    const newCmd = h.bridge.handleEvent(事件({ data: { notify: '/new' } }))
+    const newMsg = h.bridge.handleEvent(事件({ data: { notify: '新问题' } }))
+    await newCmd
+    await newMsg
+    expect(h.chats).toHaveLength(1)
+    expect(h.chats[0]!.logFile, '新消息不能续用 s-old.jsonl').not.toBe('s-old.jsonl')
+  })
+
+  it('★ #150 /new 后旧 watcher 的迟到 ask 不得吞掉下一条新问题', async () => {
+    const dir = await 临时目录()
+    let 放行!: (result: ChatTurnResult) => void
+    let 第几轮 = 0
+    const h = harness({
+      stateFile: stateFilePath(dir),
+      chatImpl: async (_prompt, logFile) => {
+        第几轮++
+        if (第几轮 === 1) return new Promise<ChatTurnResult>((resolve) => { 放行 = resolve })
+        return { reply: '新会话回复', logFile: logFile ?? 's-new.jsonl' }
+      },
+    })
+    const 旧回合 = h.bridge.handleEvent(事件())
+    await vi.waitFor(() => expect(h.chats).toHaveLength(1))
+    await h.bridge.handleEvent(事件({ data: { notify: '/new' } }))
+    // /new 之后旧 watcher 迟到推来一条 ask/requested
+    h.emit({ type: 'ask/requested', id: 'ask-old', kind: 'permission', question: '旧会话确认？', permissionOptions: [{ optionId: 'allow-once', label: '允许一次' }] })
+    const 新问题 = h.bridge.handleEvent(事件({ data: { notify: '这是新问题' } }))
+    放行({ reply: '旧回复', logFile: 's-old.jsonl' })
+    await 旧回合
+    await 新问题
+    expect(h.chats, '新问题必须真的跑一轮，不能被旧 ask 当应答吞掉').toHaveLength(2)
+    expect(h.chats[1]!.prompt).toBe('这是新问题')
+    expect(h.bridge.pendingCount).toBe(0)
   })
 
   it('/new 清掉映射（下一条消息换新会话）；/help /status 有回执；/stop 走 interrupt', async () => {

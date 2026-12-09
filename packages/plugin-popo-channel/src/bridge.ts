@@ -210,6 +210,10 @@ export class PopoBridge {
   private readonly queues = new Map<string, Promise<void>>()
   private readonly locks = new Map<string, boolean>()
   private readonly pending = new Map<string, PendingAsk>()
+  /** /new 的代际：旧回合迟到完成时不得把已清掉的绑定写回来（GitHub #150）。 */
+  private readonly generations = new Map<string, number>()
+  /** /new 已递增代际、但 remove 还在落盘：新消息暂时忽略旧内存绑定。 */
+  private readonly cleared = new Set<string>()
   private readonly watchers = new Map<string, () => void>()
   private lastError = ''
 
@@ -253,25 +257,34 @@ export class PopoBridge {
       return
     }
     const key = chatKeyOf(inbound.sessionType, inbound.chatId)
-    const binding = this.deps.state.get(key)
+    const generation = this.generations.get(key) ?? 0
+    const binding = this.cleared.has(key) ? undefined : this.deps.state.get(key)
     const session = binding?.logFile ?? newSessionName(key, (this.deps.now ?? (() => new Date()))().getTime())
     // 先订阅再跑：回合中途的 ask/requested 不能漏（/events 允许订阅尚未创建的会话）。
     this.stopWatch(key)
     if (this.deps.watch !== undefined) {
-      const stop = this.deps.watch(session, (event) => this.onSessionEvent(key, inbound.chatId, session, event))
+      const stop = this.deps.watch(session, (event) => {
+        // 旧会话的迟到事件（尤其 ask/requested）不能在 /new 之后重新写 pending。
+        if ((this.generations.get(key) ?? 0) !== generation) return
+        this.onSessionEvent(key, inbound.chatId, session, event)
+      })
       this.watchers.set(key, stop)
     }
     this.locks.set(key, true)
     try {
       const result = await this.deps.chat(inbound.text, session)
       this.lastError = ''
-      await this.deps.state.put(key, {
-        chatId: inbound.chatId,
-        sessionType: inbound.sessionType,
-        logFile: result.logFile,
-        lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
-        ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
-      })
+      // /new 在回合期间发生 ⇒ 这个迟到结果属于旧会话，不得恢复旧绑定。写前/写后都复核代际。
+      if ((this.generations.get(key) ?? 0) === generation) {
+        await this.deps.state.put(key, {
+          chatId: inbound.chatId,
+          sessionType: inbound.sessionType,
+          logFile: result.logFile,
+          lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
+          ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
+        })
+        if ((this.generations.get(key) ?? 0) !== generation) await this.deps.state.remove(key)
+      }
       const reply = result.reply.trim() === '' ? EMPTY_REPLY_TEXT : result.reply.trim()
       await this.reply(inbound.chatId, reply)
     } catch (error) {
@@ -335,8 +348,17 @@ export class PopoBridge {
         ].join('\n'))
         return
       case '/new':
-        await this.deps.state.remove(key)
+        // 先递增代际再删：在途旧回合即使稍后 resolve，也拿不到写回绑定的资格。
+        this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
+        // remove 落盘期间，新消息也不能从旧内存绑定续跑；watcher/pending 立即失效。
+        this.cleared.add(key)
+        this.stopWatch(key)
         this.pending.delete(key)
+        try {
+          await this.deps.state.remove(key)
+        } finally {
+          this.cleared.delete(key)
+        }
         await this.reply(inbound.chatId, '已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。')
         return
       case '/status': {
