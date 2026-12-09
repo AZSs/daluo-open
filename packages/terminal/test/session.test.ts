@@ -354,13 +354,22 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
     }
   })
 
-  it('★ #139 已退出会话 send 立即 session_exit，不空等满 timeout', async () => {
+  it('★ #138/#139 已退出会话 send 立即 session_exit，不空等满 timeout', async () => {
     const t = await session()
     await t.dispose()
+
     const 起 = Date.now()
     const 结果 = await t.send('echo nope', { timeoutMs: 400 }).done
     expect(结果.waitReason).toBe('session_exit')
+    expect(结果.sessionStatus.kind, '结果里要如实说会话已退出').toBe('exited')
     expect(Date.now() - 起, '已退出就立即返回，不能等 400ms/30s').toBeLessThan(100)
+
+    // 不显式给 timeout 时走会话缺省（线上常是 30s）：同样必须立即返回。
+    const 默认起 = Date.now()
+    const 默认 = await t.send('echo again').done
+    expect(默认.waitReason).toBe('session_exit')
+    expect(Date.now() - 默认起, '缺省 timeout 也不能被用来“发现已退出”').toBeLessThan(100)
+
     const 提示 = Date.now()
     expect(await t.waitForPrompt(400)).toBe('session_exit')
     expect(Date.now() - 提示, '已退出时 waitForPrompt 也不能空等').toBeLessThan(100)

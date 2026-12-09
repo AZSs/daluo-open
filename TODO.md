@@ -163,6 +163,7 @@
 | `U-60` | **CLI policy check 尾部 `--profile` 缺值静默回落 env**（GitHub #141：exit 0 并输出有效预检） | P1 | 小 | ✅ 2026-12-08（根因：`取值()` indexOf+next 无法区分 flag 缺失与无值，后续只判 undefined。修法：按位置解析 `--profile`/`--profile=`，缺值/下个 flag/空值 ⇒ EXIT.input 42；命令值可与档位名相同。判据：4 组缺值、未知选项、`--` 分隔、命令=档位名、真 CLI exit42 无结论；CLI 参数面 20/20；`spec/policy.md`；`postmortem/0037`） |
 | `U-61` | **external-subagent stdout 单行无界增长**（GitHub #140：32MiB 未换行一行被整行读入） | P1 | 小 | ✅ 2026-12-08（根因：pending 只按 `\n` 分行，无单行上限。修法：`MAX_STDOUT_LINE_BYTES=1_000_000`，按 UTF-8 字节累计；超限清缓冲、销毁 stdout、杀进程树，统一交给 classify：aborted > 终态 > timeout/stdout-limit。判据：真子进程超限一行 ⇒ invalid-result 且 <5s；无换行常驻进程早停；30 万 emoji 按字节计也早停；恰好 1MB 放行；终态先到仍成功、abort/timeout 先到仍按其类别结算；无换行边界恰好 1MB 放行、超限杀整棵树；external-subagent 53/53；`spec/external-subagent.md`；`postmortem/0038`） |
 | `U-62` | **终端并发 send 覆盖共享等待**（GitHub #139：第二次 send 覆盖 active/sentinelWait，首条 timeout、串收输出） | P1 | 小 | ✅ 2026-12-08（根因：send 无并发门；提示符标记还会误结 sentinel 等待。修法：send 写 stdin 前 `active!==null` ⇒ `TerminalSendBusyError`，tool 转 kind:error；提示符不结 sentinel；每 send 唯一 token，只结算匹配令牌；send 在飞时 waitForPrompt 立即忙。判据：真 PTY 第二次立即拒、首条 stdin_read/A、B 未执行、后续 C 可发；迟到哨兵不结下条；waitForPrompt 忙；长静默不被 idle 提前结；已退出 send/waitForPrompt 立即 session_exit；cancel 立即 cancelled 且只认自己的 active；token 不可猜；tool 面 error；terminal 63/63；`spec/web-terminal.md`；`postmortem/0039`） |
+| `U-63` | **terminal closed session send 仍等满 timeout**（GitHub #138：dispose 后 send 等 400ms/30s 才报 session_exit） | P1 | 小 | ✅ 2026-12-08（由 #139 的 `be9721ee` 一并修复：send 在创建等待前检查 `closed`/`state!=running`，立即返回 session_exit；`waitForPrompt` 同样快返。判据：真实模块复现 elapsed=0、sessionStatus=exited；显式 400ms 与缺省 timeout 两次 send 均 <100ms；terminal 63/63；`spec/web-terminal.md`；`postmortem/0040`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3566,4 +3567,22 @@ readOutput 以别的 token 哨兵的**归一化后**块内偏移切 delta（CRLF
 `terminal-tool.test.ts`：第二条工具调用返回 `kind:'error'` 且含“上一条操作”，第一条成功。另有：甲超时后
 迟到哨兵不得提前结丙（丙必须真输出 101）、send 在飞时 waitForPrompt 抛忙、long-silent 命令不被 idle 提前结、
 已退出会话 send/waitForPrompt 立即 session_exit、cancel 立即 cancelled、旧句柄 cancel 不得打断新 send、
-sanitizer 同块多枚 token 全保留。terminal 全套 59/59（连跑 3 次），`spec/web-terminal.md` 同步。
+sanitizer 同块多枚 token 全保留。terminal 全套 63/63（连跑 3 次），`spec/web-terminal.md` 同步。
+
+### `U-63` 终端 closed session send 仍等满 timeout（GitHub #138）✅ 已修（2026-12-08）
+
+**报障形态**：`TerminalSession.create({ timeoutMs: 400 })` → `dispose()` → `send('echo hi')`。
+`write()` 因 closed 静默 no-op，但 `send()` 已经先建好等待，最终等满 400ms（线上缺省 30s）才以
+`session_exit` 返回。
+
+**根因**：`send()` 无条件调用 `waitForReadiness()`；该函数只靠超时回调发现 `state.kind === 'exited'`。
+关闭状态没有在“创建等待之前”被检查。
+
+**实现**：该问题已在 #139 的 `be9721ee` 一并修复——`send()` 在建等待前检查
+`this.state.kind !== 'running' || this.closed`，直接返回已落定操作（`waitReason: 'session_exit'`）；
+`waitForPrompt()` 同样快返。没有新的生产代码改动。
+
+**判据与证据**：真实模块脚本复现得到 `elapsed=0 / session_exit / exited`；
+`packages/terminal/test/session.test.ts` 的 #138/#139 用例显式断言 `sessionStatus.kind='exited'`，
+并验证显式 400ms 与缺省 timeout 的第二次 send 都 <100ms；`waitForPrompt` 也 <100ms。
+terminal 全套 63/63，`spec/web-terminal.md` 同步，复盘见 `postmortem/0040`。
