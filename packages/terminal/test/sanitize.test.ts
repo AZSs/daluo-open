@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CONTROLLED_PROMPT,
   PROMPT_MARKER_PREFIX,
+  SENTINEL_MARKER_PREFIX,
   TerminalSanitizer,
   normalizeTerminalText,
 } from '../src/sanitize.ts'
@@ -63,6 +64,23 @@ describe('TerminalSanitizer：摘掉渲染层不认识的控制序列，留下�
     expect(again.text, '同一块里又来了一个标记：标记吃掉、提示符留下').toBe(CONTROLLED_PROMPT)
     expect(again.prompt).toBe(true)
     expect(again.promptTail).toBe(CONTROLLED_PROMPT)
+  })
+
+  it('★ 哨兵带本次 send 的 token：吃掉标记并原样报出 token（归属判定用）', () => {
+    const s = new TerminalSanitizer(64 * 1024)
+    const 块 = s.push(`\u001b]${SENTINEL_MARKER_PREFIX}42\u0007after`)
+    expect(块.text).toBe('after')
+    expect(块.sentinel).toBe(true)
+    expect(块.sentinelTokens, 'token 必须原样保留，不能被前缀吞掉').toEqual(['42'])
+    expect(块.sentinelOffsets, '哨兵在净化文本里的偏移要带上（切“哨兵之后”的正文用）').toEqual([0])
+    const 多枚 = s.push(`\u001b]${SENTINEL_MARKER_PREFIX}43\u0007A\u001b]${SENTINEL_MARKER_PREFIX}44\u0007B`)
+    expect(多枚.sentinelTokens, '同块多枚都要保留（后一枚不能覆盖真哨兵）').toEqual(['43', '44'])
+    expect(多枚.sentinelOffsets).toEqual([0, 1])
+    expect(多枚.text.slice(多枚.sentinelOffsets![1]!), '第二枚哨兵之后只剩 B').toBe('B')
+    const crlf = s.push(`A\r\n\u001b]${SENTINEL_MARKER_PREFIX}45\u0007B-CODE\r\n`)
+    expect(crlf.text).toBe('A\nB-CODE\n')
+    expect(crlf.sentinelOffsets).toEqual([2])
+    expect(crlf.text.slice(crlf.sentinelOffsets![0]!), 'CRLF 归一后切点也要准，不能丢 B 首字符').toBe('B-CODE\n')
   })
 
   it('★ 行归一：**CRLF 算换行、裸 CR 留着**（行内重画）、BEL 丢掉；块尾的 CR 要等下一块确认', () => {

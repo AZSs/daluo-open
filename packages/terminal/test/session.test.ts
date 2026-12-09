@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,6 +12,7 @@ import { loadPty } from '../src/pty.ts'
 import { rcContent } from '../src/rc.ts'
 import {
   TERMINAL_DEFAULTS,
+  TerminalSendBusyError,
   TerminalSession,
   controlledTerminalEnv,
   terminalLaunchSpec,
@@ -206,6 +208,179 @@ describe.skipIf(!POSIX)('终端会话（真进程 + 管道直连 shell）', () =
     } finally {
       await t.dispose()
       await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+    }
+  })
+
+  it('★ #139 并发 send：第二次立即拒，第一条正常落定，且第二条命令从未执行', async () => {
+    const t = await session()
+    try {
+      const 甲 = t.send('sleep 0.15; echo A', { timeoutMs: 2_000 })
+      const 起 = Date.now()
+      expect(() => t.send('echo B', { timeoutMs: 2_000 })).toThrow(TerminalSendBusyError)
+      expect(Date.now() - 起, '并发门要立即拒，不能等第一条').toBeLessThan(100)
+
+      const 结果甲 = await 甲.done
+      expect(结果甲.waitReason, '第一条不能被覆盖成 timeout').toBe('stdin_read')
+      expect(结果甲.viewport).toContain('A')
+      expect(结果甲.viewport, '第二条命令根本不该写到 stdin').not.toContain('B')
+
+      // 第一条落定后 active 已释放：下一条 send 照常可用
+      const 丙 = t.send('echo C', { timeoutMs: 2_000 })
+      const 结果丙 = await 丙.done
+      expect(结果丙.viewport).toContain('C')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 上一条超时命令的迟到哨兵不得结算下一条 send（token 归属）', async () => {
+    const t = await session()
+    try {
+      const 甲 = t.send('sleep 0.4; echo A', { timeoutMs: 100 })
+      expect((await 甲.done).waitReason, '甲应超时').toBe('timeout')
+
+      const 丙 = t.send('echo $((100+1))', { timeoutMs: 3_000 })
+      const 结果丙 = await 丙.done
+      expect(结果丙.waitReason).toBe('stdin_read')
+      const 丙输出 = 丙.readOutput().delta
+      expect(丙输出, '丙必须真的执行到输出 101，不能被甲迟到哨兵提前结掉').toContain('101')
+      expect(丙输出, '甲超时后的尾巴不能串进丙的输出').not.toContain('\nA\n')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 外部 SIGINT 立即结算在飞 send 为 cancelled，不假 timeout', async () => {
+    const t = await session()
+    try {
+      const op = t.send('sleep 5', { timeoutMs: 1_200 })
+      setTimeout(() => t.signal('SIGINT'), 150)
+      const 起 = Date.now()
+      const 结果 = await op.done
+      expect(结果.waitReason).toBe('cancelled')
+      expect(Date.now() - 起, '不能等满 1200ms').toBeLessThan(800)
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 旧操作落定后 cancel 返回 false，不得打断新 send', async () => {
+    const t = await session()
+    try {
+      const 旧 = t.send('echo ONE', { timeoutMs: 2_000 })
+      await 旧.done
+      const 新 = t.send('sleep 0.2; echo TWO', { timeoutMs: 2_000 })
+      expect(旧.cancel(), '旧句柄已落定，cancel 必须返回 false').toBe(false)
+      const 结果 = await 新.done
+      expect(结果.waitReason, '新 send 不能被旧 cancel 打断').toBe('stdin_read')
+      expect(结果.viewport).toContain('TWO')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ dispose 升级 SIGKILL：忽略 HUP/TERM 的 PTY shell 与前台子进程都必须被杀', async () => {
+    if (loadPty() === null) return
+    const dir = await mkdtemp(join(tmpdir(), 'daluo-pty-dispose-'))
+    const childFile = join(dir, 'child.pid')
+    const t = await session()
+    const shellPid = t.pid()
+    let childPid: number | undefined
+    try {
+      t.write(`(echo $$ > ${JSON.stringify(childFile)}; trap '' HUP TERM; exec sleep 60)\n`)
+      await waitFor(() => {
+        try {
+          childPid = Number(readFileSync(childFile, 'utf8'))
+          return Number.isInteger(childPid)
+        } catch {
+          return false
+        }
+      })
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(shellPid).toBeTypeOf('number')
+      expect(childPid).toBeTypeOf('number')
+      await t.dispose()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(() => process.kill(shellPid!, 0), 'dispose 后 shell 必须不在').toThrow()
+      expect(() => process.kill(childPid!, 0), 'dispose 后前台子进程必须不在（不能只杀 shell）').toThrow()
+    } finally {
+      for (const pid of [shellPid, childPid]) {
+        if (typeof pid === 'number') {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            /* 已死 */
+          }
+        }
+      }
+      await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+    }
+  }, 15_000)
+
+  it('★ #139 命令伪造任意假哨兵 token 也不能提前结本次 send', async () => {
+    const t = await session()
+    try {
+      const 结果 = await t.send("printf '\\033]133;S;fake-token\\007'; echo DONE_$((7*6))", { timeoutMs: 2_000 }).done
+      expect(结果.waitReason).toBe('stdin_read')
+      expect(结果.viewport).toContain('DONE_42')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 send 在飞时 waitForPrompt 立即忙，不能清掉 send 的等待', async () => {
+    const t = await session()
+    try {
+      const 甲 = t.send('sleep 0.2; echo A', { timeoutMs: 2_000 })
+      expect(() => t.waitForPrompt(2_000)).toThrow(TerminalSendBusyError)
+      const 结果甲 = await 甲.done
+      expect(结果甲.waitReason, '甲的等待不能被 waitForPrompt 清掉').toBe('stdin_read')
+      expect(结果甲.viewport).toContain('A')
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 长静默命令不被 inferred_idle 提前结：sleep 后仍要等到真哨兵与输出', async () => {
+    const t = await session({ idleSilenceMs: 100 })
+    try {
+      const 起 = Date.now()
+      const 结果 = await t.send('sleep 0.4; echo OUT_$((6*7))', { timeoutMs: 3_000 }).done
+      expect(结果.waitReason, '安静不等于跑完，必须等哨兵').toBe('stdin_read')
+      expect(结果.viewport).toContain('OUT_42')
+      expect(Date.now() - 起, '不能 100ms 就按 idle 返回').toBeGreaterThan(350)
+    } finally {
+      await t.dispose()
+    }
+  })
+
+  it('★ #139 已退出会话 send 立即 session_exit，不空等满 timeout', async () => {
+    const t = await session()
+    await t.dispose()
+    const 起 = Date.now()
+    const 结果 = await t.send('echo nope', { timeoutMs: 400 }).done
+    expect(结果.waitReason).toBe('session_exit')
+    expect(Date.now() - 起, '已退出就立即返回，不能等 400ms/30s').toBeLessThan(100)
+    const 提示 = Date.now()
+    expect(await t.waitForPrompt(400)).toBe('session_exit')
+    expect(Date.now() - 提示, '已退出时 waitForPrompt 也不能空等').toBeLessThan(100)
+  })
+
+  it('★ #139 cancel 立即以 cancelled 落定，不等哨兵/墙钟；随后 waitForPrompt 可恢复', async () => {
+    const t = await session()
+    try {
+      const op = t.send('sleep 5', { timeoutMs: 1_200 })
+      setTimeout(() => op.cancel(), 150)
+      const 起 = Date.now()
+      const 结果 = await op.done
+      expect(结果.waitReason, '取消是显式落定，不是假 timeout').toBe('cancelled')
+      expect(Date.now() - 起, '必须立即返回，不能等满 timeout').toBeLessThan(800)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const 提示起 = Date.now()
+      expect(await t.waitForPrompt(600), '提示符早已打印，后到的 waitForPrompt 也必须认出').toBe('stdin_read')
+      expect(Date.now() - 提示起, '不能等满 600ms').toBeLessThan(150)
+    } finally {
+      await t.dispose()
     }
   })
 

@@ -40,6 +40,10 @@ export interface SanitizedChunk {
   prompt: boolean
   /** 这一块里出现了**哨兵**标记（我们自己送下去那条命令吐的）⇒ 我们那条命令跑完了。 */
   sentinel?: boolean
+  /** 本块出现的所有哨兵 token（同块多枚都要保留，不能只留最后一枚）。 */
+  sentinelTokens?: string[]
+  /** 与 `sentinelTokens` 对齐：每枚哨兵出现时，本块净化文本的长度（用于切“哨兵之后”的正文）。 */
+  sentinelOffsets?: number[]
   /** 本块里**最后一个**标记之后的可打印文本（判「提示符行是空的」用）。 */
   promptTail?: string
 }
@@ -80,6 +84,8 @@ export class TerminalSanitizer {
     let text = ''
     let prompt = false
     let sentinel = false
+    const sentinelTokens: string[] = []
+    const rawSentinelOffsets: number[] = []
     let includePromptTail = this.trackingPromptTail
     let promptTail = ''
     let index = 0
@@ -122,6 +128,8 @@ export class TerminalSanitizer {
           promptTail = ''
         } else if (content.startsWith(SENTINEL_MARKER_PREFIX)) {
           sentinel = true
+          sentinelTokens.push(content.slice(SENTINEL_MARKER_PREFIX.length))
+          rawSentinelOffsets.push(text.length)
         }
         index = end
         continue
@@ -149,10 +157,17 @@ export class TerminalSanitizer {
     }
     this.pending = this.pending.slice(index)
     this.enforcePendingBound()
+    // **偏移必须在归一化后的坐标系里**：CRLF → LF 会让文本变短，用归一化前的长度切会丢首字符。
+    const carry = this.trailingCarriageReturn
+    const normalized = this.normalizeText(text)
+    const sentinelOffsets = rawSentinelOffsets.map((offset) =>
+      normalizeTerminalText(`${carry ? '\r' : ''}${text.slice(0, offset)}`).length,
+    )
     return {
-      text: this.normalizeText(text),
+      text: normalized,
       prompt,
       ...(sentinel ? { sentinel: true } : {}),
+      ...(sentinelTokens.length === 0 ? {} : { sentinelTokens, sentinelOffsets }),
       ...(includePromptTail ? { promptTail } : {}),
     }
   }
