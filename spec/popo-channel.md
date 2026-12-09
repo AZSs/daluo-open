@@ -30,7 +30,7 @@ pid 81642  daluo chat 你好                                （4 小时前起的
 **根因两层**：
 
 1. `~/.config/daluo/plugins.ts` 里的插件由**每个** daluo 进程装载（serve / chat / tui / run 都会）；
-2. 长连接的重复消息去重是**进程内**的（`long-connection.ts` 的 `seen` map，按 `messageId`）——
+2. 消息去重是**进程内**的（`seen` map，按 `messageId`；仅成功解码且未过期后入集合）——
    跨进程无效。
 
 ⇒ `N 个 daluo 进程 = N 份长连接 = N 倍回复`。**不是 POPO 重复投递。**

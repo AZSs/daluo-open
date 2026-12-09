@@ -149,6 +149,123 @@ describe('长连接', () => {
     connection.stop()
   })
 
+  it('★ #151 畸形/过期首帧不消费 messageId，合法重推仍回调', async () => {
+    const sockets: FakeSocket[] = []
+    const events: PopoEvent[] = []
+    const connection = 连接({ sockets, onEvent: (event) => events.push(event) })
+    connection.start()
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
+    const socket = sockets[0]!
+    socket.emit('open', {})
+    socket.emit('message', { data: 帧('CONNECTED', {}) })
+
+    const event = { eventType: 'IM_P2P_TO_ROBOT_MSG', eventData: { sessionId: 'u1', notify: 'retry-ok' } }
+    // 畸形首帧：data 认不出 ⇒ decodeEventPayload=null，不得占用 messageId
+    socket.emit('message', { data: 事件帧('m-bad', { nope: true }) })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(events).toHaveLength(0)
+    socket.emit('message', { data: 事件帧('m-bad', event) })
+    await vi.waitFor(() => expect(events).toHaveLength(1))
+
+    // 过期首帧：同样不得占用 messageId
+    const expired = 帧('MESSAGE', { destination: '/robots/msg/OpenClaw/r-1', 'message-id': 'm-old' }, JSON.stringify({
+      messageId: 'm-old',
+      messageType: 'ROBOT_EVENT',
+      timestamp: Date.now() - 31 * 60 * 1000,
+      data: event,
+    }))
+    socket.emit('message', { data: expired })
+    socket.emit('message', { data: 事件帧('m-old', event) })
+    await vi.waitFor(() => expect(events).toHaveLength(2))
+
+    // 成功后才进入去重：同 ID 再次合法重推不再回调
+    socket.emit('message', { data: 事件帧('m-bad', event) })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(events).toHaveLength(2)
+    connection.stop()
+  })
+
+  it('★ #151 onEvent 同步抛错/异步 reject 不占 messageId，合法重推仍回调', async () => {
+    const sockets: FakeSocket[] = []
+    let syncAttempts = 0
+    const syncEvents: PopoEvent[] = []
+    const syncConnection = 连接({
+      sockets,
+      onEvent: (event) => {
+        syncAttempts++
+        if (syncAttempts === 1) throw new Error('同步处理失败')
+        syncEvents.push(event)
+      },
+    })
+    syncConnection.start()
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
+    const syncSocket = sockets[0]!
+    syncSocket.emit('open', {})
+    syncSocket.emit('message', { data: 帧('CONNECTED', {}) })
+    const event = { eventType: 'IM_P2P_TO_ROBOT_MSG', eventData: { sessionId: 'u1', notify: 'retry' } }
+    syncSocket.emit('message', { data: 事件帧('m-sync-fail', event) })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(syncAttempts).toBe(1)
+    syncSocket.emit('message', { data: 事件帧('m-sync-fail', event) })
+    await vi.waitFor(() => expect(syncEvents).toHaveLength(1))
+    expect(syncAttempts, '同步失败后必须允许同 ID 重试').toBe(2)
+    syncConnection.stop()
+
+    const sockets2: FakeSocket[] = []
+    let asyncAttempts = 0
+    const asyncEvents: PopoEvent[] = []
+    const asyncConnection = 连接({
+      sockets: sockets2,
+      onEvent: async (event) => {
+        asyncAttempts++
+        if (asyncAttempts === 1) throw new Error('异步处理失败')
+        asyncEvents.push(event)
+      },
+    })
+    asyncConnection.start()
+    await vi.waitFor(() => expect(sockets2).toHaveLength(1))
+    const asyncSocket = sockets2[0]!
+    asyncSocket.emit('open', {})
+    asyncSocket.emit('message', { data: 帧('CONNECTED', {}) })
+    asyncSocket.emit('message', { data: 事件帧('m-async-fail', event) })
+    await vi.waitFor(() => expect(asyncAttempts).toBe(1))
+    asyncSocket.emit('message', { data: 事件帧('m-async-fail', event) })
+    await vi.waitFor(() => expect(asyncEvents).toHaveLength(1))
+    expect(asyncAttempts, '异步 reject 后必须允许同 ID 重试').toBe(2)
+    asyncConnection.stop()
+  })
+
+  it('★ #151 首个合法事件处理中时的同 ID 重推，首个失败后会重试', async () => {
+    const sockets: FakeSocket[] = []
+    let attempts = 0
+    let 拒绝首个!: (e: Error) => void
+    const events: PopoEvent[] = []
+    const connection = 连接({
+      sockets,
+      onEvent: (event) => {
+        attempts++
+        if (attempts === 1) return new Promise<void>((_resolve, reject) => { 拒绝首个 = reject })
+        events.push(event)
+        return undefined
+      },
+    })
+    connection.start()
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
+    const socket = sockets[0]!
+    socket.emit('open', {})
+    socket.emit('message', { data: 帧('CONNECTED', {}) })
+    const event = { eventType: 'IM_P2P_TO_ROBOT_MSG', eventData: { sessionId: 'u1', notify: 'in-flight-retry' } }
+    socket.emit('message', { data: 事件帧('m-inflight', event) })
+    await vi.waitFor(() => expect(attempts).toBe(1))
+    socket.emit('message', { data: 事件帧('m-inflight', event) }) // 首个仍在处理中
+    await new Promise((r) => setTimeout(r, 5))
+    expect(attempts, '首个未结束前，同 ID 重推不能立刻重入').toBe(1)
+    拒绝首个(new Error('首个处理失败'))
+    await vi.waitFor(() => expect(attempts).toBe(2))
+    expect(events).toHaveLength(1)
+    connection.stop()
+  })
+
   it('stop：状态 stopped、socket 关闭、不再重连（没有待执行的 timeout）', async () => {
     const sockets: FakeSocket[] = []
     const timers = fakeTimers()

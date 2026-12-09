@@ -150,6 +150,7 @@
 | `U-47` | **飞书单个超大 grapheme 绕过消息字节上限**（GitHub #154：一个组合音标簇 160KB 仍作为一段发出） | P1 | 小 | ✅ 2026-12-08（根因：`切片()` 只在 grapheme 之间 flush，没有检查单簇自身是否已超 `单条上限字节`。修法：按**最终 HTTP 请求体**计费（含 `receive_id/msg_type/content` 二次转义）；逐簇算贡献，单簇超限或 flush 段超限都抛 `飞书发送错误`；`send()` 在取 token 前失败。判据：巨型/边界组合簇抛错、前缀后接巨型簇整段拒绝、`send()` 零请求；引号/反斜杠密集文本每段最终 body ≤149000；多段中途失败文案保留已发 N/M；plugin-feishu 59/59；`spec/im-channels.md`；`postmortem/0024`） |
 | `U-48` | **飞书重复事件把成功回复计数放大**（GitHub #153：同 event_id 重推被去重，却仍 `计数.回复++`） | P1 | 小 | ✅ 2026-12-08（根因：`plugin.ts` 对每个 resolve 的 `桥.处理()` 都计回复，忽略重复也 resolve。修法：状态计数新增 `重复`，按返回 kind **穷尽分流**：已回复→回复、已拒绝→忽略、已忽略重复→重复；重复不计回复也不刷新快照。判据：同 event_id 投两次 ⇒ 模型 1 次、回投 1 条、计数 `{收到:2,回复:1,重复:1,忽略:0,失败:0}`；非白名单 ⇒ 回复 0、忽略 1；失败 ⇒ 回复 0、失败 1；plugin-feishu 62/62；`spec/im-channels.md`；`postmortem/0025`） |
 | `U-49` | **飞书并发发送打爆 tenant_access_token 端点**（GitHub #152：12 个并发 send 各换一次 token） | P1 | 小 | ✅ 2026-12-08（根因：`取token()` 缓存未命中就直接 fetch，没有保存 in-flight promise。修法：`取token中` single-flight，并发共享一次刷新；成功/失败后清空，失败可重试；过期/99991663 仍清缓存。判据：12 并发只 1 次 token + 12 次消息；并发刷新失败共享 1 次、下一次重试成功；旧 token 迟到 99991663 不清新 token；plugin-feishu 65/65；`spec/im-channels.md`；`postmortem/0026`） |
+| `U-50` | **POPO 畸形事件消耗 messageId，合法重试被去重丢弃**（GitHub #151：畸形首帧占 ID，后续同 ID 合法重推零回调） | P1 | 小 | ✅ 2026-12-08（根因：`handleMessage()` 先 `seen.set(id)` 再做 timestamp/解密校验。修法：入口只做 `seen.has` 短路；过期/解密失败直接 return；成功解码且未过期后才入集合；onEvent 同步抛错/异步 reject 时删掉 ID；处理中同 ID 重推挂在 `inFlight` promise 上，首个失败后自动补跑一次。判据：畸形/过期首帧后同 ID 合法重推各回调 1 次；onEvent 失败后同 ID 重试成功；处理中重推在首帧失败后补跑；成功后同 ID 再推仍去重；plugin-popo 93/93；`spec/popo-channel.md`；`postmortem/0027`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3316,3 +3317,18 @@ promise 仍等满 `timeoutMs` 才以「MCP HTTP 请求超时」reject，底层 f
 **判据与证据**：`packages/plugin-feishu-channel/test/sender.test.ts` 新增 3 条——12 并发 send 只发 1 次
 token、12 次消息；并发刷新失败共享 1 次失败且 0 次消息，下一次发送重取成功；旧 token 的迟到 99991663 不得清掉已刷新的新 token。plugin-feishu 全套 65/65。
 `spec/im-channels.md` 发送面第 9 条改为「token 并发单飞」。
+
+### `U-50` POPO 畸形事件消耗 messageId，合法重试被去重丢弃（GitHub #151）✅ 已修（2026-12-08）
+
+**报障形态**：同一 `messageId` 先投一个 `data` 无法解码的 `ROBOT_EVENT`，再投一个合法事件；
+连接仍 connected，但事件回调执行 0 次——畸形首帧把 ID 占进了去重集合，合法重推被当成重复。
+
+**根因**：`handleMessage()` 在 timestamp 校验和解密之前就 `seen.set(id, true)`；之后过期/解密失败直接
+`return`，但 ID 永不删除。去重集合因此记录了「投递过」而不是「成功处理过」。
+
+**实现**：入口只做 `seen.has(id)` 快速短路；过期和解密失败直接返回、不入集合；只有解码成功且未过期后
+才 `seen.set(id, true)` 并触发 `onEvent`。成功事件之后的同 ID 重推仍正常去重。
+
+**判据与证据**：`packages/plugin-popo-channel/test/long-connection.test.ts` 新增三条：畸形/过期首帧后同 ID
+合法重推各回调 1 次、成功后同 ID 再推仍不回调；onEvent 同步抛错与异步 reject 后同 ID 重试均成功；首个处理中时的同 ID 重推在首个失败后自动补跑。plugin-popo 全套 93/93。
+`spec/popo-channel.md` 去重口径同步为「仅成功解码且未过期后入集合」。
