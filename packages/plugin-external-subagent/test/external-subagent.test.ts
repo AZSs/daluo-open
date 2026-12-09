@@ -27,6 +27,7 @@ import {
   parseClaudeLine,
   parseVersion,
   resolveConfig,
+  MAX_STDOUT_LINE_BYTES,
   runExternal,
   toolDefinition,
   usableCandidates,
@@ -322,6 +323,134 @@ describe('真子进程边界', () => {
     `
     const result = await runFake(script)
     expect(result).toEqual({ ok: true, reply: '拼回来的' })
+  })
+
+  it('★ #140 无换行且进程常驻：超过上限必须早停 invalid-result（不是等 timeout/退出）', async () => {
+    const script = `
+      process.stdout.write('X'.repeat(${String(1_500_000)}))
+      setInterval(() => {}, 1_000)
+    `
+    const started = Date.now()
+    const result = await runFake(script, { timeoutMs: 7_000 })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.category).toBe('invalid-result')
+    expect(Date.now() - started, '超限应早于墙钟').toBeLessThan(5_000)
+  })
+
+  it('★ #140 多字节行按 UTF-8 字节计：30 万 emoji（1.2MB）也必须早停', async () => {
+    const script = `
+      process.stdout.write('😀'.repeat(300_000))
+      setInterval(() => {}, 1_000)
+    `
+    const result = await runFake(script, { timeoutMs: 7_000 })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.category).toBe('invalid-result')
+  })
+
+  it('★ #140 已收到成功终态后出现超大尾行 ⇒ 仍报成功（终态优先于 stdout-limit）', async () => {
+    const script = `
+      process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '已到手' }) + '\\n')
+      setTimeout(() => {
+        process.stdout.write('X'.repeat(1_500_000))
+        setInterval(() => {}, 1_000)
+      }, 50)
+    `
+    const result = await runFake(script, { timeoutMs: 7_000 })
+    expect(result).toEqual({ ok: true, reply: '已到手' })
+  })
+
+  it('★ #140 abort 先发生、随后才超限 ⇒ 仍报 aborted（取消最高优先）', async () => {
+    const controller = new AbortController()
+    const script = `
+      process.on('SIGTERM', () => {})
+      setTimeout(() => {
+        process.stdout.write('X'.repeat(1_500_000))
+        setInterval(() => {}, 1_000)
+      }, 150)
+      setInterval(() => {}, 1_000)
+    `
+    setTimeout(() => controller.abort(), 50)
+    const result = await runFake(script, { signal: controller.signal, timeoutMs: 7_000 })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.category).toBe('aborted')
+  }, 12_000)
+
+  it('★ #140 超限必须杀掉整棵进程树（孙进程心跳停止）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'daluo-ext-limit-'))
+    const beatFile = join(dir, 'beat.txt')
+    const script = `
+      const { spawn } = require('node:child_process')
+      spawn(process.execPath, [
+        '-e',
+        'const fs = require("node:fs"); fs.appendFileSync(process.argv[1], "x"); setInterval(() => fs.appendFileSync(process.argv[1], "x"), 50)',
+        ${JSON.stringify(beatFile)},
+      ], { stdio: 'ignore' })
+      process.on('SIGTERM', () => {})
+      setTimeout(() => {
+        process.stdout.write('X'.repeat(1_500_000))
+        setInterval(() => {}, 1_000)
+      }, 150)
+      setInterval(() => {}, 1_000)
+    `
+    try {
+      const result = await runFake(script, { timeoutMs: 7_000 })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.category).toBe('invalid-result')
+      const before = statSync(beatFile).size
+      expect(before, '孙进程得先写一次心跳，否则这条什么都没考').toBeGreaterThan(0)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(statSync(beatFile).size, '超限后孙进程还在写 ⇒ 没杀整棵树').toBe(before)
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+    }
+  }, 12_000)
+
+  it('★ #140 timeout 先发生、随后才超限 ⇒ 仍报 timeout', async () => {
+    const script = `
+      process.on('SIGTERM', () => {})
+      setTimeout(() => process.stdout.write('X'.repeat(1_500_000)), 200)
+      setInterval(() => {}, 1_000)
+    `
+    const result = await runFake(script, { timeoutMs: 100 })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.category).toBe('timeout')
+  }, 12_000)
+
+  it('★ #140 无换行分支边界：恰好 1MB 先到、换行稍后才到 ⇒ 合法行放行', async () => {
+    const script = `
+      process.stdout.write('X'.repeat(${String(MAX_STDOUT_LINE_BYTES)}))
+      setTimeout(() => process.stdout.write('\\nEND\\n'), 50)
+    `
+    const result = await runFake(script, {
+      timeoutMs: 7_000,
+      parseTerminal: (line) => line === 'END' ? { ok: true, reply: '边界通过' } : undefined,
+    })
+    expect(result).toEqual({ ok: true, reply: '边界通过' })
+  })
+
+  it('★ #140 边界：恰好等于上限的合法行必须放行（条件是 > 不是 >=）', async () => {
+    const script = `process.stdout.write('X'.repeat(${String(MAX_STDOUT_LINE_BYTES)}) + '\\nEND\\n')`
+    const result = await runFake(script, {
+      timeoutMs: 7_000,
+      parseTerminal: (line) => line === 'END' ? { ok: true, reply: '边界通过' } : undefined,
+    })
+    expect(result).toEqual({ ok: true, reply: '边界通过' })
+  })
+
+  it('★ #140 未结束的 stdout 单行超过字节上限 ⇒ invalid-result 并终止，不无界积累', async () => {
+    const 超长 = MAX_STDOUT_LINE_BYTES + 1
+    const script = `process.stdout.write('X'.repeat(${String(超长)}) + '\\nEND\\n')`
+    const started = Date.now()
+    const result = await runFake(script, {
+      timeoutMs: 7_000,
+      parseTerminal: (line) => line === 'END' ? { ok: true, reply: 'done' } : undefined,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.category).toBe('invalid-result')
+      expect(result.detail).toContain('单行超过')
+    }
+    expect(Date.now() - started, '超限必须早杀，不能等 32 MiB 写完或墙钟').toBeLessThan(5_000)
   })
 
   it('★ 没有终态就退出 ⇒ process，不是"空答案成功"', async () => {
