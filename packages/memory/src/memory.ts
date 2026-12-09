@@ -4,10 +4,9 @@
  * 的 fold 投影 key→latest——不是会话日志（无 sessionId），同是「JSONL append-only 唯一真相 + fold 推导」。
  * 契约独立于 SessionEvent（项目级语义与会话真相分离，会话契约防线不动）。
  */
-import { mkdir, open, stat, unlink } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { stat } from 'node:fs/promises'
 import { z } from 'zod'
-import { appendEventLine, loadEventLinesRepairing } from '@daluo/core/internal'
+import { appendEventLine, loadEventLinesRepairing, withFileLock } from '@daluo/core/internal'
 import { 语义时间 } from '@daluo/core/internal'
 import { scrubMemoryText } from './scrub.ts'
 import { renderMemoryIndex, type MemoryIndexOptions } from './memory-index.ts'
@@ -391,58 +390,18 @@ export function foldMemorySession(events: readonly MemoryEventType[]): MemorySta
  */
 export const MAX_MEMORY_CONTENT_CHARS = 2000
 
-/** 跨进程写作的锁文件后缀（与日志同目录，`memory.jsonl.lock`）。 */
-const 锁后缀 = '.lock'
-/** 锁被持有多久算**陈旧**（持锁进程崩了不会自己删）——超过就当作废。 */
-const 陈旧锁Ms = 10_000
-/** 抢锁的重试次数与间隔（合计约 1s：写一条记忆本来就该是毫秒级的事）。 */
-const 抢锁次数 = 40
-const 抢锁间隔Ms = 25
+/** 记忆写入的跨进程锁等待上限（与 `withFileLock` 默认一致；1s 在 macOS 的同步 ps 探活下会被拖穿）。 */
+const 记忆锁等待毫秒 = 5_000
 
 /**
- * 在**跨进程互斥**下跑一段写入（评审 P1「跨进程并发没有文件锁」）。
+ * 在**跨进程互斥**下跑一段写入。
  *
- * 为什么需要：`chain` 只串行化**同一实例**（同一进程内的并发工具调用）；两个 daluo 进程同时写同一份
- * 项目记忆时，各自按「内存末条 seq + 1」算 — **算出同一个 seq**。JSONL 行结构不会坏，但「seq 单调」
- * 这条审计假设破了，稳定排序也跟着乱。
- *
- * 实现的取舍：
- * - 用**锁文件**（`open(path,'wx')` 原子创建）而不是 flock：Node 没有跨平台的 flock，`wx` 在所有平台语义一致。
- * - 持锁期间只做「读末条 + 追加 + fsync」，是毫秒级；抢不到就**等**（合计约 1s）而不是立刻失败——
- *   短等待能自然覆盖正常的写竞争。
- * - 等满还是抢不到 ⇒ **抛错**（fail loud）：宁可让这次写入失败并回灌原因，也不要落一条可能撞号的事件。
- * - 陈旧锁（持有者崩了）：按 mtime 判 10s，作废重试——「进程被强杀、`finally` 没跑到」不会把日志锁死。
+ * 复用 `withFileLock` 而不是自己写 `open(wx)+mtime`：后者在「判陈旧 → unlink」和「活锁持有者稍后
+ * 无条件 unlink」之间有接管竞态，真实多进程压力下会误删别人的新锁，导致两个写者同时进临界区、
+ * 算出同一个 seq（GitHub #144）。`withFileLock` 用 owner token + 原子接管，只删自己那把锁。
  */
 async function 带记忆锁<T>(file: string, fn: () => Promise<T>): Promise<T> {
-  const 锁 = `${file}${锁后缀}`
-  await mkdir(dirname(file), { recursive: true })
-  let handle: Awaited<ReturnType<typeof open>> | undefined
-  for (let i = 0; handle === undefined; i++) {
-    try {
-      handle = await open(锁, 'wx')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const st = await stat(锁).catch(() => undefined)
-      if (st !== undefined && Date.now() - st.mtimeMs > 陈旧锁Ms) {
-        await unlink(锁).catch(() => undefined)
-        continue
-      }
-      if (i >= 抢锁次数) {
-        throw new Error(
-          `MemoryLog: 另一个进程正在写 ${file}（锁 ${锁} 被占用 ${抢锁次数 * 抢锁间隔Ms}ms）——稍后重试；`
-            + '若确认没有别的进程在写，删掉那个锁文件即可',
-        )
-      }
-      await new Promise((r) => setTimeout(r, 抢锁间隔Ms))
-    }
-  }
-  try {
-    await handle.writeFile(`${process.pid}\n`)
-    return await fn()
-  } finally {
-    await handle.close()
-    await unlink(锁).catch(() => undefined)
-  }
+  return withFileLock(file, fn, { 等多久毫秒: 记忆锁等待毫秒, 说明: '项目记忆写入' })
 }
 
 /**
@@ -470,10 +429,15 @@ export class MemoryLog {
 
   /** 从磁盘恢复（不存在/空 → 空记忆；存在 → 全量重放 fold 同态）。 */
   static async restore(file: string): Promise<MemoryLog> {
-    // 读侧容忍残行 + **立即物理截断**：不修的话下一次 append 会把残行变成中间坏行（B1 同源）
-    const events = await loadEventLinesRepairing(file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
+    // 水位必须来自**这次读快照实际覆盖的字节**：读前/读后 stat 都不行——前者在残行修复截短时偏大，
+    // 后者在「读期间别人追加」时偏大；两者都会让下次追平误判已同步、按旧末条算 seq（GitHub #144）。
+    let 快照字节 = 0
+    const events = await loadEventLinesRepairing(file, (raw) => MemoryEvent.parse(raw), {
+      label: 'memory',
+      onSnapshot: (bytes) => { 快照字节 = bytes },
+    })
     const log = new MemoryLog(file, events, foldMemorySession(events))
-    log.已知字节 = (await stat(file).catch(() => undefined))?.size ?? 0
+    log.已知字节 = 快照字节
     return log
   }
 
@@ -486,14 +450,18 @@ export class MemoryLog {
    * 连 `recall` 都看不到它们（那才是真正难查的那种「我明明记了它却说没有」）。
    */
   private async 追平盘上(): Promise<void> {
-    const st = await stat(this.file).catch(() => undefined)
-    if (st === undefined || st.size === this.已知字节) return
-    const events = await loadEventLinesRepairing(this.file, (raw) => MemoryEvent.parse(raw), { label: 'memory' })
+    const 当前 = await stat(this.file).catch(() => undefined)
+    if (当前 === undefined || 当前.size === this.已知字节) return
+    let 快照字节 = this.已知字节
+    const events = await loadEventLinesRepairing(this.file, (raw) => MemoryEvent.parse(raw), {
+      label: 'memory',
+      onSnapshot: (bytes) => { 快照字节 = bytes },
+    })
     this.events.length = 0
     this.events.push(...events)
     this.current = foldMemorySession(events)
-    // 读后重新 stat：残行修复会让文件变小，用修复前的 st.size 会多一次无谓全量重读
-    this.已知字节 = (await stat(this.file).catch(() => undefined))?.size ?? 0
+    // 用读快照实际覆盖的字节（残行修复时是有效前缀）：追加/截断都会让下次 当前.size !== 已知字节。
+    this.已知字节 = 快照字节
   }
 
   /** 写成功后对齐「已知字节」（`appendEventLine` 可能补版本头/补换行，所以重 stat 而不是自己加）。 */

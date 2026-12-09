@@ -5,6 +5,7 @@
  * **两个 `MemoryLog` 实例指向同一个文件**来模拟——这是唯一能在不 fork 的前提下触到那条边界的办法。
  * 判据看的是**磁盘上的事实**（seq 是否重复/跳号、条数是否齐），不是内存里的返回値。
  */
+import { spawn } from 'node:child_process'
 import { appendFile, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -69,10 +70,50 @@ describe('跨进程并发（两个实例 = 两个进程共写一份记忆）', (
     const file = await tempFile()
     const log = await MemoryLog.restore(file)
     await writeFile(`${file}.lock`, '999999\n', 'utf8')
-    await expect(log.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })).rejects.toThrow(/另一个进程正在写/)
+    await expect(log.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })).rejects.toThrow(/正持有|正在写/)
     // 一条都没落（正文里没有 k）
     await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-  })
+  }, 12_000)
+
+  it('★ #144 活进程的锁即使 mtime 很老也不接管（owner token 防误删活锁）', async () => {
+    const file = await tempFile()
+    await writeFile(file, '', 'utf8')
+    const log = await MemoryLog.restore(file)
+    const 锁 = `${file}.lock`
+    await writeFile(锁, JSON.stringify({ pid: process.pid, token: 'live-owner', at: new Date().toISOString() }), 'utf8')
+    const 老 = new Date(Date.now() - 11_000)
+    await utimes(锁, 老, 老)
+    await expect(log.remember({ key: 'k', content: 'v', origin: USER_ORIGIN })).rejects.toThrow(/正持有/)
+    expect(log.snapshot(), '等不到锁 ⇒ 一条都不落').toEqual([])
+  }, 12_000)
+
+  it('★ #144 8 个真实 Node 子进程各写 10 条 ⇒ seq 1..80 唯一连续', async () => {
+    const file = await tempFile()
+    const moduleUrl = new URL('../src/memory.ts', import.meta.url).href
+    const script = [
+      `import { MemoryLog, USER_ORIGIN } from ${JSON.stringify(moduleUrl)}`,
+      'const log = await MemoryLog.restore(process.env.MEM_FILE)',
+      'for (let i = 0; i < 10; i++) {',
+      '  await log.remember({ key: `${process.env.WRITER}-${i}`, content: `value-${i}`, origin: USER_ORIGIN })',
+      '}',
+    ].join('\n')
+    await Promise.all(Array.from({ length: 8 }, (_, i) => new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
+        env: { ...process.env, MEM_FILE: file, WRITER: `w${String(i)}` },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      let stderr = ''
+      child.stderr.on('data', (chunk) => { stderr += String(chunk) })
+      child.on('error', reject)
+      child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(`子进程 ${String(i)} 退出 ${String(code)}：${stderr}`)))
+    })))
+    const 盘上 = await MemoryLog.restore(file)
+    const seqs = 盘上.snapshot().map((e) => e.seq).sort((a, b) => a - b)
+    expect(seqs, '80 条事件都要落盘').toHaveLength(80)
+    expect(seqs, '序号必须 1..80 唯一连续').toEqual(Array.from({ length: 80 }, (_, i) => i + 1))
+    const keys = 盘上.snapshot().map((e) => e.type === 'memory/write' ? e.key : '')
+    expect(new Set(keys).size, '80 条 key 都在').toBe(80)
+  }, 60_000)
 
   it('★ 陈旧锁（持有者崩了、mtime 超过 10s）当作废 ⇒ 写入照常成功', async () => {
     const file = await tempFile()
