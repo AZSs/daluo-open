@@ -178,6 +178,7 @@
 | `U-75` | **codewave-gateway 并发 toggle 后 stop 返回代理仍运行**（GitHub #126：set(true)+set(false) 后 healthz 200） | P1 | 小 | ✅ 2026-12-08（根因：start/stop 只各自维护 starting/stopping，无共享队列/代次。修法：共用操作队列，调用时立即记录 enabled 最后意图；start 在探测/拉起/等健康每阶段复查，被 stop 覆盖则自收子进程；队列失败不毒化。判据：true+false 必停、false+true 必起，真子进程 healthz；codewave 40/40；README；`postmortem/0052`） |
 | `U-76` | **桌面窗口槽装配失败未注销协议/释放 host**（GitHub #125：造窗抛错后 disposed=0、unhandled=0） | P1 | 小 | ✅ 2026-12-08（根因：host→handle→造窗无失败回滚，返回对象的幂等 dispose 尚未创建。修法：装配段 try/catch，best-effort unhandle + host.dispose，保留原始装配错误；handle 抛错也释放 host。判据：窗口构造/协议注册抛错均回滚并原样抛错；desktop 136/136；`spec/web-desktop-shell.md` AC-45；`postmortem/0053`） |
 | `U-77` | **跨 TeamService 实例并发更新绕过任务 CAS，重复操作谎报成功**（GitHub #124：同 revision claim 双 fulfilled） | P1 | 中 | ✅ 2026-12-08（根因：serialize 只串行单实例 writeChain，跨实例读旧投影。修法：只用 withLogLock(log.file) 做跨实例读改写；删实例 writeChain；makeAnnotator 同用该锁包 nextSeq+append，统一写入锁顺序。判据：两实例同 revision claim 一成一 STALE、第二实例无 append；外部持锁时锁内 sendMessage 不死锁；team 351/351；`agent-team-history.md`；`postmortem/0054`） |
+| `U-78` | **并发会话切权限档串台，read-only 会话可被另一会话升档后写文件**（GitHub #123：进程级 effectiveProfile） | P0 | 中 | ✅ 2026-12-08（根因：server 单例 effectiveProfile+external set，chat 读全局。修法：AsyncLocalStorage 请求级档，/chat 恢复本会话日志后 enterWith；现档读上下文??启动档；/session-profile 只写事件。判据：A 等 LLM 时 B 升 danger-full 并发跑，B 必写 proof-b、A 仍不能写 proof-a 且无升档事件；/team/wake 真 HTTP 正反两臂（只读不写、全权写）；server 694/694；`spec/policy.md`；`postmortem/0055`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3850,3 +3851,23 @@ handler 仍存活。
 `TEAM_TASK_STALE_REVISION`，日志只有一个 revision 2。另钉 team-panel 形状：外部持日志锁且另一任务
 在等锁时，锁内 `sendMessage` 仍可重入完成。team 全套 351/351（连跑 3 次）；annotator/EventLog 43/43；
 server team-panel/team 相关 58/58。`spec/agent-team-history.md` 留档，复盘见 `postmortem/0054`。
+
+### `U-78` 并发会话切权限档串台，read-only 会话可被另一会话升档后写文件（GitHub #123）✅ 已修（2026-12-08）
+
+**报障形态**：同一 Web 服务进程内 A/B 两个会话。A 保持 read-only 并停在 LLM 响应边界；B 调
+`POST /session-profile` 升到 danger-full；放行 A 后，A 的 bash 工具调用被执行并写入工作区文件。
+反向也可复现：B 降档后 A 的全权请求突然出现审批。
+
+**根因**：`server.ts` 的 `effectiveProfile` 是进程级可变状态；`/session-profile` 写会话日志后还调用
+全局 `set(profile)`；`/chat` 的 policy `getProfile` 闭包读到的是“最后切档的那个会话”，不是本请求的档。
+
+**实现**：server 改用 `AsyncLocalStorage<PolicyProfile | undefined>` 保存**请求级**权限档；
+`/chat` 恢复本会话日志后 `enterWith(会话档)`，`现档()` 读 `请求档 ?? 启动档`。`/session-profile`
+只写 `policy/profile` 事件，不再修改任何进程级状态。工具装配仍按根缓存，policy 的 `getProfile`
+在工具派发时从当前请求异步上下文取值。
+
+**判据与证据**：`packages/server/test/session-profile.test.ts` 新增真实 HTTP 双会话正反对照：
+A 在 LLM 边界暂停时 B 升到 danger-full 并发跑，B 的 bash 必须真写 `proof-b`；放行 A 后 A 的 bash
+必须仍被 read-only 拦住、`proof-a` 不存在，且 A 日志没有 `policy/profile` 升档事件。
+`packages/server/test/team-panel.test.ts` 钉住 `/team/wake` 接线顺序；`team-chat.test.ts` 另以真 HTTP
+正反两臂验证唤醒成员确实继承会话档（只读不写、全权写）。server 全套 694/694（连跑 3 次），`spec/policy.md` 决策 9 同步，复盘见 `postmortem/0055`。

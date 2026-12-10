@@ -35,11 +35,6 @@ export interface ExternalRoutesDeps {
   readonly openExternal?: (spec: { command: string; args: string[] }) => Promise<void>
   /** 本进程正在写的会话日志（`/session-profile` 要写**活日志**——跑到一半的会话也切得了档）。 */
   readonly runningLogs: ReadonlyMap<string, EventLog>
-  /**
-   * 当前生效的会话档（载体里的 `let`：每次 `/chat` 开头按日志刷新）。
-   * `set` 是**即时生效**那一半——日志已落事件，这里只是让"当前这轮之后"立刻跟上。
-   */
-  readonly effectiveProfile: { set(value: string): void }
 }
 
 export function externalRoutes(deps: ExternalRoutesDeps): RouteDef[] {
@@ -171,7 +166,6 @@ export function externalRoutes(deps: ExternalRoutesDeps): RouteDef[] {
             })
             // 生效档跟着更新（下一次 /chat 会再按日志确认一次——这里只是让"当前这轮之后"立刻对）。
             // 放在 append 之后：日志是真相，没落盘就不改生效档。
-            deps.effectiveProfile.set(profile)
             return json(200, { ok: true, profile, appliesTo: 'next-request' }, NOSNIFF)
           },
           runningLogs,

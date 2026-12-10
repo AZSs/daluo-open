@@ -10,6 +10,7 @@
  * 拒 `Sec-Fetch-Site: cross-site`）→ **会话 cookie**（`/auth` 用 launch token 换，`/health` 与 `/auth` 除外）。
  */
 import type { ModsActionManager } from '@daluo/core/internal'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { createReadStream, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
@@ -372,21 +373,25 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const modsServiceOf = () => modsBridge.get()
   const modsOf = () => modsServiceOf().manager
   /**
-   * **当前生效的会话权限档**（`undefined` = 用 `opts.profile` 那一档）。
-   * 每次 `/chat` 开头按**这个请求的会话日志**刷新（fold 的 `profile`）——
-   * 于是"谁在跑"决定用哪一档，而不是进程里某个全局状态（与 `llmRef` 同款的用时才读）。
-   * **边界如实说**：并发跑两个不同档的会话时它是"最后开跑的那个"（web 面一次跑一条，CLI 各自进程）。
+   * **请求级会话权限档**。异步上下文跟着每个 HTTP 请求的调用链走，并发会话互不串台。
+   * `/chat` 在恢复本会话日志后进入该上下文；`policy.getProfile()` 等下游每次用时才读。
+   * `undefined` = 本请求会话没有 `policy/profile` 事件 → 落回启动档。
    */
-  let effectiveProfile: PolicyProfile | undefined
+  const 请求档 = new AsyncLocalStorage<PolicyProfile | undefined>()
 
   /**
-   * 当前生效的权限档（**用时才读**，与 policy 的 `getProfile` 同一份定义）。
+   * 当前请求生效的权限档（**用时才读**，与 policy 的 `getProfile` 同一份定义）。
    *
-   * 为什么提出来：Guardian 现在也要读它——「完全放开」必须真的全部放行（2026-11-04 用户定稿：
-   * 选了完全放开还被 Guardian review 拦下 ⇒ 档位语义失真）。两处各写一份 `?? 'danger-full'`
-   * 迟早漂（一处改了另一处忘），故只留这一个来源。
+   * 为什么提出单个来源：Guardian 也要读它——「完全放开」必须真的全部放行；两处各写一份
+   * `?? 'danger-full'` 迟早漂。为什么必须是 AsyncLocalStorage：工具装配按根缓存、policy 的
+   * `getProfile` 是闭包，若用进程级变量，B 会话切档会改掉 A 正在跑的工具派发（GitHub #123）。
    */
-  const 现档 = (): PolicyProfile => effectiveProfile ?? opts.profile ?? 'danger-full'
+  const 现档 = (): PolicyProfile => 请求档.getStore() ?? opts.profile ?? 'danger-full'
+  /** 非 `/chat` 的 run 入口也按会话日志绑定请求档（目前是 `/team/wake`）。 */
+  const withSessionProfile = async <T>(file: string, work: () => Promise<T>): Promise<T> => {
+    const log = await EventLog.restore(file, { onTruncated: () => undefined })
+    return 请求档.run(log.state.profile, work)
+  }
 
   /** 宿主平台（可注入：判据要能验到别的平台分支，同上游 `OpenInAppInternals.platform`）。 */
   const hostPlatform = (): NodeJS.Platform => opts.platform ?? process.platform
@@ -572,7 +577,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       live: liveHub,
       grantsFor,
       llm: () => llmRef,
-      effectiveProfile: { set: (value) => { effectiveProfile = value } },
+      setRequestProfile: (value) => { 请求档.enterWith(value) },
       // 当前生效档（与 policy 的 getProfile 同一来源 `现档()`）：技能插值执行器只在全权档真跑
       currentProfile: 现档,
       buildTools,
@@ -647,14 +652,13 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
       ...(opts.appRoots === undefined ? {} : { appRoots: opts.appRoots }),
       ...(opts.openExternal === undefined ? {} : { openExternal: opts.openExternal }),
       runningLogs,
-      effectiveProfile: { set: (value) => { effectiveProfile = value as PolicyProfile } },
     }),
     // 工作区文件面五条（拆 `server.ts` 第 12 刀）：`/files` `/file` `/file/raw` `/file-version` `/watch`。
     ...fileRoutes({ root: () => activeRoot, watches }),
     // 读侧三条线（拆 `server.ts` 第 13 刀）：`/tasks` `/task-stop`（后台任务）、`/git*`、`/feedback`。
     ...repoRoutes({ root: () => activeRoot, profile: opts.profile ?? null, runningLogs, hostOwner }),
     // 模块 13（spec/web-ui.md）：团队 / 子智能体 / 后台任务的路由体在 team-panel.ts，这里只注入运行态入口。
-    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), hostOwner, projectDir: () => activeRoot }),
+    ...teamRoutes({ sessionsDir: () => sessionsDirOf(activeRoot), running: (file) => runningOf(file) || runningLogs.has(file), liveWriterPid, writerBusyMessage, service: (file) => teamServices.get(file), hostOwner, projectDir: () => activeRoot, withSessionProfile }),
     // 模块 18（spec/web-ui.md）：目标 / 计划模式的用户写入口（spec/goal-ops.md、spec/plan-mode.md）。
     ...goalRoutes({
       resolveSession: (name) => resolveSessionFile(sessionsDirOf(activeRoot), name),
