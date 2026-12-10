@@ -13,10 +13,20 @@
  */
 import {
   createPolicy,
+  globalSettingsFile,
+  loadSettingsForProject,
+  SETTING_PERMISSION_READ_ONLY_PROGRAMS,
+  SETTING_PERMISSION_READ_ROOTS,
+  SETTING_PERMISSION_RULES,
   skillRootsFromEnv,
+  stringListSetting,
+  userConfigDir,
+  解析权限规则,
   type PolicyProfile,
 } from '@daluo/core/internal'
 import { dangerModeFromEnv, parseProfileEnv } from './cli-shared.ts'
+import { join } from 'node:path'
+import { 读项目env } from './project-env.ts'
 import { EXIT } from './exit-codes.ts'
 
 const 档位们: readonly PolicyProfile[] = ['read-only', 'workspace', 'danger-full']
@@ -66,6 +76,8 @@ export async function runPolicyCheckCommand(input: {
   args: readonly string[]
   cwd: string
   env: Record<string, string | undefined>
+  /** 用户配置目录（缺省按 `userConfigDir(env)`；判据注入隔离目录）。 */
+  configHome?: string
 }): Promise<{ exitCode: number; out: string }> {
   const [verb, ...余] = input.args
   if (verb !== 'check') {
@@ -83,20 +95,34 @@ export async function runPolicyCheckCommand(input: {
   if (指定 !== undefined && !档位们.includes(指定 as PolicyProfile)) {
     return { exitCode: EXIT.input, out: `daluo policy check: --profile 只认 ${档位们.join(' | ')}（收到 ${指定}）\n` }
   }
+  // 与真实会话同源：项目 `<cwd>/.env` 先读、进程/调用方 env 覆盖；禁设键由 读项目env 过滤并出声。
+  const 项目env提醒: string[] = []
+  const 项目env = 读项目env(join(input.cwd, '.env'), (line) => 项目env提醒.push(line))
+  const 运行env: Record<string, string | undefined> = { ...项目env.env, ...input.env }
+  const 带提醒 = (out: string): string => 项目env提醒.length === 0 ? out : `${项目env提醒.join('\n')}\n${out}`
   /**
    * 档位解析要**与真实会话同源**（`cli-shared` 的 setupSession）：危险模式下真会话把档位钉成
    * `danger-full`。此前这里只看 `DALUO_PROFILE` ⇒ `DALUO_DANGER=1 DALUO_PROFILE=read-only` 时
    * 预检答「需要用户确认」，而真会话根本不问（实测：`npm test` 一条 ask、一条 allow）。
    */
-  const danger = dangerModeFromEnv(input.env)
-  const profile = (指定 as PolicyProfile | undefined) ?? (danger ? 'danger-full' : parseProfileEnv(input.env))
-  // **与真实会话同一份装配**（`cli-shared` 的 setupSession）：档位 + 技能根只读白名单 + 挂沙箱
-  const 技能根 = skillRootsFromEnv(input.env)
+  const danger = dangerModeFromEnv(运行env)
+  const profile = (指定 as PolicyProfile | undefined) ?? (danger ? 'danger-full' : parseProfileEnv(运行env))
+  // **与真实会话同一份装配**（`cli-shared` 的 setupSession）：档位 + 技能根/设置可读根 +
+  // 用户 permission.rules + 追加只读程序 + 挂沙箱。设置只读不创建，预检本身不写任何文件。
+  const 技能根 = skillRootsFromEnv(运行env)
+  const 设置文件 = globalSettingsFile(input.configHome ?? userConfigDir(input.env), { create: false })
+  const 设置 = loadSettingsForProject(设置文件, input.cwd)
+  const 可读根 = new Set(技能根.map((r) => r.dir))
+  for (const dir of stringListSetting(设置, SETTING_PERMISSION_READ_ROOTS) ?? []) 可读根.add(dir)
+  const 权限规则 = 解析权限规则(设置.values[SETTING_PERMISSION_RULES])
+  const 额外只读程序 = stringListSetting(设置, SETTING_PERMISSION_READ_ONLY_PROGRAMS) ?? []
   const policy = createPolicy({
     cwd: input.cwd,
     profile,
     enableBashSandbox: true,
-    ...(技能根.length > 0 ? { readOnlyRoots: 技能根.map((r) => r.dir) } : {}),
+    ...(可读根.size > 0 ? { readOnlyRoots: [...可读根] } : {}),
+    ...(权限规则.length > 0 ? { rules: 权限规则 } : {}),
+    ...(额外只读程序.length > 0 ? { extraReadOnlyPrograms: 额外只读程序 } : {}),
   })
   const outcome = policy({
     toolName: 'bash',
@@ -104,20 +130,20 @@ export async function runPolicyCheckCommand(input: {
     meta: { shell: true },
   } as unknown as Parameters<typeof policy>[0])
   if (outcome.kind === 'deny') {
-    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'deny', detail: outcome.reason }) }
+    return { exitCode: 0, out: 带提醒(renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'deny', detail: outcome.reason })) }
   }
   if (outcome.kind === 'ask') {
     const 问 = (outcome as { question?: string; reason?: string })
-    return { exitCode: 0, out: renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'ask', detail: 问.question ?? 问.reason }) }
+    return { exitCode: 0, out: 带提醒(renderPolicyCheck({ cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'ask', detail: 问.question ?? 问.reason })) }
   }
   const 允许 = outcome as { input?: { sandbox?: { workspace: string; readOnly?: boolean } } }
   const 沙箱 = 允许.input?.sandbox
   return {
     exitCode: 0,
-    out: renderPolicyCheck({
+    out: 带提醒(renderPolicyCheck({
       cwd: input.cwd, profile, ...(danger ? { danger } : {}), outcome: 'allow',
       ...(沙箱 !== undefined ? { sandbox: { workspace: 沙箱.workspace, readOnly: 沙箱.readOnly === true } } : {}),
-    }),
+    })),
   }
 }
 
