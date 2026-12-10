@@ -39,11 +39,46 @@ export type ConcurrencyVerdict = { ok: true } | { ok: false; retryAfterSeconds: 
 /**
  * 准入判定（纯函数）：`active` = 当前活跃 run 数（以 run 注册表为准，不另建计数器——两处计数必然漂）。
  * `max === 0` = 不限。
- *
- * 如实记边界：这是**准入配额**，不是严格信号量——`active` 是检查那一刻的读数，两个请求真正并发时可能都通过。
- * 超限幅度是「同一瞬间同时进来的请求数」。要严格得让 `runs.start` 做原子计数并返回布尔（`spec/web-concurrency.md` 非目标）。
  */
 export function concurrencyVerdict(max: number, active: number): ConcurrencyVerdict {
   if (max === 0 || active < max) return { ok: true }
   return { ok: false, retryAfterSeconds: CONCURRENCY_RETRY_AFTER_SECONDS }
+}
+
+export type RunAdmissionResult =
+  | { readonly ok: true; readonly active: number; readonly release: () => void }
+  | { readonly ok: false; readonly active: number; readonly retryAfterSeconds: number }
+
+export interface RunAdmission {
+  /** 同步占一个准入位：实际 running + 已预留，在同一同步临界区内判定（GitHub #120）。 */
+  tryAcquire(): RunAdmissionResult
+}
+
+/**
+ * 原子准入：`activeRuns()` 读真实 run 数，`reserved` 是本闸自己的已预留数；两者相加后同步判定并占位。
+ *
+ * 为什么不能只读 `runs.list().length`：两个请求都能在 `runs.start` 之前读到同样的旧值。
+ * 预留位在真正 `runs.start` 后立即释放（真实 run 计数接管），请求早退/异常则 finally 释放。
+ * JS 单线程 + 本函数无 await ⇒ 判定与 reserved++ 之间不会被另一个请求插进来。
+ */
+export function createRunAdmission(activeRuns: () => number, max: number): RunAdmission {
+  let reserved = 0
+  return {
+    tryAcquire(): RunAdmissionResult {
+      const active = activeRuns() + reserved
+      const 判 = concurrencyVerdict(max, active)
+      if (!判.ok) return { ok: false, active, retryAfterSeconds: 判.retryAfterSeconds }
+      reserved += 1
+      let released = false
+      return {
+        ok: true,
+        active,
+        release(): void {
+          if (released) return
+          released = true
+          reserved -= 1
+        },
+      }
+    },
+  }
 }

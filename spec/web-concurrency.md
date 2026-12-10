@@ -46,7 +46,7 @@
 
 ## 验收场景
 
-- AC-1：假设 `DALUO_SERVE_MAX_CONCURRENT_RUNS=1` 且已有一条 run 在跑（慢 mock），当再来一条 `POST /chat`，则返回 429、`code` 为 `too-many-requests`、头里有 `Retry-After`、体里有 `retryAfterSeconds`；先那条 run 不受影响。
+- AC-1：假设 `DALUO_SERVE_MAX_CONCURRENT_RUNS=1` 且已有一条 run 在跑（慢 mock），当再来一条 `POST /chat`，则返回 429、`code` 为 `too-many-requests`、头里有 `Retry-After`、体里有 `retryAfterSeconds`；先那条 run 不受影响；两条同时到达时也最多一条进入，另一条 429（准入原子）。
 - AC-2：假设闸拒了第二条 `/chat`，当检查工作区，则没有为它新建任何会话文件、也没留下 run 记录（拒绝发生在写任何东西之前）。
 - AC-3：假设 `DALUO_SERVE_MAX_CONCURRENT_RUNS=2` 且只有一条在跑，当再来一条 `POST /chat`，则照常 2xx（闸只拦超出上限的那条）。
 - AC-4：假设本机形态（未声明公开源）且没设旋钮，当同时发起两条 `POST /chat`（慢 mock），则两条都照常执行（缺省不限 = 行为与改动前逐字相同）。
@@ -63,9 +63,8 @@
   两处计数必然漂（本仓记过多次「同一事实两个来源」的事故）。
 - **被中断的 run**：`/interrupt` 或客户端断开后 run 以 `cancelled` 收尾，槽位同样释放（`finish` 是唯一出口）。
 - **异常路径**：`/chat` 内部抛错也走 `finally` 的 `finish`，所以槽位不会因为异常泄漏。
-- **瞬时超限的竞态**：`list().length` 是「检查那一刻」的读数，两个请求真正并发时可能都通过（检查与登记不是原子的）。
-  如实记：这把闸是**准入配额**，不是严格信号量；本仓不做进程内锁（多 host 场景下也没意义），超限幅度是「同一瞬间同时进来的请求数」。
-  要严格得在 `runs.start` 里做原子计数并返回布尔——留作后续决策，不在本片。
+- **原子准入**（#120）：`createRunAdmission` 同步把「真实 running + 本闸 reserved」相加并在同一临界区占位；
+  读 body 前 acquire，`runs.start` 后释放预留、由真实 run 计数接管；所有早退/异常都 finally 释放。
 - **多 host（桌面多窗口）**：每个 host 一份 `runs` 注册表 ⇒ 闸是 per-host 的；与「每窗口一份独立 host」的既有决策一致。
 - **writer 锁只拦跨进程**（2026-12-02 实测）：`claimWriterLockOrThrow` 按 pid 认，**同进程**的第二个 run 领锁会成功，
   真正的冲突在写日志时以 `LogExternallyModifiedError` 暴露（HTTP 面 409 `busy`）。所以「同会话并发」不是被闸也不是被锁
@@ -75,4 +74,3 @@
 
 - **有界等待队列**：见决策 3。真需要等的场景（浏览器一次提交多条）应走 `/queue` 的插话语义或客户端自己退避。
 - **按会话/按租户的配额**：这一版只有一个进程级上限；按 principal 配额需要身份体系（Out of Scope，见 `spec/web-transport.md` §8）。
-- **严格信号量**（检查与登记原子）：见边界情况；将来要加时改 `runs.start` 返回 `{ ok, reason }`。

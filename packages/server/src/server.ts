@@ -126,7 +126,7 @@ import { terminalRoutes } from './terminal-routes.ts'
 import { providerRoutes } from './provider-routes.ts'
 // 就绪探针（spec/web-readiness.md，2026-12-02）：/ready 查本地依赖、不打模型；/health 一个字不动
 import { readinessRoute } from './readiness.ts'
-import { parseMaxConcurrentRuns } from './concurrency.ts'
+import { createRunAdmission, parseMaxConcurrentRuns } from './concurrency.ts'
 // 工作区面五条路由（拆分第 4 刀）：只在「当前根 + 配置目录 + 切根动作」这条线上
 import { 切根许可, workspaceRoutes } from './workspace-routes.ts'
 import type { PolicyProfile } from '@daluo/core'
@@ -498,6 +498,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
   const teamServices = new Map<string, TeamService>()
   // 运行态接线（run 注册表 + 工具登记 + 遥测）：拆去 `run-state.ts`；`handle.runs` 仍暴露给装配方。
   const { runs, toolActivity, telemetry, 自建遥测 } = create运行态({ ...(opts.telemetry === undefined ? {} : { injected: opts.telemetry }), env: opts.env ?? process.env, configDir: configDir() })
+  const runAdmission = createRunAdmission(() => runs.list({ status: 'running' }).length, maxConcurrentRuns)
   /** 给会话摘要用：这个文件此刻在本进程里跑着吗（**只对活动根有意义**，见 SessionSummary 的注释）。 */
   const runningOf: SessionRunningOf = (file) => runs.list({ status: 'running' }).some((r) => r.logFile === file)
   /** `/live` 的广播面（订阅者表 + 丢帧计数 + 命令流转发）：拆 `server.ts` 第 11 刀搬去 `live-hub.ts`。 */
@@ -565,6 +566,7 @@ export function createDaluoFetch(opts: DaluoServerOptions): DaluoFetchHandle {
     // 收的是那几张**跨请求共享表**的引用与一个可变量（`llmRef`）：单写者，另开一份会撞「已被外部改动」。
     ...chatRoutes({
       maxConcurrentRuns,
+      runAdmission,
       root: () => activeRoot,
       configDir,
       opts,

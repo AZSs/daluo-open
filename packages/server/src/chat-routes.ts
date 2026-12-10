@@ -78,7 +78,7 @@ import { createTeamAssembly, type TeamService } from '@daluo/team'
 import { resolveChatImages } from './chat-images.ts'
 import { resolveSessionFile } from './events.ts'
 import { FileApiError, fileErrorStatus } from './files.ts'
-import { concurrencyVerdict } from './concurrency.ts'
+import type { RunAdmission } from './concurrency.ts'
 import { json } from './http-primitives.ts'
 import type { LiveHub } from './live-hub.ts'
 import { REFERENCE_PROMPT } from './refs.ts'
@@ -102,6 +102,8 @@ export interface ChatRoutesDeps {
   readonly runs: RunRegistry
   /** 并发闸上限（`0` = 不限；`spec/web-concurrency.md`）。装配期由 `parseMaxConcurrentRuns` 解析。 */
   readonly maxConcurrentRuns: number
+  /** 原子准入（reserved + 实际 running）：读 body 前同步占位，`runs.start` 后释放。 */
+  readonly runAdmission: RunAdmission
   /** **运行中的活日志**（按会话文件）：通道与队列必须写进**这条**实例（单写者）。 */
   readonly runningLogs: Map<string, EventLog>
   /**
@@ -236,6 +238,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
         const 本轮起点 = Date.now() // 异常路径也要能报耗时（对抗审查：catch 里此前只有 {done:true}）
         // R10：run 句柄也要在 try 外（`const` 若声明在 try 块里，catch/finally 看不见它——它们是平级的不同块）
         let 本run: RunHandle | undefined
+        /** 并发闸预留位：所有早退/异常路径都要释放；真正 runs.start 后立即交给真实 run 计数。 */
+        let 释放准入: (() => void) | undefined
         /** 本轮技能授权桶键（finally 里要按它清桶；声明在 try 外，理由同 chatLogFile）。 */
         let 本轮授权会话: string | undefined
         // 决策点 ctx 与页面侧注册表都是**装配级**的（按根缓存，见 decisionAssembly 的注释）：
@@ -246,16 +250,16 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
          * 满了快速失败 429 + `Retry-After`（不做等待队列：编排器对 429 的处理是现成的，浏览器侧走 `/queue` 插话）。
          */
         {
-          const 活跃 = deps.runs.list({ status: 'running' }).length
-          const 判 = concurrencyVerdict(deps.maxConcurrentRuns, 活跃)
-          if (!判.ok) {
+          const 准入 = deps.runAdmission.tryAcquire()
+          if (!准入.ok) {
             return json(429, {
-              error: `并发上限 ${deps.maxConcurrentRuns} 已满（在跑 ${活跃} 条）——${判.retryAfterSeconds} 秒后重试`
+              error: `并发上限 ${deps.maxConcurrentRuns} 已满（已占 ${准入.active} 个运行名额）——${准入.retryAfterSeconds} 秒后重试`
                 + '（要插话请用 /queue，它给正在跑的那一轮送输入）',
               code: 'too-many-requests',
-              retryAfterSeconds: 判.retryAfterSeconds,
-            }, { 'retry-after': String(判.retryAfterSeconds) })
+              retryAfterSeconds: 准入.retryAfterSeconds,
+            }, { 'retry-after': String(准入.retryAfterSeconds) })
           }
+          释放准入 = 准入.release
         }
         try {
           const raw = await request.text()
@@ -535,6 +539,9 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
             ...(ctx.principal !== undefined ? { principalId: ctx.principal.id } : {}),
             ...(runMeta !== undefined ? { meta: runMeta } : {}),
           })
+          // 真实 run 已进入注册表：立即释放预留位，避免同一槽位被 reserved + running 双计。
+          释放准入?.()
+          释放准入 = undefined
           const abort = 本run.abort
           let 无通道拒绝数 = 0
           chatLogFile = logFile // 先占位：下面的注册与 finally 的清理都按它
@@ -818,6 +825,8 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           }
           throw error
         } finally {
+          释放准入?.()
+          释放准入 = undefined
           if (chatLogFile !== undefined) {
             deps.channels.delete(chatLogFile) // 残留通道只会让 /answer 白等
             deps.runningLogs.delete(chatLogFile)

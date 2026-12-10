@@ -181,6 +181,7 @@
 | `U-78` | **并发会话切权限档串台，read-only 会话可被另一会话升档后写文件**（GitHub #123：进程级 effectiveProfile） | P0 | 中 | ✅ 2026-12-08（根因：server 单例 effectiveProfile+external set，chat 读全局。修法：AsyncLocalStorage 请求级档，/chat 恢复本会话日志后 enterWith；现档读上下文??启动档；/session-profile 只写事件。判据：A 等 LLM 时 B 升 danger-full 并发跑，B 必写 proof-b、A 仍不能写 proof-a 且无升档事件；/team/wake 真 HTTP 正反两臂（只读不写、全权写）；server 694/694；`spec/policy.md`；`postmortem/0055`） |
 | `U-79` | **Web 对话页没有工作区切换入口，服务端 workspace API 不可达**（GitHub #122：只有桌面桥与空态 EnvBar） | P1 | 小 | ✅ 2026-12-08（修法：Sidebar 加 WorkspacePicker；/workspaces 列登记项、POST /workspace 切根、成功回首页清旧 session、409/越界原话常驻且失败收菜单、目录不存在/当前项/忙碌禁用；WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页；加载失败也清列表/收菜单/显示原话；SSR+动作注入判据；web 398/398；build 成功；`spec/web-ui.md` 决策 75；`postmortem/0056`） |
 | `U-80` | **远程 host 就绪可被挂起 /health 拖过 10s 截止**（GitHub #121：fetch 无单次超时） | P1 | 小 | ✅ 2026-12-08（根因：默认等就绪只查 Date.now，单次 fetch 无 abort。修法：每次探测 AbortSignal，超时 min(1s,剩余预算)；总预算默认 10s；失败 SIGKILL 隧道。判据：挂起 /health 300ms 内失败并 SIGKILL；/health 过但 /auth 挂起也在同预算内失败并 SIGKILL；非 2xx 响应体 cancel；desktop 141/141；`spec/web-desktop-shell.md` AC-46；`postmortem/0057`） |
+| `U-81` | **并发 /chat 绕过 maxConcurrentRuns**（GitHub #120：先数 running 后 runs.start，双请求超限） | P1 | 小 | ✅ 2026-12-08（根因：准入检查与登记非原子。修法：createRunAdmission 同步 running+reserved 判定/占位；读 body 前 acquire，runs.start 后释放预留，早退/异常 finally 释放。判据：两请求同时到达上限1 恰好一 200 一 429；400 早退释放槽；server 697/697；`spec/web-concurrency.md`；`postmortem/0058`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3908,3 +3909,22 @@ A 在 LLM 边界暂停时 B 升到 danger-full 并发跑，B 的 bash 必须真�
 ① 真实 HTTP server 接受连接但永不响应 + fake ssh 子进程，`就绪超时ms=300` ⇒ 2s 内 reject、SIGKILL；
 ② 裸 `等就绪(源, 250)` 也不会被挂起 fetch 拖过总预算；③ `/health` 通过但 `/auth` 永不响应 ⇒ 同一总预算内失败、SIGKILL；④ 2xx/非 2xx 探测都取消响应体（不留未消费流）。desktop 全套 141/141（连跑 3 次），
 `spec/web-desktop-shell.md` AC-46 同步，复盘见 `postmortem/0057`。
+
+### `U-81` 并发 /chat 请求可绕过运行并发上限（GitHub #120）✅ 已修（2026-12-08）
+
+**报障形态**：`DALUO_SERVE_MAX_CONCURRENT_RUNS=1`，两个 `POST /chat` 同时到达、mock LLM 延迟响应；
+两条都 200 并各建会话日志，超限一倍。
+
+**根因**：闸在读 body 前只读 `runs.list({status:'running'}).length`，而真正登记在后面的 `runs.start`；
+两个请求都能在任一登记前看到空位，检查与占位不是原子的。
+
+**实现**：`packages/server/src/concurrency.ts` 新增 `createRunAdmission(activeRuns, max)`：
+同一同步临界区里计算「真实 running + 本闸 reserved」并 `reserved++` 占位；`/chat` 在读 body 前 acquire，
+真正 `runs.start` 后立即 release 预留位（由真实 run 计数接管），所有 400/413/异常/正常返回路径都在
+finally 释放。`max=0` 仍显式不限。
+
+**判据与证据**：`packages/server/test/concurrency-gate.test.ts`：
+① 两个 `/chat` 同时到达、上限 1 ⇒ running 恒 ≤1，恰好一个 200、一个 429 code，且被拒不建会话；
+② 坏 JSON 400 早退后，下一条 `/chat` 仍能抢到槽（预留不泄漏）；
+③ `createRunAdmission` 同步占位/满了拒/release 后再占。server 全套 697/697（连跑 3 次），
+`spec/web-concurrency.md` 同步，复盘见 `postmortem/0058`。
