@@ -31,6 +31,10 @@ export function languageIdOf(path: string): string {
 export class LspServer {
   private client: LspStdioClient | undefined
   private opening: Promise<LspStdioClient> | undefined
+  /** 尚未发布到 this.client 的在飞 client：close 必须能直接关掉它。 */
+  private openingClient: LspStdioClient | undefined
+  /** 每次 close 自增；ensure 的代次若已过期，late open 必须取消而不是发布。 */
+  private generation = 0
   private readonly opened = new Set<string>()
   private readonly versions = new Map<string, number>()
 
@@ -55,19 +59,35 @@ export class LspServer {
     }
     if (this.client) return Promise.resolve(this.client)
     if (this.opening) return this.opening
-    this.opening = (async () => {
+    const generation = this.generation
+    const opening = (async () => {
       const c = new LspStdioClient(this.cfg)
+      this.openingClient = c
       try {
         await c.open()
       } catch (err) {
-        this.opening = undefined
+        if (this.openingClient === c) this.openingClient = undefined
+        c.close()
         throw err
       }
+      // close() 发生在握手期间：这个 client 的生命周期已被取消。
+      // 必须**立刻关掉**它，也不能发布到 this.client（否则 close 后出现活 PID 的僵尸连接）。
+      if (generation !== this.generation) {
+        if (this.openingClient === c) this.openingClient = undefined
+        c.close()
+        throw new Error('LSP 初始化已取消（连接已关闭）')
+      }
       this.client = c
-      this.opening = undefined
+      if (this.openingClient === c) this.openingClient = undefined
       return c
     })()
-    return this.opening
+    this.opening = opening
+    // 成功/失败都只清**自己**这一代：close→reopen 后旧 opening 的收尾不能把新的抹掉。
+    void opening.then(
+      () => { if (this.opening === opening) this.opening = undefined },
+      () => { if (this.opening === opening) this.opening = undefined },
+    )
+    return opening
   }
 
   /**
@@ -151,7 +171,11 @@ export class LspServer {
   }
 
   async close(): Promise<void> {
+    this.generation += 1
     this.opening = undefined
+    // 局部 client 还没发布到 this.client；也要就地关掉，不能等 initialize 超时。
+    this.openingClient?.close()
+    this.openingClient = undefined
     this.client?.close()
     this.client = undefined
   }
