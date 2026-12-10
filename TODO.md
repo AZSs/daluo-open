@@ -168,6 +168,7 @@
 | `U-65` | **LSP close→open 后旧 child 延迟 exit 把新连接标死**（GitHub #136：健康从就绪变死了） | P1 | 小 | ✅ 2026-12-08（根因：每个 child 的 exit/error/data 回调无身份检查，旧 exit 写共享 opened/退出原因并 failAll。修法：所有 child 回调先 `this.child===child`，旧事件忽略；open 清 buf。判据：真 stdio server SIGTERM 延迟300ms+写半帧，旧 exit 后仍就绪且新 request 可兑现；旧 stdout 半帧不污染、重开清旧半帧、第一代 open 失败只关自己、并发 open 共享在飞握手；lsp 62/62；`spec/c3-lsp.md`；`postmortem/0042`） |
 | `U-66` | **LSP 未结束帧前缀绕过 MAX_FRAME_BYTES 无界积累**（GitHub #135：20MiB 无分隔符仍健康就绪） | P1 | 小 | ✅ 2026-12-08（根因：`onData` 找不到分隔符直接 return，未结束头部/垃圾流不进长度检查。修法：无分隔符且 buf>MAX、头部分隔符 index>MAX 都 `protocolViolation`（清 buf/kill/健康死了）；声明长度超限复用同 helper。判据：真 stdio 恰好 MAX 仍就绪、+1 字节断开、在飞请求当场失败、超长头断开且 exit 后保留坏帧原因；lsp 64/64；`spec/c3-lsp.md`；`postmortem/0043`） |
 | `U-67` | **`tools --json` stdout 被飞书 SDK/插件日志污染**（GitHub #134：JSON 前后出现 `[info]`，整体不可解析） | P1 | 小 | ✅ 2026-12-08（根因：tools 分支未隔离 stdout，SDK 直写；逐行 guard 不适合多行文档。修法：`--json` 期间 `installStdoutQuarantine` 全改道 stderr 并保持到进程结束，JSON 内存收集后用安装前原始 write 一次写回，输出单行；write 的 encoding/callback 透传。判据：真 CLI 探针插件写普通/JSON形日志 + beforeExit 延迟日志 ⇒ stdout 可整体 JSON.parse 且无噪声，stderr 有全部噪声；CLI 相关 17/17；`spec/cli-stdout-guard.md`；`postmortem/0044`） |
+| `U-68` | **LSP close 期间握手完成会复活 client/留孤儿**（GitHub #133：close 后健康又变就绪，旧 PID 存活） | P1 | 小 | ✅ 2026-12-08（根因：ensure 在局部 client 上 await open，成功后无条件 `this.client=c`；close 看不到它。修法：generation 代次，close 自增；late open 代次不符则 c.close() 并拒绝；opening 收尾只清自己代次。判据：真实延迟 initialize 的 close-only/close→reopen/永不回 initialize/第三代 ensure 共享二代握手；旧 PID 必死、健康不复活；lsp 69/69；`spec/c3-lsp.md`；`postmortem/0045`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3664,3 +3665,24 @@ JSON 输出改为单行紧凑格式。这样连“看起来像 JSON 对象”的
 在 JSON 写完后再写两类延迟日志。`tools --json` 返回 0，stdout 可整体 `JSON.parse`、含 `probe_tool`，
 不含同步/延迟噪声；噪声全部出现在 stderr。CLI 相关面 17/17，
 `spec/cli-stdout-guard.md` 同步，复盘见 `postmortem/0044`。
+
+### `U-68` LSP close 期间握手完成会复活 client / 留孤儿（GitHub #133）✅ 已修（2026-12-08）
+
+**报障形态**：真实 server 延迟 400ms 回 initialize。`ensure()` 后 25ms 调 `close()`，close 返回时健康
+`未起`；400ms 后原 ensure 完成，健康又变 `就绪` 且 PID 存活。close→reopen 时第一代 PID 成为孤儿。
+
+**根因**：`ensure()` 在局部变量 `c` 上 `await c.open()`，成功后**无条件** `this.client = c`。
+`close()` 只清 `this.opening` 和当前 `this.client`，看不到尚未发布的局部 client；也没有代次/取消标志
+阻止 late completion 发布。
+
+**实现**：`LspServer` 增加 `generation`；`close()` 自增并清 opening/client。`ensure()` 捕获启动时的
+generation，late open 成功后若 `generation !== this.generation`，立即 `c.close()` 并拒绝
+（`LSP 初始化已取消（连接已关闭）`）；成功发布只发生在代次仍匹配时。opening 的收尾用身份比较，
+close→reopen 后旧 opening 不能清掉新的；openingClient 让 close 能立刻关掉尚未发布的在飞 client。
+
+**判据与证据**：`packages/lsp/test/close-during-init.test.ts` 用真实 stdio server（延迟 400ms 回
+initialize）：
+① close-only：close 后旧 opening 必失败，等握手完成后健康仍 `未起`，旧 PID 已死；
+② close→reopen：新 PID 就绪，旧 ensure 失败，旧 PID 已死且不会被 re-publish；
+③ 永不回 initialize：close 也在 300ms 内杀掉在飞 client；④ 第三代 ensure 共享第二代握手（spawn 只有 2 个）。
+LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0045`。
