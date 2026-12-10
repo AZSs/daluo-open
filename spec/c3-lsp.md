@@ -13,7 +13,7 @@
 
 ## 演进：write/edit 后置 diagnostics 注入（2026-09-09）
 
-> 这一节已迁出（2026-11）：正文见 `c3-lsp-history.md`（同名小节）。
+> 已迁出：见 `c3-lsp-history.md`。
 
 ## Testing / 真用判据
 
@@ -26,7 +26,7 @@
 
 ## 演进：配置字段**真的生效** + 诊断**超时/失败要如实标注**（2026-10-14，`G2-60` + `G2-58`）
 
-> 这一节已迁出（2026-11）：正文见 `c3-lsp-history.md`（同名小节）。
+> 已迁出：见 `c3-lsp-history.md`。
 
 ## 拆分线（留内核的三样，各有理由）
 
@@ -78,4 +78,8 @@ core 公开面 4 个 LSP 符号（`LspServerConfig`/`parseLspServersEnv`/`create
 
 ## 演进：正文为合法 JSON 标量的帧不再崩整个 run（2026-11-16，issue #39）
 
-> 这一节已迁出（2026-11）：正文见 `c3-lsp-history.md`（同名小节）。
+> 已迁出：见 `c3-lsp-history.md`。
+
+## 演进：旧 child 延迟 exit 不污染重开（#136）
+
+child 的 stdout/stderr/error/exit 回调先校验 `this.child === child`，旧事件忽略；open 清缓冲。

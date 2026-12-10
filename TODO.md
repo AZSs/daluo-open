@@ -165,6 +165,7 @@
 | `U-62` | **终端并发 send 覆盖共享等待**（GitHub #139：第二次 send 覆盖 active/sentinelWait，首条 timeout、串收输出） | P1 | 小 | ✅ 2026-12-08（根因：send 无并发门；提示符标记还会误结 sentinel 等待。修法：send 写 stdin 前 `active!==null` ⇒ `TerminalSendBusyError`，tool 转 kind:error；提示符不结 sentinel；每 send 唯一 token，只结算匹配令牌；send 在飞时 waitForPrompt 立即忙。判据：真 PTY 第二次立即拒、首条 stdin_read/A、B 未执行、后续 C 可发；迟到哨兵不结下条；waitForPrompt 忙；长静默不被 idle 提前结；已退出 send/waitForPrompt 立即 session_exit；cancel 立即 cancelled 且只认自己的 active；token 不可猜；tool 面 error；terminal 63/63；`spec/web-terminal.md`；`postmortem/0039`） |
 | `U-63` | **terminal closed session send 仍等满 timeout**（GitHub #138：dispose 后 send 等 400ms/30s 才报 session_exit） | P1 | 小 | ✅ 2026-12-08（由 #139 的 `be9721ee` 一并修复：send 在创建等待前检查 `closed`/`state!=running`，立即返回 session_exit；`waitForPrompt` 同样快返。判据：真实模块复现 elapsed=0、sessionStatus=exited；显式 400ms 与缺省 timeout 两次 send 均 <100ms；terminal 63/63；`spec/web-terminal.md`；`postmortem/0040`） |
 | `U-64` | **rawSnapshotMaxBytes 用 UTF-16 slice 导致 emoji 快照超限/切代理对**（GitHub #137：128 字节上限实测 248 字节） | P1 | 小 | ✅ 2026-12-08（根因：`ingestRaw` 用 `rawBuffer.slice(-max)`，单位是 UTF-16 code unit。修法：`trimRawSnapshot` 在 UTF-8 字节空间取尾、跳过续字节，保留换行后起留；`ingestRaw` 只用它。判据：max=0..20、恰等上限、换行起点、非整数/NaN、孤立代理；真 PTY 300 emoji <=128 字节；terminal 65/65；`spec/web-terminal.md`；`postmortem/0041`） |
+| `U-65` | **LSP close→open 后旧 child 延迟 exit 把新连接标死**（GitHub #136：健康从就绪变死了） | P1 | 小 | ✅ 2026-12-08（根因：每个 child 的 exit/error/data 回调无身份检查，旧 exit 写共享 opened/退出原因并 failAll。修法：所有 child 回调先 `this.child===child`，旧事件忽略；open 清 buf。判据：真 stdio server SIGTERM 延迟300ms+写半帧，旧 exit 后仍就绪且新 request 可兑现；旧 stdout 半帧不污染、重开清旧半帧、第一代 open 失败只关自己、并发 open 共享在飞握手；lsp 62/62；`spec/c3-lsp.md`；`postmortem/0042`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3604,3 +3605,22 @@ code unit，不是 UTF-8 字节；emoji/中文会按 1 个 unit 计但占 4/3 �
 另钉恰等上限、换行后起留、非整数向下取整、NaN 钳 0、孤立代理修成 well-formed。真 PTY 输出 300 个 emoji，
 `rawSnapshot()` 字节数 <=128 且 well-formed。
 terminal 全套 65/65，`spec/web-terminal.md` 同步，复盘见 `postmortem/0041`。
+
+### `U-65` LSP close→open 后旧 child 延迟 exit 把新连接标死（GitHub #136）✅ 已修（2026-12-08）
+
+**报障形态**：同一个 `LspStdioClient` 上 `open()` → `close()` → `open()`。新连接健康为「就绪」；
+旧 stdio server 收 SIGTERM 后延迟 300ms 才真正退出，旧 child 的 `exit` 事件把共享 `opened` 置 false、
+写入 `退出原因`，健康变成「死了（子进程退出 code=0）」，尽管新 child 仍在运行。
+
+**根因**：`open()` 给每个 child 注册的回调都直接改实例级状态，没有校验事件来自**当前** child。
+旧 child 的 `exit`/`error` 还会 `failAll()` 新连接的在飞请求；旧 stdout 数据也会污染共享收流缓冲。
+
+**实现**：stdout/stderr/error/exit 四个回调统一先判 `this.child === child`，不符直接忽略；
+`open()` 在挂新 child 时清空 `buf`；open 失败时也只关自己的 child。`close()` 仍把 `this.child` 置空并 kill 旧进程，但旧进程之后的
+延迟事件不再有资格改写新状态。
+
+**判据与证据**：新增 `packages/lsp/test/stale-exit.test.ts`：真实 Node stdio server 在 SIGTERM 后
+延迟 300ms 退出并在退出前写半帧；close→open 后记录新 pid，等 600ms 再断言健康仍「就绪」且 pid 不变、
+新连接 request 仍兑现。另有用例先让第一代 child 留下永不完整的帧，重开必须清 buf 后仍能握手+请求；
+第一代握手卡住并发重开时，第一代失败不得关掉第二代；并发两次 open 必须等同一握手。
+LSP 全套 62/62（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0042`。
