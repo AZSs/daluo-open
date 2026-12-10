@@ -42,7 +42,15 @@ export function isJsonObjectLine(line: string): boolean {
 /** 守卫只依赖 `write` 这一个方法：真 `process.stdout` / `stderr` 与测试替身都满足它。 */
 export interface GuardSink {
   // `this` 声明成 `any`：守卫必须**原样**调用传进来的那个函数（真 stdout 的 `write` 依赖 `this`）。
-  write(this: any, chunk: string): boolean
+  write(this: any, chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean
+}
+
+function 写回调(encoding: unknown, callback: unknown): ((error?: Error | null) => void) | undefined {
+  return typeof encoding === 'function'
+    ? encoding as (error?: Error | null) => void
+    : typeof callback === 'function'
+      ? callback as (error?: Error | null) => void
+      : undefined
 }
 
 export interface StdoutGuard {
@@ -58,6 +66,28 @@ export interface StdoutGuard {
  * 调用方负责在**结构化档**才装、并在收尾时 `uninstall()`（`run.ts` 的 `finally`）。
  * `text` 档不许装 —— 那一档的人读输出必须原样留在 stdout。
  */
+/** 把 stdout 的**所有**写操作改道 stderr（用于“整段 JSON 文档”类命令：离开前只允许调用方最后写一次）。 */
+export function installStdoutQuarantine(streams: { stdout: GuardSink; stderr: GuardSink }): StdoutGuard {
+  const original = streams.stdout.write
+  let live = true
+  streams.stdout.write = function (this: any, chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
+    const cb = 写回调(encoding, callback)
+    streams.stderr.write(`${STDOUT_GUARD_MARK} ${String(chunk)}`)
+    // 我们同步消化了这次 write；callback 必须异步兑现，否则用 `write(..., cb)` 的 SDK 会挂住。
+    if (cb) process.nextTick(() => cb())
+    return true
+  }
+  return {
+    flush(): void {},
+    uninstall(): void {
+      if (!live) return
+      streams.stdout.write = original
+      live = false
+    },
+  }
+}
+
+/** 逐行守卫：合法 JSON 对象行透传，其余改道 stderr。 */
 export function installStdoutGuard(streams: { stdout: GuardSink; stderr: GuardSink }): StdoutGuard {
   const original = streams.stdout.write
   let pending = ''
@@ -68,12 +98,14 @@ export function installStdoutGuard(streams: { stdout: GuardSink; stderr: GuardSi
     else streams.stderr.write(`${STDOUT_GUARD_MARK} ${line}\n`)
   }
 
-  streams.stdout.write = function (this: any, chunk: string): boolean {
+  streams.stdout.write = function (this: any, chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
+    const cb = 写回调(encoding, callback)
     // 按 `\n` 切分：最后一段可能不是完整行（外部代码一次只写半行）⇒ 留到下次或 `flush`。
     // 这也顺带保证「分片写入的合法 JSON 行」不会被误判成噪声。
     const parts = (pending + String(chunk)).split('\n')
     pending = parts.pop() ?? ''
     for (const line of parts) routeLine(line)
+    if (cb) process.nextTick(() => cb())
     return true // 守卫同步消化完（不排队、不产生背压）⇒ 恒「可继续写」
   }
 

@@ -73,7 +73,7 @@ export async function runToolsCommand(args: readonly string[], io: ToolsIo, opts
     try {
       const 目录 = 目录自工具们(plugins.tools).sort((a, b) => (a.名字 < b.名字 ? -1 : a.名字 > b.名字 ? 1 : 0))
       if (要JSON) {
-        io.out(JSON.stringify({ 工具数: 目录.length, 工具: 目录 }, null, 2))
+        io.out(JSON.stringify({ 工具数: 目录.length, 工具: 目录 }))
         return 0
       }
       io.out(`工具目录（真实装配面，共 ${目录.length}）：`)

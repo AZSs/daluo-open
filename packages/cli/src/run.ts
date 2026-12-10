@@ -29,7 +29,7 @@ import { parseCliArgs, missingValueError, resolveResumeTarget, VALUE_OPTIONS } f
 import { 用法 } from './help-text.ts'
 import { buildErrorPayload, buildResultPayload, isStructuredFormat, ndjsonLine, parseOutputFormat, type OutputFormat } from './output.ts'
 import { 时长预警行 } from './budget-notice.ts'
-import { installStdoutGuard } from './stdout-guard.ts'
+import { installStdoutGuard, installStdoutQuarantine } from './stdout-guard.ts'
 import { DEBUG_PREFIX, debugLine, enableSlowProbe } from './debug-channel.ts'
 import { backgroundRegistry, maybeAutoGc, 命令流, 自动召回开着 } from '@daluo/core/internal'
 import { resolveResumeAcrossWorktrees } from './resume.ts'
@@ -130,11 +130,32 @@ async function main() {
   // `daluo tools`（spec/tool-registry.md 演进节，G2-26）：把**真实装配面**的工具目录导出来
   // （本地只读、不需要凭证；与 ports/log/doctor 同档放在凭证引导之前）。
   if (command === 'tools') {
-    const { runToolsCommand } = await import('./tools.ts')
-    const code = await runToolsCommand(args, {
-      out: (line) => process.stdout.write(`${line}\n`),
-      err: (line) => process.stderr.write(`${line}\n`),
-    }, { cwd: process.cwd() })
+    const 要JSON = args.includes('--json')
+    // `--json` 是**整段文档**：不能沿用逐行 guard（多行 pretty JSON 会被当成噪声）。
+    // 隔离期间所有 stdout 写（插件/SDK 日志，哪怕长得像 JSON）都进 stderr；JSON 先在内存收集，
+    // 命令结束后再一次性写回真 stdout ⇒ stdout 恰好一个 JSON 文档（#134）。
+    const 原始stdout写 = process.stdout.write
+    const 隔离 = 要JSON ? installStdoutQuarantine({ stdout: process.stdout, stderr: process.stderr }) : undefined
+    const lines: string[] = []
+    let code = 0
+    let 完成 = false
+    try {
+      const { runToolsCommand } = await import('./tools.ts')
+      code = await runToolsCommand(args, {
+        out: (line) => {
+          if (要JSON) lines.push(line)
+          else process.stdout.write(`${line}\n`)
+        },
+        err: (line) => process.stderr.write(`${line}\n`),
+      }, { cwd: process.cwd() })
+      完成 = true
+    } finally {
+      // 失败要还原 stdout（让顶层错误路径照旧）；成功**故意不还原**：
+      // SDK/插件可能有延迟日志，JSON 写完后也不能再回到 stdout（#134 复审）。
+      if (!完成) 隔离?.uninstall()
+    }
+    // 用安装隔离前捕获的原始 write 独占写文档；此后 stdout 仍被隔离到进程结束。
+    if (要JSON && lines.length > 0) 原始stdout写.call(process.stdout, `${lines.join('\n')}\n`)
     if (code !== 0) process.exit(code)
     return
   }
