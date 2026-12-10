@@ -75,7 +75,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
 - AC-43：假设同进程有两个 host（每窗口一份），则 A 起的后台任务**B 看不见**；假设关掉 A，则**B 正在跑的任务仍是 running**（旧行为会把它变 stopped）；不给归属时行为与单 host 一致。
 - AC-44：假设同进程有两个 host，则「谁起的任务」必须在**真实请求路径**上成立（并发交错也不串味）；`adopt` 也记归属；无归属的任务两边都看得见、谁先关谁收、谁都能清。
 - AC-45：假设开第二个窗口，则它必须有自己的 `session` 分区与**独立的 host**（同分区会看同一项目）；协议注册先于开窗；`dispose()` 幂等；装配失败须注销 handler、释放 host 并原样抛错。
-- AC-46：假设连远端，则 ssh 隧道参数必须 `-N` + `ExitOnForwardFailure=yes` + **只绑 `127.0.0.1`**；客户端用 launch token 换 cookie 后才能读写；**token 错必须 fail loud 并收掉隧道**（不留一个挂着不用的 ssh）。
+- AC-46：假设连远端，则 ssh 隧道参数必须 `-N` + `ExitOnForwardFailure=yes` + **只绑 `127.0.0.1`**；客户端用 launch token 换 cookie 后才能读写；**token 错必须 fail loud 并收掉隧道**（不留一个挂着不用的 ssh）；就绪轮询每次 `/health` 必须有界，总预算 10s 不可被挂起请求绕过。
 - AC-47：假设 `remotes.json` 里有坏条目（缺目标/缺 token/端口非整数或越界**或写成字符串**），则**丢弃它**而不是画进菜单；假设清单为空，则菜单给一条不可点的占位；假设点某一条，则连的是**那一条**（不是第一条）。
 - AC-48：假设同进程有两个 host，则子代理也按归属隔离：`list({owner})` 只列自己的（+ 无归属的）、`clearFinished({owner})` 只清自己的、`/subagents/stop` 停别人的一律 **404**（按「不存在」处理，不泄漏「有这条但不归你」）。
 - AC-49：假设开过又关掉一个窗口，则它的分区编号应**被下一个窗口复用**（不攒出 `win-1..win-999`），且回收时只用公开 API（`clearStorageData`）——**不去猜** Electron 的内部目录去 `rm`。
@@ -542,7 +542,7 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
 | 形态 | 返回的对象形状与本地 host **一致**（`fetch` + `dispose`） | 窗口槽/协议处理器不必区分本地/远端 —— 这就是「本地只是客户端」的落点 |
 | 入口 | **临时**：`DALUO_REMOTE=user@host:端口:token` 让首个窗口连远端 | UI 还没做；但这条路径是真的（判据对着真 server 验了认证链） |
 
-**判据 `[AC-46]` 4 条**：ssh argv 形状（`-N`/`ExitOnForwardFailure`/只绑回环/额外参数位置）·
+**判据 `[AC-46]` 9 条（含挂起 `/health` 总截止）**：ssh argv 形状（`-N`/`ExitOnForwardFailure`/只绑回环/额外参数位置）·
 cookie 取第一段 · **真跑**：对真 server 换 cookie 并带 cookie 取 `/workspaces`（读到的根是远端那份）+ 错 token 明说。
 
 #### 远程入口的 UI 化 + WSL 的结论（`D-19` 第二刀，2026-11-28）

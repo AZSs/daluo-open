@@ -71,6 +71,8 @@ export interface 造远程Host依赖 {
   readonly 起进程?: (cmd: string, args: readonly string[]) => ChildProcess
   /** 等端口可用（测试注入：直接用真 host 起一个本地 server 当"隧道对面"）。 */
   readonly 等就绪?: (本地源: string) => Promise<void>
+  /** 就绪总预算（缺省 10s；判据可缩短，避免等满 10 秒）。 */
+  readonly 就绪超时ms?: number
   /** 取 cookie（测试注入）。 */
   readonly 换cookie?: (本地源: string, 令牌: string) => Promise<string | null>
   /** 转发请求用的 fetch（测试注入：判据要看真正转发出去的字节）。 */
@@ -97,28 +99,67 @@ export async function 挑本地端口(): Promise<number> {
   })
 }
 
-const 默认等就绪 = async (本地源: string): Promise<void> => {
-  const 截止 = Date.now() + 10_000
-  while (Date.now() < 截止) {
-    try {
-      const r = await fetch(`${本地源}/health`)
-      if (r.ok) return
-    } catch {
-      // 还没起来，继续等
-    }
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  throw new Error(`ssh 隧道 10s 内没起来（${本地源}/health 不可达）：检查 ssh 目标与远端端口`)
+/** 单次 /health 探测上限：端口接通但 HTTP 永不响应时，不能让一次 fetch 吃掉整个就绪预算。 */
+export const HEALTH_PROBE_TIMEOUT_MS = 1_000
+/** 就绪总预算（文档承诺 10s）。 */
+export const READY_TIMEOUT_MS = 10_000
+
+function 预算文本(ms: number): string {
+  return ms >= 1000 ? `${String(ms / 1000)}s` : `${String(ms)}ms`
 }
 
-const 默认换cookie = async (本地源: string, 令牌: string): Promise<string | null> => {
-  const r = await fetch(`${本地源}/auth`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token: 令牌 }),
-  })
-  if (!r.ok) return null
-  return 取会话cookie(r.headers.get('set-cookie'))
+/**
+ * 等隧道对面 `/health` 可用：每次探测都带 AbortSignal，超时取 `min(单次上限, 剩余总预算)`。
+ * 半开隧道（TCP 能连、HTTP 不回）因此不会绕过总截止时间。
+ */
+export async function 等就绪(本地源: string, 总超时ms: number = READY_TIMEOUT_MS): Promise<void> {
+  const 截止 = Date.now() + Math.max(1, 总超时ms)
+  while (Date.now() < 截止) {
+    const 剩余 = Math.max(1, 截止 - Date.now())
+    const 控制器 = new AbortController()
+    const 计时 = setTimeout(() => 控制器.abort(), Math.min(HEALTH_PROBE_TIMEOUT_MS, 剩余))
+    try {
+      const r = await fetch(`${本地源}/health`, { signal: 控制器.signal })
+      // 无论成功失败都取消响应体：/health 只有状态有意义，不读 body；失败轮询更不能积累半开 socket。
+      await r.body?.cancel().catch(() => undefined)
+      if (r.ok) return
+    } catch {
+      // 超时/连接未就绪：继续等剩余预算
+    } finally {
+      clearTimeout(计时)
+    }
+    const 停顿 = Math.min(100, Math.max(0, 截止 - Date.now()))
+    if (停顿 > 0) await new Promise((r) => setTimeout(r, 停顿))
+  }
+  throw new Error(`ssh 隧道 ${预算文本(总超时ms)} 内没起来（${本地源}/health 不可达）：检查 ssh 目标与远端端口`)
+}
+
+/**
+ * 用 launch token 换 cookie。`/auth` 也必须有界：半开隧道可能熬过了 `/health` 却在认证阶段卡死。
+ * 超时与等就绪共用剩余总预算（调用方传入），abort 后错误交给上层统一 SIGKILL 隧道。
+ */
+export async function 换cookie(本地源: string, 令牌: string, 超时ms: number = READY_TIMEOUT_MS): Promise<string | null> {
+  const 控制器 = new AbortController()
+  const 计时 = setTimeout(() => 控制器.abort(), Math.max(1, 超时ms))
+  try {
+    const r = await fetch(`${本地源}/auth`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 令牌 }),
+      signal: 控制器.signal,
+    })
+    const cookie = r.ok ? 取会话cookie(r.headers.get('set-cookie')) : null
+    // 只认状态与 set-cookie；body 不读，成功后也 cancel，避免留下未消费的响应流。
+    await r.body?.cancel().catch(() => undefined)
+    return cookie
+  } catch (error) {
+    if (控制器.signal.aborted) {
+      throw new Error('ssh 隧道 /auth 未在剩余预算内响应：检查远端 daluo serve 是否卡住')
+    }
+    throw error
+  } finally {
+    clearTimeout(计时)
+  }
 }
 
 /**
@@ -134,9 +175,12 @@ export async function 造远程Host(依赖: 造远程Host依赖): Promise<远程
   // 必须把挑好的端口回填进配置再拼参数（第一版直接传原配置 ⇒ 参数里是 :0:）
   const 隧道 = 起进程(配置.ssh ?? 'ssh', 隧道参数({ ...配置, 本地端口 }))
 
+  const 就绪总预算 = 依赖.就绪超时ms ?? READY_TIMEOUT_MS
+  const 就绪起点 = Date.now()
   try {
-    await (依赖.等就绪 ?? 默认等就绪)(本地源)
-    const cookie = await (依赖.换cookie ?? 默认换cookie)(本地源, 配置.令牌)
+    await (依赖.等就绪 ?? ((源: string) => 等就绪(源, 就绪总预算)))(本地源)
+    const 剩余预算 = Math.max(1, 就绪总预算 - (Date.now() - 就绪起点))
+    const cookie = await (依赖.换cookie ?? ((源: string, token: string) => 换cookie(源, token, 剩余预算)))(本地源, 配置.令牌)
     if (cookie === null) throw new Error('远端拒绝了 launch token（`/auth` 没给 cookie）：token 过期或抄错')
 
     let 已收: Promise<void> | undefined
