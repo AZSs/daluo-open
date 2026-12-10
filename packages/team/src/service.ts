@@ -11,7 +11,7 @@
  * 对齐上游：dsh（三件套均进 Root Session 日志、CAS `TEAM_TASK_STALE_REVISION`、
  * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
  */
-import type { EventLog } from '@daluo/core/internal'
+import { withLogLock, type EventLog } from '@daluo/core/internal'
 import type { SessionEvent, TeamMessage, TeamTaskResult } from '@daluo/core/internal'
 import { normalizeWriteScopes, scopesOverlap } from '@daluo/core/internal'
 import { DEFAULT_SUBAGENT_BUDGET, type RunBudget } from '@daluo/core/internal'
@@ -400,42 +400,19 @@ export class TeamService {
    */
   private readonly memberAborts = new Map<string, AbortController>()
   /**
-   * 写操作串行链——**所有变更走它**，使「读当前 → 校验 → append」成为**原子段**。
-   * 为什么必须：此前每个变更各自 check-then-act（读 fold 态 → 判断 → append），而
-   * `tool-dispatch` 用 `Promise.all` **并行**执行同批工具调用 ⇒ 两个并发变更读到**同一份旧状态**：
-   * 建任务撞 id 静默丢数据、CAS 同 revision **双成功**、maxTasks/maxMembers 被突破、
-   * `set_dependencies` 互指**造环后永久死锁**、同名并发 spawn 写坏 peer 文件
-   * （审计探针 B1–B5 逐条实测复现，`r2-audit.md`）。对齐 dsh `TeamJournal.transact`
-   * （每 rootId 单一串行事务）——daluo 此前只串行了 `append`（seq 不撞），而**校验仍在串行段外**，
-   * 故 CAS 是假的。
-   */
-  private writeChain: Promise<unknown> = Promise.resolve()
-  /**
-   * 当前是否已在串行段内。**必须**：`spawnTeammate` 在段内 `await spawnPeer`，而 peer
-   * 内部会再调 `sendMessage`/`createTask` —— 那些调用若重新排队，就排在**正被自己占着**
-   * 的链后面 → 自我死锁（E2E 实测：5000ms 超时）。
+   * 把一次变更放进**这份日志的写闸**（读-校验-写原子完成）。
    *
-   * 语义上这也对：重入发生在外层变更**尚未提交完**的中间态，它本就属于同一个原子段。
-   */
-  private inWrite = false
-
-  /**
-   * 把一次变更放进串行段（读-校验-写在链内原子完成）；**重入直接执行**（不再排队）。
-   * 失败不阻断后续（链上吞掉结果，错误仍抛给本次调用方）。
+   * 只保留 `withLogLock` 一层：它按规范化日志路径分键，**跨实例共享**；同一条异步调用链对同一
+   * key 重入会就地执行（`keyed-serial.ts` 的 `已持有`）。这同时满足三个约束：
+   * ① 单实例并发变更串行；② 同日志多 TeamService 实例也能跨实例串行（GitHub #124）；
+   * ③ team-panel 已持锁时再调本服务（如 sendMessage）可重入，不再出现「实例 writeChain 与
+   * 外部日志锁互等」的锁顺序反转。
+   *
+   * **不要再叠实例 writeChain**：两层锁会把「已在锁内的外部调用」排到「等锁的实例任务」之后，
+   * 形成死锁（`packages/server/src/team-panel.ts` 的持锁调用实测）。
    */
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.inWrite) return fn() // 重入（peer 回调内再调本服务）——同属外层原子段
-    const run = async (): Promise<T> => {
-      this.inWrite = true
-      try {
-        return await fn()
-      } finally {
-        this.inWrite = false
-      }
-    }
-    const next = this.writeChain.then(run, run)
-    this.writeChain = next.catch(() => undefined)
-    return next
+    return withLogLock(this.log.file, fn)
   }
 
   constructor(log: EventLog, opts: TeamServiceOptions) {

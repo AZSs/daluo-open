@@ -68,3 +68,20 @@ check-docs-site.ts 807→831 RENAMES）。
 行为不因搬家改变：roster/mailbox/taskboard/CAS/blockedBy 判据全部随包（`packages/team/test/`，
 含 e2e 真 AgentRunner 注入面装配）；core 侧留 permission-provenance 的 teammate 来源判据
 （注入面形态）与 task-list 的 MemberRunStatus 本地结构声明（结构即契约，两边漂移 ⇒ 赋值点类型红）。
+
+## 演进（2026-12-08）：跨 TeamService 实例的读改写原子化（GitHub #124）
+
+**问题**：同一份 EventLog 上可同时存在多个 TeamService 实例（服务端按请求重开日志、测试/装配也可能多建）。
+实例内 `writeChain` 只串行本实例，两个实例仍能在对方 append 前读同一份旧投影；同 `expectedRevision`
+并发 claim 会双成功，后一个 `team/task` 事件被 fold 以 revision 不连续拒收，API 却已回报成功。
+
+**修法**：`serialize()` 的整个「读状态 → CAS 校验 → append」段只用 `withLogLock(log.file, fn)`——
+与 `EventLog.append` 共用按规范化路径分键、可重入的进程内写闸，因此跨实例对同一日志原子。
+**不再叠实例 `writeChain`**：两层锁会让「外部已持锁的调用」排到「等锁的实例任务」之后（team-panel 死锁）。
+同时 `makeAnnotator` 的私有 promise 链也改用同一把 `withLogLock(log.file)` 包住 `nextSeq+append`：
+否则 annotator 链与日志锁按相反顺序获取，外部 annotator 与 TeamService 并发时仍会死锁（回归实测）。
+
+**判据**：两个实例共享同一 EventLog/annotator，第一笔 append 被闸门卡住时，第二个实例的 claim 连
+append 都进不来（appendCalls=1）；放行后第二个得到 `TEAM_TASK_STALE_REVISION`，投影只有一个
+revision 2。另钉「外部持锁 + 另一任务等锁时，锁内 sendMessage 不死锁」。team 全套 351/351 连跑 3 次；
+council 40/40；annotator/EventLog 43/43；server team-panel/team 相关 58/58。复盘见 `postmortem/0054`。
