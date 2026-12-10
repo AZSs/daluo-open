@@ -96,7 +96,7 @@ node:http（`server.ts:4069` 的 `createDaluoServer`）只是这个 seam 的**�
 
 `createClient({transport: ByteTransportFactory, version?})` →
 
-- `ready(): Promise<void>`——等握手；版本不符 ⇒ reject（**fail loud**，不许「先跑起来再说」）。
+- `ready()`——等握手；版本不符 ⇒ reject + 致命终态（关 transport/清在飞；#127）。
 - `fetch(method, path, opts): Promise<{status, headers, body: Uint8Array}>`——收全。
 - `stream(method, path, opts): Promise<{status, headers, chunks: AsyncIterable<Uint8Array>, cancel(): void}>`。
 - `close()`。

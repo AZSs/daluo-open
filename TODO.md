@@ -174,6 +174,7 @@
 | `U-71` | **并发 `/read-position` 更新静默丢失其他会话读位**（GitHub #130：a/b 并发最终只剩一个） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：读位写动作在 `withFileLock(读位文件)` 内读→改→原子写。本提交补 #130 原样两会话 ×5：每轮删文件后并发 a/b，两个读位都保留；侧文件并发 8/8；`postmortem/0048`） |
 | `U-72` | **并发 workspace rename 同名返回 500 而非 409**（GitHub #129：两个已登记工作区同时改成同名） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `fd52617c`：rename 失败走 `并发写错误`，重读注册表见同名冲突 ⇒ 409 conflict；所有写路由进程内串行。本提交补 #129 原样 ×5：一个 200、一个 409、绝无 500，注册表恰一项占新名；workspace-lifecycle 19/19；`postmortem/0049`） |
 | `U-73` | **POPO 回复投递失败被吞，handleEvent 仍成功**（GitHub #128：sendText 抛错但桥 fulfilled） | P1 | 小 | ✅ 2026-12-08（根因：reply 捕获后只记 lastError；handleEvent 队列 catch 也吞。修法：reply 记录后 rethrow；模型回复投递失败直接上抛，chat/state 错误仍转失败提示；队列 catch 保活但返回原始 rejection。判据：模型回复/ask提示/answer回执/stop回执投递失败都 reject；ask 不清 lastError、answer 保留 pending、ask/answered 抢跑不清待回执、重投答案/命令只补回执不重放副作用、普通消息按 messageId 只补回复不重跑模型、长连接透传 messageId、answer 只删自己的 pending、state.put 失败提示/answer失败提示/stop失败提示都可重投而不重跑副作用、队列不中毒；popo 112/112；`spec/popo-channel.md`；`postmortem/0050`） |
+| `U-74` | **协议握手版本不符后连接与回调未释放**（GitHub #127：ready reject 但 transport.close 0 次） | P1 | 小 | ✅ 2026-12-08（根因：hello 版本不符/hello_error 只 reject 握手，没走致命。修法：两者统一致命终态，且致命幂等；reject 握手、清握手状态、失败在飞、close transport、忽略后续入站；close 幂等。判据：hello_error/裸端错版本 hello 均只 close 一次、握手后断连 fetch 快速 reject、迟到 onError/onClose 不二次 close、hello 与 onClose 同 tick ready 仍 reject；protocol 39/39；`spec/framed-transport.md`；`postmortem/0051`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3775,3 +3776,20 @@ LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 `platform unavailable` ⇒ `handleEvent()` reject、`bridge.error` 可见、确实尝试过投递；同会话下一条消息
 仍能正常处理（队列不中毒，chat 调用两条）。POPO 全套 112/112（连跑 3 次），`spec/popo-channel.md` 同步，
 复盘见 `postmortem/0050`。
+
+### `U-74` 协议握手版本不符后连接与回调未释放（GitHub #127）✅ 已修（2026-12-08）
+
+**报障形态**：真实 `createClient` + `attachFramedCarrier`，载体版本 2、客户端版本 1。
+`ready()` 按预期 reject，但底层 `ByteTransport.close()` 调用次数为 0；连接仍在，后续入站帧仍会触发客户端处理。
+
+**根因**：`client.ts` 的 `hello` 版本不符和 `hello_error` 分支只调用 `握手拒?.()`，没有走 `致命()`。
+`致命()` 才会设置关闭状态、失败在飞请求、关闭 transport；握手失败没有进入协议终态。
+
+**实现**：两个分支都改走 `致命(error)`；`致命()` 改为幂等（只结算一次），统一 reject 握手、清握手
+resolver、失败并清空在飞请求、关闭 transport。`收字节` 在已关后直接丢弃后续帧；`close()` 也复用同一
+致命路径，避免 onClose 二次结算。
+
+**判据与证据**：`packages/protocol/test/client.test.ts` 两条真实双工判据：
+① 载体回 `hello_error` ⇒ ready reject、transport 只 close 一次、后续 fetch 不再到达载体；
+② 裸端在握手期直接回错版本 `hello` ⇒ 同样 close 一次，之后自行 `close()` 幂等。
+protocol 全套 39/39（连跑 3 次），`spec/framed-transport.md` 同步，复盘见 `postmortem/0051`。
