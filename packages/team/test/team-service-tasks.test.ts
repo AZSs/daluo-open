@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { makeAnnotator, withLogLock } from '@daluo/core/internal'
 import { TeamService } from '../src/service.ts'
 
 import { createTeamHarness } from './team-harness.ts'
@@ -9,6 +10,85 @@ import { createTeamHarness } from './team-harness.ts'
 const h = createTeamHarness()
 const { tempLog, service, waitForBackground } = h
 afterEach(() => h.cleanup())
+
+describe('已持日志锁时调用 TeamService（team-panel 形状）', () => {
+  it('★ 外部持锁 + 另一任务排队等锁时，锁内调用仍可重入完成（不死锁）', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'alice', prompt: 'p' })
+    let 已持锁!: () => void
+    const 持锁 = new Promise<void>((resolve) => { 已持锁 = resolve })
+    let 外部任务已排队!: () => void
+    const 排队 = new Promise<void>((resolve) => { 外部任务已排队 = resolve })
+
+    const 持锁调用 = withLogLock(log.file, async () => {
+      已持锁()
+      await 排队
+      // team-panel 的形状：已持同一日志锁，再调运行中的 TeamService。
+      await svc.sendMessage({ caller: 'lead', target: 'alice', content: '锁内消息' })
+    })
+    await 持锁
+    const 等锁任务 = svc.createTask({ caller: 'lead', subject: '锁外任务' })
+    外部任务已排队()
+
+    await expect(Promise.race([
+      持锁调用.then(() => 'done'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('deadlock'), 1500)),
+    ])).resolves.toBe('done')
+    await 等锁任务
+    expect(log.state.team.messages.some((m) => m.content === '锁内消息')).toBe(true)
+    expect(log.state.team.tasks.some((t) => t.subject === '锁外任务')).toBe(true)
+  })
+})
+
+describe('跨 TeamService 实例的读改写原子性（GitHub #124）', () => {
+  it('★ 两实例同 expectedRevision 并发 claim：最多一个成功，另一个必须 STALE', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'alice', prompt: 'p' })
+    const task = await svc.createTask({ caller: 'lead', subject: '并发认领' })
+
+    const 共享annotator = makeAnnotator(log)
+    let appendCalls = 0
+    let 首个append开始!: () => void
+    const 已开始 = new Promise<void>((resolve) => { 首个append开始 = resolve })
+    let 放行!: () => void
+    const 闸门 = new Promise<void>((resolve) => { 放行 = resolve })
+    const 受控append = async (event: Parameters<typeof 共享annotator>[0]): Promise<void> => {
+      appendCalls += 1
+      if (appendCalls === 1) {
+        首个append开始()
+        await 闸门
+      }
+      await 共享annotator(event)
+    }
+    const opts = {
+      spawnPeer: async () => 'ok',
+      appendEvent: 受控append,
+    }
+    const first = new TeamService(log, opts)
+    const second = new TeamService(log, opts)
+
+    const p1 = first.updateTask({ caller: 'alice', taskId: task.id, action: 'claim', expectedRevision: 1 })
+    await 已开始
+    let 第二结算 = false
+    const p2 = second.updateTask({ caller: 'alice', taskId: task.id, action: 'claim', expectedRevision: 1 }).then(
+      () => { 第二结算 = true; return 'fulfilled' as const },
+      (e: { code?: string }) => { 第二结算 = true; return e },
+    )
+    // 给第二个实例足够多的事件循环机会：它必须卡在 withLogLock，连 append 都进不来。
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve))
+    expect(appendCalls, '第一个事务未提交前，第二个实例不能进入读改写段').toBe(1)
+    expect(第二结算).toBe(false)
+
+    放行()
+    await expect(p1).resolves.toBeUndefined()
+    const 第二结果 = await p2
+    expect(第二结果).toMatchObject({ code: 'TEAM_TASK_STALE_REVISION' })
+    expect(appendCalls, '第二个实例在 CAS 前就被拒，不应产生第二个 team/task 事件').toBe(1)
+    const folded = log.state.team.tasks.find((t) => t.id === task.id)
+    expect(folded, '投影只能有一个 revision 2 的 claim').toMatchObject({ revision: 2, status: 'in_progress', ownerName: 'alice' })
+    expect(log.snapshot().filter((e) => e.type === 'team/task' && (e as { task?: { id?: string } }).task?.id === task.id)).toHaveLength(2)
+  })
+})
 
 describe('任务动作面（T5：对齐 dsh 8 个动作）', () => {
   /** 完成任务 a 的辅助。 */

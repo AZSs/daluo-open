@@ -177,6 +177,7 @@
 | `U-74` | **协议握手版本不符后连接与回调未释放**（GitHub #127：ready reject 但 transport.close 0 次） | P1 | 小 | ✅ 2026-12-08（根因：hello 版本不符/hello_error 只 reject 握手，没走致命。修法：两者统一致命终态，且致命幂等；reject 握手、清握手状态、失败在飞、close transport、忽略后续入站；close 幂等。判据：hello_error/裸端错版本 hello 均只 close 一次、握手后断连 fetch 快速 reject、迟到 onError/onClose 不二次 close、hello 与 onClose 同 tick ready 仍 reject；protocol 39/39；`spec/framed-transport.md`；`postmortem/0051`） |
 | `U-75` | **codewave-gateway 并发 toggle 后 stop 返回代理仍运行**（GitHub #126：set(true)+set(false) 后 healthz 200） | P1 | 小 | ✅ 2026-12-08（根因：start/stop 只各自维护 starting/stopping，无共享队列/代次。修法：共用操作队列，调用时立即记录 enabled 最后意图；start 在探测/拉起/等健康每阶段复查，被 stop 覆盖则自收子进程；队列失败不毒化。判据：true+false 必停、false+true 必起，真子进程 healthz；codewave 40/40；README；`postmortem/0052`） |
 | `U-76` | **桌面窗口槽装配失败未注销协议/释放 host**（GitHub #125：造窗抛错后 disposed=0、unhandled=0） | P1 | 小 | ✅ 2026-12-08（根因：host→handle→造窗无失败回滚，返回对象的幂等 dispose 尚未创建。修法：装配段 try/catch，best-effort unhandle + host.dispose，保留原始装配错误；handle 抛错也释放 host。判据：窗口构造/协议注册抛错均回滚并原样抛错；desktop 136/136；`spec/web-desktop-shell.md` AC-45；`postmortem/0053`） |
+| `U-77` | **跨 TeamService 实例并发更新绕过任务 CAS，重复操作谎报成功**（GitHub #124：同 revision claim 双 fulfilled） | P1 | 中 | ✅ 2026-12-08（根因：serialize 只串行单实例 writeChain，跨实例读旧投影。修法：只用 withLogLock(log.file) 做跨实例读改写；删实例 writeChain；makeAnnotator 同用该锁包 nextSeq+append，统一写入锁顺序。判据：两实例同 revision claim 一成一 STALE、第二实例无 append；外部持锁时锁内 sendMessage 不死锁；team 351/351；`agent-team-history.md`；`postmortem/0054`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3831,3 +3832,21 @@ handler 仍存活。
 ① 造窗抛 `window construction failed` ⇒ 原错误 reject，disposed=1、unhandled=1；
 ② `protocol.handle` 抛错 ⇒ 原错误 reject，host 被释放。desktop 全套 136/136（连跑 3 次），
 `spec/web-desktop-shell.md` AC-45 同步，复盘见 `postmortem/0053`。
+
+### `U-77` 跨 TeamService 实例并发更新绕过任务 CAS（GitHub #124）✅ 已修（2026-12-08）
+
+**报障形态**：两个 TeamService 绑定同一份 EventLog，各自维护写链；同一任务以相同 expectedRevision
+并发 claim，两次都 fulfilled。日志写入两个 revision 2 的 `team/task`，第二个被 fold 拒收，实际只剩第一次。
+
+**根因**：`serialize()` 只保护单实例 `writeChain`。同一日志上多实例时，各自能在对方 append 前读旧投影；
+共享 annotator 只保证 append 顺序，不把 task 的读取、CAS 校验和 append 纳入同一事务。
+
+**实现**：`serialize()` 只用 `withLogLock(log.file, fn)`，与 `EventLog.append` 共用按规范化路径
+分键、可重入的写闸；删掉实例 `writeChain`，避免与外部已持锁调用互等。`makeAnnotator` 也从私有 promise
+链改为同一把日志锁包住 `nextSeq+append`，统一全仓写入锁顺序，消除 annotator 与 TeamService 的反序死锁。
+
+**判据与证据**：`packages/team/test/team-service-tasks.test.ts` 两实例共享 EventLog/annotator：
+第一笔 append 被闸门卡住时，第二实例 claim 连 append 都进不来；放行后第二实例得到
+`TEAM_TASK_STALE_REVISION`，日志只有一个 revision 2。另钉 team-panel 形状：外部持日志锁且另一任务
+在等锁时，锁内 `sendMessage` 仍可重入完成。team 全套 351/351（连跑 3 次）；annotator/EventLog 43/43；
+server team-panel/team 相关 58/58。`spec/agent-team-history.md` 留档，复盘见 `postmortem/0054`。

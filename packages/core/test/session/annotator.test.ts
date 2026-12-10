@@ -8,11 +8,14 @@ import type { EventLog } from '../../src/session/event-log.ts'
  * 失败会跳过后续的 onFulfilled）——本会话之后所有 `goal/set`、`todo/update`、`subagent/start`
  * 都静默失败。判据：单次失败只影响**那一次**调用，下一次仍能 append 且 seq 单调。
  */
+let 假日志序号 = 0
 function 假日志(opts: { 失败次数: number }): { log: EventLog; seqs: number[] } {
   let seq = 0
   const seqs: number[] = []
   let 剩 = opts.失败次数
   const log = {
+    // annotator 与 EventLog.append 共用按日志引用分键的写闸；替身也必须给稳定身份。
+    file: `memory:annotator-test-${++假日志序号}`,
     state: { sessionId: 's1' },
     nextSeq: () => seq + 1,
     append: async (event: { seq: number }) => {
