@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { seatLogFileIn } from '@daluo/core/internal'
@@ -35,7 +35,11 @@ function 行(event: Record<string, unknown>): string {
   return JSON.stringify(event)
 }
 
-async function startServer(): Promise<Handle> {
+async function startServer(opts: {
+  profile?: 'read-only' | 'workspace' | 'danger-full'
+  fetchImpl?: typeof fetch
+  askTimeoutMs?: number
+} = {}): Promise<Handle> {
   const dir = await mkdtemp(join(tmpdir(), 'daluo-team-chat-'))
   dirs.push(dir)
   process.env.HOME = dir
@@ -81,13 +85,17 @@ async function startServer(): Promise<Handle> {
       行({ sessionId: 'seat-worker', seq: 3, ts: '2026-11-05T00:00:02.000Z', type: 'message/assistant', content: [{ type: 'text', text: '看完了：投递状态要如实。' }] }),
     ].join('\n') + '\n',
   )
-  const fetchImpl = (async () =>
+  const fetchImpl = opts.fetchImpl ?? (async () =>
     new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })) as unknown as typeof fetch
   const llm = new LlmClient({ baseUrl: 'https://team.test/v1', apiKey: 'k', model: 'm' }, fetchImpl)
-  const server = createDaluoServer({ llm, cwd: dir, configHome: dir, guardian: false })
+  const server = createDaluoServer({
+    llm, cwd: dir, configHome: dir, guardian: false,
+    ...(opts.profile === undefined ? {} : { profile: opts.profile }),
+    ...(opts.askTimeoutMs === undefined ? {} : { askTimeoutMs: opts.askTimeoutMs }),
+  })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const auth = await fetch(`${base}/auth`, {
@@ -173,5 +181,67 @@ describe('POST /team/message + /team/wake（投递与唤醒的如实语义）', 
     } finally {
       await h.close()
     }
+  }, 30_000)
+})
+
+
+describe('POST /team/wake 的会话权限档（GitHub #123 复审）', () => {
+  it('★ 真 HTTP：会话降为 read-only 后唤醒成员不能写；会话全权时同一路径必须能写', async () => {
+    const 跑一臂 = async (会话档: 'read-only' | 'danger-full', proof: string): Promise<boolean> => {
+      let parentReached = false
+      let releaseParent!: () => void
+      const parentGate = new Promise<void>((resolve) => { releaseParent = resolve })
+      const fakeFetch = (async (_url: string, init: RequestInit) => {
+        const payload = JSON.parse(init.body as string) as { messages: { role: string; content?: unknown }[] }
+        const texts = payload.messages.map((m) => String(m.content ?? ''))
+        const sawTool = payload.messages.some((m) => m.role === 'tool')
+        if (texts.some((text) => text.includes('hold-parent')) && !sawTool) {
+          parentReached = true
+          await parentGate
+          return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'parent ok' } }] }), { status: 200 })
+        }
+        if (texts.some((text) => text.includes('wake-write')) && !sawTool) {
+          return new Response(JSON.stringify({
+            choices: [{
+              index: 0, finish_reason: 'tool_calls',
+              message: {
+                role: 'assistant', content: null,
+                tool_calls: [{ id: `wake-${proof}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `touch ${proof}` }) } }],
+              },
+            }],
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] }), { status: 200 })
+      }) as unknown as typeof fetch
+
+      const h = await startServer({ profile: 'danger-full', fetchImpl: fakeFetch, askTimeoutMs: 100 })
+      let parent: Promise<{ status: number; body: Record<string, unknown> }> | undefined
+      try {
+        expect((await post(h, '/session-profile', { session: 's-chat.jsonl', profile: 会话档 })).status).toBe(200)
+        parent = post(h, '/chat', { prompt: 'hold-parent', logFile: 's-chat.jsonl' })
+        await vi.waitFor(() => expect(parentReached).toBe(true), { timeout: 5000 })
+        const wake = await post(h, '/team/wake', { session: 's-chat.jsonl', to: 'worker', prompt: 'wake-write' })
+        expect(wake.status).toBe(200)
+        const child = seatLogFileIn(h.dir, 'worker')
+        await vi.waitFor(async () => {
+          const text = await readFile(child, 'utf8')
+          expect(text).toContain('tool/result')
+        }, { timeout: 8000 })
+        return (await readFile(proof, 'utf8').then(() => true, () => false))
+      } finally {
+        releaseParent()
+        if (parent !== undefined) await parent.catch(() => undefined)
+        await h.close()
+      }
+    }
+
+    const home = await mkdtemp(join(tmpdir(), 'daluo-team-wake-profile-'))
+    dirs.push(home)
+    const [只读写, 全权写] = await Promise.all([
+      跑一臂('read-only', join(home, 'proof-readonly')),
+      跑一臂('danger-full', join(home, 'proof-full')),
+    ])
+    expect(只读写, '唤醒出来的成员必须继承会话 read-only 档').toBe(false)
+    expect(全权写, '全权会话的唤醒必须真的能写（正向对照）').toBe(true)
   }, 30_000)
 })

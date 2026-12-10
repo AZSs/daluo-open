@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { EventLog, sessionsDirOf } from '@daluo/core/internal'
@@ -178,4 +179,81 @@ describe('会话内切权限档（spec/policy.md 决策 9）', () => {
     expect(全权.结果, '全权档下真的跑了命令').not.toMatch(/"error"/)
     // 两臂的差别只能来自档位 ⇒ 档位确实被 policy 读到了
   })
+})
+
+
+describe('并发会话的权限档隔离（GitHub #123）', () => {
+  it('★ B 在 A 等待 LLM 时升到 danger-full，A 的只读请求仍不能写文件', async () => {
+    await tempHome()
+    const home = process.env.HOME!
+    let aReached = false
+    let releaseA!: () => void
+    const aGate = new Promise<void>((resolve) => { releaseA = resolve })
+    const fakeFetch = (async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(init.body as string) as { messages: { role: string; content?: unknown }[] }
+      // 服务端会在真实 prompt 之后再插一条 context user 消息；不能只看“最后一条 user”。
+      const promptAt = (text: string): number =>
+        payload.messages.findIndex((m) => m.role === 'user' && String(m.content).includes(text))
+      const aAt = promptAt('write-a')
+      const sawA = aAt >= 0 && payload.messages.slice(aAt).some((m) => m.role === 'tool')
+      if (aAt >= 0 && !sawA) {
+        aReached = true
+        await aGate
+        return new Response(JSON.stringify({
+          choices: [{
+            index: 0, finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant', content: null,
+              tool_calls: [{ id: 'c-a', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `touch ${home}/proof-a` }) } }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      const bAt = promptAt('write-b')
+      const sawB = bAt >= 0 && payload.messages.slice(bAt).some((m) => m.role === 'tool')
+      if (bAt >= 0 && !sawB) {
+        return new Response(JSON.stringify({
+          choices: [{
+            index: 0, finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant', content: null,
+              tool_calls: [{ id: 'c-b', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command: `touch ${home}/proof-b` }) } }],
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '好' } }] }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as typeof fetch
+    const llm = new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fakeFetch)
+    const server = createDaluoServer({ llm, cwd: home, guardian: false, profile: 'read-only', askTimeoutMs: 100 })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const auth = await fetch(`${base}/auth`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.launchToken }) })
+    const h: Handle = { base, cookie: (auth.headers.get('set-cookie') ?? '').split(';')[0]!, close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) } }
+    try {
+      // 两个会话都先以 read-only 建好；B 之后切 danger-full 只应影响 B。
+      await seed(h, 'a.jsonl')
+      await seed(h, 'b.jsonl')
+      const aRequest = post(h, '/chat', { prompt: 'write-a', logFile: 'a.jsonl' })
+      await vi.waitFor(() => expect(aReached, 'A 已停在 LLM 响应边界').toBe(true), { timeout: 5000 })
+      expect((await post(h, '/session-profile', { session: 'b.jsonl', profile: 'danger-full' })).status).toBe(200)
+      // 正向对照：B 自己的请求必须真的按 danger-full 写文件（钉住 ALS 不是被改成“永远只读”）。
+      const bResponse = await post(h, '/chat', { prompt: 'write-b', logFile: 'b.jsonl' })
+      expect(bResponse.status).toBe(200)
+      expect(existsSync(join(home, 'proof-b')), 'B 的全权档必须真的生效').toBe(true)
+      expect(aReached, 'A 仍停在原来的 LLM 边界').toBe(true)
+      releaseA()
+      const aResponse = await aRequest
+      expect(aResponse.status).toBe(200)
+
+      // A 没有自己的 policy/profile 升档事件，绝不能因 B 切档而写文件。
+      expect(existsSync(join(home, 'proof-a')), '只读会话不能因另一会话升档而写文件').toBe(false)
+      const aLog = await EventLog.restore(join(sessionsDirOf(home), 'a.jsonl'))
+      expect(aLog.snapshot().some((e) => e.type === 'policy/profile'), 'A 没有升档事件').toBe(false)
+    } finally {
+      await h.close()
+    }
+  }, 15_000)
 })

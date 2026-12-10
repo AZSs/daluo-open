@@ -330,6 +330,11 @@ export interface TeamRoutesDeps {
   readonly hostOwner: string
   /** 工作区根（模块 19：成员子会话路径解析——temp 在 tmpdir 按项目分桶、seat 在项目 `.daluo/seats/`）。 */
   readonly projectDir: () => string
+  /**
+   * 按会话日志的 `policy/profile` 绑定请求级权限档，再跑 `work`（`/team/wake` 会在其中启动成员 run）。
+   * 不绑定会让唤醒出来的后台成员落回启动档，绕过会话自己的降档（GitHub #123 复审）。
+   */
+  readonly withSessionProfile: <T>(file: string, work: () => Promise<T>) => Promise<T>
 }
 
 /** 成员收到的消息（`team/message/queued` 投影；交付态来自 delivered 集合）。 */
@@ -654,7 +659,7 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
           return 响应(409, { error: '父会话没在跑：无法唤醒成员（可以投递消息，等下次唤醒读取）', code: 'busy' })
         }
         try {
-          await service.wakeMember({ name: to, prompt, background: true })
+          await deps.withSessionProfile(resolved.file, () => service.wakeMember({ name: to, prompt, background: true }))
           return 响应(200, { ok: true, woken: true, background: true })
         } catch (error) {
           if (error instanceof TeamError) {

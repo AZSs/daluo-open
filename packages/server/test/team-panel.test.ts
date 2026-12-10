@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { EventLog } from '@daluo/core/internal'
@@ -10,6 +10,7 @@ import {
   claimTask,
   createClaimService,
   mapBackgroundTask,
+  teamRoutes,
   parseTeamPanelQuery,
   type TeamPanelQuery,
 } from '../src/team-panel.ts'
@@ -182,5 +183,49 @@ describe('查询串解析与后台任务映射', () => {
     const failed = mapBackgroundTask({ taskId: 't3', command: 'boom', status: 'error', startedAt: '2026-11-04T00:00:00.000Z', output: 'x'.repeat(5000) })
     expect(failed.statusText).toBe('失败')
     expect(failed.outputTail.length).toBe(4000) // 尾巴有界：不把 256KB 搬上页面
+  })
+})
+
+
+describe('POST /team/wake 的权限档接线（GitHub #123 复审）', () => {
+  it('★ 唤醒成员前必须先绑定该会话的请求级权限档', async () => {
+    const { file } = await seedTeam()
+    let bound = false
+    let called = false
+    const service = {
+      async wakeMember() {
+        expect(bound, 'wakeMember 必须在 withSessionProfile 包内执行').toBe(true)
+        called = true
+      },
+    } as unknown as Parameters<typeof buildTeamPanel>[1]
+    const route = teamRoutes({
+      sessionsDir: () => dirname(file),
+      running: () => true,
+      liveWriterPid: () => undefined,
+      writerBusyMessage: () => '',
+      service: (target) => (target === file ? (service as never) : undefined),
+      hostOwner: 'host-1',
+      projectDir: () => dirname(file),
+      withSessionProfile: async (target, work) => {
+        expect(target).toBe(file)
+        bound = true
+        try {
+          return await work()
+        } finally {
+          bound = false
+        }
+      },
+    }).find((item) => item.method === 'POST' && item.path === '/team/wake')
+    if (route === undefined) throw new Error('没有 /team/wake 路由')
+    const response = await route.run(
+      new Request('http://localhost/team/wake', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ session: 's-team.jsonl', to: 'web-infra', prompt: '继续' }),
+      }),
+      { url: new URL('http://localhost/team/wake') } as never,
+    )
+    expect(response.status).toBe(200)
+    expect(called).toBe(true)
   })
 })

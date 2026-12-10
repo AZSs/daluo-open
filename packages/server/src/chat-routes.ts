@@ -121,9 +121,9 @@ export interface ChatRoutesDeps {
   readonly grantsFor: (logFile: string) => SessionGrants
   /** 当前连接（`applyActive` 会整条换掉它，按值传等于给模块一个旧连接的快照）。 */
   readonly llm: () => LlmClient
-  /** 会话内权限档（按这个请求的日志 fold 出来，设置面板也读它）。 */
-  readonly effectiveProfile: { set(value: PolicyProfile | undefined): void }
-  /** 当前生效档（`effectiveProfile ?? 启动档`）：技能插值执行器只在全权档执行。 */
+  /** 把本请求的会话权限档绑定到当前异步上下文（并发会话不串台）。 */
+  readonly setRequestProfile: (value: PolicyProfile | undefined) => void
+  /** 当前请求生效档（会话档 ?? 启动档）：技能插值执行器只在全权档执行。 */
   readonly currentProfile: () => PolicyProfile
   /** 工具装配（懒建一次、进程级复用）：走 core 的 `assembleTools`，与 CLI/MCP 同一个入口。 */
   readonly buildTools: () => Promise<{ tools: readonly Tool[]; memory?: MemoryStores; probe?: DiagnosticsProbeFn; mcpServerNames?: readonly string[] }>
@@ -409,13 +409,13 @@ export function chatRoutes(deps: ChatRoutesDeps): RouteDef[] {
           let 日志读取失败 = false
           try {
             const 恢复 = await EventLog.restore(logFile, { onTruncated: () => undefined })
-            deps.effectiveProfile.set(恢复.state.profile)
+            deps.setRequestProfile(恢复.state.profile)
             日志会话id = 恢复.state.sessionId
             日志plan模式 = 恢复.state.planMode === true
             会话标签 = labelsOf(恢复.snapshot())
           } catch {
             日志读取失败 = true
-            deps.effectiveProfile.set(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
+            deps.setRequestProfile(undefined) // 日志读不出来 → 用缺省档（不在权限面上"猜一个更低档"）
           }
           const { tools, memory, probe, mcpServerNames } = await deps.buildTools()
           /**
