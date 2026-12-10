@@ -169,6 +169,7 @@
 | `U-66` | **LSP 未结束帧前缀绕过 MAX_FRAME_BYTES 无界积累**（GitHub #135：20MiB 无分隔符仍健康就绪） | P1 | 小 | ✅ 2026-12-08（根因：`onData` 找不到分隔符直接 return，未结束头部/垃圾流不进长度检查。修法：无分隔符且 buf>MAX、头部分隔符 index>MAX 都 `protocolViolation`（清 buf/kill/健康死了）；声明长度超限复用同 helper。判据：真 stdio 恰好 MAX 仍就绪、+1 字节断开、在飞请求当场失败、超长头断开且 exit 后保留坏帧原因；lsp 64/64；`spec/c3-lsp.md`；`postmortem/0043`） |
 | `U-67` | **`tools --json` stdout 被飞书 SDK/插件日志污染**（GitHub #134：JSON 前后出现 `[info]`，整体不可解析） | P1 | 小 | ✅ 2026-12-08（根因：tools 分支未隔离 stdout，SDK 直写；逐行 guard 不适合多行文档。修法：`--json` 期间 `installStdoutQuarantine` 全改道 stderr 并保持到进程结束，JSON 内存收集后用安装前原始 write 一次写回，输出单行；write 的 encoding/callback 透传。判据：真 CLI 探针插件写普通/JSON形日志 + beforeExit 延迟日志 ⇒ stdout 可整体 JSON.parse 且无噪声，stderr 有全部噪声；CLI 相关 17/17；`spec/cli-stdout-guard.md`；`postmortem/0044`） |
 | `U-68` | **LSP close 期间握手完成会复活 client/留孤儿**（GitHub #133：close 后健康又变就绪，旧 PID 存活） | P1 | 小 | ✅ 2026-12-08（根因：ensure 在局部 client 上 await open，成功后无条件 `this.client=c`；close 看不到它。修法：generation 代次，close 自增；late open 代次不符则 c.close() 并拒绝；opening 收尾只清自己代次。判据：真实延迟 initialize 的 close-only/close→reopen/永不回 initialize/第三代 ensure 共享二代握手；旧 PID 必死、健康不复活；lsp 69/69；`spec/c3-lsp.md`；`postmortem/0045`） |
+| `U-69` | **并发 `/settings` 局部更新互相覆盖**（GitHub #132：theme/fontSize 并发，最终只剩一键） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：所有设置写点统一 `updateSettings`，`withFileLock` 内 load→mutate→save。本提交补 #132 原样最小场景 ×5：每轮删文件后两键并发，仍两键俱在；侧文件并发 6/6；`spec/settings.md`；`postmortem/0046`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3686,3 +3687,20 @@ initialize）：
 ② close→reopen：新 PID 就绪，旧 ensure 失败，旧 PID 已死且不会被 re-publish；
 ③ 永不回 initialize：close 也在 300ms 内杀掉在飞 client；④ 第三代 ensure 共享第二代握手（spawn 只有 2 个）。
 LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0045`。
+
+### `U-69` 并发 `/settings` 局部更新互相覆盖（GitHub #132）✅ 已修（2026-12-08）
+
+**报障形态**：真实 HTTP 并发 `POST /settings {"theme":"dark"}` 与 `{"fontSize":22}`。两次都 200，
+但最终文件只剩一个键；fontSize 归一为 18 属正常范围规则，丢失另一个键才是缺陷。
+
+**根因**：每个请求先独立 `loadSettings` 得到旧快照，再 `setSetting` + `saveSettings` 原子替换整份 JSON。
+原子写只保证文件不半截，不串行化读改写事务；后一个 rename 覆盖前一个键。
+
+**实现**：该缺陷已由 `3620047d` 的生产修复覆盖——所有 settings 写点统一走
+`updateSettings(file, mutate)`：`withFileLock(file)` 内完成 load → mutate → save，并发 patch 基于前一个结果。
+本次没有新的生产代码改动，只补 #132 原样最小场景的专项回归。
+
+**判据与证据**：`packages/server/test/side-file-concurrency.test.ts` 新增：
+连续 5 轮，每轮先删除设置文件，再并发发 `theme` 与 `fontSize:22` 两个请求；每轮两个 200，
+最终 `ui.theme='dark'` 且 `ui.fontSize=18` 两键俱在。侧文件并发全套 6/6（连跑 3 次），
+`spec/settings.md` 已写明并发更新必须都保留，复盘见 `postmortem/0046`。

@@ -73,6 +73,30 @@ describe('侧文件并发读改写不丢更新', () => {
     }
   })
 
+  it('★ #132 原样最小场景 ×5：theme 与 fontSize 两键并发，每轮都两键俱在', async () => {
+    const s = await start()
+    try {
+      const post = (body: Record<string, unknown>): Promise<Response> => fetch(`${s.base}/settings`, {
+        method: 'POST',
+        headers: { cookie: s.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const 设置文件 = join(s.cfg, 'settings.json')
+      for (let round = 0; round < 5; round += 1) {
+        // 每轮从空设置开始：否则第一轮写入后，后续轮即使丢更新也会“看起来两键都在”。
+        const { rm } = await import('node:fs/promises')
+        await rm(设置文件, { force: true })
+        const rs = await Promise.all([post({ theme: 'dark' }), post({ fontSize: 22 })])
+        expect(rs.map((r) => r.status), `第 ${round + 1} 轮两个 patch 都应 200`).toEqual([200, 200])
+        const raw = JSON.parse(await readFile(设置文件, 'utf8')) as { values: Record<string, unknown> }
+        expect(raw.values['ui.theme'], `第 ${round + 1} 轮 theme 必须保留`).toBe('dark')
+        expect(raw.values['ui.fontSize'], `第 ${round + 1} 轮 fontSize 必须按范围规则归一为 18`).toBe(18)
+      }
+    } finally {
+      await s.close()
+    }
+  })
+
   it('★ #132 同源写者：/sessions/order 与 /settings 并发也不能抹掉设置键', async () => {
     const s = await start()
     try {
