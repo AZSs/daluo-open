@@ -164,6 +164,35 @@ describe('toggle 起停', () => {
     expect(await healthy(healthOf(port))).toBe(true)
   })
 
+  it('★ #126 并发 toggle 按最后意图收敛：true+false 必停、false+true 必起', async () => {
+    await prepareHome()
+    const port = await freePort()
+    const ctx = await contextWithUi()
+    await load(ctx, { port, autoProvider: false })
+    expect(await healthy(healthOf(port))).toBe(true)
+
+    expect(await ctx.pluginUi.set('codewave-gateway', false)).toBe(false)
+    expect(await healthy(healthOf(port), 500)).toBe(false)
+
+    // start 先入队、stop 后入队：最后一次意图是 false ⇒ 两个 Promise 都完成后代理必须停。
+    const 结果 = await Promise.all([
+      ctx.pluginUi.set('codewave-gateway', true),
+      ctx.pluginUi.set('codewave-gateway', false),
+    ])
+    expect(结果.every((v) => typeof v === 'boolean'), '两次 set 都完成').toBe(true)
+    expect(await waitFor(async () => !(await healthy(healthOf(port), 300)), 5000)).toBe(true)
+    expect(ctx.pluginUi.list()[0]?.value, '设置行最终意图是 false').toBe(false)
+
+    // 反过来：stop 先入队、start 后入队 ⇒ 最终必须起来。
+    const 结果2 = await Promise.all([
+      ctx.pluginUi.set('codewave-gateway', false),
+      ctx.pluginUi.set('codewave-gateway', true),
+    ])
+    expect(结果2.every((v) => typeof v === 'boolean'), '两次 set 都完成').toBe(true)
+    expect(await waitFor(async () => await healthy(healthOf(port), 300), 5000)).toBe(true)
+    expect(ctx.pluginUi.list()[0]?.value, '设置行最终意图是 true').toBe(true)
+  }, 30_000)
+
   it('disposer 收口：卸载插件后代理进程被收掉', async () => {
     await prepareHome()
     const port = await freePort()

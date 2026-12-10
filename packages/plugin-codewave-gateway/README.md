@@ -33,6 +33,7 @@
 
 页面侧只贡献**一行设置**（`spec/plugin-ui.md` 的 toggle）：「CodeWave 本地网关」。
 打开 = 起本地代理子进程，关闭 = SIGTERM 收掉；卸载插件时子进程一并收口。
+start/stop 共用操作队列，调用时即记录最后一次意图；并发 toggle 最终以最后一次为准（#126）。
 
 ## 与 dsh 版的差异
 

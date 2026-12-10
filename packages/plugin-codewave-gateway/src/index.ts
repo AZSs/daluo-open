@@ -187,8 +187,22 @@ function createRuntime(ctx: PluginContextLike, config: ResolvedGatewayConfig): G
   let child: ChildProcess | undefined
   let state: RuntimeState = 'idle'
   let enabled = false
-  let starting: Promise<void> | undefined
   let stopping = false
+  /** start/stop 共用一条队列：调用顺序即执行顺序，enabled 记录最后一次意图。 */
+  let queue: Promise<void> = Promise.resolve()
+  const enqueue = (op: () => Promise<void>): Promise<void> => {
+    const run = queue.then(op, op)
+    queue = run.then(() => undefined, () => undefined)
+    return run
+  }
+  /** 收掉一个子进程（先 TERM 再 KILL）；调用方负责先清 child 并置 stopping。 */
+  async function killChild(target: ChildProcess): Promise<void> {
+    target.kill('SIGTERM')
+    if (!(await waitExit(target, 2000))) {
+      target.kill('SIGKILL')
+      await waitExit(target, 1000)
+    }
+  }
 
   /** 等子进程退出（`exitCode/signalCode` 已有值时立即返回）。 */
   function waitExit(process: ChildProcess, timeoutMs: number): Promise<boolean> {
@@ -237,14 +251,17 @@ function createRuntime(ctx: PluginContextLike, config: ResolvedGatewayConfig): G
 
   async function start(): Promise<void> {
     enabled = true
-    if (starting !== undefined) return starting
-    if (state === 'running' || state === 'external') return
-    starting = (async (): Promise<void> => {
+    return enqueue(async () => {
+      // 排队期间最后一次意图可能已经变成 stop：直接收敛，不 spawn。
+      if (!enabled) return
+      if (state === 'running' || state === 'external') return
       if (await probeHealthz(baseUrl)) {
+        if (!enabled) return
         state = 'external'
         info(`端口 ${config.port} 上已有健康实例，复用（由已运行的实例提供）`)
         return
       }
+      if (!enabled) return
       const env: Record<string, string | undefined> = {
         ...process.env,
         WAVE_PROXY_PORT: String(config.port),
@@ -266,42 +283,56 @@ function createRuntime(ctx: PluginContextLike, config: ResolvedGatewayConfig): G
         void handleExit(code, signal)
       })
       const ready = await waitReady(spawned, START_READY_TIMEOUT_MS)
+      if (!enabled) {
+        // 等健康期间 stop 已把意图改成 false：自行收干净，队列里的 stop 再兜底。
+        if (child === spawned) {
+          child = undefined
+          stopping = true
+          try {
+            await killChild(spawned)
+          } finally {
+            stopping = false
+          }
+          state = 'idle'
+        }
+        return
+      }
       if (ready) {
         state = 'running'
         info(`本地代理已就绪：${baseUrl}/v1（模型与令牌状态见 ${baseUrl}/healthz）`)
         return
       }
       if (child === spawned) {
+        child = undefined
+        stopping = true
+        try {
+          await killChild(spawned)
+        } finally {
+          stopping = false
+        }
+        state = 'idle'
         warn(
           `本地代理未在 ${START_READY_TIMEOUT_MS}ms 内就绪（端口 ${config.port}）：可能端口被其它程序占用。` +
             `换一个 config.port 或停掉占用进程后重试。`,
         )
       }
-    })().finally(() => {
-      starting = undefined
     })
-    return starting
   }
 
   async function stop(): Promise<void> {
     enabled = false
-    if (stopping) return
-    stopping = true
-    try {
-      const target = child
-      child = undefined
-      if (target !== undefined) {
-        target.kill('SIGTERM')
-        if (!(await waitExit(target, 2000))) {
-          target.kill('SIGKILL')
-          await waitExit(target, 1000)
-        }
+    return enqueue(async () => {
+      stopping = true
+      try {
+        const target = child
+        child = undefined
+        if (target !== undefined) await killChild(target)
+        if (state === 'external') info('端口仍由已运行的实例提供（那个实例不归本插件管理）')
+        state = 'idle'
+      } finally {
+        stopping = false
       }
-      if (state === 'external') info('端口仍由已运行的实例提供（那个实例不归本插件管理）')
-      state = 'idle'
-    } finally {
-      stopping = false
-    }
+    })
   }
 
   function isUp(): boolean {
