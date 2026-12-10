@@ -403,6 +403,41 @@ describe('并发工作区写（GitHub #146 复审）', () => {
     }
   })
 
+  it('★ #129 两个已登记工作区并发 rename 同名：一个 200、一个 409 conflict，不许 500', async () => {
+    const home = await tempHome()
+    const { a, b } = await 铺项目(home)
+    const h = await startServer(a)
+    try {
+      expect((await post(h, '/workspace', { path: b })).status).toBe(200)
+      expect((await post(h, '/workspace', { path: a })).status).toBe(200)
+      for (let 轮 = 0; 轮 < 5; 轮++) {
+        const 表 = await 登记表(h)
+        const a项 = 表.find((w) => w.root === a)!
+        const b项 = 表.find((w) => w.root === b)!
+        expect((await post(h, '/workspaces/rename', { workspaceId: a项.workspaceId, title: `甲-${String(轮)}` })).status).toBe(200)
+        expect((await post(h, '/workspaces/rename', { workspaceId: b项.workspaceId, title: `乙-${String(轮)}` })).status).toBe(200)
+
+        const 同名 = `same-${String(轮)}`
+        const [甲改, 乙改] = await Promise.all([
+          post(h, '/workspaces/rename', { workspaceId: a项.workspaceId, title: 同名 }),
+          post(h, '/workspaces/rename', { workspaceId: b项.workspaceId, title: 同名 }),
+        ])
+        const 状态 = [甲改.status, 乙改.status].sort((x, y) => x - y)
+        expect(状态, `第 ${String(轮)} 轮只许一个成功、一个冲突：${JSON.stringify([甲改, 乙改])}`).toEqual([200, 409])
+        const 失败 = [甲改, 乙改].find((r) => r.status === 409)!
+        expect(失败.body['code'], '冲突码要说 conflict，不是 internal').toBe('conflict')
+
+        const 终 = await 登记表(h)
+        expect(终.filter((w) => w.title === 同名), '注册表只能有一项占这个名字').toHaveLength(1)
+        const 失败id = 失败 === 甲改 ? a项.workspaceId : b项.workspaceId
+        const 失败项 = 终.find((w) => w.workspaceId === 失败id)!
+        expect(失败项.title, '失败方保持原名称').not.toBe(同名)
+      }
+    } finally {
+      await h.close()
+    }
+  })
+
   it('★ 注册表写锁被占用：unregister 回 409 busy，不是 404/500', async () => {
     const home = await tempHome()
     const { a, b } = await 铺项目(home)
