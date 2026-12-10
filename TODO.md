@@ -171,6 +171,7 @@
 | `U-68` | **LSP close 期间握手完成会复活 client/留孤儿**（GitHub #133：close 后健康又变就绪，旧 PID 存活） | P1 | 小 | ✅ 2026-12-08（根因：ensure 在局部 client 上 await open，成功后无条件 `this.client=c`；close 看不到它。修法：generation 代次，close 自增；late open 代次不符则 c.close() 并拒绝；opening 收尾只清自己代次。判据：真实延迟 initialize 的 close-only/close→reopen/永不回 initialize/第三代 ensure 共享二代握手；旧 PID 必死、健康不复活；lsp 69/69；`spec/c3-lsp.md`；`postmortem/0045`） |
 | `U-69` | **并发 `/settings` 局部更新互相覆盖**（GitHub #132：theme/fontSize 并发，最终只剩一键） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：所有设置写点统一 `updateSettings`，`withFileLock` 内 load→mutate→save。本提交补 #132 原样最小场景 ×5：每轮删文件后两键并发，仍两键俱在；侧文件并发 6/6；`spec/settings.md`；`postmortem/0046`） |
 | `U-70` | **并发 `/reminders` 新增静默覆盖另一条**（GitHub #131：a/b 并发，最终只剩 a） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：提醒写动作统一 `改提醒`，`withFileLock` 内读整表→改→原子写。本提交补 #131 原样两 id ×5：每轮删文件后并发新增，a/b 都保留；侧文件并发 7/7；`postmortem/0047`） |
+| `U-71` | **并发 `/read-position` 更新静默丢失其他会话读位**（GitHub #130：a/b 并发最终只剩一个） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：读位写动作在 `withFileLock(读位文件)` 内读→改→原子写。本提交补 #130 原样两会话 ×5：每轮删文件后并发 a/b，两个读位都保留；侧文件并发 8/8；`postmortem/0048`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3722,3 +3723,20 @@ LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 `reminders.json` 后并发新增 a/b；每轮两个 200，最终提醒 id 排序必须恰为 `['a','b']`。
 原有六 id 并发与 DELETE/ack 混跑判据继续保留。侧文件并发全套 7/7（连跑 3 次），复盘见
 `postmortem/0047`。
+
+### `U-71` 并发 `/read-position` 更新静默丢失其他会话读位（GitHub #130）✅ 已修（2026-12-08）
+
+**报障形态**：真实 HTTP 并发更新 `a.jsonl` / `b.jsonl` 两个会话读位，两次都 200，但
+`read-positions.json` 最终只保留其中一个；连续五轮交替丢失 a 或 b。
+
+**根因**：`/read-position` 每个请求同步读取整表、在内存合并自己那条、异步原子替换整文件。
+原子 rename 只防半截，不串行化“读旧值 → 合并 → 替换”的事务；并发请求都从空表出发，后写覆盖先写。
+
+**实现**：该缺陷已由 `3620047d` 的生产修复覆盖——读位写动作在
+`withFileLock(读位文件(configDir()))` 内完成读取 → 合并 → 原子写。本次没有新的生产代码改动，
+只补 #130 原样最小场景的专项回归。
+
+**判据与证据**：`packages/server/test/side-file-concurrency.test.ts` 新增：连续 5 轮，每轮删除
+`read-positions.json` 后并发更新 a/b；每轮两个 200，最终 sessions 键必须恰为
+`['a.jsonl','b.jsonl']`。原有六会话并发用例继续保留。侧文件并发全套 8/8（连跑 3 次），
+复盘见 `postmortem/0048`。

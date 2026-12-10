@@ -207,6 +207,27 @@ describe('侧文件并发读改写不丢更新', () => {
     }
   })
 
+  it('★ #130 原样最小场景 ×5：a/b 两个会话并发，每轮读位都保留', async () => {
+    const s = await start()
+    try {
+      const 读位文件 = join(s.cfg, 'read-positions.json')
+      const { rm } = await import('node:fs/promises')
+      for (let round = 0; round < 5; round += 1) {
+        await rm(读位文件, { force: true })
+        const rs = await Promise.all(['a.jsonl', 'b.jsonl'].map((session) => fetch(`${s.base}/read-position`, {
+          method: 'POST',
+          headers: { cookie: s.cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ session, seq: 1, visible: 1 }),
+        })))
+        expect(rs.map((r) => r.status), `第 ${round + 1} 轮两个更新都应 200`).toEqual([200, 200])
+        const raw = JSON.parse(await readFile(读位文件, 'utf8')) as { sessions: Record<string, unknown> }
+        expect(Object.keys(raw.sessions).sort(), `第 ${round + 1} 轮 a/b 读位都必须保留`).toEqual(['a.jsonl', 'b.jsonl'])
+      }
+    } finally {
+      await s.close()
+    }
+  })
+
   it('★ #130 并发 POST /read-position 记不同会话：所有读位都保留', async () => {
     const s = await start()
     try {
