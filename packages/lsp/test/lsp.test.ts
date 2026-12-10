@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { LspStdioClient } from '../src/client.ts'
+import { LspStdioClient, MAX_FRAME_BYTES } from '../src/client.ts'
 import { createLspToolFromManager } from '../src/tools.ts'
 import { createLspAssembly, LspServerManager } from '../src/manager.ts'
 import { DEMO_LSP_SERVER as DEMO_SERVER } from './demo-server.ts'
@@ -176,6 +176,30 @@ describe('lsp 工具四操作（真 demo server）', () => {
   })
 })
 
+const 无分隔符服务 = String.raw`
+function send(msg){ const body = JSON.stringify(msg); process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body) }
+let inbox = ''
+process.stdin.on('data', (c) => { inbox += c.toString('utf8')
+  for (;;) { const m = /\r?\n\r?\n/.exec(inbox); if (!m) return
+    const lm = /content-length\s*:\s*(\d+)/i.exec(inbox.slice(0, m.index)); if (!lm) return
+    const len = Number(lm[1]); const start = m.index + m[0].length
+    if (inbox.length < start + len) return
+    const body = inbox.slice(start, start + len); inbox = inbox.slice(start + len)
+    let msg; try { msg = JSON.parse(body) } catch { continue }
+    if (msg.id !== undefined && msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {} } })
+      // 只说字节、永远不发 CRLFCRLF：未结束前缀曾可无限累积（#135）。
+      const size = Number(process.env.NO_SEP_BYTES)
+      setTimeout(() => {
+        process.stdout.write(Buffer.alloc(size, 0x58))
+        if (process.env.NO_SEP_EXTRA_AFTER === '1') setTimeout(() => process.stdout.write('Y'), 300)
+      }, 20)
+    }
+  } })
+// 延迟退出：若协议违规不在当场 failAll，在飞请求会等到这里才失败。
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500))
+setInterval(() => {}, 1000)`
+
 describe('LSP 单帧上限（2026-10-31）', () => {
   it('★ 声明长度超上限 ⇒ 判坏帧、断开连接（健康变「死了」，不无限攒 Buffer）', async () => {
     const dir = await tempDir()
@@ -193,4 +217,78 @@ describe('LSP 单帧上限（2026-10-31）', () => {
     expect(client.健康.kind, '协议违规后连接必须死（上层才敢重启）').toBe('死了')
     expect(logs.join('\n'), '走既有坏帧通道，不静默').toMatch(/坏帧.*上限/)
   })
+
+  it('★ 未结束前缀：恰好 MAX 仍就绪，多 1 字节即断开；在飞请求立即失败（#135）', async () => {
+    const dir = await tempDir()
+    const logs: string[] = []
+    const client = new LspStdioClient({
+      command: process.execPath,
+      args: ['-e', 无分隔符服务],
+      cwd: dir,
+      env: { NO_SEP_BYTES: String(MAX_FRAME_BYTES), NO_SEP_EXTRA_AFTER: '1' },
+      log: (line) => logs.push(line),
+      timeoutMs: 3_000,
+    })
+    try {
+      await client.open()
+      const 请求起 = Date.now()
+      // 立即挂 then/catch：协议违规会在测试 await 之前拒绝，不能留成未处理 rejection。
+      const 请求 = client.request('textDocument/hover', { textDocument: { uri: 'file:///x/a.ts' }, position: { line: 0, character: 0 } })
+        .then(() => ({ error: undefined as Error | undefined, at: 0 }), (error: Error) => ({ error, at: Date.now() }))
+      await new Promise((r) => setTimeout(r, 200))
+      expect(client.健康.kind, '恰好 MAX 的未结束前缀仍允许继续等（边界是 > 不是 >=）').toBe('就绪')
+      const 线 = Date.now() + 5_000
+      while (client.健康.kind !== '死了' && Date.now() < 线) await new Promise((r) => setTimeout(r, 25))
+      expect(client.健康.kind, '再多 1 字节就必须断开，不能继续「就绪」').toBe('死了')
+      expect(logs.join('\n'), '要走坏帧通道并点名分隔符').toMatch(/坏帧.*分隔符/)
+      const 请求结果 = await 请求
+      expect(请求结果.error, '违规时在飞请求要立即失败，不能陪 child 拖到超时').toBeInstanceOf(Error)
+      expect(请求结果.error?.message).toMatch(/协议违规/)
+      expect(请求结果.at - 请求起, '必须在违规当场失败，不是等 child 延迟退出').toBeLessThan(1000)
+    } finally {
+      client.close()
+    }
+  }, 20_000)
+
+  it('★ 超长帧头也断开（#135：预算不能只管正文）', async () => {
+    const dir = await tempDir()
+    const logs: string[] = []
+    const 超长头服务 = String.raw`
+      function send(msg){ const body = JSON.stringify(msg); process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body) }
+      let inbox = ''
+      process.stdin.on('data', (c) => { inbox += c.toString('utf8')
+        for (;;) { const m = /\r?\n\r?\n/.exec(inbox); if (!m) return
+          const lm = /content-length\s*:\s*(\d+)/i.exec(inbox.slice(0, m.index)); if (!lm) return
+          const len = Number(lm[1]); const start = m.index + m[0].length
+          if (inbox.length < start + len) return
+          const body = inbox.slice(start, start + len); inbox = inbox.slice(start + len)
+          let msg; try { msg = JSON.parse(body) } catch { continue }
+          if (msg.id !== undefined && msg.method === 'initialize') {
+            send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {} } })
+            setTimeout(() => process.stdout.write('Z'.repeat(${String(MAX_FRAME_BYTES)} + 1) + '\r\n\r\n'), 20)
+          }
+        } })
+      setInterval(() => {}, 1000)`
+    const client = new LspStdioClient({
+      command: process.execPath,
+      args: ['-e', 超长头服务],
+      cwd: dir,
+      log: (line) => logs.push(line),
+      timeoutMs: 3_000,
+    })
+    try {
+      await client.open()
+      const 线 = Date.now() + 5_000
+      while (client.健康.kind !== '死了' && Date.now() < 线) await new Promise((r) => setTimeout(r, 25))
+      expect(client.健康.kind, '超长头必须断开').toBe('死了')
+      expect(logs.join('\n')).toMatch(/坏帧.*帧头/)
+      // 等 child 的 exit 事件跑完：通用“子进程退出”原因不许覆盖已经记下的坏帧原因。
+      await new Promise((r) => setTimeout(r, 300))
+      const 健康 = client.健康
+      expect(健康.kind).toBe('死了')
+      if (健康.kind === '死了') expect(健康.原因, '坏帧原因必须保留，不能被 exit 覆盖').toMatch(/坏帧/)
+    } finally {
+      client.close()
+    }
+  }, 20_000)
 })

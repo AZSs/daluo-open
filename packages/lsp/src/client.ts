@@ -239,7 +239,10 @@ export class LspStdioClient {
       // 旧进程可能 300ms 后才真的退（ignore SIGTERM/清理中）。身份不符就当没发生。
       if (this.child !== child) return
       this.opened = false
-      this.退出原因 = code === null || code === undefined ? '子进程退出（信号终止）' : `子进程退出 code=${code}`
+      // 已记录的协议违规原因不能被 exit 的通用原因覆盖（否则健康只剩“子进程退出”）。
+      if (this.退出原因 === undefined) {
+        this.退出原因 = code === null || code === undefined ? '子进程退出（信号终止）' : `子进程退出 code=${code}`
+      }
       /**
        * 在飞的请求随进程一起失败（`G2-59`）。
        *
@@ -349,11 +352,32 @@ export class LspStdioClient {
    * 长度判定与切片都用字节 —— 这也顺带把「一个 UTF-8 字符可能跨 chunk」这件事一并解掉
    * （字符串缓冲在两个 chunk 之间拼接会得到替换字符）。
    */
+  /** 协议违规：记原因、清缓冲、断开当前 child（健康变「死了」，在飞请求随 exit 失败）。 */
+  private protocolViolation(reason: string): void {
+    this.log(`[坏帧] ${reason}——协议违规，断开连接`)
+    this.退出原因 = `坏帧：${reason}`
+    this.buf = Buffer.alloc(0)
+    // 别等在飞请求陪 child 慢慢退：违规当场失败（child 可能无视 SIGTERM）。
+    this.failAll(new Error(`LSP 协议违规：${reason}`))
+    this.child?.kill()
+  }
+
   private onData(chunk: Buffer): void {
     this.buf = this.buf.length === 0 ? chunk : Buffer.concat([this.buf, chunk])
     for (;;) {
       const 分隔 = 头尾分隔(this.buf)
-      if (分隔 === undefined) return
+      if (分隔 === undefined) {
+        // **未结束前缀也要有界**（#135）：没有分隔符就永远进不了 Content-Length 检查，
+        // 外部 server 持续写垃圾能无限撑大 buf。超过上限即协议违规、断开。
+        if (this.buf.length > MAX_FRAME_BYTES) {
+          this.protocolViolation(`未见帧分隔符且缓冲超过 ${MAX_FRAME_BYTES} 字节`)
+        }
+        return
+      }
+      if (分隔.index > MAX_FRAME_BYTES) {
+        this.protocolViolation(`帧头超过 ${MAX_FRAME_BYTES} 字节`)
+        return
+      }
       const head = this.buf.subarray(0, 分隔.index).toString('utf8')
       const lenMatch = /content-length\s*:\s*(\d+)/i.exec(head)
       if (!lenMatch) {
@@ -366,10 +390,7 @@ export class LspStdioClient {
       // 长度本身是脏的，所谓「正文」的边界已经不可信；继续解析只会把后续帧越啃越偏。
       // 走既有坏帧通道（log）+ 让健康变「死了」（上层据此重启），在飞请求随子进程退出一起失败。
       if (!Number.isSafeInteger(len) || len < 0 || len > MAX_FRAME_BYTES) {
-        this.log(`[坏帧] Content-Length 超上限（${len} > ${MAX_FRAME_BYTES} 字节）——协议违规，断开连接`)
-        this.退出原因 = `坏帧：Content-Length ${len} 超上限`
-        this.buf = Buffer.alloc(0)
-        this.child?.kill()
+        this.protocolViolation(`Content-Length 超上限（${len} > ${MAX_FRAME_BYTES} 字节）`)
         return
       }
       const start = 分隔.index + 分隔.长
