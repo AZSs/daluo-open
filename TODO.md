@@ -172,6 +172,7 @@
 | `U-69` | **并发 `/settings` 局部更新互相覆盖**（GitHub #132：theme/fontSize 并发，最终只剩一键） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：所有设置写点统一 `updateSettings`，`withFileLock` 内 load→mutate→save。本提交补 #132 原样最小场景 ×5：每轮删文件后两键并发，仍两键俱在；侧文件并发 6/6；`spec/settings.md`；`postmortem/0046`） |
 | `U-70` | **并发 `/reminders` 新增静默覆盖另一条**（GitHub #131：a/b 并发，最终只剩 a） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：提醒写动作统一 `改提醒`，`withFileLock` 内读整表→改→原子写。本提交补 #131 原样两 id ×5：每轮删文件后并发新增，a/b 都保留；侧文件并发 7/7；`postmortem/0047`） |
 | `U-71` | **并发 `/read-position` 更新静默丢失其他会话读位**（GitHub #130：a/b 并发最终只剩一个） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：读位写动作在 `withFileLock(读位文件)` 内读→改→原子写。本提交补 #130 原样两会话 ×5：每轮删文件后并发 a/b，两个读位都保留；侧文件并发 8/8；`postmortem/0048`） |
+| `U-72` | **并发 workspace rename 同名返回 500 而非 409**（GitHub #129：两个已登记工作区同时改成同名） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `fd52617c`：rename 失败走 `并发写错误`，重读注册表见同名冲突 ⇒ 409 conflict；所有写路由进程内串行。本提交补 #129 原样 ×5：一个 200、一个 409、绝无 500，注册表恰一项占新名；workspace-lifecycle 19/19；`postmortem/0049`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3740,3 +3741,19 @@ LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 `read-positions.json` 后并发更新 a/b；每轮两个 200，最终 sessions 键必须恰为
 `['a.jsonl','b.jsonl']`。原有六会话并发用例继续保留。侧文件并发全套 8/8（连跑 3 次），
 复盘见 `postmortem/0048`。
+
+### `U-72` 并发 workspace rename 同名返回 500 而非 409（GitHub #129）✅ 已修（2026-12-08）
+
+**报障形态**：两个已登记工作区 a/b 并发 `POST /workspaces/rename` 为同一个 title。稳定一条 200，
+另一条 500 `internal`，错误文案是 `WorkspaceLog: workspace/renamed 的 title 已被占用：same`。
+
+**根因**：路由先在请求内存快照上做重名预检查，两个请求都通过；随后锁内第二次 `WorkspaceLog.rename`
+由 fold 正确拒绝，但异常未映射成 conflict，冒到统一兜底成了 500。
+
+**实现**：该缺陷已由 `fd52617c` 的生产修复覆盖——rename/unregister 等写路由进程内串行，写失败统一走
+`并发写错误`：重读最新注册表；若目标消失 ⇒ 404，若 title 被其他项占用 ⇒ 409 `conflict`，
+锁占用等已知错误交给统一分类，未知错误才 500。本次没有新的生产代码改动，只补 #129 原样专项回归。
+
+**判据与证据**：`packages/server/test/workspace-lifecycle.test.ts` 新增 5 轮：每轮先把 a/b 改成各自
+旧名，再并发把两者改成同一新名；必须一个 200、一个 409 且 code=`conflict`，绝无 500；注册表恰有
+一项占新名，失败方保持旧名。workspace-lifecycle 全套 19/19（连跑 3 次），复盘见 `postmortem/0049`。
