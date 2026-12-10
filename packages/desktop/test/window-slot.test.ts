@@ -44,6 +44,68 @@ describe('[AC-45] 窗口槽：分区、顺序、幂等', () => {
     vi.resetModules()
   })
 
+  it('★ #125 窗口构造抛错 ⇒ 注销协议、释放 host，并原样抛出装配错误', async () => {
+    let disposed = 0
+    let unhandled = 0
+    const 原始 = new Error('window construction failed')
+    vi.resetModules()
+    vi.doMock('electron', () => ({
+      session: {
+        fromPartition: () => ({
+          protocol: {
+            handle: () => undefined,
+            unhandle: () => { unhandled += 1 },
+          },
+        }),
+      },
+      BrowserWindow: class {},
+    }))
+    const { 造窗口槽 } = await import('../src/window-slot.ts')
+    await expect(
+      造窗口槽({
+        序号: 77,
+        webDir: '/tmp/ui',
+        资源: { 图标Icns: '', 图标Png: '', preload: '/tmp/preload.cjs' },
+        造host: async () => ({ fetch: async () => new Response('ok'), dispose: async () => { disposed += 1 } }),
+        造窗: () => { throw 原始 },
+      }),
+    ).rejects.toBe(原始)
+    expect(disposed, '装配失败必须回收已创建 host').toBe(1)
+    expect(unhandled, '装配失败必须注销 app:// handler').toBe(1)
+    vi.doUnmock('electron')
+    vi.resetModules()
+  })
+
+  it('★ #125 协议注册抛错 ⇒ 释放 host，不残留半装配资源', async () => {
+    let disposed = 0
+    const 原始 = new Error('protocol handle failed')
+    vi.resetModules()
+    vi.doMock('electron', () => ({
+      session: {
+        fromPartition: () => ({
+          protocol: {
+            handle: () => { throw 原始 },
+            unhandle: () => undefined,
+          },
+        }),
+      },
+      BrowserWindow: class {},
+    }))
+    const { 造窗口槽 } = await import('../src/window-slot.ts')
+    await expect(
+      造窗口槽({
+        序号: 78,
+        webDir: '/tmp/ui',
+        资源: { 图标Icns: '', 图标Png: '', preload: '/tmp/preload.cjs' },
+        造host: async () => ({ fetch: async () => new Response('ok'), dispose: async () => { disposed += 1 } }),
+        造窗: () => ({} as never),
+      }),
+    ).rejects.toBe(原始)
+    expect(disposed, 'handle 抛错也要回收 host').toBe(1)
+    vi.doUnmock('electron')
+    vi.resetModules()
+  })
+
   it('★ `dispose()` 幂等：连调两次，host 只收一次', async () => {
     let 收 = 0
     vi.resetModules()

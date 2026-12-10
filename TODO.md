@@ -176,6 +176,7 @@
 | `U-73` | **POPO 回复投递失败被吞，handleEvent 仍成功**（GitHub #128：sendText 抛错但桥 fulfilled） | P1 | 小 | ✅ 2026-12-08（根因：reply 捕获后只记 lastError；handleEvent 队列 catch 也吞。修法：reply 记录后 rethrow；模型回复投递失败直接上抛，chat/state 错误仍转失败提示；队列 catch 保活但返回原始 rejection。判据：模型回复/ask提示/answer回执/stop回执投递失败都 reject；ask 不清 lastError、answer 保留 pending、ask/answered 抢跑不清待回执、重投答案/命令只补回执不重放副作用、普通消息按 messageId 只补回复不重跑模型、长连接透传 messageId、answer 只删自己的 pending、state.put 失败提示/answer失败提示/stop失败提示都可重投而不重跑副作用、队列不中毒；popo 112/112；`spec/popo-channel.md`；`postmortem/0050`） |
 | `U-74` | **协议握手版本不符后连接与回调未释放**（GitHub #127：ready reject 但 transport.close 0 次） | P1 | 小 | ✅ 2026-12-08（根因：hello 版本不符/hello_error 只 reject 握手，没走致命。修法：两者统一致命终态，且致命幂等；reject 握手、清握手状态、失败在飞、close transport、忽略后续入站；close 幂等。判据：hello_error/裸端错版本 hello 均只 close 一次、握手后断连 fetch 快速 reject、迟到 onError/onClose 不二次 close、hello 与 onClose 同 tick ready 仍 reject；protocol 39/39；`spec/framed-transport.md`；`postmortem/0051`） |
 | `U-75` | **codewave-gateway 并发 toggle 后 stop 返回代理仍运行**（GitHub #126：set(true)+set(false) 后 healthz 200） | P1 | 小 | ✅ 2026-12-08（根因：start/stop 只各自维护 starting/stopping，无共享队列/代次。修法：共用操作队列，调用时立即记录 enabled 最后意图；start 在探测/拉起/等健康每阶段复查，被 stop 覆盖则自收子进程；队列失败不毒化。判据：true+false 必停、false+true 必起，真子进程 healthz；codewave 40/40；README；`postmortem/0052`） |
+| `U-76` | **桌面窗口槽装配失败未注销协议/释放 host**（GitHub #125：造窗抛错后 disposed=0、unhandled=0） | P1 | 小 | ✅ 2026-12-08（根因：host→handle→造窗无失败回滚，返回对象的幂等 dispose 尚未创建。修法：装配段 try/catch，best-effort unhandle + host.dispose，保留原始装配错误；handle 抛错也释放 host。判据：窗口构造/协议注册抛错均回滚并原样抛错；desktop 136/136；`spec/web-desktop-shell.md` AC-45；`postmortem/0053`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3812,3 +3813,21 @@ start 在探测端口、spawn 前、等健康返回后都复查意图；若已�
 ① `set(true)+set(false)` 以最后 false 收敛，两个 Promise 完成后 `/healthz` 必停、行值为 false；
 ② `set(false)+set(true)` 以最后 true 收敛，`/healthz` 必起、行值为 true。
 codewave 全套 40/40（连跑 3 次），README 同步，复盘见 `postmortem/0052`。
+
+### `U-76` 桌面窗口槽装配失败未注销协议/释放 host（GitHub #125）✅ 已修（2026-12-08）
+
+**报障形态**：真实 `造窗口槽()` 注入可观测 host 与抛错窗口工厂。工厂 reject 原始错误，
+但 `host.dispose()` 调用 0 次、`protocol.unhandle('app')` 调用 0 次；失败窗口不可达，host/子进程/协议分区
+handler 仍存活。
+
+**根因**：`造窗口槽()` 在 `造host()` 与 `protocol.handle()` 之后直接构造 BrowserWindow，没有 try/finally；
+窗口构造异常会跳过后续返回对象的 `dispose()`，因为那个对象还根本没创建。
+
+**实现**：host 创建后把协议注册与开窗包进 `try/catch`。失败时 best-effort `unhandle('app')`
+（仅当注册已尝试）并 `await host.dispose()`；清理自身抛错被吞掉，**原始装配错误优先抛出**。
+协议注册本身抛错也走同一回滚，释放已创建 host。
+
+**判据与证据**：`packages/desktop/test/window-slot.test.ts` 两条确定性判据：
+① 造窗抛 `window construction failed` ⇒ 原错误 reject，disposed=1、unhandled=1；
+② `protocol.handle` 抛错 ⇒ 原错误 reject，host 被释放。desktop 全套 136/136（连跑 3 次），
+`spec/web-desktop-shell.md` AC-45 同步，复盘见 `postmortem/0053`。
