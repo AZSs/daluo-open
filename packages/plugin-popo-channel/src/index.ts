@@ -257,7 +257,7 @@ export function apply(ctx: PopoChannelHostContext, config: PopoChannelConfig = {
         config: { ...DEFAULT_LONG_CONNECTION },
         api,
         aesKey: cfg.aesKey,
-        onEvent: (event) => bridge?.handleEvent(event) ?? Promise.resolve(),
+        onEvent: (event, meta) => bridge?.handleEvent(event, meta) ?? Promise.resolve(),
         ...(ctx.logger === undefined ? {} : { logger: ctx.logger }),
         ...(overrides.createSocket === undefined ? {} : { createSocket: overrides.createSocket }),
         ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
