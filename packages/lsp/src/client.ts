@@ -100,6 +100,8 @@ interface DiagWaiter {
 
 export class LspStdioClient {
   private child: ChildProcessWithoutNullStreams | undefined
+  /** 在飞握手：并发 open() 必须等同一份，不能第二个先返回“成功”。 */
+  private opening: Promise<void> | undefined
   private opened = false
   private nextId = 1
   private readonly pending = new Map<number | string, Pending>()
@@ -199,19 +201,43 @@ export class LspStdioClient {
     this.diagWaiters.clear()
   }
 
-  /** 连接 + 握手（幂等）。 */
+  /** 连接 + 握手（幂等；并发调用共享同一在飞握手）。 */
   async open(): Promise<void> {
+    // **顺序要紧**：doOpen 在第一个 await 之前就置 opened=true；若先看 opened，
+    // 第二个并发 open 会在握手完成前直接 resolve（假“就绪”）。
+    if (this.opening !== undefined) return this.opening
     if (this.opened) return
+    let tracked: Promise<void>
+    tracked = this.doOpen().finally(() => {
+      if (this.opening === tracked) this.opening = undefined
+    })
+    this.opening = tracked
+    return tracked
+  }
+
+  private async doOpen(): Promise<void> {
     const child = spawn(this.cfg.command, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
       env: { ...process.env, ...this.cfg.env },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
-    child.stdout.on('data', (d: Buffer) => this.onData(d))
-    child.stderr.on('data', (d: Buffer) => this.log(`[stderr] ${String(d).trimEnd()}`))
-    child.on('error', (err) => this.failAll(new Error(`LSP spawn 失败：${err.message}`)))
+    // 新连接不继承旧连接的半帧；旧 child 的 data 也一律丢掉。
+    this.buf = Buffer.alloc(0)
+    child.stdout.on('data', (d: Buffer) => {
+      if (this.child === child) this.onData(d)
+    })
+    child.stderr.on('data', (d: Buffer) => {
+      if (this.child === child) this.log(`[stderr] ${String(d).trimEnd()}`)
+    })
+    child.on('error', (err) => {
+      if (this.child !== child) return
+      this.failAll(new Error(`LSP spawn 失败：${err.message}`))
+    })
     child.on('exit', (code) => {
+      // **旧 child 的延迟 exit 不许改写新连接状态**：close() 之后立刻 open() 时，
+      // 旧进程可能 300ms 后才真的退（ignore SIGTERM/清理中）。身份不符就当没发生。
+      if (this.child !== child) return
       this.opened = false
       this.退出原因 = code === null || code === undefined ? '子进程退出（信号终止）' : `子进程退出 code=${code}`
       /**
@@ -241,7 +267,9 @@ export class LspStdioClient {
       })
       this.notify('initialized', {})
     } catch (err) {
-      this.close()
+      // 在飞 open 失败时只能关**自己的** child：期间若已 close→open 出新一代，
+      // 无条件 close() 会把新连接一起关掉（并发 open/close 的 P2）。
+      if (this.child === child) this.close()
       throw err
     }
   }
@@ -270,6 +298,8 @@ export class LspStdioClient {
 
   close(): void {
     const child = this.child
+    // 让下一次 open() 能开新连接；旧的 doOpen 若还在飞，凭 child 身份守卫不会误关新一代。
+    this.opening = undefined
     this.child = undefined
     this.opened = false
     if (child && !child.killed) child.kill()
