@@ -786,3 +786,18 @@ deny 且 reason 含「凭据类文件」；字面 `cat ~/.ssh/id_rsa` deny；`se
 **如实登记的既有边界**（这一刀没动它）：read-only 下**跨根的普通文件**用 `cat` 读仍然是 **allow**——
 bash 白名单不判参数路径范围。要不要收这一档是产品决定（收了会让「读兄弟仓的 README」也要审批）；
 本刀只收凭据那一类。判据里那条阳性对照就是这条边界的钉子——**改它就会红，提醒这是一次策略变更**。
+
+## 演进：policy check 加载真实 permission.rules（GitHub #119）
+
+**问题**：`daluo policy check` 文档承诺与真实会话同一份装配，但只传 cwd/profile/skill roots；
+settings 里的 `permission.rules` 完全没读。`deny bash prefix=rm` 下预检对 `rm -rf /tmp/x` 答「放行」，
+真会话会拒。
+
+**修法**：预检通过 `globalSettingsFile(configHome ?? userConfigDir(env), { create:false })` +
+`loadSettingsForProject(file,cwd)` 读与真实会话相同的设置，再用 `解析权限规则` 得到规则；同时把
+`permission.readRoots` 与 `permission.readOnlyPrograms` 一并交给 `createPolicy`。只读：不创建配置目录、
+不写设置。项目级 `permission.rules` 仍按设置作用域规则被忽略（安全面不给仓库覆盖）。
+
+**判据**：直接调用与真 CLI（隔离 HOME/XDG）两臂：settings 写 deny rule 后
+`policy check 'rm -rf /tmp/x' --profile danger-full` 必须「拒绝/命中你的权限规则」；CLI 全套 1931/1931。
+复盘见 `postmortem/0059`。

@@ -81,6 +81,7 @@ describe('读项目env（issue #54）', () => {
     expect(结果.env.DALUO_LLM_MODEL, '其余键照旧').toBe('m')
     expect(报.join('\n')).toContain('已被忽略')
     expect(报.join('\n')).toContain('网络暴露')
+    expect(报.join('\n'), '告警文案不能混入杂散引号').not.toContain("、'MCP")
   })
 })
 

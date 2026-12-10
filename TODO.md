@@ -182,6 +182,7 @@
 | `U-79` | **Web 对话页没有工作区切换入口，服务端 workspace API 不可达**（GitHub #122：只有桌面桥与空态 EnvBar） | P1 | 小 | ✅ 2026-12-08（修法：Sidebar 加 WorkspacePicker；/workspaces 列登记项、POST /workspace 切根、成功回首页清旧 session、409/越界原话常驻且失败收菜单、目录不存在/当前项/忙碌禁用；WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页；加载失败也清列表/收菜单/显示原话；SSR+动作注入判据；web 398/398；build 成功；`spec/web-ui.md` 决策 75；`postmortem/0056`） |
 | `U-80` | **远程 host 就绪可被挂起 /health 拖过 10s 截止**（GitHub #121：fetch 无单次超时） | P1 | 小 | ✅ 2026-12-08（根因：默认等就绪只查 Date.now，单次 fetch 无 abort。修法：每次探测 AbortSignal，超时 min(1s,剩余预算)；总预算默认 10s；失败 SIGKILL 隧道。判据：挂起 /health 300ms 内失败并 SIGKILL；/health 过但 /auth 挂起也在同预算内失败并 SIGKILL；非 2xx 响应体 cancel；desktop 141/141；`spec/web-desktop-shell.md` AC-46；`postmortem/0057`） |
 | `U-81` | **并发 /chat 绕过 maxConcurrentRuns**（GitHub #120：先数 running 后 runs.start，双请求超限） | P1 | 小 | ✅ 2026-12-08（根因：准入检查与登记非原子。修法：createRunAdmission 同步 running+reserved 判定/占位；读 body 前 acquire，runs.start 后释放预留，早退/异常 finally 释放。判据：两请求同时到达上限1 恰好一 200 一 429；400 早退释放槽；server 697/697；`spec/web-concurrency.md`；`postmortem/0058`） |
+| `U-82` | **policy check 忽略 settings 的 permission.rules**（GitHub #119：真实会话拒、预检放行） | P1 | 小 | ✅ 2026-12-08（根因：预检没读设置/没传 rules。修法：globalSettingsFile+loadSettingsForProject，解析 rules/readRoots/readOnlyPrograms 传 createPolicy；只读不建目录。判据：直接调用+真 CLI XDG 隔离 deny rule 必拒；CLI 1934/1934；`spec/policy-history.md`；`postmortem/0059`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3928,3 +3929,22 @@ finally 释放。`max=0` 仍显式不限。
 ② 坏 JSON 400 早退后，下一条 `/chat` 仍能抢到槽（预留不泄漏）；
 ③ `createRunAdmission` 同步占位/满了拒/release 后再占。server 全套 697/697（连跑 3 次），
 `spec/web-concurrency.md` 同步，复盘见 `postmortem/0058`。
+
+### `U-82` policy check 忽略配置的 permission.rules（GitHub #119）✅ 已修（2026-12-08）
+
+**报障形态**：隔离 XDG settings 写 `permission.rules: [{action:'deny',tool:'bash',prefix:'rm'}]`，
+`daluo policy check "rm -rf /tmp/x" --profile danger-full` 仍答「放行」；真实会话会拒。
+
+**根因**：`policy-check.ts` 构造 `createPolicy` 时只传 cwd/profile/skill roots，从未加载 settings，
+也没把 `permission.rules` 传给 policy；文档“与真实会话同一份装配”与实现不符。
+
+**实现**：通过 `globalSettingsFile(configHome ?? userConfigDir(env), { create:false })` +
+`loadSettingsForProject(file,cwd)` 读与真实会话相同的用户/项目设置；用 `解析权限规则` 得到规则，
+并把规则、`permission.readRoots`、`permission.readOnlyPrograms` 一并传给 `createPolicy`。
+预检仍只读：不创建目录、不写设置；项目级 `permission.rules` 按既有作用域规则忽略。
+
+**判据与证据**：`packages/cli/test/policy-check.test.ts` 两臂：
+① 直接调用，settings deny `rm` ⇒ 危险档仍「拒绝」且理由含「命中你的权限规则」；
+② 真 CLI 入口，隔离 `HOME`/`XDG_CONFIG_HOME` 后同一 settings 同样拒绝；③ 项目 `.env` 的档位生效；
+④ `readOnlyPrograms` 与 `readRoots` 正负对照；⑤ 预检不创建 configHome/.daluo。CLI 全套 1934/1934
+（连跑 3 次），`spec/policy-history.md` 留档，复盘见 `postmortem/0059`。
