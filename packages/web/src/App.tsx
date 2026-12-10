@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { archiveSession, deleteSession, fetchSessions, forkSession, interruptSession, renameSession, setSessionLabels, setSessionOrder, switchWorkspace, type SessionGroupInfo, type SessionRow, type ThreadImageData } from './api.ts'
 import { createSession, sendPrompt } from './chatSendApi.ts'
 import { 发送首句 } from './emptySessionSend.ts'
-import { 取桌面桥 } from './desktopBridge.ts'
 import { ackReminder, fetchReminders, type ReminderData } from './api.ts'
 import { 首个待提醒 } from './reminderBanner.ts'
 import { ReminderBanner } from './components/ReminderBanner.tsx'
@@ -223,22 +222,6 @@ export function App() {
     setActiveName(null)
     setTitle('新会话')
     history.replaceState(null, '', '/')
-  }
-
-  // 桌面桥只在 Electron 壳里存在（浏览器里是 null）——按钮与动作都跟着它走，Web 端零变化。
-  const 桌面 = 取桌面桥(typeof window === 'undefined' ? undefined : window)
-
-  /** 桌面独有：系统目录选择器选工作区，选完切根并重载（与跨工作区点会话同一条收尾）。 */
-  const openFolder = (): void => {
-    if (桌面 === null) return
-    setSendError(null)
-    void 桌面.pickDirectory()
-      .then(async (目录) => {
-        if (目录 === null) return
-        await switchWorkspace(目录)
-        location.href = '/'
-      })
-      .catch((error: unknown) => { setSendError(error instanceof Error ? error.message : String(error)) })
   }
 
   const select = (row: SessionRow): void => {

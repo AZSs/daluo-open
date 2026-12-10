@@ -4,6 +4,7 @@ import { openExternal } from '../api.ts'
 import { 取桌面桥 } from '../desktopBridge.ts'
 import { fetchWorkspaceInfo, switchWorkspace } from '../envApi.ts'
 import { Icon } from '../icons.tsx'
+import { 回到首页 } from '../workspaceNavigation.ts'
 
 /**
  * **桌面端自绘标题栏**（模块 23 帧 11）：只在 macOS 桌面壳里渲染。
@@ -46,8 +47,8 @@ export function TitleBar() {
     set忙(true)
     try {
       await switchWorkspace(选中)
-      // 装配按工作区根重建（与 `EnvBar` 的切根同一条路）：不重载就会留着旧的会话列表/文件树。
-      window.location.reload()
+      // 装配按工作区根重建（与 `EnvBar` 的切根同一条路）；回首页清掉旧根里的 ?session=。
+      回到首页()
     } catch (error) {
       set提示(error instanceof Error ? error.message : String(error))
       set忙(false)
