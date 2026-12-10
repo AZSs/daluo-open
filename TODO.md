@@ -166,6 +166,7 @@
 | `U-63` | **terminal closed session send 仍等满 timeout**（GitHub #138：dispose 后 send 等 400ms/30s 才报 session_exit） | P1 | 小 | ✅ 2026-12-08（由 #139 的 `be9721ee` 一并修复：send 在创建等待前检查 `closed`/`state!=running`，立即返回 session_exit；`waitForPrompt` 同样快返。判据：真实模块复现 elapsed=0、sessionStatus=exited；显式 400ms 与缺省 timeout 两次 send 均 <100ms；terminal 63/63；`spec/web-terminal.md`；`postmortem/0040`） |
 | `U-64` | **rawSnapshotMaxBytes 用 UTF-16 slice 导致 emoji 快照超限/切代理对**（GitHub #137：128 字节上限实测 248 字节） | P1 | 小 | ✅ 2026-12-08（根因：`ingestRaw` 用 `rawBuffer.slice(-max)`，单位是 UTF-16 code unit。修法：`trimRawSnapshot` 在 UTF-8 字节空间取尾、跳过续字节，保留换行后起留；`ingestRaw` 只用它。判据：max=0..20、恰等上限、换行起点、非整数/NaN、孤立代理；真 PTY 300 emoji <=128 字节；terminal 65/65；`spec/web-terminal.md`；`postmortem/0041`） |
 | `U-65` | **LSP close→open 后旧 child 延迟 exit 把新连接标死**（GitHub #136：健康从就绪变死了） | P1 | 小 | ✅ 2026-12-08（根因：每个 child 的 exit/error/data 回调无身份检查，旧 exit 写共享 opened/退出原因并 failAll。修法：所有 child 回调先 `this.child===child`，旧事件忽略；open 清 buf。判据：真 stdio server SIGTERM 延迟300ms+写半帧，旧 exit 后仍就绪且新 request 可兑现；旧 stdout 半帧不污染、重开清旧半帧、第一代 open 失败只关自己、并发 open 共享在飞握手；lsp 62/62；`spec/c3-lsp.md`；`postmortem/0042`） |
+| `U-66` | **LSP 未结束帧前缀绕过 MAX_FRAME_BYTES 无界积累**（GitHub #135：20MiB 无分隔符仍健康就绪） | P1 | 小 | ✅ 2026-12-08（根因：`onData` 找不到分隔符直接 return，未结束头部/垃圾流不进长度检查。修法：无分隔符且 buf>MAX、头部分隔符 index>MAX 都 `protocolViolation`（清 buf/kill/健康死了）；声明长度超限复用同 helper。判据：真 stdio 恰好 MAX 仍就绪、+1 字节断开、在飞请求当场失败、超长头断开且 exit 后保留坏帧原因；lsp 64/64；`spec/c3-lsp.md`；`postmortem/0043`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3624,3 +3625,21 @@ terminal 全套 65/65，`spec/web-terminal.md` 同步，复盘见 `postmortem/00
 新连接 request 仍兑现。另有用例先让第一代 child 留下永不完整的帧，重开必须清 buf 后仍能握手+请求；
 第一代握手卡住并发重开时，第一代失败不得关掉第二代；并发两次 open 必须等同一握手。
 LSP 全套 62/62（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0042`。
+
+### `U-66` LSP 未结束帧前缀绕过 MAX_FRAME_BYTES（GitHub #135）✅ 已修（2026-12-08）
+
+**报障形态**：真实 stdio server 完成 initialize 后写 20MiB 的 `X`，从不发送 `\r\n\r\n`。
+客户端健康仍「就绪」，内部缓冲达到 20,971,520 字节，超过 `MAX_FRAME_BYTES = 16MiB`。
+
+**根因**：`onData()` 先找帧分隔符，找不到就直接 `return`。`Content-Length` 的 `MAX_FRAME_BYTES` 检查
+只在已经识别出合法帧头之后才执行，因此未结束前缀/垃圾流不经过任何预算判断，可以无限 `Buffer.concat`。
+超长帧头本身也没有上限。
+
+**实现**：新增 `protocolViolation(reason)`：记坏帧日志、写入退出原因、清空 `buf`、kill 当前 child。
+`onData` 在两种情况下调用它：① 找不到分隔符且 `buf.length > MAX_FRAME_BYTES`；② 分隔符 index 本身
+超过 `MAX_FRAME_BYTES`。原有 Content-Length 超限分支也复用同一 helper，行为统一。
+
+**判据与证据**：`packages/lsp/test/lsp.test.ts` 新增真实 stdio server：initialize 后先写恰好
+`MAX_FRAME_BYTES` 的 `X`（仍就绪），300ms 后再多 1 字节且永不发分隔符 ⇒ 健康变「死了」、日志含
+“坏帧…分隔符”、在飞请求当场以“协议违规”失败（server 延迟 1.5s 退出，排除等 exit）。另有超长帧头用例，并等 exit 后断言健康原因仍是“坏帧”。
+LSP 全套 64/64（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0043`。

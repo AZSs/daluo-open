@@ -4,7 +4,7 @@
 
 ## 决策
 
-1. `lsp/client.ts` LspStdioClient：镜像 mcp/client.ts（spawn + 按 id 配对 + 单写口 + 超时 + close kill），但**分帧 = Content-Length 头 + 定长正文**（LSP，不同于 MCP newline-delimited）。initialize/initialized 握手；通知处理 `textDocument/publishDiagnostics` → onDiagnostics 回调。
+1. `lsp/client.ts` LspStdioClient：镜像 mcp/client.ts（spawn + 按 id 配对 + 单写口 + 超时 + close kill），但**分帧 = Content-Length 头 + 定长正文**（LSP，不同于 MCP newline-delimited）。initialize/initialized 握手；通知处理 `textDocument/publishDiagnostics` → onDiagnostics；未结束前缀/超长头也受 `MAX_FRAME_BYTES` 断开（#135）。
 2. `lsp/tools.ts` `lsp` 工具（演进2 后为 `createLspToolFromManager(manager)`）：单 `lsp` 工具、operation 判别联合、position 入参（path/line/character 1 基 → LSP 0 基）。v1 四操作：
    documentSymbol / goToDefinition / findReferences / hover。**调用前 syncText（读全量文件喂 didOpen/didChange）**——复刻 claudecode LSPTool openFile，server 无需磁盘监听。
 3. server 生命周期：按 (路径扩展名匹配的 config) 懒 spawn 一次、会话内复用 handle；无匹配/未配置 → 清晰 error（对齐参考「No LSP server available for file type」）。一次会话每 (语言, config) 一进程。
@@ -13,7 +13,7 @@
 
 ## 演进：write/edit 后置 diagnostics 注入（2026-09-09）
 
-> 已迁出：见 `c3-lsp-history.md`。
+> 迁出见 `c3-lsp-history.md`。
 
 ## Testing / 真用判据
 
@@ -26,7 +26,7 @@
 
 ## 演进：配置字段**真的生效** + 诊断**超时/失败要如实标注**（2026-10-14，`G2-60` + `G2-58`）
 
-> 已迁出：见 `c3-lsp-history.md`。
+> 迁出见 `c3-lsp-history.md`。
 
 ## 拆分线（留内核的三样，各有理由）
 
@@ -78,7 +78,7 @@ core 公开面 4 个 LSP 符号（`LspServerConfig`/`parseLspServersEnv`/`create
 
 ## 演进：正文为合法 JSON 标量的帧不再崩整个 run（2026-11-16，issue #39）
 
-> 已迁出：见 `c3-lsp-history.md`。
+> 迁出见 `c3-lsp-history.md`。
 
 ## 演进：旧 child 延迟 exit 不污染重开（#136）
 
