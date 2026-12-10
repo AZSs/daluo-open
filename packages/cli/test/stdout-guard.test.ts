@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { STDOUT_GUARD_MARK, installStdoutGuard, isJsonObjectLine } from '../src/stdout-guard.ts'
+import { STDOUT_GUARD_MARK, installStdoutGuard, installStdoutQuarantine, isJsonObjectLine } from '../src/stdout-guard.ts'
 
 /**
  * **stdout 卫生守卫的判据**（spec/cli-stdout-guard.md）。
@@ -14,12 +14,17 @@ import { STDOUT_GUARD_MARK, installStdoutGuard, isJsonObjectLine } from '../src/
  */
 
 /** 只实现守卫真正用到的那一个方法。 */
-function fakeStream(): { stream: { write(chunk: string): boolean }; text: () => string } {
+function fakeStream(): {
+  stream: { write(chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean }
+  text: () => string
+} {
   const chunks: string[] = []
   return {
     stream: {
-      write(chunk: string): boolean {
+      write(chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
         chunks.push(String(chunk))
+        const cb = typeof encoding === 'function' ? encoding : callback
+        if (cb) process.nextTick(() => cb())
         return true
       },
     },
@@ -50,6 +55,25 @@ describe('isJsonObjectLine：只有 JSON **对象**算合法行', () => {
     // 半截 JSON 也是非 JSON
     expect(isJsonObjectLine('{"a":')).toBe(false)
     expect(isJsonObjectLine('依赖库日志')).toBe(false)
+  })
+})
+
+describe('installStdoutQuarantine：整段文档隔离', () => {
+  it('★ write 的 callback 必须异步兑现（不能把 SDK 写挂住）', async () => {
+    const out = fakeStream()
+    const err = fakeStream()
+    const guard = installStdoutQuarantine({ stdout: out.stream, stderr: err.stream })
+    let 回调 = false
+    await new Promise<void>((resolve) => {
+      out.stream.write('hello\n', () => {
+        回调 = true
+        resolve()
+      })
+    })
+    expect(回调).toBe(true)
+    expect(out.text(), '隔离期间 stdout 一个字节都不收').toBe('')
+    expect(err.text()).toBe(`${STDOUT_GUARD_MARK} hello\n`)
+    guard.uninstall()
   })
 })
 

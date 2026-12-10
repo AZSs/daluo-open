@@ -167,6 +167,7 @@
 | `U-64` | **rawSnapshotMaxBytes 用 UTF-16 slice 导致 emoji 快照超限/切代理对**（GitHub #137：128 字节上限实测 248 字节） | P1 | 小 | ✅ 2026-12-08（根因：`ingestRaw` 用 `rawBuffer.slice(-max)`，单位是 UTF-16 code unit。修法：`trimRawSnapshot` 在 UTF-8 字节空间取尾、跳过续字节，保留换行后起留；`ingestRaw` 只用它。判据：max=0..20、恰等上限、换行起点、非整数/NaN、孤立代理；真 PTY 300 emoji <=128 字节；terminal 65/65；`spec/web-terminal.md`；`postmortem/0041`） |
 | `U-65` | **LSP close→open 后旧 child 延迟 exit 把新连接标死**（GitHub #136：健康从就绪变死了） | P1 | 小 | ✅ 2026-12-08（根因：每个 child 的 exit/error/data 回调无身份检查，旧 exit 写共享 opened/退出原因并 failAll。修法：所有 child 回调先 `this.child===child`，旧事件忽略；open 清 buf。判据：真 stdio server SIGTERM 延迟300ms+写半帧，旧 exit 后仍就绪且新 request 可兑现；旧 stdout 半帧不污染、重开清旧半帧、第一代 open 失败只关自己、并发 open 共享在飞握手；lsp 62/62；`spec/c3-lsp.md`；`postmortem/0042`） |
 | `U-66` | **LSP 未结束帧前缀绕过 MAX_FRAME_BYTES 无界积累**（GitHub #135：20MiB 无分隔符仍健康就绪） | P1 | 小 | ✅ 2026-12-08（根因：`onData` 找不到分隔符直接 return，未结束头部/垃圾流不进长度检查。修法：无分隔符且 buf>MAX、头部分隔符 index>MAX 都 `protocolViolation`（清 buf/kill/健康死了）；声明长度超限复用同 helper。判据：真 stdio 恰好 MAX 仍就绪、+1 字节断开、在飞请求当场失败、超长头断开且 exit 后保留坏帧原因；lsp 64/64；`spec/c3-lsp.md`；`postmortem/0043`） |
+| `U-67` | **`tools --json` stdout 被飞书 SDK/插件日志污染**（GitHub #134：JSON 前后出现 `[info]`，整体不可解析） | P1 | 小 | ✅ 2026-12-08（根因：tools 分支未隔离 stdout，SDK 直写；逐行 guard 不适合多行文档。修法：`--json` 期间 `installStdoutQuarantine` 全改道 stderr 并保持到进程结束，JSON 内存收集后用安装前原始 write 一次写回，输出单行；write 的 encoding/callback 透传。判据：真 CLI 探针插件写普通/JSON形日志 + beforeExit 延迟日志 ⇒ stdout 可整体 JSON.parse 且无噪声，stderr 有全部噪声；CLI 相关 17/17；`spec/cli-stdout-guard.md`；`postmortem/0044`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3643,3 +3644,23 @@ LSP 全套 62/62（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 `MAX_FRAME_BYTES` 的 `X`（仍就绪），300ms 后再多 1 字节且永不发分隔符 ⇒ 健康变「死了」、日志含
 “坏帧…分隔符”、在飞请求当场以“协议违规”失败（server 延迟 1.5s 退出，排除等 exit）。另有超长帧头用例，并等 exit 后断言健康原因仍是“坏帧”。
 LSP 全套 64/64（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmortem/0043`。
+
+### `U-67` `tools --json` stdout 被飞书 SDK/插件日志污染（GitHub #134）✅ 已修（2026-12-08）
+
+**报障形态**：`node packages/cli/src/run.ts tools --json` 的 stdout 前后夹着
+`[info]: [ 'event-dispatch is ready' ]` / `[info]: [ '[ws]', 'ws client ready' ]`，整段无法 `JSON.parse`；
+插件装载状态本身走 stderr，但 SDK 直写 stdout。
+
+**根因**：`run.ts` 的 `tools` 分支没有安装任何 stdout 隔离；`tools.ts` 又用 pretty 多行 JSON，
+不能直接套用 `run` 的逐行 guard（每行单独不是合法 JSON 文档）。
+
+**实现**：新增 `installStdoutQuarantine`：隔离期间 `process.stdout.write` **全部**改道 stderr，并透传
+encoding/callback（异步触发回调，避免 SDK 挂起）。`tools --json` 把 JSON 先在内存收集，用**安装隔离前**
+捕获的原始 write 一次性写回；成功后隔离**保持到进程结束**，所以 JSON 之后的异步 SDK 日志也进 stderr。
+JSON 输出改为单行紧凑格式。这样连“看起来像 JSON 对象”的日志也只能进 stderr。
+
+**判据与证据**：新增真 CLI e2e：探针插件在 `apply` 里同时 `console.log` 普通日志和
+`process.stdout.write(JSON.stringify(...))` 假 JSON 日志；另用 NODE_OPTIONS 预载 beforeExit fixture
+在 JSON 写完后再写两类延迟日志。`tools --json` 返回 0，stdout 可整体 `JSON.parse`、含 `probe_tool`，
+不含同步/延迟噪声；噪声全部出现在 stderr。CLI 相关面 17/17，
+`spec/cli-stdout-guard.md` 同步，复盘见 `postmortem/0044`。

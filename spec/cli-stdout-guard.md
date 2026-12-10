@@ -53,7 +53,7 @@
 | 装在哪 | `run.ts` 解析出 `structured` 之后**立刻**（`run.ts:216` 的 `isStructuredFormat` 判定处） |
 | 包住谁 | **只有** `process.stdout.write`；**不碰** `process.stderr` |
 | 什么时候卸 | `run.ts` 的 `finally` 里 `uninstall()`（还原成原函数） |
-| 适用范围 | **只有 `daluo run`**。`ls`/`usage`/`chat`/`tui`/`serve`/`mcp` 等子命令不装（它们不是"stdout 只有 JSON"的面） |
+| 适用范围 | `daluo run` 结构化档；`tools --json` 用整段隔离（stdout 全改道，结束后一次写回）。其余子命令不装 |
 
 守卫**不改变** `text` 档、不改变 stderr、不改变退出码——它是**一层的、单出口的**改造。
 
