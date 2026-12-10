@@ -175,6 +175,7 @@
 | `U-72` | **并发 workspace rename 同名返回 500 而非 409**（GitHub #129：两个已登记工作区同时改成同名） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `fd52617c`：rename 失败走 `并发写错误`，重读注册表见同名冲突 ⇒ 409 conflict；所有写路由进程内串行。本提交补 #129 原样 ×5：一个 200、一个 409、绝无 500，注册表恰一项占新名；workspace-lifecycle 19/19；`postmortem/0049`） |
 | `U-73` | **POPO 回复投递失败被吞，handleEvent 仍成功**（GitHub #128：sendText 抛错但桥 fulfilled） | P1 | 小 | ✅ 2026-12-08（根因：reply 捕获后只记 lastError；handleEvent 队列 catch 也吞。修法：reply 记录后 rethrow；模型回复投递失败直接上抛，chat/state 错误仍转失败提示；队列 catch 保活但返回原始 rejection。判据：模型回复/ask提示/answer回执/stop回执投递失败都 reject；ask 不清 lastError、answer 保留 pending、ask/answered 抢跑不清待回执、重投答案/命令只补回执不重放副作用、普通消息按 messageId 只补回复不重跑模型、长连接透传 messageId、answer 只删自己的 pending、state.put 失败提示/answer失败提示/stop失败提示都可重投而不重跑副作用、队列不中毒；popo 112/112；`spec/popo-channel.md`；`postmortem/0050`） |
 | `U-74` | **协议握手版本不符后连接与回调未释放**（GitHub #127：ready reject 但 transport.close 0 次） | P1 | 小 | ✅ 2026-12-08（根因：hello 版本不符/hello_error 只 reject 握手，没走致命。修法：两者统一致命终态，且致命幂等；reject 握手、清握手状态、失败在飞、close transport、忽略后续入站；close 幂等。判据：hello_error/裸端错版本 hello 均只 close 一次、握手后断连 fetch 快速 reject、迟到 onError/onClose 不二次 close、hello 与 onClose 同 tick ready 仍 reject；protocol 39/39；`spec/framed-transport.md`；`postmortem/0051`） |
+| `U-75` | **codewave-gateway 并发 toggle 后 stop 返回代理仍运行**（GitHub #126：set(true)+set(false) 后 healthz 200） | P1 | 小 | ✅ 2026-12-08（根因：start/stop 只各自维护 starting/stopping，无共享队列/代次。修法：共用操作队列，调用时立即记录 enabled 最后意图；start 在探测/拉起/等健康每阶段复查，被 stop 覆盖则自收子进程；队列失败不毒化。判据：true+false 必停、false+true 必起，真子进程 healthz；codewave 40/40；README；`postmortem/0052`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3793,3 +3794,21 @@ resolver、失败并清空在飞请求、关闭 transport。`收字节` 在已�
 ① 载体回 `hello_error` ⇒ ready reject、transport 只 close 一次、后续 fetch 不再到达载体；
 ② 裸端在握手期直接回错版本 `hello` ⇒ 同样 close 一次，之后自行 `close()` 幂等。
 protocol 全套 39/39（连跑 3 次），`spec/framed-transport.md` 同步，复盘见 `postmortem/0051`。
+
+### `U-75` codewave-gateway 并发 toggle 后 stop 返回代理仍运行（GitHub #126）✅ 已修（2026-12-08）
+
+**报障形态**：真实 Cordis 插件与设置行入口，`set(false)` 后并发 `set(true)` / `set(false)`；
+两个 Promise 都 fulfilled，但 150ms 后 `/healthz` 仍 200，设置行最终意图与实际进程不一致。
+
+**根因**：`start()` 与 `stop()` 分别维护 `starting` / `stopping`，没有共享操作队列或代次。
+`start()` 在等健康时，`stop()` 可先清空 child 并返回；随后 start 仍把状态标成 running，
+或并发重新拉起子进程。
+
+**实现**：`start/stop` 共用一条串行操作队列；调用时立即记录 `enabled` 作为最后意图。
+start 在探测端口、spawn 前、等健康返回后都复查意图；若已被 stop 覆盖，自行 TERM/KILL 收掉刚拉起的
+子进程。stop 入队后负责最终杀 child 并回 idle；队列用成功/失败都继续的 settled 链，单次失败不毒化后续。
+
+**判据与证据**：`packages/plugin-codewave-gateway/test/plugin.test.ts` 新增真实子进程并发判据：
+① `set(true)+set(false)` 以最后 false 收敛，两个 Promise 完成后 `/healthz` 必停、行值为 false；
+② `set(false)+set(true)` 以最后 true 收敛，`/healthz` 必起、行值为 true。
+codewave 全套 40/40（连跑 3 次），README 同步，复盘见 `postmortem/0052`。
