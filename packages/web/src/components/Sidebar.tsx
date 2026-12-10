@@ -6,6 +6,7 @@ import { labelsToRows, rowsToLabels, type LabelRow } from '../sessionAdmin.ts'
 import { fetchAllWorkspaceSearch, type SearchHitData } from '../searchApi.ts'
 import { 存偏好, 读偏好, 整理会话, type 分组方式, type 排序方式, type 筛选方式, type 视图偏好 } from '../sidebarView.ts'
 import { groupRecent, rowTime } from '../time.ts'
+import { WorkspacePicker } from './WorkspacePicker.tsx'
 
 interface SidebarProps {
   readonly groups: readonly SessionGroupInfo[]
@@ -268,6 +269,8 @@ export function Sidebar({ groups, activeName, loading, loadError, onNewChat, onS
           <Icon name="sidebar" />
         </button>
       </div>
+
+      <WorkspacePicker activeName={groups.find((group) => group.active)?.name ?? '工作区'} />
 
       <button className="new-chat" data-dsh-part="new-session" onClick={onNewChat}>
         <Icon name="plus" className="sm" />

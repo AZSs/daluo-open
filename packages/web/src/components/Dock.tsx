@@ -7,6 +7,7 @@ import { 用外点与Esc关闭 } from '../useDismissPopover.ts'
 import { fetchGitFacts, openExternal, type GitFacts } from '../api.ts'
 import { 取桌面桥 } from '../desktopBridge.ts'
 import { switchWorkspace } from '../envApi.ts'
+import { 回到首页 } from '../workspaceNavigation.ts'
 import {
   保存浮出,
   保存浮出固定,
@@ -220,7 +221,7 @@ function DockStart({
     if (选中 === null) return
     try {
       await switchWorkspace(选中)
-      window.location.reload()
+      回到首页()
     } catch (error) {
       set桌面错误(error instanceof Error ? error.message : String(error))
     }

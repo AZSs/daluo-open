@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { fetchGitFacts } from '../api.ts'
 import { 取桌面桥 } from '../desktopBridge.ts'
 import { 目录选择被拒原因 } from '../remoteWindow.ts'
+import { 回到首页 } from '../workspaceNavigation.ts'
 import {
   checkoutBranch,
   fetchGitBranches,
@@ -96,7 +97,7 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
     set错误(null)
     try {
       await switchWorkspace(root)
-      location.reload()
+      回到首页()
     } catch (error) {
       set错误(错误文本(error))
     } finally {
@@ -119,7 +120,7 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
       const 目录 = await 桌面.pickDirectory()
       if (目录 === null) return
       await switchWorkspace(目录)
-      location.reload()
+      回到首页()
     } catch (error) {
       set错误(错误文本(error))
     } finally {

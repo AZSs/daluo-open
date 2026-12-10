@@ -179,6 +179,7 @@
 | `U-76` | **桌面窗口槽装配失败未注销协议/释放 host**（GitHub #125：造窗抛错后 disposed=0、unhandled=0） | P1 | 小 | ✅ 2026-12-08（根因：host→handle→造窗无失败回滚，返回对象的幂等 dispose 尚未创建。修法：装配段 try/catch，best-effort unhandle + host.dispose，保留原始装配错误；handle 抛错也释放 host。判据：窗口构造/协议注册抛错均回滚并原样抛错；desktop 136/136；`spec/web-desktop-shell.md` AC-45；`postmortem/0053`） |
 | `U-77` | **跨 TeamService 实例并发更新绕过任务 CAS，重复操作谎报成功**（GitHub #124：同 revision claim 双 fulfilled） | P1 | 中 | ✅ 2026-12-08（根因：serialize 只串行单实例 writeChain，跨实例读旧投影。修法：只用 withLogLock(log.file) 做跨实例读改写；删实例 writeChain；makeAnnotator 同用该锁包 nextSeq+append，统一写入锁顺序。判据：两实例同 revision claim 一成一 STALE、第二实例无 append；外部持锁时锁内 sendMessage 不死锁；team 351/351；`agent-team-history.md`；`postmortem/0054`） |
 | `U-78` | **并发会话切权限档串台，read-only 会话可被另一会话升档后写文件**（GitHub #123：进程级 effectiveProfile） | P0 | 中 | ✅ 2026-12-08（根因：server 单例 effectiveProfile+external set，chat 读全局。修法：AsyncLocalStorage 请求级档，/chat 恢复本会话日志后 enterWith；现档读上下文??启动档；/session-profile 只写事件。判据：A 等 LLM 时 B 升 danger-full 并发跑，B 必写 proof-b、A 仍不能写 proof-a 且无升档事件；/team/wake 真 HTTP 正反两臂（只读不写、全权写）；server 694/694；`spec/policy.md`；`postmortem/0055`） |
+| `U-79` | **Web 对话页没有工作区切换入口，服务端 workspace API 不可达**（GitHub #122：只有桌面桥与空态 EnvBar） | P1 | 小 | ✅ 2026-12-08（修法：Sidebar 加 WorkspacePicker；/workspaces 列登记项、POST /workspace 切根、成功回首页清旧 session、409/越界原话常驻且失败收菜单、目录不存在/当前项/忙碌禁用；WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页；加载失败也清列表/收菜单/显示原话；SSR+动作注入判据；web 398/398；build 成功；`spec/web-ui.md` 决策 75；`postmortem/0056`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3871,3 +3872,21 @@ A 在 LLM 边界暂停时 B 升到 danger-full 并发跑，B 的 bash 必须真�
 必须仍被 read-only 拦住、`proof-a` 不存在，且 A 日志没有 `policy/profile` 升档事件。
 `packages/server/test/team-panel.test.ts` 钉住 `/team/wake` 接线顺序；`team-chat.test.ts` 另以真 HTTP
 正反两臂验证唤醒成员确实继承会话档（只读不写、全权写）。server 全套 694/694（连跑 3 次），`spec/policy.md` 决策 9 同步，复盘见 `postmortem/0055`。
+
+### `U-79` Web 对话页没有工作区切换入口（GitHub #122）✅ 已修（2026-12-08）
+
+**报障形态**：服务端 `GET /workspaces`、`POST /workspace`、`POST /workspace/select` 都在，但浏览器
+产品页只有桌面桥标题栏/空态 `EnvBar` 能切；对话页侧栏只能看到工作区分组，普通浏览器用户没有可发现的
+工作区选择器。
+
+**实现**：新增 `packages/web/src/components/WorkspacePicker.tsx`，挂在 Sidebar 品牌下方：
+点击用 `GET /workspaces` 加载登记表，列出当前/目录不存在/其他工作区；点击可切换项调用
+`POST /workspace`，成功经共享 `回到首页()` 回 `/`（装配按根重建并清旧 `?session=`）；失败把服务端原话显示在菜单外常驻 alert 且不跳转。
+当前项、目录不存在、忙碌时禁用。桌面桥的“打开文件夹…”仍只作为额外入口，不影响浏览器可用性。
+
+**判据与证据**：`packages/web/test/workspacePicker.test.ts`：
+① SSR 浏览器渲染即有 `aria-label="切换工作区"` 按钮并显示当前工作区名；
+② 菜单列出登记项、当前项 `aria-current`、目录不存在标记、409/越界错误原话可见；
+③ `切换并回首页()` 成功才跳转且回 `/` 清旧 `?session=`；抛 409/越界时返回原话且不跳转；
+④ 当前/目录不存在/忙碌禁用，点击守卫同源；⑤ 错误在菜单外 role=alert 常驻，失败时先收菜单避免被绝对定位菜单盖住；⑥ Sidebar 真渲染挂载 + 源码接线闸（onClick/外点/Escape/失败收菜单/守卫）；⑦ WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页清旧 session，接线闸显式含主入口 `await 切换并回首页(entry.root)` 与其唯一成功跳转；App 无引用 openFolder 已删。⑧ 加载失败经纯动作 `载入工作区()` 清旧列表/收菜单/返回原话；`WorkspacePickerView` 真渲染常驻 alert；`切换并回首页()` 行为判据钉默认导航。web 全套 398/398（连跑 3 次），`npm run build --workspace @daluo/web` 成功，
+`spec/web-ui.md` 决策 75 同步，复盘见 `postmortem/0056`。
