@@ -156,6 +156,28 @@ describe('侧文件并发读改写不丢更新', () => {
     }
   })
 
+  it('★ #131 原样最小场景 ×5：两个 id 并发新增，每轮两条都保留', async () => {
+    const s = await start()
+    try {
+      const 提醒文件 = join(s.cfg, 'reminders.json')
+      const { rm } = await import('node:fs/promises')
+      for (let round = 0; round < 5; round += 1) {
+        await rm(提醒文件, { force: true })
+        const 未来 = new Date(Date.now() + 3_600_000).toISOString()
+        const rs = await Promise.all(['a', 'b'].map((id) => fetch(`${s.base}/reminders`, {
+          method: 'POST',
+          headers: { cookie: s.cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ id, at: 未来, text: id }),
+        })))
+        expect(rs.map((r) => r.status), `第 ${round + 1} 轮两个新增都应 200`).toEqual([200, 200])
+        const raw = JSON.parse(await readFile(提醒文件, 'utf8')) as { reminders: { id: string }[] }
+        expect(raw.reminders.map((r) => r.id).sort(), `第 ${round + 1} 轮 a/b 都必须保留`).toEqual(['a', 'b'])
+      }
+    } finally {
+      await s.close()
+    }
+  })
+
   it('★ #131 并发 DELETE 与 ack：已删除的删掉、已确认的留下 firedAt，互不覆盖', async () => {
     const s = await start()
     try {

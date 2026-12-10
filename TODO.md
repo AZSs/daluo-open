@@ -170,6 +170,7 @@
 | `U-67` | **`tools --json` stdout 被飞书 SDK/插件日志污染**（GitHub #134：JSON 前后出现 `[info]`，整体不可解析） | P1 | 小 | ✅ 2026-12-08（根因：tools 分支未隔离 stdout，SDK 直写；逐行 guard 不适合多行文档。修法：`--json` 期间 `installStdoutQuarantine` 全改道 stderr 并保持到进程结束，JSON 内存收集后用安装前原始 write 一次写回，输出单行；write 的 encoding/callback 透传。判据：真 CLI 探针插件写普通/JSON形日志 + beforeExit 延迟日志 ⇒ stdout 可整体 JSON.parse 且无噪声，stderr 有全部噪声；CLI 相关 17/17；`spec/cli-stdout-guard.md`；`postmortem/0044`） |
 | `U-68` | **LSP close 期间握手完成会复活 client/留孤儿**（GitHub #133：close 后健康又变就绪，旧 PID 存活） | P1 | 小 | ✅ 2026-12-08（根因：ensure 在局部 client 上 await open，成功后无条件 `this.client=c`；close 看不到它。修法：generation 代次，close 自增；late open 代次不符则 c.close() 并拒绝；opening 收尾只清自己代次。判据：真实延迟 initialize 的 close-only/close→reopen/永不回 initialize/第三代 ensure 共享二代握手；旧 PID 必死、健康不复活；lsp 69/69；`spec/c3-lsp.md`；`postmortem/0045`） |
 | `U-69` | **并发 `/settings` 局部更新互相覆盖**（GitHub #132：theme/fontSize 并发，最终只剩一键） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：所有设置写点统一 `updateSettings`，`withFileLock` 内 load→mutate→save。本提交补 #132 原样最小场景 ×5：每轮删文件后两键并发，仍两键俱在；侧文件并发 6/6；`spec/settings.md`；`postmortem/0046`） |
+| `U-70` | **并发 `/reminders` 新增静默覆盖另一条**（GitHub #131：a/b 并发，最终只剩 a） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：提醒写动作统一 `改提醒`，`withFileLock` 内读整表→改→原子写。本提交补 #131 原样两 id ×5：每轮删文件后并发新增，a/b 都保留；侧文件并发 7/7；`postmortem/0047`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3704,3 +3705,20 @@ LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 连续 5 轮，每轮先删除设置文件，再并发发 `theme` 与 `fontSize:22` 两个请求；每轮两个 200，
 最终 `ui.theme='dark'` 且 `ui.fontSize=18` 两键俱在。侧文件并发全套 6/6（连跑 3 次），
 `spec/settings.md` 已写明并发更新必须都保留，复盘见 `postmortem/0046`。
+
+### `U-70` 并发 `/reminders` 新增静默覆盖另一条（GitHub #131）✅ 已修（2026-12-08）
+
+**报障形态**：真实 HTTP 并发新增 `id=a` 与 `id=b` 两条提醒，两次都 200，但 `reminders.json`
+最终只保留 a。
+
+**根因**：`/reminders` 每个写动作各自读取整表、在内存中追加、原子替换整文件。原子写只防半截，
+不串行化读改写事务；两个请求都从空表开始时，后写覆盖先写。
+
+**实现**：该缺陷已由 `3620047d` 的生产修复覆盖——提醒的每个写动作统一走 `改提醒`：
+`withFileLock(提醒路径())` 内完成读整表 → 改 → 原子写整表。POST 新增、DELETE、ack 共用同一锁。
+本次没有新的生产代码改动，只补 #131 原样最小场景的专项回归。
+
+**判据与证据**：`packages/server/test/side-file-concurrency.test.ts` 新增：连续 5 轮，每轮删除
+`reminders.json` 后并发新增 a/b；每轮两个 200，最终提醒 id 排序必须恰为 `['a','b']`。
+原有六 id 并发与 DELETE/ack 混跑判据继续保留。侧文件并发全套 7/7（连跑 3 次），复盘见
+`postmortem/0047`。
