@@ -61,8 +61,8 @@ export function 分区名(序号: number): string {
 /**
  * 造一个窗口槽。
  *
- * 注意顺序：**先注册协议、再造 host、再开窗口** —— 反过来的话窗口一开始加载就会撞上
- * 「没有为 app:// 注册 handler」（页面白屏，而错误只在主进程日志里）。
+ * 注意顺序：**先造 host、再注册协议、最后开窗口** —— 窗口一开始加载时 handler 必须已经就绪，
+ * 否则会撞上「没有为 app:// 注册 handler」（页面白屏，而错误只在主进程日志里）。
  */
 export async function 造窗口槽(依赖: 窗口槽依赖): Promise<窗口槽> {
   const 分区 = 分区名(依赖.序号)
@@ -70,25 +70,45 @@ export async function 造窗口槽(依赖: 窗口槽依赖): Promise<窗口槽> 
 
   // ① 先注册协议（只服务自己；非 app:// 一律拒，见 carrier 的 `桌面请求` 契约）
   const host = await 依赖.造host()
-  该分区.protocol.handle('app', async (request: Request): Promise<Response> => {
-    const 内部 = 桌面请求(request)
-    if (内部 === null) return new Response('forbidden', { status: 403 })
-    return host.fetch(内部)
-  })
+  let handled = false
+  let 窗口: BrowserWindow
+  try {
+    该分区.protocol.handle('app', async (request: Request): Promise<Response> => {
+      const 内部 = 桌面请求(request)
+      if (内部 === null) return new Response('forbidden', { status: 403 })
+      return host.fetch(内部)
+    })
+    handled = true
 
-  // ② 再开窗口（带上这个分区）
-  const 窗口 = 依赖.造窗({
-    ...(依赖.窗口选项 ?? {}),
-    webPreferences: {
-      preload: 依赖.资源.preload,
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      session: 该分区,
-      // 远端窗口给 preload 一个只读标记（页面据此禁用「本机路径」入口）；本地窗口保持逐字不变。
-      ...(依赖.远程 === true ? { additionalArguments: ['--daluo-remote'] } : {}),
-    },
-  })
+    // ② 再开窗口（带上这个分区）
+    窗口 = 依赖.造窗({
+      ...(依赖.窗口选项 ?? {}),
+      webPreferences: {
+        preload: 依赖.资源.preload,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        session: 该分区,
+        // 远端窗口给 preload 一个只读标记（页面据此禁用「本机路径」入口）；本地窗口保持逐字不变。
+        ...(依赖.远程 === true ? { additionalArguments: ['--daluo-remote'] } : {}),
+      },
+    })
+  } catch (error) {
+    // 装配半路失败：返回对象里的幂等 dispose 还不存在，必须在这里回滚，且原错误优先抛回。
+    if (handled) {
+      try {
+        该分区.protocol.unhandle('app')
+      } catch {
+        // 注销失败不能掩盖原始装配错误
+      }
+    }
+    try {
+      await host.dispose()
+    } catch {
+      // 收尾失败也不能掩盖原始装配错误
+    }
+    throw error
+  }
 
   let 已收: Promise<void> | undefined
   return {
