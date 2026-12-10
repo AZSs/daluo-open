@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer, resolvePublicTrust } from '../src/server.ts'
-import { concurrencyVerdict, DEFAULT_MAX_CONCURRENT_RUNS_EXTERNAL, parseMaxConcurrentRuns } from '../src/concurrency.ts'
+import { concurrencyVerdict, createRunAdmission, DEFAULT_MAX_CONCURRENT_RUNS_EXTERNAL, parseMaxConcurrentRuns } from '../src/concurrency.ts'
 
 /**
  * **会话级并发闸**（`spec/web-concurrency.md`，2026-12-02，下游审查清单 #5）：`POST /chat` 的准入上限。
@@ -35,11 +35,11 @@ function 闸门Llm(): { llm: LlmClient; release: () => void; calls: () => number
   return { llm: new LlmClient({ baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }, fetchMock as unknown as typeof fetch), release, calls: () => n }
 }
 
-interface Handle { base: string; cwd: string; runs: { list: (f?: { status?: string }) => unknown[] }; close: () => Promise<void> }
+interface Handle { base: string; cwd: string; runs: { list: (f?: { status?: string }) => unknown[] }; release: () => void; close: () => Promise<void> }
 async function 起(env: Record<string, string>, 对外 = false): Promise<Handle> {
   const cwd = await mkdtemp(join(tmpdir(), 'daluo-conc-'))
   dirs.push(cwd)
-  const { llm } = 闸门Llm()
+  const { llm, release } = 闸门Llm()
   const server = createDaluoServer({
     llm, cwd, guardian: false, configHome: join(cwd, 'cfg'), launchToken: TOKEN, env,
     ...(对外 ? { trust: resolvePublicTrust({ origin: 'https://qtp-sandbox-1.demo.corp' })! } : {}),
@@ -49,6 +49,7 @@ async function 起(env: Record<string, string>, 对外 = false): Promise<Handle>
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     cwd,
     runs: server.runs as unknown as Handle['runs'],
+    release,
     close: async () => { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())) },
   }
 }
@@ -73,6 +74,49 @@ async function 等到活跃(h: Handle, n: number, timeoutMs = 5000): Promise<voi
 }
 
 describe('会话级并发闸（spec/web-concurrency.md）', () => {
+  it('[AC-1b] ★ 两个 /chat 同时到达、上限 1：恰好一个进入，另一个 429（原子占位）', async () => {
+    const h = await 起({ DALUO_SERVE_MAX_CONCURRENT_RUNS: '1' })
+    try {
+      const 两个 = Promise.all([
+        发(h, { prompt: 'A', logFile: 'a.jsonl' }),
+        发(h, { prompt: 'B', logFile: 'b.jsonl' }),
+      ])
+      await 等到活跃(h, 1)
+      // 给第二个请求足够时间走完准入；错误的“先数后注册”会让它也进来。
+      await new Promise((r) => setTimeout(r, 100))
+      expect(h.runs.list({ status: 'running' }), '上限 1 时 running 不能变成 2').toHaveLength(1)
+      h.release()
+      const [甲, 乙] = await 两个
+      expect([甲.status, 乙.status].sort()).toEqual([200, 429])
+      const 被拒 = 甲.status === 429 ? 甲 : 乙
+      expect((await 被拒.json() as { code?: string }).code).toBe('too-many-requests')
+      const 会话目录 = join(h.cwd, '.daluo', 'sessions')
+      const 文件 = (await readdir(会话目录).catch(() => [] as string[])).filter((f) => f.endsWith('.jsonl'))
+      expect(文件, '被拒请求不建会话').toHaveLength(1)
+    } finally {
+      h.release()
+      await h.close()
+    }
+  })
+
+  it('[AC-1c] ★ 准入预留位在 400 早退后释放：坏请求不能永久占槽', async () => {
+    const h = await 起({ DALUO_SERVE_MAX_CONCURRENT_RUNS: '1' })
+    try {
+      const 坏 = await fetch(`${h.base}/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+        body: '{bad json',
+      })
+      expect(坏.status).toBe(400)
+      发起(h, { prompt: 'A', logFile: 'a.jsonl' })
+      await 等到活跃(h, 1)
+      h.release()
+    } finally {
+      h.release()
+      await h.close()
+    }
+  })
+
   it('[AC-1] ★ 上限 1 且已有一条在跑 ⇒ 第二条 429 + code + Retry-After + retryAfterSeconds；先那条不受影响', async () => {
     const h = await 起({ DALUO_SERVE_MAX_CONCURRENT_RUNS: '1' })
     try {
@@ -225,6 +269,18 @@ describe('会话级并发闸（spec/web-concurrency.md）', () => {
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
     }
+  })
+
+  it('★ 纯函数：createRunAdmission 同步占位、满了拒绝、release 后可再占', () => {
+    const 闸 = createRunAdmission(() => 0, 1)
+    const 甲 = 闸.tryAcquire()
+    expect(甲).toMatchObject({ ok: true, active: 0 })
+    const 乙 = 闸.tryAcquire()
+    expect(乙).toMatchObject({ ok: false, active: 1 })
+    if (甲.ok) 甲.release()
+    const 丙 = 闸.tryAcquire()
+    expect(丙).toMatchObject({ ok: true, active: 0 })
+    if (丙.ok) 丙.release()
   })
 
   it('★ 纯函数：concurrencyVerdict 的三态（未满 / 满了 / 不限）', () => {
