@@ -80,7 +80,7 @@ function fakeApi(): PopoApi {
 
 const 连接 = (options: {
   sockets: FakeSocket[]
-  onEvent?: (event: PopoEvent) => void
+  onEvent?: (event: PopoEvent, meta?: { messageId?: string }) => void
   timers?: Timers
   /** 覆盖 token 客户端（迟到 token / 重配竞态的判据要自己控制落定时机）。 */
   api?: PopoApi
@@ -146,6 +146,22 @@ describe('长连接', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(events).toHaveLength(1)
     expect(events[0]).toEqual(event)
+    connection.stop()
+  })
+
+  it('★ #128 把平台 messageId 透传给 onEvent（桥按它做重投幂等）', async () => {
+    const sockets: FakeSocket[] = []
+    const metas: Array<{ messageId?: string } | undefined> = []
+    const connection = 连接({ sockets, onEvent: (_event, meta) => metas.push(meta) })
+    connection.start()
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
+    const socket = sockets[0]!
+    socket.emit('open', {})
+    socket.emit('message', { data: 帧('CONNECTED', {}) })
+    const event = { eventType: 'IM_P2P_TO_ROBOT_MSG', eventData: { sessionId: 'u1', notify: 'meta' } }
+    socket.emit('message', { data: 事件帧('m-meta', event) })
+    await vi.waitFor(() => expect(metas).toHaveLength(1))
+    expect(metas[0], 'messageId 是平台重投的稳定身份，必须传到桥').toEqual({ messageId: 'm-meta' })
     connection.stop()
   })
 

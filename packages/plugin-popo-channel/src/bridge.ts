@@ -215,6 +215,13 @@ export class PopoBridge {
   /** /new 已递增代际、但 remove 还在落盘：新消息暂时忽略旧内存绑定。 */
   private readonly cleared = new Set<string>()
   private readonly watchers = new Map<string, () => void>()
+  /** 业务已应答、但回执没送达：重投只重发回执，不能再答一次，也不能把 pending 清掉。 */
+  private readonly answerAcks = new Map<string, { key: string; askId: string; content: string }>()
+  private readonly answering = new Set<string>()
+  /** 命令副作用已成功、但回执没送达：按 messageId 重投只重发回执，不重复副作用。 */
+  private readonly commandAcks = new Map<string, { key: string; command: CommandName; content: string }>()
+  /** 普通回合已跑完、但回复没送达：按 messageId 重投只补发，不重跑模型/工具。 */
+  private readonly chatAcks = new Map<string, { key: string; messages: string[]; next: number }>()
   private lastError = ''
 
   constructor(deps: BridgeDeps) {
@@ -231,76 +238,130 @@ export class PopoBridge {
   }
 
   /** 处理一条事件。返回的 Promise 在**这条消息**处理完后 resolve（判据要等它）。 */
-  handleEvent(event: PopoEvent): Promise<void> {
+  handleEvent(event: PopoEvent, meta?: { messageId?: string }): Promise<void> {
     const inbound = extractInbound(event, this.deps.logger)
     if (inbound === null) return Promise.resolve()
     const key = chatKeyOf(inbound.sessionType, inbound.chatId)
+    // messageId 是平台重投的稳定身份；没有它时退回“同会话同文本”，至少不会把不同文本吞掉。
+    const opKey = meta?.messageId ?? `${String(inbound.sessionType)}:${inbound.chatId}:${inbound.text}`
     const command = parseCommand(inbound.text)
-    if (command !== null) return this.runCommand(inbound, command, key)
-    const pending = this.pending.get(key)
-    if (pending !== undefined) return this.answerAsk(inbound, pending, key)
+    if (command !== null) return this.runCommand(inbound, command, key, opKey)
+    // answer 的“成功/失败提示”待补发也要先于 pending：否则 pending 没了会被当新消息跑 chat。
+    if (this.answerAcks.has(opKey)) return this.retryAnswerAck(inbound, key, opKey)
+    // 同一 messageId 的普通消息在补发状态里：绝不能先被 pending 当成“回答提问”。
+    const pending = this.chatAcks.has(opKey) ? undefined : this.pending.get(key)
+    const 待回执 = pending !== undefined && [...this.answerAcks.values()].some((ack) => ack.key === key && ack.askId === pending.id)
+    // answer 正在处理/待补回执时，新 messageId 的普通消息不是“答案”：不能 POST /answer，也不能丢；
+    // 让它排到本轮之后。同一 messageId 的 answer 重投已在上面被 answerAcks 截住。
+    if (待回执 && !this.answering.has(key)) this.pending.delete(key)
+    if (pending !== undefined && !待回执 && !this.answering.has(key)) return this.answerAsk(inbound, pending, key, opKey)
 
     const previous = this.queues.get(key) ?? Promise.resolve()
-    const run = previous
-      .then(() => this.process(inbound))
-      .catch((error: unknown) => {
-        this.lastError = error instanceof Error ? error.message : String(error)
-        安全日志(this.deps.logger, 'warn', `处理 POPO 消息失败：${this.lastError}`)
-      })
-    this.queues.set(key, run.then(() => undefined, () => undefined))
+    const run = previous.then(() => this.process(inbound, opKey))
+    // 这次失败必须让调用方看见（长连接据此释放 messageId，平台 at-least-once 才会重投）；
+    // 但队列本身要继续可用：用 settled 做下一次的 previous。
+    const settled = run.catch((error: unknown) => {
+      this.lastError = error instanceof Error ? error.message : String(error)
+      安全日志(this.deps.logger, 'warn', `处理 POPO 消息失败：${this.lastError}`)
+    })
+    this.queues.set(key, settled)
     return run
   }
 
-  private async process(inbound: InboundMessage): Promise<void> {
+  private async process(inbound: InboundMessage, opKey: string): Promise<void> {
     if (inbound.msgType !== MSG_TYPE_TEXT) {
       await this.reply(inbound.chatId, UNSUPPORTED_MESSAGE_REPLY)
       return
     }
     const key = chatKeyOf(inbound.sessionType, inbound.chatId)
+    // 平台重投同一 messageId：上次模型已跑完、只是回复没送达 ⇒ 只补发，不能再跑一轮副作用。
+    const ack = this.chatAcks.get(opKey)
+    if (ack !== undefined) {
+      while (ack.next < ack.messages.length) {
+        await this.reply(inbound.chatId, ack.messages[ack.next]!)
+        ack.next += 1
+      }
+      this.chatAcks.delete(opKey)
+      this.lastError = ''
+      return
+    }
     const generation = this.generations.get(key) ?? 0
     const binding = this.cleared.has(key) ? undefined : this.deps.state.get(key)
     const session = binding?.logFile ?? newSessionName(key, (this.deps.now ?? (() => new Date()))().getTime())
     // 先订阅再跑：回合中途的 ask/requested 不能漏（/events 允许订阅尚未创建的会话）。
     this.stopWatch(key)
+    /** 本回合发出的 ask 提示：**回合结算必须等它们**，否则迟到的 reject 会被 finally 清掉。 */
+    const askSends: Array<Promise<{ error: unknown; content: string } | undefined>> = []
     if (this.deps.watch !== undefined) {
       const stop = this.deps.watch(session, (event) => {
         // 旧会话的迟到事件（尤其 ask/requested）不能在 /new 之后重新写 pending。
         if ((this.generations.get(key) ?? 0) !== generation) return
-        this.onSessionEvent(key, inbound.chatId, session, event)
+        this.onSessionEvent(key, inbound.chatId, session, event, askSends)
       })
       this.watchers.set(key, stop)
     }
     this.locks.set(key, true)
     try {
-      const result = await this.deps.chat(inbound.text, session)
-      this.lastError = ''
-      // /new 在回合期间发生 ⇒ 这个迟到结果属于旧会话，不得恢复旧绑定。写前/写后都复核代际。
-      if ((this.generations.get(key) ?? 0) === generation) {
-        await this.deps.state.put(key, {
-          chatId: inbound.chatId,
-          sessionType: inbound.sessionType,
-          logFile: result.logFile,
-          lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
-          ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
-        })
-        if ((this.generations.get(key) ?? 0) !== generation) await this.deps.state.remove(key)
+      let result: ChatTurnResult
+      try {
+        result = await this.deps.chat(inbound.text, session)
+        // /new 在回合期间发生 ⇒ 这个迟到结果属于旧会话，不得恢复旧绑定。写前/写后都复核代际。
+        if ((this.generations.get(key) ?? 0) === generation) {
+          await this.deps.state.put(key, {
+            chatId: inbound.chatId,
+            sessionType: inbound.sessionType,
+            logFile: result.logFile,
+            lastUsed: (this.deps.now ?? (() => new Date()))().toISOString(),
+            ...(inbound.sender === '' ? {} : { sender: inbound.sender }),
+          })
+          if ((this.generations.get(key) ?? 0) !== generation) await this.deps.state.remove(key)
+        }
+      } catch (error) {
+        // 本轮没有可应答的 ask 了：别让下一条消息把旧问题当答案。
+        this.pending.delete(key)
+        const message = error instanceof Error ? error.message : String(error)
+        this.lastError = message
+        const failure = `⚠️ 处理失败：${message}`
+        try {
+          await this.reply(inbound.chatId, failure)
+        } catch (replyError) {
+          // 连失败提示都没送出去：重投只补这条提示，不能重跑模型（工具/文件副作用会重放）。
+          this.chatAcks.set(opKey, { key, messages: [failure], next: 0 })
+          throw replyError
+        }
+        return
       }
+      // ask 提示的发送 promise 必须在本回合统一结算：只看一个瞬时标记会漏掉迟到 reject。
+      const askResults = await Promise.all(askSends)
+      const askFailures = askResults.filter((item): item is { error: unknown; content: string } => item !== undefined)
       const reply = result.reply.trim() === '' ? EMPTY_REPLY_TEXT : result.reply.trim()
-      await this.reply(inbound.chatId, reply)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      this.lastError = message
-      await this.reply(inbound.chatId, `⚠️ 处理失败：${message}`)
+      if (askFailures.length > 0) {
+        // ask 提示没送达：重投时先补失败的 ask 提示，再补最终回复；模型/工具不重跑。
+        this.chatAcks.set(opKey, { key, messages: [...askFailures.map((x) => x.content), reply], next: 0 })
+        throw askFailures[0]!.error
+      }
+      this.lastError = ''
+      // **投递失败直接上抛**：这不是「处理完成」，长连接必须释放 messageId 让平台重投。
+      try {
+        await this.reply(inbound.chatId, reply)
+      } catch (error) {
+        this.chatAcks.set(opKey, { key, messages: [reply], next: 0 })
+        throw error
+      }
     } finally {
       this.locks.delete(key)
       this.stopWatch(key)
     }
   }
 
-  private onSessionEvent(key: string, chatId: string, session: string, event: Record<string, unknown>): void {
+  private onSessionEvent(key: string, chatId: string, session: string, event: Record<string, unknown>, askSends: Array<Promise<{ error: unknown; content: string } | undefined>>): void {
     if (event.type === 'ask/answered') {
       const pending = this.pending.get(key)
-      if (pending !== undefined && pending.id === event.id) this.pending.delete(key)
+      // answer 正在处理/回执未送达时先别删：否则回执失败后平台重投的“1”会被当成新一轮提问。
+      const 待补回执 = pending !== undefined && [...this.answerAcks.values()].some((ack) => ack.key === key && ack.askId === pending.id)
+      if (pending !== undefined && pending.id === event.id && !this.answering.has(key) && !待补回执) {
+        this.pending.delete(key)
+      }
       return
     }
     if (event.type !== 'ask/requested') return
@@ -309,32 +370,85 @@ export class PopoBridge {
     const ask: PendingAsk = { ...parsed, session, chatId }
     this.pending.set(key, ask)
     安全日志(this.deps.logger, 'info', `回合中需要确认（${ask.kind}），已转发到 POPO`)
-    void this.reply(chatId, formatAskPrompt(ask)).catch((error: unknown) => {
-      this.lastError = error instanceof Error ? error.message : String(error)
-    })
+    const content = formatAskPrompt(ask)
+    askSends.push(this.reply(chatId, content).then(
+      () => undefined,
+      (error: unknown) => {
+        this.lastError = error instanceof Error ? error.message : String(error)
+        // ask 提示没送达：这条询问不可回答，先撤销 pending；平台重投原消息会走 chatAcks 补发。
+        if (this.pending.get(key)?.id === ask.id) this.pending.delete(key)
+        return { error, content }
+      },
+    ))
   }
 
-  private async answerAsk(inbound: InboundMessage, ask: PendingAsk, key: string): Promise<void> {
+  private async retryAnswerAck(inbound: InboundMessage, key: string, opKey: string): Promise<void> {
+    const pendingAck = this.answerAcks.get(opKey)
+    if (pendingAck === undefined) return
+    await this.reply(inbound.chatId, pendingAck.content)
+    this.answerAcks.delete(opKey)
+    if (this.pending.get(key)?.id === pendingAck.askId) this.pending.delete(key)
+    this.lastError = ''
+  }
+
+  private async answerAsk(inbound: InboundMessage, ask: PendingAsk, key: string, opKey: string): Promise<void> {
+    // 同一 messageId 的业务应答已成功、只差回执：重投只重发回执（不重复 POST /answer）。
+    const pendingAck = this.answerAcks.get(opKey)
+    if (pendingAck !== undefined) {
+      await this.reply(inbound.chatId, pendingAck.content)
+      this.answerAcks.delete(opKey)
+      if (this.pending.get(key)?.id === pendingAck.askId) this.pending.delete(key)
+      this.lastError = ''
+      return
+    }
     const payload = pickAskAnswer(ask, inbound.text)
     if (payload === undefined) {
       await this.reply(inbound.chatId, '没认出这条回复：请回编号，或「允许 / 拒绝」。')
       return
     }
+    const ack = ask.kind === 'permission' ? '已提交你的选择，回合继续。' : '已提交答案，回合继续。'
+    this.answering.add(key)
     try {
-      await this.deps.answer(ask.session, ask.id, payload)
-      this.pending.delete(key)
-      this.lastError = ''
-      await this.reply(inbound.chatId, ask.kind === 'permission' ? '已提交你的选择，回合继续。' : '已提交答案，回合继续。')
-    } catch (error) {
-      // 409（已应答/超时/没通道）也清掉：留着一个永远答不上的待办只会让后续消息都走岔。
-      this.pending.delete(key)
-      const message = error instanceof Error ? error.message : String(error)
-      this.lastError = message
-      await this.reply(inbound.chatId, `⚠️ 应答没成功：${message}`)
+      try {
+        await this.deps.answer(ask.session, ask.id, payload)
+        this.lastError = ''
+      } catch (error) {
+        // 409（已应答/超时/没通道）也清掉**这一条**；若 await 期间已换成新的 ask B，不能误删 B。
+        if (this.pending.get(key)?.id === ask.id) this.pending.delete(key)
+        const message = error instanceof Error ? error.message : String(error)
+        this.lastError = message
+        const failure = `⚠️ 应答没成功：${message}`
+        try {
+          await this.reply(inbound.chatId, failure)
+        } catch (replyError) {
+          // 提示也没送出：按 messageId 缓存，重投只补提示，绝不再跑 chat。
+          this.answerAcks.set(opKey, { key, askId: ask.id, content: failure })
+          throw replyError
+        }
+        return
+      }
+      // 业务应答已成功；回执发送失败要上抛，且保留 pending + answerAcks 供平台重投只补发回执。
+      try {
+        await this.reply(inbound.chatId, ack)
+      } catch (error) {
+        this.answerAcks.set(opKey, { key, askId: ask.id, content: ack })
+        throw error
+      }
+      this.answerAcks.delete(opKey)
+      if (this.pending.get(key)?.id === ask.id) this.pending.delete(key)
+    } finally {
+      this.answering.delete(key)
     }
   }
 
-  private async runCommand(inbound: InboundMessage, command: CommandName, key: string): Promise<void> {
+  private async runCommand(inbound: InboundMessage, command: CommandName, key: string, opKey: string): Promise<void> {
+    const pendingAck = this.commandAcks.get(opKey)
+    if (pendingAck !== undefined && pendingAck.command === command) {
+      await this.reply(inbound.chatId, pendingAck.content)
+      this.commandAcks.delete(opKey)
+      this.lastError = ''
+      return
+    }
     switch (command) {
       case '/help':
         await this.reply(inbound.chatId, [
@@ -359,7 +473,15 @@ export class PopoBridge {
         } finally {
           this.cleared.delete(key)
         }
-        await this.reply(inbound.chatId, '已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。')
+        {
+          const content = '已开新会话：下一条消息会创建新的大罗会话（旧会话仍可在大罗里回看）。'
+          try {
+            await this.reply(inbound.chatId, content)
+          } catch (error) {
+            this.commandAcks.set(opKey, { key, command: '/new', content })
+            throw error
+          }
+        }
         return
       case '/status': {
         const binding = this.deps.state.get(key)
@@ -381,11 +503,27 @@ export class PopoBridge {
           await this.deps.interrupt(binding.logFile)
           this.pending.delete(key)
           this.lastError = ''
-          await this.reply(inbound.chatId, '已发送中断；本轮会把已产生的部分内容作为回复返回。')
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           this.lastError = message
-          await this.reply(inbound.chatId, `没中断成功：${message}`)
+          const failure = `没中断成功：${message}`
+          try {
+            await this.reply(inbound.chatId, failure)
+          } catch (replyError) {
+            // 中断没成功、提示也没送出：重投只补提示，不能再次 interrupt。
+            this.commandAcks.set(opKey, { key, command: '/stop', content: failure })
+            throw replyError
+          }
+          return
+        }
+        {
+          const content = '已发送中断；本轮会把已产生的部分内容作为回复返回。'
+          try {
+            await this.reply(inbound.chatId, content)
+          } catch (error) {
+            this.commandAcks.set(opKey, { key, command: '/stop', content })
+            throw error
+          }
         }
         return
       }
@@ -409,6 +547,8 @@ export class PopoBridge {
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : String(error)
       安全日志(this.deps.logger, 'warn', `回复 POPO 失败：${this.lastError}`)
+      // 记录不是终点：投递失败必须让本次处理失败，平台才会重投。
+      throw error
     }
   }
 }

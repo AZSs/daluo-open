@@ -173,6 +173,7 @@
 | `U-70` | **并发 `/reminders` 新增静默覆盖另一条**（GitHub #131：a/b 并发，最终只剩 a） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：提醒写动作统一 `改提醒`，`withFileLock` 内读整表→改→原子写。本提交补 #131 原样两 id ×5：每轮删文件后并发新增，a/b 都保留；侧文件并发 7/7；`postmortem/0047`） |
 | `U-71` | **并发 `/read-position` 更新静默丢失其他会话读位**（GitHub #130：a/b 并发最终只剩一个） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `3620047d`：读位写动作在 `withFileLock(读位文件)` 内读→改→原子写。本提交补 #130 原样两会话 ×5：每轮删文件后并发 a/b，两个读位都保留；侧文件并发 8/8；`postmortem/0048`） |
 | `U-72` | **并发 workspace rename 同名返回 500 而非 409**（GitHub #129：两个已登记工作区同时改成同名） | P1 | 小 | ✅ 2026-12-08（生产修复已在 `fd52617c`：rename 失败走 `并发写错误`，重读注册表见同名冲突 ⇒ 409 conflict；所有写路由进程内串行。本提交补 #129 原样 ×5：一个 200、一个 409、绝无 500，注册表恰一项占新名；workspace-lifecycle 19/19；`postmortem/0049`） |
+| `U-73` | **POPO 回复投递失败被吞，handleEvent 仍成功**（GitHub #128：sendText 抛错但桥 fulfilled） | P1 | 小 | ✅ 2026-12-08（根因：reply 捕获后只记 lastError；handleEvent 队列 catch 也吞。修法：reply 记录后 rethrow；模型回复投递失败直接上抛，chat/state 错误仍转失败提示；队列 catch 保活但返回原始 rejection。判据：模型回复/ask提示/answer回执/stop回执投递失败都 reject；ask 不清 lastError、answer 保留 pending、ask/answered 抢跑不清待回执、重投答案/命令只补回执不重放副作用、普通消息按 messageId 只补回复不重跑模型、长连接透传 messageId、answer 只删自己的 pending、state.put 失败提示/answer失败提示/stop失败提示都可重投而不重跑副作用、队列不中毒；popo 112/112；`spec/popo-channel.md`；`postmortem/0050`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3757,3 +3758,20 @@ LSP 全套 68/68（连跑 3 次），`spec/c3-lsp.md` 同步，复盘见 `postmo
 **判据与证据**：`packages/server/test/workspace-lifecycle.test.ts` 新增 5 轮：每轮先把 a/b 改成各自
 旧名，再并发把两者改成同一新名；必须一个 200、一个 409 且 code=`conflict`，绝无 500；注册表恰有
 一项占新名，失败方保持旧名。workspace-lifecycle 全套 19/19（连跑 3 次），复盘见 `postmortem/0049`。
+
+### `U-73` POPO 回复投递失败被吞，handleEvent 仍成功（GitHub #128）✅ 已修（2026-12-08）
+
+**报障形态**：模型回合成功后 `sendText()` 抛平台错误。`PopoBridge.reply()` 只写 `lastError` 并吞掉异常，
+`handleEvent()` 仍 resolved `undefined`；平台 at-least-once 重投因此不会发生，用户没收到回复却被当作成功。
+
+**根因**：两层吞错叠加：① `reply()` catch 后不 rethrow；② `handleEvent()` 的串行队列 `.catch` 把本次处理
+错误也吞成 resolved。长连接只能看到“处理成功”，不会释放 `messageId`。
+
+**实现**：`reply()` 记录 `lastError`/日志后**重新抛出**；`process()` 只把 chat/state 阶段的错误转成失败提示，
+**模型回复投递失败直接上抛**；`handleEvent()` 用单独的 settled 链保持队列可继续，但返回原始 `run`，
+因此本次失败会 reject。命令、审批应答、非文本回执路径同样受益。
+
+**判据与证据**：`packages/plugin-popo-channel/test/bridge.test.ts` 新增：`sendText` 首次抛
+`platform unavailable` ⇒ `handleEvent()` reject、`bridge.error` 可见、确实尝试过投递；同会话下一条消息
+仍能正常处理（队列不中毒，chat 调用两条）。POPO 全套 112/112（连跑 3 次），`spec/popo-channel.md` 同步，
+复盘见 `postmortem/0050`。

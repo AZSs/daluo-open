@@ -82,7 +82,7 @@ export interface LongConnectionDeps {
   api: PopoApi
   /** 事件解密密钥（空串 = 事件是明文 JSON）。 */
   aesKey: string
-  onEvent: (event: PopoEvent) => void | Promise<void>
+  onEvent: (event: PopoEvent, meta?: { messageId?: string }) => void | Promise<void>
   logger?: PopoLogger
   createSocket?: (url: string) => WebSocketLike
   timers?: Timers
@@ -368,7 +368,7 @@ export class PopoLongConnection {
     }
     let result: void | Promise<void>
     try {
-      result = this.deps.onEvent(event)
+      result = this.deps.onEvent(event, id === '' ? undefined : { messageId: id })
     } catch (error) {
       // 处理失败 ≠ 成功处理过：释放 ID，让平台的 at-least-once 重推有机会再来
       if (id !== '') this.seen.delete(id)
