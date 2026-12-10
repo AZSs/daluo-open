@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
@@ -5,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { LlmClient } from '@daluo/core'
 import { createDaluoServer } from '@daluo/server'
 
-import { 取会话cookie, 造远程Host, 隧道参数 } from '../src/remote-host.ts'
+import { 取会话cookie, 造远程Host, 换cookie, 等就绪, 隧道参数 } from '../src/remote-host.ts'
 
 /**
  * **[AC-46] 远程 host（`D-19`）**：远端跑完整 server，本地只是客户端。
@@ -141,6 +142,120 @@ describe('[AC-6] 远端 host：二进制上传按字节转发', () => {
       expect([...收到!.字节], '字节逐一相同（不是文本解码后的替换字符）').toEqual([...原始])
     } finally {
       await 远端.dispose()
+    }
+  })
+})
+
+
+describe('[AC-46] 就绪探测必须尊重总截止时间（GitHub #121）', () => {
+  it('★ /health 接受连接但永不响应 ⇒ 短预算内失败，且 SIGKILL 隧道子进程', async () => {
+    const server = createServer((_request, _response) => {
+      // 故意不响应：模拟半开隧道（TCP 通、HTTP 永不回）
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    let killed: NodeJS.Signals | undefined
+    const 起点 = Date.now()
+    try {
+      const 挂起 = 造远程Host({
+        配置: { 目标: 'fake-ssh', 远端端口: 1, 本地端口: port, 令牌: 'test' },
+        起进程: () => ({ kill: (signal?: NodeJS.Signals) => { killed = signal; return true } }) as unknown as ChildProcess,
+        就绪超时ms: 300,
+      })
+      await expect(Promise.race([
+        挂起,
+        new Promise<string>((resolve) => setTimeout(() => resolve('still-pending'), 2_000)),
+      ])).rejects.toThrow(/没起来/u)
+      expect(Date.now() - 起点, '总截止时间必须生效（不能等挂起 fetch 自己结束）').toBeLessThan(800)
+      expect(killed, '失败路径必须收掉 ssh 隧道').toBe('SIGKILL')
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('★ 单次探测有界：即便是裸 等就绪()，也不会被挂起 fetch 拖过总预算', async () => {
+    const server = createServer((_request, _response) => { /* 永不响应 */ })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    const 起点 = Date.now()
+    try {
+      await expect(等就绪(`http://127.0.0.1:${String(port)}`, 250)).rejects.toThrow(/没起来/u)
+      expect(Date.now() - 起点, '单次探测必须尊重剩余预算，不能固定等满 1s').toBeLessThan(800)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
+
+describe('[AC-46] 认证阶段与错误响应也必须收口（GitHub #121 复审）', () => {
+  it('★ /health 通过但 /auth 永不响应 ⇒ 同一总预算内失败并 SIGKILL', async () => {
+    const server = createServer((request, response) => {
+      if (request.url === '/health') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end('{"ok":true}')
+        return
+      }
+      // /auth 故意不响应：半开隧道熬过 /health 后在认证阶段卡死
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    let killed: NodeJS.Signals | undefined
+    const 起点 = Date.now()
+    try {
+      await expect(Promise.race([
+        造远程Host({
+          配置: { 目标: 'fake-ssh', 远端端口: 1, 本地端口: port, 令牌: 'test' },
+          起进程: () => ({ kill: (signal?: NodeJS.Signals) => { killed = signal; return true } }) as unknown as ChildProcess,
+          就绪超时ms: 300,
+        }),
+        new Promise<string>((resolve) => setTimeout(() => resolve('still-pending'), 2_000)),
+      ])).rejects.toThrow(/auth|没响应/u)
+      expect(Date.now() - 起点).toBeLessThan(800)
+      expect(killed).toBe('SIGKILL')
+      expect((await 换cookie(`http://127.0.0.1:${String(port)}`, 'test', 100).catch((error: Error) => error.message))).toMatch(/auth|没响应/u)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('★ 2xx 响应体也不留未消费流（/health 与 /auth 都 cancel）', async () => {
+    const 原fetch = globalThis.fetch
+    let cancelled = 0
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input)
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array([1])) },
+        cancel() { cancelled += 1 },
+      })
+      return url.endsWith('/health')
+        ? new Response(stream, { status: 200 })
+        : new Response(stream, { status: 200, headers: { 'set-cookie': 'daluo_session=x; Path=/' } })
+    }) as typeof fetch
+    try {
+      await expect(等就绪('http://127.0.0.1:1', 250)).resolves.toBeUndefined()
+      await expect(换cookie('http://127.0.0.1:1', 't', 250)).resolves.toBe('daluo_session=x')
+      expect(cancelled, '/health 与 /auth 的 2xx body 都应 cancel').toBe(2)
+    } finally {
+      globalThis.fetch = 原fetch
+    }
+  })
+
+  it('★ 非 2xx 探测会取消响应体（失败轮询不积累半开连接）', async () => {
+    const 原fetch = globalThis.fetch
+    let cancelled = 0
+    globalThis.fetch = (async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])) },
+      cancel() { cancelled += 1 },
+    }), { status: 503 })) as typeof fetch
+    try {
+      await expect(等就绪('http://127.0.0.1:1', 250)).rejects.toThrow(/没起来/u)
+      expect(cancelled, '每个非 2xx 响应体都应被 cancel').toBeGreaterThan(0)
+    } finally {
+      globalThis.fetch = 原fetch
     }
   })
 })

@@ -180,6 +180,7 @@
 | `U-77` | **跨 TeamService 实例并发更新绕过任务 CAS，重复操作谎报成功**（GitHub #124：同 revision claim 双 fulfilled） | P1 | 中 | ✅ 2026-12-08（根因：serialize 只串行单实例 writeChain，跨实例读旧投影。修法：只用 withLogLock(log.file) 做跨实例读改写；删实例 writeChain；makeAnnotator 同用该锁包 nextSeq+append，统一写入锁顺序。判据：两实例同 revision claim 一成一 STALE、第二实例无 append；外部持锁时锁内 sendMessage 不死锁；team 351/351；`agent-team-history.md`；`postmortem/0054`） |
 | `U-78` | **并发会话切权限档串台，read-only 会话可被另一会话升档后写文件**（GitHub #123：进程级 effectiveProfile） | P0 | 中 | ✅ 2026-12-08（根因：server 单例 effectiveProfile+external set，chat 读全局。修法：AsyncLocalStorage 请求级档，/chat 恢复本会话日志后 enterWith；现档读上下文??启动档；/session-profile 只写事件。判据：A 等 LLM 时 B 升 danger-full 并发跑，B 必写 proof-b、A 仍不能写 proof-a 且无升档事件；/team/wake 真 HTTP 正反两臂（只读不写、全权写）；server 694/694；`spec/policy.md`；`postmortem/0055`） |
 | `U-79` | **Web 对话页没有工作区切换入口，服务端 workspace API 不可达**（GitHub #122：只有桌面桥与空态 EnvBar） | P1 | 小 | ✅ 2026-12-08（修法：Sidebar 加 WorkspacePicker；/workspaces 列登记项、POST /workspace 切根、成功回首页清旧 session、409/越界原话常驻且失败收菜单、目录不存在/当前项/忙碌禁用；WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页；加载失败也清列表/收菜单/显示原话；SSR+动作注入判据；web 398/398；build 成功；`spec/web-ui.md` 决策 75；`postmortem/0056`） |
+| `U-80` | **远程 host 就绪可被挂起 /health 拖过 10s 截止**（GitHub #121：fetch 无单次超时） | P1 | 小 | ✅ 2026-12-08（根因：默认等就绪只查 Date.now，单次 fetch 无 abort。修法：每次探测 AbortSignal，超时 min(1s,剩余预算)；总预算默认 10s；失败 SIGKILL 隧道。判据：挂起 /health 300ms 内失败并 SIGKILL；/health 过但 /auth 挂起也在同预算内失败并 SIGKILL；非 2xx 响应体 cancel；desktop 141/141；`spec/web-desktop-shell.md` AC-46；`postmortem/0057`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3890,3 +3891,20 @@ A 在 LLM 边界暂停时 B 升到 danger-full 并发跑，B 的 bash 必须真�
 ③ `切换并回首页()` 成功才跳转且回 `/` 清旧 `?session=`；抛 409/越界时返回原话且不跳转；
 ④ 当前/目录不存在/忙碌禁用，点击守卫同源；⑤ 错误在菜单外 role=alert 常驻，失败时先收菜单避免被绝对定位菜单盖住；⑥ Sidebar 真渲染挂载 + 源码接线闸（onClick/外点/Escape/失败收菜单/守卫）；⑦ WorkspacePicker/EnvBar/TitleBar/Dock 四入口统一回首页清旧 session，接线闸显式含主入口 `await 切换并回首页(entry.root)` 与其唯一成功跳转；App 无引用 openFolder 已删。⑧ 加载失败经纯动作 `载入工作区()` 清旧列表/收菜单/返回原话；`WorkspacePickerView` 真渲染常驻 alert；`切换并回首页()` 行为判据钉默认导航。web 全套 398/398（连跑 3 次），`npm run build --workspace @daluo/web` 成功，
 `spec/web-ui.md` 决策 75 同步，复盘见 `postmortem/0056`。
+
+### `U-80` 远程 host 就绪可被挂起 /health 拖过 10s 截止（GitHub #121）✅ 已修（2026-12-08）
+
+**报障形态**：ssh 隧道对面端口能接受 TCP，但 `/health` 永不回 HTTP。`造远程Host` 文档写 10s 就绪截止，
+实际 `await fetch(/health)` 永不 settle；10.7s 后调用仍 pending，也没有收掉 ssh 子进程。
+
+**根因**：`默认等就绪` 的循环只在每次 fetch 前后检查 `Date.now()`；单次 fetch 没有超时或 abort，
+所以挂起请求会把整个 deadline 绕过去。
+
+**实现**：每次 `/health` 探测创建 `AbortController`，超时取 `min(1s, 剩余总预算)`；超时后继续在剩余
+预算内轮询，总截止照常生效。`造远程Host` 默认总预算 10s，失败路径 SIGKILL 隧道子进程。
+导出 `等就绪(本地源, 总超时ms)` 并加 `就绪超时ms` 注入点，便于用短预算确定性验真。
+
+**判据与证据**：`packages/desktop/test/remote-host.test.ts`：
+① 真实 HTTP server 接受连接但永不响应 + fake ssh 子进程，`就绪超时ms=300` ⇒ 2s 内 reject、SIGKILL；
+② 裸 `等就绪(源, 250)` 也不会被挂起 fetch 拖过总预算；③ `/health` 通过但 `/auth` 永不响应 ⇒ 同一总预算内失败、SIGKILL；④ 2xx/非 2xx 探测都取消响应体（不留未消费流）。desktop 全套 141/141（连跑 3 次），
+`spec/web-desktop-shell.md` AC-46 同步，复盘见 `postmortem/0057`。
