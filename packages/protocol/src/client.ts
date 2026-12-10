@@ -109,6 +109,8 @@ export function createClient(options: ClientOptions): FramedClient {
   const 在飞 = new Map<string, 待办请求>()
   let 传输: ByteTransport | undefined
   let 已关 = false
+  let 已致命 = false
+  let 致命错误: Error | undefined
   let 序号 = 0
 
   let 握手解: (() => void) | undefined
@@ -126,11 +128,19 @@ export function createClient(options: ClientOptions): FramedClient {
 
   /** 协议层的致命错：先让在飞的请求都 reject，再断传输（**不许留下等不到的挂起**）。 */
   const 致命 = (错误: Error): void => {
+    if (已致命) return
+    已致命 = true
     已关 = true
-    握手拒?.(错误)
+    致命错误 = 错误
+    const 拒 = 握手拒
+    握手拒 = undefined
+    握手解 = undefined
+    拒?.(错误)
     全失败(错误)
+    const t = 传输
+    传输 = undefined
     try {
-      传输?.close()
+      t?.close()
     } catch {
       /* 已经关了 */
     }
@@ -139,11 +149,18 @@ export function createClient(options: ClientOptions): FramedClient {
   const 处理 = (消息: ServerMessage): void => {
     switch (消息.type) {
       case 'hello':
-        if (消息.version !== 版本) 握手拒?.(new Error(`协议版本不符：本端 ${版本} / 对端 ${消息.version}`))
-        else 握手解?.()
+        if (消息.version !== 版本) {
+          // 握手失败 = 协议终态：不能只 reject 一个 promise 还把活连接留在手里。
+          致命(new Error(`协议版本不符：本端 ${版本} / 对端 ${消息.version}`))
+        } else {
+          const 解 = 握手解
+          握手解 = undefined
+          握手拒 = undefined
+          解?.()
+        }
         return
       case 'hello_error':
-        握手拒?.(new Error(`对端拒绝握手：${消息.error.code}：${消息.error.message}`))
+        致命(new Error(`对端拒绝握手：${消息.error.code}：${消息.error.message}`))
         return
       case 'response_start':
         在飞.get(消息.id)?.收到头部({ status: 消息.status, headers: 消息.headers })
@@ -171,6 +188,7 @@ export function createClient(options: ClientOptions): FramedClient {
   }
 
   const 收字节 = (chunk: Uint8Array): void => {
+    if (已关) return
     let 帧s: Uint8Array[]
     try {
       帧s = 解码器.push(chunk)
@@ -192,6 +210,7 @@ export function createClient(options: ClientOptions): FramedClient {
 
   let 连接: Promise<ByteTransport> | undefined
   const 建连 = (): Promise<ByteTransport> => {
+    if (致命错误 !== undefined) return Promise.reject(致命错误)
     if (连接 !== undefined) return 连接
     连接 = (async () => {
       const t = await options.transport({
@@ -211,14 +230,18 @@ export function createClient(options: ClientOptions): FramedClient {
   }
 
   const ready = async (): Promise<void> => {
+    if (致命错误 !== undefined) throw 致命错误
     await 建连()
+    if (致命错误 !== undefined) throw 致命错误
     await 握手
+    // 握手 resolve 之后仍可能被 onClose/onError 致命关闭；不能拿着已关连接往下走。
+    if (致命错误 !== undefined) throw 致命错误
   }
 
   const stream = async (method: string, path: string, opts?: RequestOptions): Promise<FramedStream> => {
     await ready()
     const t = 传输
-    if (t === undefined) throw new Error('客户端未连接')
+    if (t === undefined) throw 致命错误 ?? new Error('客户端未连接')
 
     const id = String((序号 += 1))
     const 队列 = 建块队列()
@@ -285,7 +308,6 @@ export function createClient(options: ClientOptions): FramedClient {
 
   const close = (): void => {
     if (已关) return
-    已关 = true
     致命(new Error('客户端已关闭'))
   }
 

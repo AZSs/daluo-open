@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { FrameDecoder, attachFramedCarrier, createClient, decodeMessage, encodeFramedMessage, toBase64 } from '../src/index.ts'
-import type { ProtocolMessage } from '../src/index.ts'
+import { FrameDecoder, PROTOCOL_VERSION, attachFramedCarrier, createClient, decodeMessage, encodeFramedMessage, toBase64 } from '../src/index.ts'
+import type { ByteTransportFactory, ByteTransportHandlers, ProtocolMessage } from '../src/index.ts'
 import { createDuplexPair } from './duplex.ts'
 
 /**
@@ -15,6 +15,23 @@ import { createDuplexPair } from './duplex.ts'
 /** 让事件循环转几轮（双工对是 microtask 投递；不给它机会就断言等于没等）。 */
 const 让 = async (轮 = 8): Promise<void> => {
   for (let i = 0; i < 轮; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+/** 包一层 close 计数（GitHub #127：握手失败必须真的断传输）。 */
+function 计close(工厂: ByteTransportFactory): { factory: ByteTransportFactory; count: () => number } {
+  let closes = 0
+  return {
+    factory: async (handlers) => {
+      const t = await 工厂(handlers)
+      const 原close = t.close.bind(t)
+      t.close = () => {
+        closes += 1
+        原close()
+      }
+      return t
+    },
+    count: () => closes,
+  }
 }
 
 describe('分帧客户端 ↔ 载体', () => {
@@ -98,18 +115,130 @@ describe('分帧客户端 ↔ 载体', () => {
     pair.close()
   })
 
-  it('★ 版本不符 ⇒ `ready()` **reject**（不许「先跑起来再说」）', async () => {
+  it('★ 版本不符 ⇒ ready reject 且协议终态：transport 只 close 一次，后续 fetch 不再进载体', async () => {
     const pair = createDuplexPair()
+    let 载体请求 = 0
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      version: 2,
+      fetch: async () => {
+        载体请求 += 1
+        return new Response('', { status: 200 })
+      },
+    })
+    const 右 = 计close(pair.right)
+    const client = createClient({ transport: 右.factory }) // 缺省版本 = 协议版本
+    await expect(client.ready()).rejects.toThrow(/版本/)
+    await 让()
+    expect(右.count(), 'hello_error 后必须关闭 transport').toBe(1)
+    await expect(client.fetch('GET', '/after-fail')).rejects.toThrow(/版本|关闭/)
+    expect(载体请求, '握手失败后不能再发出请求').toBe(0)
+    client.close()
+    await 让()
+    expect(右.count(), '已致命后自行 close 必须幂等').toBe(1)
+    carrier.close()
+    pair.close()
+  })
+
+  it('★ 对端直接回错版本 hello：同样走致命路径并关闭 transport', async () => {
+    const pair = createDuplexPair()
+    let 客户端hello到 = false
+    let 已回hello = false
+    const 左: ByteTransportFactory = async (handlers) => {
+      let t: Awaited<ReturnType<ByteTransportFactory>> | undefined
+      const 回错版本 = (): void => {
+        if (!客户端hello到 || 已回hello || t === undefined) return
+        已回hello = true
+        queueMicrotask(() => { void t!.send(encodeFramedMessage({ type: 'hello', version: 2 })) })
+      }
+      t = await pair.left({
+        onData(chunk: Uint8Array) {
+          handlers.onData(chunk)
+          客户端hello到 = true
+          回错版本()
+        },
+        onClose: handlers.onClose,
+        onError: handlers.onError,
+      })
+      回错版本()
+      return t
+    }
+    // 先把左侧挂上并发一帧错版本 hello；客户端建连后就能收到。
+    await 左({ onData: () => undefined, onClose: () => undefined, onError: () => undefined })
+    const 右 = 计close(pair.right)
+    const client = createClient({ transport: 右.factory })
+    await expect(client.ready()).rejects.toThrow(/版本/)
+    await 让()
+    expect(右.count()).toBe(1)
+    client.close()
+    await 让()
+    expect(右.count()).toBe(1)
+    pair.close()
+  })
+
+  it('★ 握手成功后 transport 断 ⇒ 后续 fetch 快速 reject，不永久等头部', async () => {
+    const pair = createDuplexPair()
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async () => new Response('', { status: 200 }),
+    })
+    const client = createClient({ transport: pair.right })
+    await client.ready()
+    carrier.close()
+    await 让()
+    const 结果 = await Promise.race([
+      client.fetch('GET', '/after-close').then(() => 'resolved', (e: Error) => `rejected:${e.message}`),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 1000)),
+    ])
+    expect(结果).toMatch(/^rejected:/)
+    expect(结果).not.toBe('timeout')
+    client.close()
+    pair.close()
+  })
+
+  it('★ 致命幂等：握手失败后迟到的 onError/onClose 不重复 close', async () => {
+    const pair = createDuplexPair()
+    let 右handlers: ByteTransportHandlers | undefined
+    const 右 = 计close(async (handlers) => {
+      右handlers = handlers
+      return await pair.right(handlers)
+    })
     const carrier = attachFramedCarrier(pair.left, {
       authority: '127.0.0.1',
       version: 2,
       fetch: async () => new Response('', { status: 200 }),
     })
-    const client = createClient({ transport: pair.right }) // 缺省版本 = 协议版本
+    const client = createClient({ transport: 右.factory })
     await expect(client.ready()).rejects.toThrow(/版本/)
+    await 让()
+    expect(右.count()).toBe(1)
+    右handlers?.onError(new Error('late error'))
+    右handlers?.onClose()
+    await 让()
+    expect(右.count(), '致命后迟到回调不能再次 close transport').toBe(1)
     client.close()
+    await 让()
+    expect(右.count()).toBe(1)
     carrier.close()
     pair.close()
+  })
+
+  it('★ hello 与 onClose 同一 tick ⇒ ready 仍必须 reject（不能拿死连接返回成功）', async () => {
+    let closes = 0
+    const client = createClient({
+      transport: async (handlers) => ({
+        async send() {
+          handlers.onData(encodeFramedMessage({ type: 'hello', version: PROTOCOL_VERSION }))
+          handlers.onClose()
+        },
+        close() { closes += 1 },
+      }),
+    })
+    await expect(client.ready(), '握手 resolve 后同 tick 的致命关闭必须让 ready 失败').rejects.toThrow(/关闭|断开/)
+    await 让()
+    expect(closes).toBe(1)
+    client.close()
+    expect(closes).toBe(1)
   })
 
   it('★ 上层抛错 ⇒ 客户端收到 `fail` 而 reject（**不是静默断连**）', async () => {
