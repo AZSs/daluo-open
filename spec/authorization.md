@@ -78,7 +78,7 @@ interface AuthorizationEntry {
 ### 5. 命令面（`daluo auth`）
 
 ```
-daluo auth [ls]                                  # 聚合总览（已知对象 ∪ 账本里出现过的）
+daluo auth [ls] [--global|--project|--env]       # 缺省聚合；给 selector 只显示该对象
 daluo auth grant|revoke|clear <对象> [--reason]   # 逐项：授权 / 撤销 / **清除**（回落缺省）
      --global | --project <路径>   → memory:global / memory:project:<路径>
      --env <名字>                  → env:<名字>（总览里顺带列出父环境里命中敏感模式的变量）

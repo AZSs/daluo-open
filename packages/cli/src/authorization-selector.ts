@@ -2,7 +2,7 @@
 import type { AuthorizationTarget } from '@daluo/core/internal'
 
 export type SelectorParse =
-  | { ok: true; target: AuthorizationTarget }
+  | { ok: true; target: AuthorizationTarget; explicit: boolean }
   | { ok: false; error: string }
 
 export interface SelectorParseOptions {
@@ -100,10 +100,10 @@ export function parseAuthorizationTarget(
   if (projects.length > 1) return { ok: false, error: '--project 重复出现（只给一次）' }
   if (envs.length > 1) return { ok: false, error: '--env 重复出现（只给一次）' }
 
-  if (globalCount === 1) return { ok: true, target: { kind: 'memory', scope: 'global' } }
+  if (globalCount === 1) return { ok: true, target: { kind: 'memory', scope: 'global' }, explicit: true }
   if (projects.length === 1) {
-    return { ok: true, target: { kind: 'memory', scope: 'project', project: projects[0]!.trim() } }
+    return { ok: true, target: { kind: 'memory', scope: 'project', project: projects[0]!.trim() }, explicit: true }
   }
-  if (envs.length === 1) return { ok: true, target: { kind: 'env', name: envs[0]!.trim() } }
-  return { ok: true, target: { kind: 'memory', scope: 'project', project: cwd } }
+  if (envs.length === 1) return { ok: true, target: { kind: 'env', name: envs[0]!.trim() }, explicit: true }
+  return { ok: true, target: { kind: 'memory', scope: 'project', project: cwd }, explicit: false }
 }

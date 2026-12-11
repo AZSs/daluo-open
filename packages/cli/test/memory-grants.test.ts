@@ -202,6 +202,29 @@ describe('daluo memory（授权写入方）', () => {
     }
   })
 
+  it('★ #115 memory ls --project/--global 只显示所选记忆对象；冲突/缺值 42', async () => {
+    const { settingsFile, restore } = await tempHome()
+    try {
+      await runMemoryGrantCommand({ args: ['revoke', '--project', '/w/x'], cwd: '/w', settingsFile })
+      const 项目 = await runMemoryGrantCommand({ args: ['ls', '--project', '/w/x'], cwd: '/w', settingsFile })
+      expect(项目.exitCode).toBe(0)
+      expect(项目.out).toContain('project /w/x')
+      expect(项目.out).not.toContain('global（全局记忆）')
+
+      const 全局 = await runMemoryGrantCommand({ args: ['ls', '--global'], cwd: '/w', settingsFile })
+      expect(全局.exitCode).toBe(0)
+      expect(全局.out).toContain('global（全局记忆）')
+      expect(全局.out).not.toContain('project /w/x')
+
+      for (const args of [['ls', '--global', '--project', '/w/x'], ['ls', '--project'], ['ls', '--env', 'GH_TOKEN']]) {
+        const r = await runMemoryGrantCommand({ args, cwd: '/w', settingsFile })
+        expect(r.exitCode, args.join(' ')).toBe(42)
+      }
+    } finally {
+      restore()
+    }
+  })
+
   it('★ revoke 落进用户设置（**新键 `authorizations`**）并可审计（时刻 + 原因），ls 显示「已撤销」', async () => {
     const { settingsFile, restore } = await tempHome()
     try {

@@ -31,3 +31,11 @@ project 值 trim；memory 兼容入口拒绝 `--env`。auth / memory grant/revok
 `--env=value`、trim、`--reason=...` 正向；`auth` 与 `memory` 各有一条真 CLI 冲突用例；
 show 项目作用域数据与 maintain 副作用均有判据。CLI 1946/1946。
 复盘见 `postmortem/0061`。
+
+## 演进：ls 接受作用域 selector（GitHub #115）
+
+**问题**：帮助文本声明 `auth ls` / `memory ls` 支持 `--global/--project/--env`，实现却对任何额外参数直接 42。
+
+**修法**：两条 ls 都走 `parseAuthorizationTarget`；显式 selector 时只渲染所选对象（auth 按 row key 严格过滤，
+memory 只渲染目标 memory 键），缺省仍保留原聚合总览。冲突/重复/缺值/未知参数同一套 42。
+`auth ls` 不接受 `--reason`。CLI 全量 1948/1948；复盘见 `postmortem/0062`。
