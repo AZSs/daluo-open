@@ -72,6 +72,25 @@ describe('协议消息', () => {
     expect([...fromBase64(回来.body ?? '')]).toEqual([...体])
   })
 
+  it('★ #111 base64 严格：非法字符 / 错 padding / 非规范长度 / 尾位不合法都抛', () => {
+    for (const 好 of ['', 'AA==', 'AAEC', 'YWJj', '//79']) {
+      expect(() => fromBase64(好), 好).not.toThrow()
+    }
+    for (const 坏 of ['%%%', 'YQ!!', 'YQ', 'YQ=', 'YQ===', 'A', '====', 'AA=A', 'AB==', 'YWJj$', 'Y W J j']) {
+      expect(() => fromBase64(坏), 坏).toThrow(/base64/)
+    }
+  })
+
+  it('★ #111 body/data 在 decodeMessage 入口就拒绝坏 base64（不把坏字节交给上层）', () => {
+    const 坏请求 = encodeMessage({ type: 'request', id: '1', method: 'POST', path: '/x', body: '%%%' })
+    const 坏块 = encodeMessage({ type: 'chunk', id: '1', data: 'YQ!!' })
+    expect(() => decodeMessage(坏请求)).toThrow(/base64/)
+    expect(() => decodeMessage(坏块)).toThrow(/base64/)
+    // 合法空载荷仍然可用。
+    expect(decodeMessage(encodeMessage({ type: 'request', id: '1', method: 'POST', path: '/x', body: '' }))).toMatchObject({ body: '' })
+    expect(decodeMessage(encodeMessage({ type: 'chunk', id: '1', data: '' }))).toMatchObject({ data: '' })
+  })
+
   it('★ 坏载荷一律抛（不静默丢帧）：非 JSON / 非对象 / 无 type / type 未知', () => {
     expect(() => decodeMessage(编码('not json'))).toThrow()
     expect(() => decodeMessage(编码('[1,2,3]'))).toThrow()

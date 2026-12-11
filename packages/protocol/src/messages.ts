@@ -91,8 +91,15 @@ export function toBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64')
 }
 
+const BASE64_结构 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
 export function fromBase64(text: string): Uint8Array {
-  return new Uint8Array(Buffer.from(text, 'base64'))
+  // Node 的 Buffer.from(...,'base64') 会忽略非法字符、接受不完整输入 ⇒ 协议层必须自己严格判。
+  // 结构正则拦非法字符/padding；重编码逐字比对再拦非规范长度与未清零尾位（AB== → AA==）。
+  if (!BASE64_结构.test(text)) throw new MessageError(`非法 base64：结构不合法（长度须为 4 的倍数，padding 只能末尾 0–2 个）`)
+  const 字节 = Buffer.from(text, 'base64')
+  if (字节.toString('base64') !== text) throw new MessageError('非法 base64：不是规范编码（长度/尾位不合规）')
+  return new Uint8Array(字节)
 }
 
 /** JSON 载荷。**这不是线格式**——要写进传输的字节请用 `encodeFramedMessage`。 */
@@ -128,10 +135,17 @@ function 要字符串(对象: Record<string, unknown>, 键: string): string {
   return 值
 }
 
-/** 允许空串的文本字段（`body` / `data`）：**空载荷的 base64 就是 `''`**，不许当成缺字段。 */
+/** 允许空串的文本字段：**空载荷的 base64 就是 `''`**，不许当成缺字段。 */
 function 要文本(对象: Record<string, unknown>, 键: string): string {
   const 值 = 对象[键]
   if (typeof 值 !== 'string') throw new MessageError(`协议消息缺字段 ${键}（应为字符串）`)
+  return 值
+}
+
+/** body/data 必须同时是合法且规范的 base64：坏编码在 decodeMessage 入口就 fail loud。 */
+function 要base64文本(对象: Record<string, unknown>, 键: string): string {
+  const 值 = 要文本(对象, 键)
+  fromBase64(值)
   return 值
 }
 
@@ -175,7 +189,7 @@ export function decodeMessage(载荷: Uint8Array): ProtocolMessage {
     case 'request': {
       const 消息: ClientRequest = { type: 'request', id: 要字符串(值, 'id'), method: 要字符串(值, 'method'), path: 要字符串(值, 'path') }
       if (值['headers'] !== undefined) 消息.headers = 要头表(值, 'headers')
-      if (值['body'] !== undefined) 消息.body = 要文本(值, 'body')
+      if (值['body'] !== undefined) 消息.body = 要base64文本(值, 'body')
       return 消息
     }
     case 'cancel':
@@ -188,7 +202,7 @@ export function decodeMessage(载荷: Uint8Array): ProtocolMessage {
       return { type: 'response_start', id: 要字符串(值, 'id'), status, headers: 要头表(值, 'headers') }
     }
     case 'chunk':
-      return { type: 'chunk', id: 要字符串(值, 'id'), data: 要文本(值, 'data') }
+      return { type: 'chunk', id: 要字符串(值, 'id'), data: 要base64文本(值, 'data') }
     case 'end':
       return { type: 'end', id: 要字符串(值, 'id') }
     case 'fail':
