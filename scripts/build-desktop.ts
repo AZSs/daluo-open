@@ -31,6 +31,14 @@ const 前端产物 = join(仓根, 'packages', 'web', 'dist')
 /** 不进 bundle 的模块：electron 由运行时提供；原生依赖留 external（加载不到会自行降级）。 */
 const 外部 = ['electron', 'node-pty', '@trycua/cua-driver', 'fsevents', 'esbuild', '@esbuild/*']
 
+/** 目标架构：默认本机；CI 可在 Intel runner 上交叉组装 arm64（Electron/esbuild 由 workflow 预置）。 */
+const 目标架构 = (() => {
+  const raw = process.env.DALUO_DESKTOP_ARCH?.trim()
+  if (raw === undefined || raw === '') return process.arch === 'arm64' ? 'arm64' : 'x64'
+  if (raw !== 'arm64' && raw !== 'x64') throw new Error(`DALUO_DESKTOP_ARCH 只认 arm64 / x64，收到 ${raw}`)
+  return raw
+})()
+
 export async function buildDesktop(): Promise<void> {
   await rm(产物, { recursive: true, force: true })
   await mkdir(产物, { recursive: true })
@@ -65,7 +73,7 @@ export async function buildDesktop(): Promise<void> {
    * `Dynamic require of "fs" is not supported`），且 `generateBinPath()` 依赖自身包内路径。
    * 复制到 `dist/node_modules/`，dev 与打包态都由 host.mjs 就近解析。
    */
-  const 平台包 = `@esbuild/${process.platform}-${process.arch}`
+  const 平台包 = `@esbuild/${process.platform}-${目标架构}`
   for (const 包 of ['esbuild', 平台包]) {
     const 源 = join(仓根, 'node_modules', ...包.split('/'))
     if (!existsSync(源)) {
@@ -196,7 +204,9 @@ export async function packDesktop(打包到: 打包目标 = 'mac'): Promise<void
 
   // 可选原生依赖：装好就带上（终端工具用），没有就按既有降级路径报不可用。
   const pty = join(仓根, 'node_modules', 'node-pty')
-  if (existsSync(pty)) {
+  // 交叉组装时本机 node-pty 是 runner 架构的原生二进制，不能带进 arm64 包（会加载即崩）；
+  // 目标机自行装可选依赖或走降级路径。
+  if (目标架构 === process.arch && existsSync(pty)) {
     await cp(pty, join(应用资源, 'node_modules', 'node-pty'), { recursive: true, verbatimSymlinks: true })
   }
 

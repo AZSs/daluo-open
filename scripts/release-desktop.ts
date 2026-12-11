@@ -26,7 +26,14 @@ function 跑(命令: string, 参数: string[], 选项: { cwd?: string } = {}): v
 
 const 版本 = (JSON.parse(readFileSync(join(桌面包, 'package.json'), 'utf8')) as { version: string }).version
 if (!/^\d+\.\d+\.\d+$/u.test(版本)) throw new Error(`桌面版本不是三段 semver：${版本}`)
-const 架构 = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : undefined
+const 架构 = (() => {
+  const raw = process.env.DALUO_DESKTOP_ARCH?.trim()
+  if (raw !== undefined && raw !== '') {
+    if (raw !== 'arm64' && raw !== 'x64') throw new Error(`DALUO_DESKTOP_ARCH 只认 arm64 / x64，收到 ${raw}`)
+    return raw
+  }
+  return process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : undefined
+})()
 if (架构 === undefined) throw new Error(`不支持的打包架构：${process.arch}`)
 if (process.platform !== 'darwin') throw new Error('当前 release:desktop 只支持 macOS')
 

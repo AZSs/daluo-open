@@ -24,7 +24,9 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-14
+    # 私有仓库没有托管的 arm64 macOS runner；macos-13 是 x64，
+    # 下面用官方 arm64 Electron + esbuild 交叉组装 Apple Silicon 包。
+    runs-on: macos-13
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -39,8 +41,35 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Build desktop DMG and zip
+      - name: Prepare arm64 Electron and esbuild
+        run: |
+          set -euo pipefail
+          ELECTRON_VERSION=$(node -p "require('./node_modules/electron/package.json').version")
+          curl -fL --retry 3 --retry-delay 2 -o /tmp/electron-arm64.zip \
+            "https://github.com/electron/electron/releases/download/v${ELECTRON_VERSION}/electron-v${ELECTRON_VERSION}-darwin-arm64.zip"
+          rm -rf /tmp/electron-arm64 node_modules/electron/dist
+          mkdir -p /tmp/electron-arm64
+          unzip -q /tmp/electron-arm64.zip -d /tmp/electron-arm64
+          mv /tmp/electron-arm64 node_modules/electron/dist
+          test -d node_modules/electron/dist/Electron.app
+
+          ESBUILD_VERSION=$(node -p "require('./node_modules/esbuild/package.json').version")
+          rm -rf /tmp/esbuild-arm64
+          mkdir -p /tmp/esbuild-arm64
+          npm pack "@esbuild/darwin-arm64@${ESBUILD_VERSION}" --pack-destination /tmp/esbuild-arm64
+          tar -xzf /tmp/esbuild-arm64/*.tgz -C /tmp/esbuild-arm64
+          rm -rf node_modules/@esbuild/darwin-arm64
+          mv /tmp/esbuild-arm64/package node_modules/@esbuild/darwin-arm64
+
+      - name: Build desktop DMG and zip (arm64)
+        env:
+          DALUO_DESKTOP_ARCH: arm64
         run: node scripts/release-desktop.ts
+
+      - name: Verify arm64 app
+        run: |
+          file packages/desktop/release/大罗.app/Contents/MacOS/Electron
+          file packages/desktop/release/大罗.app/Contents/MacOS/Electron | grep -q 'arm64'
 
       - name: Checksums
         run: |
