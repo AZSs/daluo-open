@@ -82,8 +82,13 @@ export function knownAuthorizationTargets(cwd: string, env: NodeJS.ProcessEnv = 
 }
 
 /** 渲染聚合总览（**纯函数**，供 CLI 与判据共用）。 */
-export function renderAuthorizationOverview(view: AuthorizationView, opts: { cwd: string; env?: NodeJS.ProcessEnv }): string {
-  const rows = listAuthorization(view, knownAuthorizationTargets(opts.cwd, opts.env ?? {}))
+export function renderAuthorizationOverview(view: AuthorizationView, opts: { cwd: string; env?: NodeJS.ProcessEnv; targets?: readonly AuthorizationTarget[] }): string {
+  const rows = (() => {
+    const 全 = listAuthorization(view, opts.targets ?? knownAuthorizationTargets(opts.cwd, opts.env ?? {}))
+    if (opts.targets === undefined) return 全
+    const 键 = new Set(opts.targets.map(authorizationKey))
+    return 全.filter((row) => 键.has(row.key))
+  })()
   const 行: string[] = [`授权总览（${AUTHORIZATION_SETTING_KEY}；撤销 = 该对象不可用，清除 = 回落缺省）：`]
   for (const row of rows) {
     const 范围 = row.scope === 'session' ? '［仅本会话］' : ''
@@ -132,9 +137,17 @@ export async function runAuthCommand(input: {
     return runAuthStatsCommand({ args: input.args.slice(1), cwd: input.cwd })
   }
   if (动作 === 'ls') {
-    if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo auth ls: 不接受额外参数\n' }
+    const 解析 = parseAuthorizationTarget(input.args.slice(1), input.cwd, { allowEnv: true, allowReason: false })
+    if (!解析.ok) return { exitCode: EXIT.input, out: `daluo auth ls: ${解析.error}\n` }
     const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values[AUTHORIZATION_SETTING_KEY])
-    return { exitCode: 0, out: renderAuthorizationOverview(authorizationView(ledger), { cwd: input.cwd, ...(input.env !== undefined ? { env: input.env } : {}) }) }
+    return {
+      exitCode: 0,
+      out: renderAuthorizationOverview(authorizationView(ledger), {
+        cwd: input.cwd,
+        ...(input.env !== undefined ? { env: input.env } : {}),
+        ...(解析.explicit ? { targets: [解析.target] } : {}),
+      }),
+    }
   }
   if (动作 !== 'grant' && 动作 !== 'revoke' && 动作 !== 'clear') {
     return { exitCode: EXIT.input, out: `daluo auth: 未知动作 ${动作}（ls | stats | grant | revoke | clear）\n` }

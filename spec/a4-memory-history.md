@@ -1391,3 +1391,7 @@ memory 库、每轮为三个工具的 schema 付 token、模型还能主动 `rec
 `memory show` 的 `--global/--project` 与 `memory maintain` 的 selector 也接入共享 `parseAuthorizationTarget`：
 冲突/重复/缺值/未知参数均 exit 42，错误路径不写；`show` 按所选作用域独立只读重开（不读 cwd、目标损坏 fail loud、不建目录）；maintain 同样不建目录。
 CLI 全量 1946/1946。
+
+### #115 补记：memory ls 支持作用域 selector
+
+`memory ls --global|--project <路径>` 只渲染所选记忆对象；缺省仍列当前目录与 global。冲突/缺值/未知参数 exit 42。

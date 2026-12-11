@@ -143,6 +143,40 @@ describe('daluo auth grant/revoke/clear（逐项写决定）', () => {
   })
 })
 
+describe('ls 按作用域查询（GitHub #115）', () => {
+  it('★ auth ls --project/--global/--env 只显示所选对象', async () => {
+    const { settingsFile, restore } = await tempHome()
+    try {
+      await runAuthCommand({ args: ['revoke', '--project', '/w/x'], cwd: '/w', settingsFile, env: {} })
+      await runAuthCommand({ args: ['revoke', '--global'], cwd: '/w', settingsFile, env: {} })
+      const 环境 = { GH_TOKEN: 't', AWS_SECRET_ACCESS_KEY: 's', PATH: '/usr/bin' }
+
+      const 项目 = await runAuthCommand({ args: ['ls', '--project', '/w/x', '--reason=nope'], cwd: '/w', settingsFile, env: 环境 })
+      expect(项目.exitCode).toBe(42) // ls 不接受 --reason
+      const 项目2 = await runAuthCommand({ args: ['ls', '--project', '/w/x'], cwd: '/w', settingsFile, env: 环境 })
+      expect(项目2.exitCode).toBe(0)
+      expect(项目2.out).toContain('项目 /w/x 的记忆')
+      expect(项目2.out).not.toContain('全局记忆')
+      expect(项目2.out).not.toContain('GH_TOKEN')
+
+      const 全局 = await runAuthCommand({ args: ['ls', '--global'], cwd: '/w', settingsFile, env: 环境 })
+      expect(全局.exitCode).toBe(0)
+      expect(全局.out).toContain('全局记忆')
+      expect(全局.out).not.toContain('项目 /w/x')
+      expect(全局.out).not.toContain('GH_TOKEN')
+
+      const 单变量 = await runAuthCommand({ args: ['ls', '--env', 'GH_TOKEN'], cwd: '/w', settingsFile, env: 环境 })
+      expect(单变量.exitCode).toBe(0)
+      expect(单变量.out).toContain('环境变量 GH_TOKEN')
+      expect(单变量.out).not.toContain('全局记忆')
+      expect(单变量.out).not.toContain('项目 /w/x')
+      expect(单变量.out, '只渲染所选 env，不能把别的敏感变量也列出来').not.toContain('AWS_SECRET_ACCESS_KEY')
+    } finally {
+      restore()
+    }
+  })
+})
+
 describe('对象 selector 互斥（GitHub #117）', () => {
   it('★ 冲突/重复/缺值都 exit 42，且**一个字节都不写账本**', async () => {
     const { settingsFile, restore } = await tempHome()

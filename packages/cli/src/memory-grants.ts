@@ -19,7 +19,7 @@ import {
 // memory 引擎件（2026-11-05 拆出 core，第 5 刀）：账本键、store 恢复、事实判定都在能力包。
 import { MemoryLog, memoryGrantTargetFor, isCurrentFact, type MemoryFact } from '@daluo/memory'
 import { loadSettingsSync } from '@daluo/core/internal'
-import { globalSettingsFile } from '@daluo/core/internal'
+import { globalSettingsFile, type AuthorizationTarget } from '@daluo/core/internal'
 import { normalizeAuthorizationLedger } from '@daluo/core/internal'
 import { runAuthCommand, type AuthCommandResult } from './auth.ts'
 import { parseAuthorizationTarget } from './authorization-selector.ts'
@@ -29,10 +29,13 @@ import { EXIT } from './exit-codes.ts'
 export { memoryGrantTargetFor as memoryLedgerKey } from '@daluo/memory'
 
 /** 渲染记忆授权总览（**纯函数**；只看记忆那两类对象）。**文案与 S-01 之前一字不差**（用户可见面不该因内部换账本而变）。 */
-export function renderMemoryGrants(ledger: unknown, opts: { cwd: string }): string {
+export function renderMemoryGrants(ledger: unknown, opts: { cwd: string; target?: AuthorizationTarget }): string {
   const view = authorizationView(ledger)
   const 当前项目键 = memoryGrantTargetFor({ scope: 'project', project: opts.cwd })
-  const 全部键 = [...new Set([...Object.keys(view.persistent), 当前项目键, 'memory:global'])].sort()
+  const 目标键 = opts.target?.kind === 'memory'
+    ? [opts.target.scope === 'global' ? 'memory:global' : memoryGrantTargetFor(opts.target)]
+    : undefined
+  const 全部键 = 目标键 ?? [...new Set([...Object.keys(view.persistent), 当前项目键, 'memory:global'])].sort()
   const 行: string[] = ['记忆授权（撤销后该对象的记忆不可读也不可写；历史记忆不删）：']
   for (const key of 全部键) {
     const target = targetFromKey(key)
@@ -198,9 +201,10 @@ export async function runMemoryGrantCommand(input: {
   }
   // `ls` 走记忆视角的渲染（老文案不变：只列记忆两类对象）；其余动词直接转交 `daluo auth` 的同一实现。
   if (动作 === 'ls' || input.args.length === 0) {
-    if (input.args.length > 1) return { exitCode: EXIT.input, out: 'daluo memory ls: 不接受额外参数\n' }
+    const 解析 = parseAuthorizationTarget(input.args.slice(1), input.cwd, { allowEnv: false, allowReason: false })
+    if (!解析.ok) return { exitCode: EXIT.input, out: `daluo memory ls: ${解析.error}\n` }
     const ledger = normalizeAuthorizationLedger(loadSettingsSync(settingsFile).values.authorizations)
-    return { exitCode: 0, out: renderMemoryGrants(ledger, { cwd: input.cwd }) }
+    return { exitCode: 0, out: renderMemoryGrants(ledger, { cwd: input.cwd, ...(解析.explicit ? { target: 解析.target } : {}) }) }
   }
   if (动作 !== 'revoke' && 动作 !== 'grant') {
     return { exitCode: EXIT.input, out: `daluo memory: 未知动作 ${动作}（ls | revoke | grant）\n` }

@@ -185,6 +185,7 @@
 | `U-82` | **policy check 忽略 settings 的 permission.rules**（GitHub #119：真实会话拒、预检放行） | P1 | 小 | ✅ 2026-12-08（根因：预检没读设置/没传 rules。修法：globalSettingsFile+loadSettingsForProject，解析 rules/readRoots/readOnlyPrograms 传 createPolicy；只读不建目录。判据：直接调用+真 CLI XDG 隔离 deny rule 必拒；CLI 1934/1934；`spec/policy-history.md`；`postmortem/0059`） |
 | `U-83` | **并发 queue add 写坏会话日志（重复 seq）**（GitHub #118：多进程各自 restore→append） | P1 | 小 | ✅ 2026-12-08（根因：只做 liveWriterPid 预检，无跨进程互斥。修法：新增 withEventLogWriteLock（fileLock→logLock）与 appendEventLocked，全部直写点统一锁内取号；queue/服务端写路由共用 file-lock，Runner 仅 claim writer 时持它；ls 走 queue-view replayFile。判据：8 add/8 ls/CLI↔serve/chat↔queue/启动窗口/残行只读/取号与锁序重入/team×queue；全量 8442 项（3 个并行抖动单跑 101/101 绿）；`spec/input-queue.md`；`postmortem/0060`） |
 | `U-84` | **auth/memory selector 冲突静默选 global**（GitHub #117：--global+--project；未知 flag 回落 cwd） | P1 | 小 | ✅ 2026-12-11（根因：两入口各自先判 --global、未识别参数忽略。修法：共享 parseAuthorizationTarget，selector 至多一个、支持 =value、冲突/重复/缺值/未知参数 42、project trim；四条入口 shared parser；show 按所选项目读 store；maintain 错误路径不写；判据 direct+真 CLI；CLI 1946/1946；`spec/authorization.md`；`postmortem/0061`） |
+| `U-85` | **auth/memory ls 拒绝帮助已声明的作用域参数**（GitHub #115：ls --project 稳定 42） | P1 | 小 | ✅ 2026-12-11（根因：ls 分支直接拒绝额外参数。修法：两条 ls 接共享 selector，显式时只渲染所选对象；缺省聚合不变；判据 direct scoped；CLI 1948/1948；`spec/authorization.md`；`postmortem/0062`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3987,3 +3988,18 @@ project trim；memory 兼容入口拒绝 `--env`。两条入口先解析、后�
 且账本不变；`--project=value`、`--env=value`、trim、`--reason=...` 正向；auth/memory 各一条真 CLI
 冲突用例。`memory show` 按所选作用域独立只读重开（目标损坏 fail loud、不建目录）；`memory maintain` 冲突/缺值 42 且 `--apply` 不写。
 CLI 全套 1944/1944，`spec/authorization.md` 同步，复盘见 `postmortem/0061`。
+
+### `U-85` auth/memory ls 拒绝帮助中声明的作用域参数（GitHub #115）✅ 已修（2026-12-11）
+
+**报障形态**：帮助文本写 `daluo auth ls [--global|--project|--env]` / `daluo memory ls [--global|--project]`，
+但两条 ls 分支对任何额外参数都回 42「不接受额外参数」，无法核对指定作用域的授权状态。
+
+**根因**：ls 是“聚合总览”时代的实现，写死拒绝额外参数；grant/revoke 已有 selector，ls 没接同一解析器。
+
+**实现**：两条 ls 都接 `parseAuthorizationTarget`。显式 selector 时：
+auth 按 `authorizationKey` 严格过滤渲染行；memory 只渲染所选 memory 键；缺省仍保留原聚合总览。
+`auth ls` 拒绝 `--reason`；冲突/重复/缺值/未知参数统一 42。
+
+**判据与证据**：`auth ls --project/--global/--env` 只显示所选对象；`memory ls --project/--global`
+不回混 global/项目；冲突/缺值/`--env` 拒绝均 42。CLI 全套 1948/1948，
+`spec/authorization.md` 同步，复盘见 `postmortem/0062`。
