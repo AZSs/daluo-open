@@ -188,6 +188,7 @@
 | `U-85` | **auth/memory ls 拒绝帮助已声明的作用域参数**（GitHub #115：ls --project 稳定 42） | P1 | 小 | ✅ 2026-12-11（根因：ls 分支直接拒绝额外参数。修法：两条 ls 接共享 selector，显式时只渲染所选对象；缺省聚合不变；判据 direct scoped；CLI 1948/1948；`spec/authorization.md`；`postmortem/0062`） |
 | `U-86` | **protocol stream send 失败泄漏在飞请求与块队列**（GitHub #110：迟到响应命中残留回调） | P1 | 小 | ✅ 2026-12-11（根因：set 后 await send reject 无清理。修法：捕获待办对象，send 失败仅删同一项并 abort 头部/队列；pendingCount 诊断；判据：失败后归零、迟到帧忽略、后续请求成功、并发双请求只清自己；protocol 41/41；`spec/framed-transport-history.md`；`postmortem/0063`） |
 | `U-87` | **protocol fromBase64 宽松解码静默截断**（GitHub #111：非法字符/错 padding/非规范长度） | P1 | 小 | ✅ 2026-12-11（根因：Node Buffer.from 宽松 + decode 只查字符串。修法：结构正则 + 解码重编码逐字一致；body/data 入口校验。判据：非法集合/合法集合/空载荷；protocol 43/43；`spec/framed-transport-history.md`；`postmortem/0064`） |
+| `U-88` | **channel 处理失败仍被去重吞掉，平台重投无法重试**（GitHub #112：绑定/run/send 失败后 duplicate） | P1 | 小 | ✅ 2026-12-11（根因：dispatch 一开始永久 seen。修法：DedupeWindow.forget；仅成功后保留，任一失败撤销。判据：绑定写/run 失败重投重跑，send 失败只重发缓存回复、不重跑 run，成功后再 duplicate；空 id 不进出重发缓存；channel 7/7；`spec/channel.md`；`postmortem/0065`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4036,3 +4037,18 @@ decode 入口也没有调用 fromBase64。
 **判据与证据**：`messages.test.ts` 合法集合（空串/标准 padding/全 0x00..0xff 往返）与非法集合
 （非法字符、错 padding、非规范长度、尾位不合法）分开断言；坏 body/data 在 decode 入口即抛。
 宽松实现变异让两条判据同时红。protocol 43/43，复盘见 `postmortem/0064`。
+
+### `U-88` channel 处理失败仍被去重吞掉（GitHub #112）✅ 已修（2026-12-11）
+
+**报障形态**：`ChannelRouter.dispatch()` 在开头调用 `DedupeWindow.seen()` 永久登记；绑定的 get/put、run、
+adapter.send 任一步失败后，平台用同一 messageId 重投会得到 `duplicate`，消息永久无回复。
+
+**根因**：去重被当成“收到即处理”，而平台投递语义是 at-least-once；失败路径没有撤销登记。
+
+**实现**：`DedupeWindow` 增加 `forget(id)`（同时从淘汰顺序移除）；`dispatch` 把真正处理放进 try，
+成功才保留登记，任一失败先 `forget` 再把原错误抛给调用方。在飞重复仍立即 `duplicate`。
+
+**判据与证据**：`packages/channel/test/channel.test.ts` 让绑定写、run、reply send 依次失败；绑定/run 失败后重投重跑，
+send 失败只重发已生成回复（run 不再重跑，绑定不再重写）；第四次成功，第五次才 `duplicate`。
+成功去重、在飞去重、无 id/空串 id 不去重等既有判据全部保留；重发缓存上限 1000（超限回退重跑）。
+channel 7/7，`spec/channel.md` 同步，复盘见 `postmortem/0065`。
