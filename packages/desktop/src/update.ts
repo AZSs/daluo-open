@@ -11,7 +11,7 @@
  * 因而发布时资产名必须保持 `大罗-<x.y.z>-mac-<arm64|x64>.dmg`。
  */
 
-export const 桌面仓库 = 'AZSs/daluo-releases'
+export const 桌面仓库 = 'AZSs/daluo-open'
 export const 桌面Releases接口 = `https://api.github.com/repos/${桌面仓库}/releases?per_page=30`
 
 export type 桌面架构 = 'arm64' | 'x64'
