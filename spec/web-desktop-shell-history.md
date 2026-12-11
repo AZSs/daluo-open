@@ -75,13 +75,13 @@ Electron 原生探针确认 `isTemplateImage()=true`、`reps=[1,2]`、Tray 可�
 ## 演进：GitHub Releases 更新检查落地（2026-12-11）
 
 **背景**：没有 Developer ID，不能做自动替换；用户确定安装包托管 GitHub Releases。
-**实现**：`packages/desktop/src/update.ts` 固定请求公开 release 仓库 `repos/AZSs/daluo-releases/releases?per_page=30`，只认
+**实现**：`packages/desktop/src/update.ts` 固定请求公开 release 仓库 `repos/AZSs/daluo-open/releases?per_page=30`，只认
 `大罗-<x.y.z>-mac-<arch>.dmg` 资产，忽略 draft/prerelease/CLI-only release，取最高三段版本；
-只返回 `https://github.com/AZSs/daluo-releases/releases/...` 链接，不落盘不执行。菜单「大罗 → 检查更新…」
+只返回 `https://github.com/AZSs/daluo-open/releases/...` 链接，不落盘不执行。菜单「大罗 → 检查更新…」
 只在用户点击时查，有新版弹说明 +「打开下载页」，同版显示已最新，失败原话可见。
 发布脚本 `npm run release:desktop -- --publish` 固定资产命名并发 `desktop-v<x.y.z>` Release。
 判据：`update.test.ts` 7 条（版本/白名单/资产名/多 release 选择/最新/无桌面包/恶意 URL/网络错误）+ 菜单可点。
 
 **2026-12-11 渠道修正**：`AZSs/daluo` 是私有仓库，匿名更新检查与下载都会 404/403。改为公开的
-release-only 仓库 `AZSs/daluo-releases`：源码继续私有，安装包单独公开托管；资产名统一 ASCII
+release-only 仓库 `AZSs/daluo-open`：源码继续私有，安装包单独公开托管；资产名统一 ASCII
 `daluo-<x.y.z>-mac-<arch>.dmg`（GitHub 上传会剥掉中文前缀）。
