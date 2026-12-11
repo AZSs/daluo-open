@@ -15,7 +15,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 
-import { 能打这个目标, macBundleInfo, type 打包目标 } from '../packages/desktop/src/packaging.ts'
+import { 能打这个目标, macBundleInfo, macCodeSignArgs, type 打包目标 } from '../packages/desktop/src/packaging.ts'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -208,7 +208,7 @@ export async function packDesktop(打包到: 打包目标 = 'mac'): Promise<void
   for (const [键, 值] of macBundleInfo(版本)) {
     execFileSync('plutil', ['-replace', 键, '-string', 值, plist])
   }
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', 目标], { stdio: 'inherit' })
+  execFileSync('codesign', [...macCodeSignArgs(目标)], { stdio: 'inherit' })
 
   console.log(`✓ 打包完成：packages/desktop/release/大罗.app（unsigned / ad-hoc 签名）`)
 }

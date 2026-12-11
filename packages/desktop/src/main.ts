@@ -689,8 +689,12 @@ async function 启动(): Promise<void> {
   const 最近文件 = 拼路径(应用数据目录, 'recent-projects.json')
   const 读最近 = (): string[] => {
     try {
-      // 只保留本机仍存在的目录（`V-09` P1-2）：远端根/被删目录点开会起一个错误工作区。
-      return 过滤仍存在(解析最近(existsSync(最近文件) ? readFileSync(最近文件, 'utf8') : undefined))
+      /**
+       * **启动只读 JSON，不 stat 每个路径**：最近项目可能在 `~/Documents` / `~/Desktop`，
+       * 启动阶段 `existsSync` 会触发 macOS 的 TCC 授权弹窗——用户还没选任何东西就被问一次。
+       * 存在性只在用户真的点某个最近项目时检查（见 `切到项目`）；坏条目点了会给明确错误并清掉。
+       */
+      return 解析最近(existsSync(最近文件) ? readFileSync(最近文件, 'utf8') : undefined)
     } catch {
       return []
     }
@@ -755,6 +759,17 @@ async function 启动(): Promise<void> {
         type: 'info',
         message: 判.message,
         detail: '本机路径对远端没有意义；请在远端自己的工作区里选择项目。',
+      })
+      return
+    }
+    // 存在性检查放在**用户点开这一刻**（启动不碰受保护目录）：目录没了就明确说，并清掉坏条目。
+    if (!existsSync(根)) {
+      最近列表 = 过滤仍存在(最近列表)
+      存最近(最近列表)
+      await dialog.showMessageBox(主窗口, {
+        type: 'info',
+        message: '这个项目目录不在了',
+        detail: `${根}\n\n已经从最近项目里移除。`,
       })
       return
     }

@@ -161,7 +161,7 @@ Web 端已经能跑（React/Vite 产物由 `@daluo/server` 托管），但用户
   只留 `electron` 与可选原生依赖（`node-pty` 等）external——桌面端不依赖仓库外的 node_modules 布局；
 - Electron 主进程单独 esbuild 成 CJS（`electron` external）；
 - 前端产物来自 `packages/web/dist` → 应用资源 `Contents/Resources/app/ui-web/`（AC-7 的解析函数）；
-- 首发 macOS arm64，**unsigned** `.app`：手工复制 Electron.app + ad-hoc 签名；`Info.plist` 的
+- 首发 macOS arm64，**unsigned** `.app`：手工复制 Electron.app + ad-hoc 签名（显式写入只按 `com.daluo.desktop` 的稳定 designated requirement，避免每次重装让 TCC 重新询问受保护目录）；`Info.plist` 的
   `CFBundleShortVersionString`/`CFBundleVersion` 从 `packages/desktop/package.json` 写（不是 Electron 模板版本）；
   不引 electron-builder，
   每一步可见；`npm run desktop:pack`）；

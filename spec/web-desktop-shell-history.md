@@ -51,3 +51,23 @@ electron-builder **不按 `files: '**/*'` 通吃 `node_modules`**：它读 manif
 macOS 走模板且不再 resize，Windows/Linux 继续用彩色 `icon.png` 缩到 16px 且不标 template。
 构建脚本把两档模板一起带进 `dist/`。判据：平台选图、两档尺寸、四角透明、非整块不透明、主进程与构建接线；
 Electron 原生探针确认 `isTemplateImage()=true`、`reps=[1,2]`、Tray 可创建。
+
+## 演进：稳定 designated requirement，TCC 权限跨重装保留（2026-12-11）
+
+**问题**：桌面端每次重打都用 `codesign --sign -` 生成 ad-hoc 签名，其隐式 designated requirement 含 CDHash；
+每次构建 CDHash 都变，macOS TCC 把新包当成新应用，项目在 `~/Documents` 时每次安装/启动都重新问「文稿」权限。
+
+**修法**：签名参数显式写 `--identifier com.daluo.desktop` 与
+`--requirements '=designated => identifier "com.daluo.desktop"'`。仍是 ad-hoc（未公证），首次访问受保护目录
+仍会问一次；但后续同 bundle id 的构建复用同一条授权。判据在 `packaging.test.ts`：DR 只能按 identifier，
+不得含会漂的 CDHash；打包后 `codesign -d -r-` 真跑核对。
+
+## 演进：最近项目启动检查延后，避免无端触发 TCC（2026-12-11）
+
+**问题**：桌面端启动读取 `recent-projects.json` 后立刻 `existsSync` 每条路径。最近项目在
+`~/Documents/...` 时，**用户还没选任何文件夹**，macOS 就弹「大罗想访问文稿中的文件」。
+最近项目根多来自用户显式打开的项目；启动阶段只需要菜单入口，不需要验证目录存在。
+
+**修法**：启动只 `解析最近` JSON；存在性检查移到 `切到项目`（用户真正点开时），目录没了就明确提示并
+从最近列表移除。判据：`projects.test.ts` 静态钉住启动读块不得出现 `过滤仍存在` / `existsSync(路径)`，
+同时点开路径仍调用 `过滤仍存在(最近列表)`。

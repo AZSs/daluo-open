@@ -76,3 +76,22 @@ export const WINDOWS_已知差异: readonly string[] = [
   '沙箱：Windows 无 OS 隔离后端（policy 字符串匹配仍在）—— 运行时会有明确说明',
   '路径分隔符与 `app.getPath` 取值不同；pty 依赖 node-pty 的 win32 prebuild',
 ]
+
+/**
+ * macOS 包的签名参数（GitHub：每次重装都重新问「文稿」权限）。
+ *
+ * 默认 `codesign --sign -` 生成的是 **ad-hoc** 签名，其隐式 designated requirement 含 CDHash；
+ * 每次重打 CDHash 都变 ⇒ macOS TCC 把新包当新应用，已允许的「文稿/桌面/下载」权限全部失效。
+ * 这里显式写一个**只按 bundle identifier** 的 designated requirement：同一 `com.daluo.desktop`
+ * 的后续构建复用同一条授权。仍是 ad-hoc（未公证），首次运行/首次访问受保护目录仍会问一次。
+ */
+export function macCodeSignArgs(目标: string): readonly string[] {
+  return [
+    '--force',
+    '--deep',
+    '--sign', '-',
+    '--identifier', 'com.daluo.desktop',
+    '--requirements', '=designated => identifier "com.daluo.desktop"',
+    目标,
+  ]
+}

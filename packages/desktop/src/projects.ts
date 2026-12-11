@@ -55,8 +55,8 @@ export function 窗口标题(名: string | null | undefined): string {
 }
 
 /**
- * 只保留本机**仍存在**的项目根（`V-09` P1-2）：远端根、被删目录留在菜单里，点开会以本地 host
- * 打开一个不存在/错误的路径。默认用 `existsSync`，判据可注入「存在」函数。
+ * 只保留本机**仍存在**的项目根（`V-09` P1-2）：远端根、被删目录点开会以本地 host 打开一个不存在/错误的路径。
+ * **只在用户点开时调用**（启动调用会 stat `~/Documents`，无端触发 macOS TCC）；判据可注入「存在」函数。
  */
 export function 过滤仍存在(
   list: readonly string[],
