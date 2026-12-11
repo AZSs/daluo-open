@@ -10,7 +10,9 @@ import {
   fetchWorkspaceInfo,
   fetchWorkspaces,
   switchWorkspace,
+  unregisterWorkspace,
   type GitBranchesInfo,
+  type WorkspaceEntry,
   type WorkspaceInfo,
   type WorkspacesInfo,
 } from '../envApi.ts'
@@ -26,8 +28,87 @@ function 错误文本(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+export interface WorkspaceDirMenuProps {
+  readonly workspaces: WorkspacesInfo | null
+  readonly busy: boolean
+  readonly removingId: string | null
+  readonly error: string | null
+  readonly hasDesktop: boolean
+  readonly onSwitch: (root: string) => void
+  readonly onRemove: (entry: WorkspaceEntry) => void
+  readonly onOpenFolder: () => void
+}
+
 /**
- * 输入卡下方的环境条：**本地 / 工作目录 / 分支**（原型口径：目录与分支在底部）。
+ * 工作目录菜单（纯展示）：**列表区滚动，底部「打开文件夹」固定**。
+ *
+ * 目录不存在的登记项不能切，但必须能**移除**——否则坏条目永远占着列表。
+ * 移除是独立按钮：主行仍是 disabled 的 menuitem，不能把 button 套进 button。
+ */
+export function WorkspaceDirMenu({ workspaces, busy, removingId, error, hasDesktop, onSwitch, onRemove, onOpenFolder }: WorkspaceDirMenuProps) {
+  const 条目 = workspaces?.workspaces ?? []
+  return (
+    <div className="env-menu env-menu-dir" role="menu" aria-label="切换工作目录">
+      <div className="env-menu-head">切换工作目录</div>
+      {error === null ? null : <div className="env-error">{error}</div>}
+      <div className="env-menu-scroll">
+        {workspaces === null ? <div className="env-note">读取工作区列表…</div> : null}
+        {条目.map((entry) => (
+          <div className="env-row" key={`${entry.workspaceId}-${entry.root}`}>
+            <button
+              type="button"
+              className={entry.active ? 'env-item on' : 'env-item'}
+              role="menuitem"
+              disabled={busy || !entry.exists || entry.active}
+              title={entry.exists ? entry.root : `${entry.root}（目录不在）`}
+              onClick={() => { if (!busy && entry.exists && !entry.active) onSwitch(entry.root) }}
+            >
+              <span className="env-item-main">
+                <span>{entry.name}</span>
+                <span className="path">{entry.root}</span>
+              </span>
+              {entry.active ? <span className="check">✓</span> : !entry.exists ? <span className="tag">目录不在</span> : null}
+            </button>
+            {!entry.exists && !entry.active ? (
+              <button
+                type="button"
+                className="env-remove"
+                role="menuitem"
+                disabled={busy || removingId !== null}
+                title="从列表移除这条失效登记（不会删目录）"
+                aria-label={`移除 ${entry.name}`}
+                onClick={() => onRemove(entry)}
+              >
+                {removingId === entry.workspaceId ? '移除中…' : '移除'}
+              </button>
+            ) : null}
+          </div>
+        ))}
+        {workspaces !== null && 条目.length === 0 ? <div className="env-note">还没有登记过其他工作区。</div> : null}
+      </div>
+      <div className="env-menu-foot">
+        {hasDesktop ? (
+          <button
+            type="button"
+            className="env-item env-open-folder"
+            role="menuitem"
+            disabled={busy}
+            title="打开系统对话框；可在里面新建文件夹"
+            onClick={onOpenFolder}
+          >
+            <span className="env-item-main">
+              <span>打开文件夹…</span>
+              <span className="path">系统对话框里可新建目录</span>
+            </span>
+          </button>
+        ) : null}
+        <div className="env-note">切换会重建按根缓存的工具/索引；有会话在跑时会被拒绝。</div>
+      </div>
+    </div>
+  )
+}
+
+/** 输入卡下方的环境条：**本地 / 工作目录 / 分支**（原型口径：目录与分支在底部）。
  *
  * 2026-11-20 用户走查：三个选择器此前是**死按钮**（硬编码文案、没有 onClick）。现在：
  * - 工作目录：`GET /workspaces` 列可切换根 → `POST /workspace` 切根 → 刷新页面（装配按根重建）；
@@ -42,6 +123,7 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
   const [分支s, set分支s] = useState<GitBranchesInfo | null>(null)
   const [错误, set错误] = useState<string | null>(null)
   const [忙, set忙] = useState(false)
+  const [删除中, set删除中] = useState<string | null>(null)
   const 容器 = useRef<HTMLDivElement>(null)
   // 桌面桥只在 Electron 壳里存在；浏览器里为 null ⇒ 菜单不出现「打开文件夹…」。
   const 桌面 = 取桌面桥(typeof window === 'undefined' ? undefined : window)
@@ -105,6 +187,21 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
     }
   }
 
+  /** 移除一条“目录不在”的登记；只删登记，不碰磁盘上的任何东西。 */
+  const 移除工作区 = async (条目: WorkspaceEntry): Promise<void> => {
+    if (忙 || 删除中 !== null || 条目.active) return
+    set删除中(条目.workspaceId)
+    set错误(null)
+    try {
+      await unregisterWorkspace(条目.workspaceId)
+      set工作区s(await fetchWorkspaces())
+    } catch (error) {
+      set错误(错误文本(error))
+    } finally {
+      set删除中(null)
+    }
+  }
+
   /** 桌面独有：系统对话框里选/新建目录，选完直接切根（与点列表项同一条收尾）。 */
   const 打开文件夹 = async (): Promise<void> => {
     if (桌面 === null) return
@@ -163,7 +260,18 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
         <span className="g">·</span> {rightText}
       </span>
 
-      {菜单 === null ? null : (
+      {菜单 === null ? null : 菜单 === 'dir' ? (
+        <WorkspaceDirMenu
+          workspaces={工作区s}
+          busy={忙}
+          removingId={删除中}
+          error={错误}
+          hasDesktop={桌面 !== null}
+          onSwitch={(root) => { void 切到工作区(root) }}
+          onRemove={(条目) => { void 移除工作区(条目) }}
+          onOpenFolder={() => { void 打开文件夹() }}
+        />
+      ) : (
         <div className="env-menu" role="menu">
           {菜单 === 'env' ? (
             <>
@@ -175,46 +283,6 @@ export function EnvBar({ rightText, align }: EnvBarProps) {
                 <span>☁ 远端执行</span><span className="tag">未支持</span>
               </div>
               <div className="env-note">执行环境 = `serve` 进程所在机器；切换远端/沙箱未实现。</div>
-            </>
-          ) : null}
-
-          {菜单 === 'dir' ? (
-            <>
-              <div className="env-menu-head">切换工作目录</div>
-              {错误 === null ? null : <div className="env-error">{错误}</div>}
-              {工作区s === null ? <div className="env-note">读取工作区列表…</div> : null}
-              {(工作区s?.workspaces ?? []).map((条目) => (
-                <button
-                  key={`${条目.workspaceId}-${条目.root}`}
-                  className={条目.active ? 'env-item on' : 'env-item'}
-                  role="menuitem"
-                  disabled={忙 || !条目.exists || 条目.active}
-                  title={条目.exists ? 条目.root : `${条目.root}（目录不在）`}
-                  onClick={() => { void 切到工作区(条目.root) }}
-                >
-                  <span className="env-item-main">
-                    <span>{条目.name}</span>
-                    <span className="path">{条目.root}</span>
-                  </span>
-                  {条目.active ? <span className="check">✓</span> : !条目.exists ? <span className="tag">目录不在</span> : null}
-                </button>
-              ))}
-              {工作区s !== null && (工作区s.workspaces ?? []).length === 0 ? <div className="env-note">还没有登记过其他工作区。</div> : null}
-              {桌面 === null ? null : (
-                <button
-                  className="env-item"
-                  role="menuitem"
-                  disabled={忙}
-                  title="打开系统对话框；可在里面新建文件夹"
-                  onClick={() => { void 打开文件夹() }}
-                >
-                  <span className="env-item-main">
-                    <span>打开文件夹…</span>
-                    <span className="path">系统对话框里可新建目录</span>
-                  </span>
-                </button>
-              )}
-              <div className="env-note">切换会重建按根缓存的工具/索引；有会话在跑时会被拒绝。</div>
             </>
           ) : null}
 

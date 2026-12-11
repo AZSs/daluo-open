@@ -46,6 +46,11 @@ export function switchWorkspace(path: string): Promise<unknown> {
   return 请求('/workspace', JSON_POST({ path }))
 }
 
+/** 注销一条工作区登记（目录不在的死条目用；当前根会被服务端 409 拒）。 */
+export function unregisterWorkspace(workspaceId: string): Promise<unknown> {
+  return 请求('/workspaces/unregister', JSON_POST({ workspaceId }))
+}
+
 export function fetchGitBranches(): Promise<GitBranchesInfo> {
   return 请求('/git/branches')
 }
