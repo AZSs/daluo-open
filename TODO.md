@@ -189,6 +189,7 @@
 | `U-86` | **protocol stream send 失败泄漏在飞请求与块队列**（GitHub #110：迟到响应命中残留回调） | P1 | 小 | ✅ 2026-12-11（根因：set 后 await send reject 无清理。修法：捕获待办对象，send 失败仅删同一项并 abort 头部/队列；pendingCount 诊断；判据：失败后归零、迟到帧忽略、后续请求成功、并发双请求只清自己；protocol 41/41；`spec/framed-transport-history.md`；`postmortem/0063`） |
 | `U-87` | **protocol fromBase64 宽松解码静默截断**（GitHub #111：非法字符/错 padding/非规范长度） | P1 | 小 | ✅ 2026-12-11（根因：Node Buffer.from 宽松 + decode 只查字符串。修法：结构正则 + 解码重编码逐字一致；body/data 入口校验。判据：非法集合/合法集合/空载荷；protocol 43/43；`spec/framed-transport-history.md`；`postmortem/0064`） |
 | `U-88` | **channel 处理失败仍被去重吞掉，平台重投无法重试**（GitHub #112：绑定/run/send 失败后 duplicate） | P1 | 小 | ✅ 2026-12-11（根因：dispatch 一开始永久 seen。修法：DedupeWindow.forget；仅成功后保留，任一失败撤销。判据：绑定写/run 失败重投重跑，send 失败只重发缓存回复、不重跑 run，成功后再 duplicate；空 id 不进出重发缓存；channel 7/7；`spec/channel.md`；`postmortem/0065`） |
+| `U-89` | **cosmokit clone 丢失 TypedArray/DataView 类型与视图语义**（GitHub #113：全部降级成 ArrayBuffer） | P1 | 小 | ✅ 2026-12-11（根因：view 只 slice byteLength。修法：克隆完整 backing buffer，按原构造器/offset/length 重建；DataView/Buffer/SAB 特判。判据：Uint8/Int16/Float64/Clamped/BigInt/DataView/Buffer/SAB；5/5；`packages/cosmokit/README.md`；`postmortem/0066`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4052,3 +4053,19 @@ adapter.send 任一步失败后，平台用同一 messageId 重投会得到 `dup
 send 失败只重发已生成回复（run 不再重跑，绑定不再重写）；第四次成功，第五次才 `duplicate`。
 成功去重、在飞去重、无 id/空串 id 不去重等既有判据全部保留；重发缓存上限 1000（超限回退重跑）。
 channel 7/7，`spec/channel.md` 同步，复盘见 `postmortem/0065`。
+
+### `U-89` cosmokit clone 丢失 TypedArray/DataView 视图语义（GitHub #113）✅ 已修（2026-12-11）
+
+**报障形态**：`clone(new Uint8Array(buffer, 2, 3))` 返回 `ArrayBuffer`；DataView、Int16Array 等全部
+丢失构造器、元素类型、byteOffset 与视图方法，调用方读取或调用 typed-array API 会出错。
+
+**根因**：`ArrayBuffer.isView(source)` 分支执行 `source.buffer.slice(viewRange)`，返回的是**字节副本**，
+不是同类型视图；只保留了内容，丢掉视图语义。
+
+**实现**：先克隆**完整 backing buffer**，再用原构造器按原 `byteOffset` + `length` 重建 TypedArray；
+DataView 按 `byteLength` 重建；Node Buffer 用非弃用的 `Buffer.from(buffer, offset, length)`；
+SharedArrayBuffer 视图同样保留。ArrayBuffer 本身仍走原有 `slice(0)`。
+
+**判据与证据**：`packages/cosmokit/test/types.test.ts` 覆盖 Uint8 子视图、Int16/Float64/Clamped/BigInt、
+DataView、Buffer、SharedArrayBuffer；断言类型、byteOffset、length、值和 backing buffer 独立性。
+5/5 通过，README 记录 fork 语义，复盘见 `postmortem/0066`。
