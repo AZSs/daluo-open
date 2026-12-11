@@ -90,3 +90,46 @@ jobs:
             packages/desktop/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  windows-package:
+    # Windows 绿色便携包（当前仓库的 win-pack 产物是目录，不是 NSIS 安装器）。
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Web/CLI and Windows app folder
+        run: |
+          npm run build
+          node scripts/build-desktop.ts --pack --target=win
+
+      - name: Zip Windows portable package
+        shell: pwsh
+        run: |
+          $version = (Get-Content packages/desktop/package.json -Raw | ConvertFrom-Json).version
+          $src = "packages/desktop/release/大罗-win32-x64"
+          $zip = "packages/desktop/release/daluo-$version-win-x64.zip"
+          Compress-Archive -Path "$src/*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Out-File packages/desktop/release/SHA256-WINDOWS.txt -Encoding ascii
+          Get-Content packages/desktop/release/SHA256-WINDOWS.txt
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: daluo-windows-${{ github.run_number }}
+          path: |
+            packages/desktop/release/daluo-*-win-x64.zip
+            packages/desktop/release/SHA256-WINDOWS.txt
+          if-no-files-found: error
+          retention-days: 14
