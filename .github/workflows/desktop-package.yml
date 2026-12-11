@@ -130,6 +130,23 @@ jobs:
           npm run build
           node scripts/build-desktop.ts --pack --target=win
 
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content packages/desktop/package.json -Raw | ConvertFrom-Json).version
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)
+          if ($null -eq $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = (Get-Command makensis -ErrorAction Stop)
+          }
+          $src = (Resolve-Path "packages/desktop/release/大罗-win32-x64").Path
+          $out = (Join-Path (Resolve-Path "packages/desktop/release").Path "daluo-$version-win-x64-setup.exe")
+          $nsi = (Resolve-Path "packages/desktop/installer/windows.nsi").Path
+          & $makensis.Source "/DVERSION=$version" "/DSOURCE_DIR=$src" "/DOUT_FILE=$out" $nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed: $LASTEXITCODE" }
+          if (-Not (Test-Path $out)) { throw "NSIS installer missing: $out" }
+          Get-Item $out | Format-List FullName,Length
+
       - name: Zip Windows portable package
         shell: pwsh
         run: |
@@ -137,8 +154,12 @@ jobs:
           $src = "packages/desktop/release/大罗-win32-x64"
           $zip = "packages/desktop/release/daluo-$version-win-x64.zip"
           Compress-Archive -Path "$src/*" -DestinationPath $zip -Force
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $(Split-Path $zip -Leaf)" | Out-File packages/desktop/release/SHA256-WINDOWS.txt -Encoding ascii
+          $setup = "packages/desktop/release/daluo-$version-win-x64-setup.exe"
+          $lines = @(
+            "$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  $(Split-Path $setup -Leaf)",
+            "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $(Split-Path $zip -Leaf)"
+          )
+          $lines | Out-File packages/desktop/release/SHA256-WINDOWS.txt -Encoding ascii
           Get-Content packages/desktop/release/SHA256-WINDOWS.txt
 
       - name: Upload Windows artifacts
@@ -146,6 +167,7 @@ jobs:
         with:
           name: daluo-windows-${{ github.run_number }}
           path: |
+            packages/desktop/release/daluo-*-win-x64-setup.exe
             packages/desktop/release/daluo-*-win-x64.zip
             packages/desktop/release/SHA256-WINDOWS.txt
           if-no-files-found: error
