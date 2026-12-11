@@ -1,10 +1,12 @@
+import { existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { renderMemoryGrants, renderMemoryShow, runMemoryGrantCommand } from '../src/memory-grants.ts'
-import { globalSettingsFile, readAuthorizationFile } from '@daluo/core/internal'
+import { globalSettingsFile, projectMemoryFile, readAuthorizationFile } from '@daluo/core/internal'
 // memory 引擎件（2026-11-05 拆出 core，第 5 刀）：store 恢复、三工具、事实类型都在能力包。
 import { restoreMemoryStores, forgetTool, rememberTool } from '@daluo/memory'
 import type { MemoryFact } from '@daluo/memory'
@@ -52,7 +54,7 @@ async function tempHome(): Promise<{ dir: string; settingsFile: string; restore:
 }
 
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
   delete process.env.XDG_CONFIG_HOME
 })
@@ -112,7 +114,56 @@ describe('daluo memory（授权写入方）', () => {
 
       const 坏 = await runMemoryGrantCommand({ args: ['show', '--all', '--nope'], cwd, settingsFile })
       expect(坏.exitCode).not.toBe(0)
-      expect(坏.out).toContain('不认得参数')
+      expect(坏.out).toContain('--nope')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ #117 复审：show --project X 读 X 的 store，不拿 cwd 投影冒充', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const cwd = join(dir, 'cwd')
+      const other = join(dir, 'other')
+      await rememberTool(await restoreMemoryStores(cwd)).run({ key: 'cwd-only', content: '只在当前目录' })
+      await rememberTool(await restoreMemoryStores(other)).run({ key: 'other-only', content: '只在另一个项目' })
+      const r = await runMemoryGrantCommand({ args: ['show', '--project', other], cwd, settingsFile })
+      expect(r.exitCode).toBe(0)
+      expect(r.out).toContain('other-only')
+      expect(r.out).toContain(projectMemoryFile(other))
+      expect(r.out).not.toContain('cwd-only')
+      const 冲突 = await runMemoryGrantCommand({ args: ['show', '--all', '--global'], cwd, settingsFile })
+      expect(冲突.exitCode).toBe(42)
+      expect(冲突.out).toContain('--all')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ #117 复审：show 只看所选作用域；目标损坏 fail loud；不创建不存在项目的 .daluo', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const cwd = join(dir, 'cwd')
+      const badProject = join(dir, 'bad')
+      const missing = join(dir, 'missing')
+      await mkdir(join(cwd, '.daluo'), { recursive: true })
+      await writeFile(join(cwd, '.daluo', 'memory.jsonl'), '{坏日志')
+      // 全局视图不读 cwd 的坏项目日志。
+      const 全局 = await runMemoryGrantCommand({ args: ['show', '--global'], cwd, settingsFile })
+      expect(全局.exitCode).toBe(0)
+      expect(全局.out).toContain('[global]')
+
+      // 目标项目损坏不能吞成「还没有记忆」。
+      await mkdir(join(badProject, '.daluo'), { recursive: true })
+      await writeFile(join(badProject, '.daluo', 'memory.jsonl'), '{坏日志')
+      const 坏 = await runMemoryGrantCommand({ args: ['show', '--project', badProject], cwd, settingsFile })
+      expect(坏.exitCode).not.toBe(0)
+      expect(坏.out).toContain('读不了')
+
+      // 只读 show 不得为不存在项目创建 .daluo。
+      const 空 = await runMemoryGrantCommand({ args: ['show', '--project', missing], cwd, settingsFile })
+      expect(空.exitCode).toBe(0)
+      expect(existsSync(join(missing, '.daluo')), 'show 不许创建目录').toBe(false)
     } finally {
       restore()
     }
@@ -195,6 +246,52 @@ describe('daluo memory（授权写入方）', () => {
       expect((await runMemoryGrantCommand({ args: ['nope'], cwd: '/w', settingsFile })).exitCode).toBe(42)
       expect((await runMemoryGrantCommand({ args: ['revoke', '--project', ''], cwd: '/w', settingsFile })).exitCode).toBe(42)
       expect((await runMemoryGrantCommand({ args: ['ls', 'extra'], cwd: '/w', settingsFile })).exitCode).toBe(42)
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ #117 兼容入口 selector 互斥：--global + --project 冲突 ⇒ 42，不静默改全局账本', async () => {
+    const { settingsFile, restore } = await tempHome()
+    try {
+      for (const 动作 of ['grant', 'revoke']) {
+        const r = await runMemoryGrantCommand({ args: [动作, '--global', '--project', '/w/proj'], cwd: '/w', settingsFile })
+        expect(r.exitCode, 动作).toBe(42)
+        expect(r.out).toContain('互斥')
+      }
+      const 盘 = await readFile(settingsFile, 'utf8').catch(() => '')
+      expect(盘).not.toContain('memory:global')
+      expect(盘).not.toContain('memory:project:/w/proj')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ #117 复审：memory --env / 缺值拒绝；真 CLI 冲突不写账本', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const env = await runMemoryGrantCommand({ args: ['grant', '--env', 'GH_TOKEN'], cwd: '/w', settingsFile })
+      expect(env.exitCode).toBe(42)
+      expect(env.out).toContain('不接受 --env')
+      const 缺值 = await runMemoryGrantCommand({ args: ['revoke', '--project', '--reason', 'x'], cwd: '/w', settingsFile })
+      expect(缺值.exitCode).toBe(42)
+      expect(缺值.out).toContain('缺值')
+      // 已解析 target/reason 直接传给 auth，不再重组成 argv：`=` 形式与 `--` 开头值都保留。
+      expect((await runMemoryGrantCommand({ args: ['grant', '--project=--weird', '--reason=--global'], cwd: '/w', settingsFile })).exitCode).toBe(0)
+      const 明细 = JSON.parse(await readFile(settingsFile, 'utf8')) as { values?: { authorizations?: Record<string, { reason?: string }> } }
+      expect(明细.values?.authorizations?.['memory:project:--weird']?.reason).toBe('--global')
+
+      const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+      const r = spawnSync(process.execPath, [CLI, 'memory', 'grant', '--global', '--project', '/w/proj'], {
+        encoding: 'utf8',
+        cwd: dir,
+        env: { ...process.env, XDG_CONFIG_HOME: join(dir, 'config') },
+      })
+      expect(r.status, `stderr/stdout: ${r.stderr}${r.stdout}`).toBe(42)
+      expect(`${r.stdout}${r.stderr}`).toContain('互斥')
+      expect(`${r.stdout}${r.stderr}`).toContain('daluo memory grant')
+      const 盘 = await readFile(settingsFile, 'utf8').catch(() => '')
+      expect(盘).not.toContain('memory:global')
     } finally {
       restore()
     }

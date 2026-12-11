@@ -11,7 +11,7 @@
  * - `daluo auth stats [--limit N] [--json]`：**权限裁决统计**（`P1-l`，从会话事件纯派生询问率并排序）
  * - 对象选择：`--global`（全局记忆）/ `--project <路径>`（项目记忆，缺省 = 当前目录）/ `--env <名字>`
  *
- * 退出码：0 成功 / 2 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
+ * 退出码：0 成功 / 42 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
  */
 import { loadSettingsSync, setSetting, updateSettings } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
@@ -32,6 +32,7 @@ import {
 } from '@daluo/core/internal'
 
 import { EXIT } from './exit-codes.ts'
+import { parseAuthorizationTarget } from './authorization-selector.ts'
 
 /** 记账本（**唯一写入口**）：读设置 → `authorize`（纯函数）→ **过 `persistedLedger`** → 写回设置。 */
 export async function writeAuthorization(input: {
@@ -118,6 +119,10 @@ export async function runAuthCommand(input: {
   settingsFile?: string
   now?: Date
   env?: NodeJS.ProcessEnv
+  /** 已由调用方解析的对象（memory 兼容入口用；避免重组成 argv 再解析）。 */
+  target?: AuthorizationTarget
+  /** 已解析的理由（同上；支持 `--reason=` 的值以 `--` 开头）。 */
+  reason?: string
 }): Promise<AuthCommandResult> {
   const settingsFile = input.settingsFile ?? globalSettingsFile()
   const 动作 = input.args[0] ?? 'ls'
@@ -134,11 +139,12 @@ export async function runAuthCommand(input: {
   if (动作 !== 'grant' && 动作 !== 'revoke' && 动作 !== 'clear') {
     return { exitCode: EXIT.input, out: `daluo auth: 未知动作 ${动作}（ls | stats | grant | revoke | clear）\n` }
   }
-  const 目标 = 解析对象(input.args.slice(1), input.cwd)
-  if (目标 === undefined) {
-    return { exitCode: EXIT.input, out: `daluo auth ${动作}: 对象不合法——用 --global | --project <路径> | --env <名字>\n` }
-  }
-  const reason = 取值(input.args.slice(1), '--reason')
+  const 解析 = input.target !== undefined
+    ? { ok: true as const, target: input.target }
+    : parseAuthorizationTarget(input.args.slice(1), input.cwd, { allowEnv: true })
+  if (!解析.ok) return { exitCode: EXIT.input, out: `daluo auth ${动作}: ${解析.error}\n` }
+  const 目标 = 解析.target
+  const reason = input.reason ?? 取值(input.args.slice(1), '--reason')
   const decision: AuthorizationDecision = 动作 === 'grant' ? 'allow' : 动作 === 'revoke' ? 'deny' : null
   const { ledger, changed } = await writeAuthorization({
     settingsFile,
@@ -155,19 +161,17 @@ export async function runAuthCommand(input: {
   }
 }
 
-/** `--global` / `--project <路径>`（缺省 = 当前目录这个项目）/ `--env <名字>`。 */
+/** `--global` / `--project <路径>`（缺省 = 当前目录这个项目）/ `--env <名字>`；冲突由共享解析器拒绝。 */
 export function 解析对象(args: readonly string[], cwd: string): AuthorizationTarget | undefined {
-  if (args.includes('--global')) return { kind: 'memory', scope: 'global' }
-  const env名字 = 取值(args, '--env')
-  if (env名字 !== undefined) return env名字.trim() === '' ? undefined : { kind: 'env', name: env名字.trim() }
-  const project = 取值(args, '--project')
-  if (project !== undefined) return project.trim() === '' ? undefined : { kind: 'memory', scope: 'project', project }
-  return { kind: 'memory', scope: 'project', project: cwd }
+  const r = parseAuthorizationTarget(args, cwd, { allowEnv: true })
+  return r.ok ? r.target : undefined
 }
 
 function 取值(args: readonly string[], flag: string): string | undefined {
-  const i = args.indexOf(flag)
-  return i < 0 ? undefined : args[i + 1]
+  const i = args.findIndex((a) => a === flag || a.startsWith(`${flag}=`))
+  if (i < 0) return undefined
+  const 当前 = args[i]!
+  return 当前.startsWith(`${flag}=`) ? 当前.slice(flag.length + 1) : args[i + 1]
 }
 
 export { authorizationKey }

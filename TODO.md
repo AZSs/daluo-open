@@ -184,6 +184,7 @@
 | `U-81` | **并发 /chat 绕过 maxConcurrentRuns**（GitHub #120：先数 running 后 runs.start，双请求超限） | P1 | 小 | ✅ 2026-12-08（根因：准入检查与登记非原子。修法：createRunAdmission 同步 running+reserved 判定/占位；读 body 前 acquire，runs.start 后释放预留，早退/异常 finally 释放。判据：两请求同时到达上限1 恰好一 200 一 429；400 早退释放槽；server 697/697；`spec/web-concurrency.md`；`postmortem/0058`） |
 | `U-82` | **policy check 忽略 settings 的 permission.rules**（GitHub #119：真实会话拒、预检放行） | P1 | 小 | ✅ 2026-12-08（根因：预检没读设置/没传 rules。修法：globalSettingsFile+loadSettingsForProject，解析 rules/readRoots/readOnlyPrograms 传 createPolicy；只读不建目录。判据：直接调用+真 CLI XDG 隔离 deny rule 必拒；CLI 1934/1934；`spec/policy-history.md`；`postmortem/0059`） |
 | `U-83` | **并发 queue add 写坏会话日志（重复 seq）**（GitHub #118：多进程各自 restore→append） | P1 | 小 | ✅ 2026-12-08（根因：只做 liveWriterPid 预检，无跨进程互斥。修法：新增 withEventLogWriteLock（fileLock→logLock）与 appendEventLocked，全部直写点统一锁内取号；queue/服务端写路由共用 file-lock，Runner 仅 claim writer 时持它；ls 走 queue-view replayFile。判据：8 add/8 ls/CLI↔serve/chat↔queue/启动窗口/残行只读/取号与锁序重入/team×queue；全量 8442 项（3 个并行抖动单跑 101/101 绿）；`spec/input-queue.md`；`postmortem/0060`） |
+| `U-84` | **auth/memory selector 冲突静默选 global**（GitHub #117：--global+--project；未知 flag 回落 cwd） | P1 | 小 | ✅ 2026-12-11（根因：两入口各自先判 --global、未识别参数忽略。修法：共享 parseAuthorizationTarget，selector 至多一个、支持 =value、冲突/重复/缺值/未知参数 42、project trim；四条入口 shared parser；show 按所选项目读 store；maintain 错误路径不写；判据 direct+真 CLI；CLI 1946/1946；`spec/authorization.md`；`postmortem/0061`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -3969,3 +3970,20 @@ finally 释放。`max=0` 仍显式不限。
 `packages/core/test/agent/agent-session.test.ts` 钉 runner 取号与 live queue 同锁、memory 只读 cwd；
 `queue.test.ts` 钉 ls 残行不截断。CLI 1936/1936、server 700/700，
 `spec/input-queue.md` 同步，复盘见 `postmortem/0060`。
+
+### `U-84` auth/memory 对象 selector 冲突静默选 global（GitHub #117）✅ 已修（2026-12-11）
+
+**报障形态**：`daluo auth grant --global --project /tmp/p` 输出“已授权 全局记忆”并退出 0；
+`daluo memory grant --global --project` 同样静默写全局。脚本拼接 flags 时会改错作用域。
+
+**根因**：两个入口各自按 `args.includes('--global')` 优先解析，selector 没有互斥校验；
+未识别的 `--globale` / `--project=...` 被忽略后回落到 cwd。
+
+**实现**：新增共享 `parseAuthorizationTarget` 顺序扫描；`--global | --project | --env` 至多一个，
+支持 `--flag=value` 与分离写法；冲突/重复/缺值/未知选项/位置参数都返回 usage error（exit 42）。
+project trim；memory 兼容入口拒绝 `--env`。两条入口先解析、后写，错误路径不碰账本。
+
+**判据与证据**：auth 的冲突/重复/缺值/未知 flag/位置参数、memory 的冲突与 `--env` 拒绝均 42
+且账本不变；`--project=value`、`--env=value`、trim、`--reason=...` 正向；auth/memory 各一条真 CLI
+冲突用例。`memory show` 按所选作用域独立只读重开（目标损坏 fail loud、不建目录）；`memory maintain` 冲突/缺值 42 且 `--apply` 不写。
+CLI 全套 1944/1944，`spec/authorization.md` 同步，复盘见 `postmortem/0061`。

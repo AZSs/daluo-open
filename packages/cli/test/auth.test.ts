@@ -1,6 +1,7 @@
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { renderAuthorizationOverview, runAuthCommand, writeAuthorization } from '../src/auth.ts'
@@ -35,7 +36,7 @@ async function tempHome(): Promise<{ dir: string; settingsFile: string; restore:
 }
 
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
   delete process.env.XDG_CONFIG_HOME
 })
@@ -136,6 +137,75 @@ describe('daluo auth grant/revoke/clear（逐项写决定）', () => {
       const r = await runAuthCommand({ args: ['ls'], cwd: '/w', settingsFile, env: {} })
       expect(r.exitCode).toBe(0)
       expect(r.out).toContain('缺省可用')
+    } finally {
+      restore()
+    }
+  })
+})
+
+describe('对象 selector 互斥（GitHub #117）', () => {
+  it('★ 冲突/重复/缺值都 exit 42，且**一个字节都不写账本**', async () => {
+    const { settingsFile, restore } = await tempHome()
+    try {
+      const cases = [
+        { args: ['grant', '--global', '--project', '/w/proj'], 关键字: '互斥' },
+        { args: ['grant', '--global', '--env', 'GH_TOKEN'], 关键字: '互斥' },
+        { args: ['grant', '--project'], 关键字: '缺值' },
+        { args: ['grant', '--project', '/w/a', '--project', '/w/b'], 关键字: '重复' },
+        { args: ['grant', '--globale'], 关键字: '未知选项' },
+        { args: ['grant', '--project', '--reason', 'x'], 关键字: '缺值' },
+        { args: ['grant', 'positional'], 关键字: '多余参数' },
+        { args: ['grant', '--global', '--global'], 关键字: '重复' },
+        { args: ['grant', '--env', 'A', '--env', 'B'], 关键字: '重复' },
+        { args: ['grant', '--project', '/w/p', '--env', 'A'], 关键字: '互斥' },
+        { args: ['grant', '--reason', '--global'], 关键字: '缺值' },
+      ]
+      for (const c of cases) {
+        const r = await runAuthCommand({ args: c.args, cwd: '/w', settingsFile, env: {} })
+        expect(r.exitCode, c.args.join(' ')).toBe(42)
+        expect(r.out).toContain(c.关键字)
+      }
+      const 盘 = await readFile(settingsFile, 'utf8').catch(() => '')
+      expect(盘).not.toContain('memory:global')
+      expect(盘).not.toContain('memory:project:/w/proj')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ #117 复审：--project=value / --env=value 正常，project 值会 trim', async () => {
+    const { settingsFile, restore } = await tempHome()
+    try {
+      expect((await runAuthCommand({ args: ['grant', '--project=/w/eq'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(0)
+      expect((await runAuthCommand({ args: ['grant', '--env=GH_TOKEN'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(0)
+      expect((await runAuthCommand({ args: ['grant', '--project', ' /w/trim '], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(0)
+      const 盘 = await readFile(settingsFile, 'utf8')
+      expect(盘).toContain('memory:project:/w/eq')
+      expect(盘).toContain('env:GH_TOKEN')
+      expect(盘).toContain('memory:project:/w/trim')
+      expect(盘).not.toContain(' /w/trim ')
+      // `--reason=` 的值可以以 `--` 开头：解析器按等号整体消费，不把它误判成下一个 flag。
+      expect((await runAuthCommand({ args: ['grant', '--project=/w/reason', '--reason=--global'], cwd: '/w', settingsFile, env: {} })).exitCode).toBe(0)
+      const 明细 = JSON.parse(await readFile(settingsFile, 'utf8')) as { values?: { authorizations?: Record<string, { reason?: string }> } }
+      expect(明细.values?.authorizations?.['memory:project:/w/reason']?.reason).toBe('--global')
+    } finally {
+      restore()
+    }
+  })
+
+  it('★ 真 CLI 入口：auth grant --global --project ⇒ exit 42 且不动全局账本', async () => {
+    const { dir, settingsFile, restore } = await tempHome()
+    try {
+      const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+      const r = spawnSync(process.execPath, [CLI, 'auth', 'grant', '--global', '--project', '/tmp/example-project'], {
+        encoding: 'utf8',
+        cwd: dir,
+        env: { ...process.env, XDG_CONFIG_HOME: join(dir, 'config') },
+      })
+      expect(r.status, `stderr/stdout: ${r.stderr}${r.stdout}`).toBe(42)
+      expect(`${r.stdout}${r.stderr}`).toContain('互斥')
+      const 盘 = await readFile(settingsFile, 'utf8').catch(() => '')
+      expect(盘).not.toContain('memory:global')
     } finally {
       restore()
     }

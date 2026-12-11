@@ -280,7 +280,7 @@ daluo memory [ls|show|revoke|grant] [--global|--project <路径>|--all] [--histo
 - 缺省作用于**当前目录这个项目**；`--global` 切全局；`ls` 列出每个对象的状态（含撤销时刻与原因）。
 - 落进**用户级设置**（`settings.json` 的 `memoryGrants`），**幂等**（同状态重复写会明说「未重复记账」），
   且**下一次运行生效**（写入后的输出里写明这一点）。
-- 退出码：0 成功 / 2 用法错误（与 `daluo workspace`/`queue` 同款）；**不需要 LLM 凭证**（与 `ls`/`usage` 同组放在凭据引导之前）。
+- 退出码：0 成功 / 42 用法错误（与 `daluo workspace`/`queue` 同款；2026-12-11 更正：旧文误写 2）；**不需要 LLM 凭证**（与 `ls`/`usage` 同组放在凭据引导之前）。
 
 **②设置文件损坏 ⇒ fail-closed**：`readMemoryGrantsFile` 把「读授权账本」做成**三态**——
 `missing`（文件不存在＝没设过＝缺省授权）/ `ok` / `unreadable`（**存在但读不出来 ⇒ 拒**）。
@@ -289,7 +289,7 @@ daluo memory [ls|show|revoke|grant] [--global|--project <路径>|--all] [--histo
 （而这种事当天刚真实发生过一次：`settings.json` 被写坏 ⇒ 已撤销的项目会悄悄放回来）。
 
 **判据**：`packages/cli/test/memory-grants.test.ts` 8 条（缺省 ls 列出两对象且「没设过=已授权」 /
-★revoke 落盘可审计（时刻+原因）/ ★revoke→grant 可恢复 + 同状态不重复记账 / 用法错误 ⇒ 2 /
+★revoke 落盘可审计（时刻+原因）/ ★revoke→grant 可恢复 + 同状态不重复记账 / 用法错误 ⇒ 42（2026-12-11 更正）/
 ★撤销后 remember 真被拒（写入方与守卫同一份账本）/ ★设置损坏 ⇒ fail-closed 含「fail-closed」字样 /
 缺失 vs 完好三态 / render 纯函数）+ `authorization.test.ts` 的账本判据不变。
 **变异（退出码均 1）**：**M-BB** fail-closed 退回放行 ⇒ 1 红；**M-BC** 幂等写成重复记账 ⇒ 1 红。
@@ -1385,3 +1385,9 @@ memory 库、每轮为三个工具的 schema 付 token、模型还能主动 `rec
 
 它对「请求级 agent 装配」也有利（`spec/agent-profiles.md`）：档只在 `enableMemory` 这道闸之内筛工具，
 不引入第二层开关。
+
+### #117 复审补记：memory show / maintain 同用 selector 解析
+
+`memory show` 的 `--global/--project` 与 `memory maintain` 的 selector 也接入共享 `parseAuthorizationTarget`：
+冲突/重复/缺值/未知参数均 exit 42，错误路径不写；`show` 按所选作用域独立只读重开（不读 cwd、目标损坏 fail loud、不建目录）；maintain 同样不建目录。
+CLI 全量 1946/1946。

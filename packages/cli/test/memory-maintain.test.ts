@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -92,6 +93,32 @@ describe('daluo memory maintain', () => {
     expect((await runMemoryMaintainCommand({ args: ['--bogus'], cwd })).exitCode).toBe(EXIT.input)
     expect((await runMemoryMaintainCommand({ args: ['--min-age-days', 'x'], cwd })).exitCode).toBe(EXIT.input)
     expect((await runMemoryMaintainCommand({ args: ['--max-confidence', '2'], cwd })).exitCode).toBe(EXIT.input)
+  })
+
+  it('★ #117 复审：selector 冲突/缺值 ⇒ 42，且 --apply 不追加任何失效事件', async () => {
+    const cwd = await tempCwd()
+    const file = await seed(cwd)
+    const 前 = await readFile(file)
+    for (const args of [
+      ['--apply', '--global', '--project', '/w/p'],
+      ['--apply', '--project'],
+      ['--apply', '--env', 'GH_TOKEN'],
+      ['--apply', '--globale'],
+    ]) {
+      const r = await runMemoryMaintainCommand({ args, cwd, now: 固定now })
+      expect(r.exitCode, args.join(' ')).toBe(EXIT.input)
+    }
+    expect(await readFile(file), '错误路径一个字节都不写').toEqual(前)
+    // 等号写法仍可用
+    expect((await runMemoryMaintainCommand({ args: ['--apply', `--project=${cwd}`], cwd, now: 固定now })).exitCode).toBe(EXIT.ok)
+  })
+
+  it('★ #117 复审：不存在的 --project 不会被只读命令创建 .daluo', async () => {
+    const cwd = await tempCwd()
+    const missing = join(cwd, 'missing')
+    const r = await runMemoryMaintainCommand({ args: ['--project', missing], cwd, now: 固定now })
+    expect(r.exitCode).toBe(EXIT.ok)
+    expect(existsSync(join(missing, '.daluo'))).toBe(false)
   })
 
   it('renderMaintenancePlan：空计划说「正常」，非空列出动作与原因', () => {
