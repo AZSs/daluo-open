@@ -140,6 +140,7 @@
         "ready": ": () => Promise<void>",
         "fetch": ": (method: string, path: string, opts?: RequestOptions) => Promise<FramedResponse>",
         "stream": ": (method: string, path: string, opts?: RequestOptions) => Promise<FramedStream>",
+        "pendingCount": "?: () => number",
         "close": ": () => void"
       }
     },

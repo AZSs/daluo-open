@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { FrameDecoder, PROTOCOL_VERSION, attachFramedCarrier, createClient, decodeMessage, encodeFramedMessage, toBase64 } from '../src/index.ts'
-import type { ByteTransportFactory, ByteTransportHandlers, ProtocolMessage } from '../src/index.ts'
+import type { ByteTransport, ByteTransportFactory, ByteTransportHandlers, ProtocolMessage } from '../src/index.ts'
 import { createDuplexPair } from './duplex.ts'
 
 /**
@@ -109,6 +109,112 @@ describe('分帧客户端 ↔ 载体', () => {
     const 收到: string[] = []
     for await (const 块 of 流.chunks) 收到.push(new TextDecoder().decode(块))
     expect(收到).toEqual(['一', '二', '三'])
+
+    client.close()
+    carrier.close()
+    pair.close()
+  })
+
+  it('★ #110 send 失败 ⇒ 原子清在飞项并结束头部/块；迟到响应不再触发回调', async () => {
+    const pair = createDuplexPair()
+    let 左传输: ByteTransport | undefined
+    const 左: ByteTransportFactory = async (handlers) => {
+      左传输 = await pair.left(handlers)
+      return 左传输
+    }
+    const carrier = attachFramedCarrier(左, {
+      authority: '127.0.0.1',
+      fetch: async () => new Response('ok', { status: 200 }),
+    })
+    let 发送数 = 0
+    const 右: ByteTransportFactory = async (handlers) => {
+      const t = await pair.right(handlers)
+      const 原send = t.send.bind(t)
+      t.send = async (chunk) => {
+        发送数 += 1
+        if (发送数 === 2) throw new Error('send failed')
+        await 原send(chunk)
+      }
+      return t
+    }
+    const client = createClient({ transport: 右 })
+    await client.ready()
+    expect(client.pendingCount?.(), '握手不算请求').toBe(0)
+
+    await expect(client.stream('GET', '/will-fail')).rejects.toThrow('send failed')
+    expect(client.pendingCount?.(), 'send 失败必须清掉这一项').toBe(0)
+
+    // 迟到响应：若旧实现还留着 id=1 的回调，这里会继续推块/结束；修复后应被忽略。
+    expect(左传输).toBeDefined()
+    await 左传输!.send(encodeFramedMessage({ type: 'response_start', id: '1', status: 200, headers: {} }))
+    await 左传输!.send(encodeFramedMessage({ type: 'chunk', id: '1', data: toBase64(new TextEncoder().encode('late')) }))
+    await 左传输!.send(encodeFramedMessage({ type: 'end', id: '1' }))
+    await 让()
+    expect(client.pendingCount?.()).toBe(0)
+
+    // 后续请求照常可用（一次失败没有污染连接/队列）。
+    const 应答 = await client.fetch('GET', '/after-send-failure')
+    expect(应答.status).toBe(200)
+    expect(new TextDecoder().decode(应答.body)).toBe('ok')
+    expect(client.pendingCount?.()).toBe(0)
+
+    client.close()
+    carrier.close()
+    pair.close()
+  })
+
+  it('★ #110 并发：一条 send 失败只清自己，另一条在飞请求不受影响', async () => {
+    const pair = createDuplexPair()
+    let 慢请求开始!: () => void
+    const 慢请求已到 = new Promise<void>((r) => { 慢请求开始 = r })
+    let 放慢!: () => void
+    const 慢闸 = new Promise<void>((r) => { 放慢 = r })
+    const carrier = attachFramedCarrier(pair.left, {
+      authority: '127.0.0.1',
+      fetch: async (request) => {
+        if (request.url.endsWith('/slow')) {
+          慢请求开始()
+          await 慢闸
+          return new Response('slow-ok', { status: 200 })
+        }
+        return new Response('ok', { status: 200 })
+      },
+    })
+    let 发送数 = 0
+    let 失败已开始!: () => void
+    const 失败开始 = new Promise<void>((r) => { 失败已开始 = r })
+    let 拒send!: (e: Error) => void
+    const 失败闸 = new Promise<void>((_, reject) => { 拒send = reject })
+    const 右: ByteTransportFactory = async (handlers) => {
+      const t = await pair.right(handlers)
+      const 原send = t.send.bind(t)
+      t.send = async (chunk) => {
+        发送数 += 1
+        if (发送数 === 2) {
+          失败已开始()
+          await 失败闸
+        }
+        await 原send(chunk)
+      }
+      return t
+    }
+    const client = createClient({ transport: 右 })
+    await client.ready()
+
+    const 失败请求 = client.stream('GET', '/send-fails')
+    await 失败开始
+    const 慢请求 = client.fetch('GET', '/slow')
+    await 慢请求已到
+
+    拒send(new Error('send failed'))
+    await expect(失败请求).rejects.toThrow('send failed')
+    expect(client.pendingCount?.(), '只能删失败那一条，慢请求仍在飞').toBe(1)
+
+    放慢()
+    const 应答 = await 慢请求
+    expect(应答.status).toBe(200)
+    expect(new TextDecoder().decode(应答.body)).toBe('slow-ok')
+    expect(client.pendingCount?.()).toBe(0)
 
     client.close()
     carrier.close()
