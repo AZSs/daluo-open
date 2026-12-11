@@ -103,6 +103,9 @@ export async function buildDesktop(): Promise<void> {
   await cp(join(桌面包, 'src', 'splash.html'), join(产物, 'splash.html'))
   await cp(join(桌面包, 'assets', 'icon.icns'), join(产物, 'icon.icns'))
   await cp(join(桌面包, 'assets', 'icon.png'), join(产物, 'icon.png'))
+  // macOS 菜单栏模板图（@2x 由 Electron 按同名兄弟文件自动选择）。
+  await cp(join(桌面包, 'assets', 'trayTemplate.png'), join(产物, 'trayTemplate.png'))
+  await cp(join(桌面包, 'assets', 'trayTemplate@2x.png'), join(产物, 'trayTemplate@2x.png'))
 
   if (!existsSync(join(前端产物, 'index.html'))) {
     throw new Error(`缺前端产物：${前端产物}/index.html —— 先跑 npm run build（或 npm run dev 的 web 构建）`)
@@ -130,7 +133,7 @@ export async function buildDesktop(): Promise<void> {
     optionalDependencies: { 'node-pty': '^1.1.0' },
   }, null, 2)}\n`, 'utf8')
 
-  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / mods-host.mjs / splash.html / icon）')
+  console.log('✓ 桌面产物：packages/desktop/dist/（main.cjs / preload.cjs / host.mjs / mods-host.mjs / splash.html / icon / trayTemplate）')
 }
 
 

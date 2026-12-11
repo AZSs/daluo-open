@@ -25,6 +25,11 @@ export function 托盘图标规格(平台: NodeJS.Platform): 托盘图标规格�
   return { 尺寸: 16, 模板: false }
 }
 
+/** 托盘用哪张图：macOS 必须用专用模板（App 图标的黑底会被模板遮罩吃掉，只剩白方块）。 */
+export function 托盘图标文件(平台: NodeJS.Platform): 'trayTemplate.png' | 'icon.png' {
+  return 平台 === 'darwin' ? 'trayTemplate.png' : 'icon.png'
+}
+
 /** `Tray.setTitle` 只在 macOS 有实现（Windows 上菜单栏图标下面没有文字位）。 */
 export function 用得上菜单栏标题(平台: NodeJS.Platform): boolean {
   return 平台 === 'darwin'

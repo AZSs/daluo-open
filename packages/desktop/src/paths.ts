@@ -28,6 +28,8 @@ export interface 壳资源路径 {
   readonly 启动页: string
   readonly 图标Icns: string
   readonly 图标Png: string
+  /** macOS 菜单栏模板图（透明单色 + `@2x` 同名兄弟文件）。 */
+  readonly 托盘模板Png: string
 }
 
 export function 壳资源(应用目录: string): 壳资源路径 {
@@ -36,5 +38,6 @@ export function 壳资源(应用目录: string): 壳资源路径 {
     启动页: join(应用目录, 'splash.html'),
     图标Icns: join(应用目录, 'icon.icns'),
     图标Png: join(应用目录, 'icon.png'),
+    托盘模板Png: join(应用目录, 'trayTemplate.png'),
   }
 }

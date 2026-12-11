@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 桌面端 macOS 托盘图标改用透明单色模板，菜单栏不再显示白色圆角方块（desktop 0.6.17）。
+
 ## [0.7.0] - 2026-12-11
 
 > 主体是 Web/桌面体验收口、项目规范加载，以及一轮覆盖 protocol / channel / server / memory / CLI 的

@@ -70,7 +70,7 @@ export function macBundleInfo(version: string): readonly (readonly [string, stri
  */
 export const WINDOWS_已知差异: readonly string[] = [
   '未签名：首次运行会被 SmartScreen 拦（「更多信息 → 仍要运行」）；这与 macOS 走网络安装的诚实口径一致',
-  '没有 Dock 徽标（macOS 专属 API）；**有托盘图标**（`决策 27`：用 icon.png 缩放，不需要单独的 .ico）',
+  '没有 Dock 徽标（macOS 专属 API）；**有托盘图标**（`决策 27`：macOS 用 trayTemplate.png 单色模板，Windows 用 icon.png 缩放，不需要单独的 .ico）',
   '**关窗 = 收进托盘，不是退出**（与 macOS 同一套语义：正在跑的回合不会因为你关窗被掐）；真退出用托盘图标右键菜单的「退出大罗」，第一次收进托盘时会弹一次通知说明',
   '菜单栏在窗口内（Windows 约定），macOS 的「隐藏应用」三个角色在 Windows 上没有对应动作',
   '沙箱：Windows 无 OS 隔离后端（policy 字符串匹配仍在）—— 运行时会有明确说明',

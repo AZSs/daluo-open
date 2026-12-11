@@ -29,7 +29,7 @@ import { 造远程Host } from './remote-host.ts'
 import { 检查清单权限, 读远程清单, type 远程条目 } from './remotes.ts'
 import { 借编号, 还编号, 解析分区登记, 序列化分区登记, type 分区登记 } from './partitions.ts'
 import { 本轮结论, 关窗时的在跑, 徽标数字, 新完成, 托盘标题, 通知文案, 该弹通知, type 现场, type 轮询结论 as 轮询结论类型 } from './attention.ts'
-import { 托盘图标规格, 托盘菜单, 收进托盘文案, 收进托盘要说一声, 用得上菜单栏标题 } from './tray.ts'
+import { 托盘图标规格, 托盘图标文件, 托盘菜单, 收进托盘文案, 收进托盘要说一声, 用得上菜单栏标题 } from './tray.ts'
 import { 收敛到可见屏, 读窗口状态, 写窗口状态, 窗口状态文件, type 窗口状态 } from './window-state.ts'
 import { 处理选择目录 } from './picker.ts'
 import { 壳资源, webUiDir } from './paths.ts'
@@ -794,10 +794,15 @@ async function 启动(): Promise<void> {
    */
   const 造托盘图标 = (): Electron.NativeImage => {
     const 规格 = 托盘图标规格(process.platform)
-    const 图 = nativeImage.createFromPath(资源.图标Png)
+    // macOS 用专用透明模板：彩色 App 图标有整块黑底，标成模板后只剩一个白方块。
+    const 首选 = 托盘图标文件(process.platform) === 'trayTemplate.png' ? 资源.托盘模板Png : 资源.图标Png
+    let 图 = nativeImage.createFromPath(首选)
+    // 模板缺失时退回彩色图标（托盘没了会连带改变关窗语义，不能因一张图让托盘消失）。
+    let 用模板 = 规格.模板 && !图.isEmpty()
+    if (图.isEmpty()) 图 = nativeImage.createFromPath(资源.图标Png)
     if (图.isEmpty()) return 图
-    const 小 = 图.resize({ width: 规格.尺寸, height: 规格.尺寸 })
-    if (规格.模板) 小.setTemplateImage(true)
+    const 小 = 用模板 ? 图 : 图.resize({ width: 规格.尺寸, height: 规格.尺寸 })
+    if (用模板) 小.setTemplateImage(true)
     return 小
   }
   const 建托盘 = (): void => {
