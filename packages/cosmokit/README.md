@@ -22,3 +22,10 @@ import cosmokit from 'cosmokit'
 ```ts
 import cosmokit from 'npm:cosmokit@latest'
 ```
+
+## daluo fork 说明：`clone()` 的二进制视图
+
+`clone()` 对 `ArrayBuffer.isView` 的值保留**原构造器、byteOffset、length/byteLength**，
+并复制**完整 backing buffer** 后重建独立视图；DataView、TypedArray、Node Buffer、
+SharedArrayBuffer 视图分别覆盖。不会再把视图降级成 ArrayBuffer。
+判据见 `packages/cosmokit/test/types.test.ts`（GitHub #113）。

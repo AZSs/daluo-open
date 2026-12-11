@@ -99,7 +99,18 @@ export function clone(source: any, refs = new Map<any, any>()) {
   if (is('Date', source)) return new Date(source.valueOf())
   if (is('RegExp', source)) return new RegExp(source.source, source.flags)
   if (isArrayBufferLike(source)) return source.slice(0)
-  if (ArrayBuffer.isView(source)) return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength)
+  if (ArrayBuffer.isView(source)) {
+    // 克隆**完整 backing buffer**，再用原构造器按原 byteOffset/length 重建视图：
+    // 只 slice 视图范围会把 TypedArray/DataView 降级成 ArrayBuffer，也丢掉 byteOffset 语义。
+    const buffer = source.buffer.slice(0)
+    if (is('DataView', source)) return new DataView(buffer, source.byteOffset, source.byteLength)
+    // Node Buffer 是 Uint8Array 子类，但构造器有弃用形式；用静态 from 保留 offset/length。
+    if (typeof Buffer !== 'undefined' && Buffer.isBuffer(source)) {
+      return Buffer.from(buffer as ArrayBuffer, source.byteOffset, source.length)
+    }
+    const Ctor = source.constructor as new (buffer: ArrayBufferLike, byteOffset?: number, length?: number) => any
+    return new Ctor(buffer, source.byteOffset, source.length)
+  }
   const cached = refs.get(source)
   if (cached) return cached
   if (Array.isArray(source)) {
