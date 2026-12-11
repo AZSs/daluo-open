@@ -190,6 +190,7 @@
 | `U-87` | **protocol fromBase64 宽松解码静默截断**（GitHub #111：非法字符/错 padding/非规范长度） | P1 | 小 | ✅ 2026-12-11（根因：Node Buffer.from 宽松 + decode 只查字符串。修法：结构正则 + 解码重编码逐字一致；body/data 入口校验。判据：非法集合/合法集合/空载荷；protocol 43/43；`spec/framed-transport-history.md`；`postmortem/0064`） |
 | `U-88` | **channel 处理失败仍被去重吞掉，平台重投无法重试**（GitHub #112：绑定/run/send 失败后 duplicate） | P1 | 小 | ✅ 2026-12-11（根因：dispatch 一开始永久 seen。修法：DedupeWindow.forget；仅成功后保留，任一失败撤销。判据：绑定写/run 失败重投重跑，send 失败只重发缓存回复、不重跑 run，成功后再 duplicate；空 id 不进出重发缓存；channel 7/7；`spec/channel.md`；`postmortem/0065`） |
 | `U-89` | **cosmokit clone 丢失 TypedArray/DataView 类型与视图语义**（GitHub #113：全部降级成 ArrayBuffer） | P1 | 小 | ✅ 2026-12-11（根因：view 只 slice byteLength。修法：克隆完整 backing buffer，按原构造器/offset/length 重建；DataView/Buffer/SAB 特判。判据：Uint8/Int16/Float64/Clamped/BigInt/DataView/Buffer/SAB；5/5；`packages/cosmokit/README.md`；`postmortem/0066`） |
+| `U-90` | **daluo tools --json 被渠道长连接句柄拖住不退出**（GitHub #114：输出完成进程仍挂 15s+） | P1 | 小 | ✅ 2026-12-11（根因：一次性命令只 return，第三方插件遗留 interval/socket 决定寿命。修法：flush 后显式退；手动 beforeExit 保延迟日志。判据：遗留 interval 插件 10s 内退出、1600 工具大 JSON 完整、beforeExit 异步日志仍在；CLI 1950/1950；`spec/tool-registry-history.md`；`postmortem/0067`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4069,3 +4070,19 @@ SharedArrayBuffer 视图同样保留。ArrayBuffer 本身仍走原有 `slice(0)`
 **判据与证据**：`packages/cosmokit/test/types.test.ts` 覆盖 Uint8 子视图、Int16/Float64/Clamped/BigInt、
 DataView、Buffer、SharedArrayBuffer；断言类型、byteOffset、length、值和 backing buffer 独立性。
 5/5 通过，README 记录 fork 语义，复盘见 `postmortem/0066`。
+
+### `U-90` `daluo tools --json` 被渠道长连接句柄拖住不退出（GitHub #114）✅ 已修（2026-12-11）
+
+**报障形态**：真实 CLI `daluo tools --json` 已把完整 JSON 写到 stdout，但进程 15 秒后仍未退出，
+被 `timeout` 杀掉；默认渠道插件启动的 SDK event-dispatch/WebSocket 句柄继续保活。
+
+**根因**：`tools` 成功分支只 `return`，进程寿命由所有插件句柄决定；第三方 SDK 的 `close()` 不保证同步
+清掉 event loop 的 interval/socket，插件 disposer 也无法兜底未知句柄。
+
+**实现**：新增一次性命令的有界收尾：先手动触发一次 `beforeExit`（保留 #134 的延迟厂商日志语义），
+再等 stdout/stderr 的 write 回调都完成，最后 `process.exit(0)`。失败仍按原退出码退出。
+不改插件装载、工具目录或 JSON 合约。
+
+**判据与证据**：`packages/cli/test/tools-stdout-e2e.test.ts` 用一个故意留 `setInterval` 且 disposer 空操作的插件，
+断言 `tools --json` 10 秒内退出、stdout 完整可解析、包含插件工具；原 #134 延迟日志仍改道 stderr。
+CLI 全量 1950/1950，`spec/tool-registry-history.md` 留档，复盘见 `postmortem/0067`。

@@ -306,3 +306,16 @@ full / taiyi）」**。我们的勘察（`.scratch/agent-gap-research/A-docs.md`
 
 边界（如实记）：`tools` 是**只读目录**命令，`dispose` 放在 `finally` 里且 `report` 只写 stderr——
 插件的装载日志不该混进 `--json` 的 stdout（那会让消费方 parse 失败）。
+
+## 演进：一次性 `daluo tools` 的有界退出（GitHub #114）
+
+**问题**：`daluo tools --json` 输出完成后进程仍被渠道插件的 SDK 长连接/重连句柄吊住，
+15 秒后仍不退出；插件 disposer 即使被调用，也不保证第三方 SDK 立刻释放所有句柄。
+
+**修法**：一次性只读命令用**隔离前的原始 stdout** 做 flush 哨兵（隔离包装不能拦它），等 stdout/stderr
+回调都完成再显式 `process.exit(0)`。退出前手动触发一次 `beforeExit`，并给 50ms 有界 drain，保留 #134
+的同步/异步延迟厂商日志语义；大 JSON 不截断。
+`tools` 失败仍走原 `process.exit(code)`；插件装载/工具目录/JSON 契约不变。
+
+**判据**：探针插件故意 `setInterval` 且 disposer 空操作，`tools --json` 仍须在 10 秒内退出；
+1600 工具的大 JSON 完整可解析且不出现 flush 哨兵污染；beforeExit 后 setTimeout 日志仍落 stderr。CLI 全量见提交报告；复盘 `postmortem/0067`。
