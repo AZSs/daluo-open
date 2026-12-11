@@ -95,3 +95,12 @@
 Promise、结束块队列，再把错误抛给调用方。新增可选诊断口 `client.pendingCount?()`，让泄漏可机验。
 **判据**：send 失败后 pendingCount 回落 0；手工投递该 id 的迟到 response_start/chunk/end 不再触发回调；
 随后请求照常成功；并发双请求中一条失败时另一条仍在飞并最终成功。删除清理块或改成 `clear()` 的变异均被杀。protocol 41/41；复盘见 `postmortem/0063`。
+
+## 演进：base64 严格校验（GitHub #111）
+
+**问题**：`fromBase64()` 直接 `Buffer.from(text,'base64')`。Node 会忽略非法字符并接受不完整输入；
+`decodeMessage` 对 `request.body` / `chunk.data` 又只查字符串 ⇒ 传输损坏或恶意对端可静默改写二进制。
+
+**修法**：`fromBase64` 先过结构正则（合法字母表、长度 4 倍数、padding 仅末尾 0–2 个），再解码并**重编码逐字比对**
+（拒绝非规范长度与未清零尾位，如 `AB==` → `AA==`）；失败抛 `MessageError`。`decodeMessage` 的 body/data
+入口调用同一校验，空串仍合法。protocol 43/43；复盘见 `postmortem/0064`。

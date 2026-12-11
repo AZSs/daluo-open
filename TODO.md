@@ -187,6 +187,7 @@
 | `U-84` | **auth/memory selector 冲突静默选 global**（GitHub #117：--global+--project；未知 flag 回落 cwd） | P1 | 小 | ✅ 2026-12-11（根因：两入口各自先判 --global、未识别参数忽略。修法：共享 parseAuthorizationTarget，selector 至多一个、支持 =value、冲突/重复/缺值/未知参数 42、project trim；四条入口 shared parser；show 按所选项目读 store；maintain 错误路径不写；判据 direct+真 CLI；CLI 1946/1946；`spec/authorization.md`；`postmortem/0061`） |
 | `U-85` | **auth/memory ls 拒绝帮助已声明的作用域参数**（GitHub #115：ls --project 稳定 42） | P1 | 小 | ✅ 2026-12-11（根因：ls 分支直接拒绝额外参数。修法：两条 ls 接共享 selector，显式时只渲染所选对象；缺省聚合不变；判据 direct scoped；CLI 1948/1948；`spec/authorization.md`；`postmortem/0062`） |
 | `U-86` | **protocol stream send 失败泄漏在飞请求与块队列**（GitHub #110：迟到响应命中残留回调） | P1 | 小 | ✅ 2026-12-11（根因：set 后 await send reject 无清理。修法：捕获待办对象，send 失败仅删同一项并 abort 头部/队列；pendingCount 诊断；判据：失败后归零、迟到帧忽略、后续请求成功、并发双请求只清自己；protocol 41/41；`spec/framed-transport-history.md`；`postmortem/0063`） |
+| `U-87` | **protocol fromBase64 宽松解码静默截断**（GitHub #111：非法字符/错 padding/非规范长度） | P1 | 小 | ✅ 2026-12-11（根因：Node Buffer.from 宽松 + decode 只查字符串。修法：结构正则 + 解码重编码逐字一致；body/data 入口校验。判据：非法集合/合法集合/空载荷；protocol 43/43；`spec/framed-transport-history.md`；`postmortem/0064`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4019,3 +4020,19 @@ auth 按 `authorizationKey` 严格过滤渲染行；memory 只渲染所选 memor
 response_start/chunk/end 不再触发回调；后续请求正常完成；并发两请求中一条失败，另一条仍在飞并最终成功。
 删除清理块、以及把 `delete(id)` 改成 `clear()` 的变异均立即红。protocol 41/41，
 `spec/framed-transport-history.md` 留档，复盘见 `postmortem/0063`。
+
+### `U-87` protocol base64 宽松解码静默截断（GitHub #111）✅ 已修（2026-12-11）
+
+**报障形态**：`fromBase64('%%%')` 返回空字节，`fromBase64('YQ!!')` 返回 `a`；`decodeMessage` 的 body/data
+只检查字符串类型，坏编码被静默交给上层。
+
+**根因**：Node `Buffer.from(text,'base64')` 会忽略非法字符并接受不完整输入；协议层没有结构校验，
+decode 入口也没有调用 fromBase64。
+
+**实现**：`fromBase64` 先过 base64 结构正则（字母表、长度 4 倍数、padding 仅末尾 0–2 个），
+再解码并重编码逐字比对（拦非规范长度/未清零尾位），失败抛 `MessageError`。
+`decodeMessage` 的 `request.body` / `chunk.data` 走同一校验；空串仍合法。
+
+**判据与证据**：`messages.test.ts` 合法集合（空串/标准 padding/全 0x00..0xff 往返）与非法集合
+（非法字符、错 padding、非规范长度、尾位不合法）分开断言；坏 body/data 在 decode 入口即抛。
+宽松实现变异让两条判据同时红。protocol 43/43，复盘见 `postmortem/0064`。
