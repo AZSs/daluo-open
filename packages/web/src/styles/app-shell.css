@@ -200,7 +200,7 @@
   .ws-current:hover, .ws-current.on { border-color: var(--border-strong); color: var(--text); background: var(--panel-2); }
   .ws-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ws-chev { margin-left: auto; color: var(--text-3); }
-  .ws-menu { top: 36px; left: 0; width: 100%; min-width: 240px; }
+  .ws-menu { top: 36px; left: 0; width: 100%; min-width: 240px; max-height: min(70vh, 560px); overflow: hidden; }
   .ws-error { margin: 4px 2px 0; color: var(--red); font-size: 11px; line-height: 1.5; }
 
   .new-chat {
@@ -914,6 +914,24 @@
     background: var(--panel); box-shadow: var(--shadow-lg);
     display: flex; flex-direction: column; gap: 2px;
   }
+  .env-menu-dir { max-height: min(70vh, 560px); overflow: hidden; }
+  .env-menu-scroll {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    display: flex; flex-direction: column; gap: 2px; padding-right: 2px;
+  }
+  .env-menu-foot {
+    flex: 0 0 auto; margin-top: 4px; padding-top: 4px;
+    border-top: 1px solid var(--border); background: var(--panel);
+  }
+  .env-row { display: flex; align-items: stretch; gap: 4px; }
+  .env-row .env-item { flex: 1; min-width: 0; }
+  .env-remove {
+    flex: 0 0 auto; padding: 0 8px; border-radius: 8px; font-size: 11px;
+    color: var(--red); background: transparent;
+    border: 1px solid color-mix(in srgb, var(--red) 30%, var(--border));
+  }
+  .env-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 10%, transparent); }
+  .env-remove:disabled { opacity: .5; cursor: default; }
   .env-menu-head { padding: 6px 8px 4px; font-size: 11px; color: var(--text-3); letter-spacing: .02em; }
   .env-item {
     display: flex; align-items: center; gap: 8px; width: 100%;

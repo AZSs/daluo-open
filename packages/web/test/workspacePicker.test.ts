@@ -44,6 +44,25 @@ describe('侧栏工作区入口（GitHub #122）', () => {
     expect(按钮('b'), '可切换项必须可点').not.toContain('disabled')
   })
 
+  it('★ 侧栏菜单也能移除坏条目：主行禁用、移除按钮可用', () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkspaceMenu, {
+        workspaces: 列表,
+        busy: false,
+        removingId: null,
+        onSwitch: () => undefined,
+        onRemove: () => undefined,
+      }),
+    )
+    expect(html).toContain('aria-label="移除 dead"')
+    const dead = html.match(/<button[^>]*data-workspace="dead"[^>]*>/)?.[0] ?? ''
+    expect(dead).toContain('disabled')
+    const remove = html.match(/<button[^>]*aria-label="移除 dead"[^>]*>/)?.[0] ?? ''
+    expect(remove).not.toContain('disabled')
+    expect(html).toContain('env-menu-scroll')
+    expect(html).toContain('env-menu-foot')
+  })
+
   it('★ 错误提示在菜单外常驻：菜单被外点/Escape 关掉后原话仍可见', () => {
     const html = renderToStaticMarkup(createElement(WorkspaceError, { message: '有会话在跑：不能切工作区' }))
     expect(html).toContain('role="alert"')
@@ -108,6 +127,8 @@ describe('侧栏工作区入口（GitHub #122）', () => {
     expect(picker).toContain('if (failure !== null) { setError(failure); setOpen(false) }')
     expect(picker).toContain('if (可选工作区(entry, busy)) onSwitch(entry)')
     expect(picker).toContain('const result = await 载入工作区()')
+    expect(picker).toContain('unregisterWorkspace(entry.workspaceId)')
+    expect(picker).toContain('set删除中(entry.workspaceId)')
     expect(picker).toContain('setWorkspaces(result.workspaces)')
     expect(picker).toContain('setError(result.error)')
     expect(picker).toContain('if (result.closeMenu) setOpen(false)')

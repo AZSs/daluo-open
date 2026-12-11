@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import {
   fetchWorkspaces,
   switchWorkspace as 请求切工作区,
+  unregisterWorkspace,
   type WorkspaceEntry,
   type WorkspacesInfo,
 } from '../envApi.ts'
@@ -61,36 +62,57 @@ export async function 载入工作区(
 export interface WorkspaceMenuProps {
   readonly workspaces: WorkspacesInfo | null
   readonly busy: boolean
+  readonly removingId?: string | null
   readonly onSwitch: (entry: WorkspaceEntry) => void
+  readonly onRemove?: (entry: WorkspaceEntry) => void
 }
 
-/** 工作区候选菜单（纯展示）：当前/目录不存在/忙碌时不可点。 */
-export function WorkspaceMenu({ workspaces, busy, onSwitch }: WorkspaceMenuProps) {
+/** 工作区候选菜单（纯展示）：当前/目录不存在/忙碌时不可点；坏条目可移除。 */
+export function WorkspaceMenu({ workspaces, busy, removingId = null, onSwitch, onRemove }: WorkspaceMenuProps) {
   const 条目 = workspaces?.workspaces ?? []
   return (
     <div className="env-menu ws-menu" role="menu" aria-label="工作区列表">
       <div className="env-menu-head">切换工作区</div>
-      {workspaces === null ? <div className="env-note">读取工作区列表…</div> : null}
-      {条目.map((entry) => (
-        <button
-          key={`${entry.workspaceId}-${entry.root}`}
-          data-workspace={entry.workspaceId}
-          className={entry.active ? 'env-item on' : 'env-item'}
-          role="menuitem"
-          disabled={!可选工作区(entry, busy)}
-          aria-current={entry.active ? 'true' : undefined}
-          title={entry.exists ? entry.root : `${entry.root}（目录不在）`}
-          onClick={() => { if (可选工作区(entry, busy)) onSwitch(entry) }}
-        >
-          <span className="env-item-main">
-            <span>{entry.name}</span>
-            <span className="path">{entry.root}</span>
-          </span>
-          {entry.active ? <span className="check">✓</span> : !entry.exists ? <span className="tag">目录不在</span> : null}
-        </button>
-      ))}
-      {workspaces !== null && 条目.length === 0 ? <div className="env-note">还没有登记过其他工作区。</div> : null}
-      <div className="env-note">切换会重建按根缓存的工具/索引；有会话在跑时会被拒绝。</div>
+      <div className="env-menu-scroll">
+        {workspaces === null ? <div className="env-note">读取工作区列表…</div> : null}
+        {条目.map((entry) => (
+          <div className="env-row" key={`${entry.workspaceId}-${entry.root}`}>
+            <button
+              type="button"
+              data-workspace={entry.workspaceId}
+              className={entry.active ? 'env-item on' : 'env-item'}
+              role="menuitem"
+              disabled={!可选工作区(entry, busy)}
+              aria-current={entry.active ? 'true' : undefined}
+              title={entry.exists ? entry.root : `${entry.root}（目录不在）`}
+              onClick={() => { if (可选工作区(entry, busy)) onSwitch(entry) }}
+            >
+              <span className="env-item-main">
+                <span>{entry.name}</span>
+                <span className="path">{entry.root}</span>
+              </span>
+              {entry.active ? <span className="check">✓</span> : !entry.exists ? <span className="tag">目录不在</span> : null}
+            </button>
+            {!entry.exists && !entry.active && onRemove !== undefined ? (
+              <button
+                type="button"
+                className="env-remove"
+                role="menuitem"
+                disabled={busy || removingId !== null}
+                title="从列表移除这条失效登记（不会删目录）"
+                aria-label={`移除 ${entry.name}`}
+                onClick={() => onRemove(entry)}
+              >
+                {removingId === entry.workspaceId ? '移除中…' : '移除'}
+              </button>
+            ) : null}
+          </div>
+        ))}
+        {workspaces !== null && 条目.length === 0 ? <div className="env-note">还没有登记过其他工作区。</div> : null}
+      </div>
+      <div className="env-menu-foot">
+        <div className="env-note">切换会重建按根缓存的工具/索引；有会话在跑时会被拒绝。</div>
+      </div>
     </div>
   )
 }
@@ -101,13 +123,15 @@ export interface WorkspacePickerViewProps {
   readonly workspaces: WorkspacesInfo | null
   readonly error: string | null
   readonly busy: boolean
+  readonly removingId?: string | null
   readonly containerRef: RefObject<HTMLDivElement | null>
   readonly onToggle: () => void
   readonly onSwitch: (entry: WorkspaceEntry) => void
+  readonly onRemove?: (entry: WorkspaceEntry) => void
 }
 
 /** 纯展示层：错误始终在菜单外渲染（菜单关掉也可见），菜单只在 open 时出现。 */
-export function WorkspacePickerView({ activeName, open, workspaces, error, busy, containerRef, onToggle, onSwitch }: WorkspacePickerViewProps) {
+export function WorkspacePickerView({ activeName, open, workspaces, error, busy, removingId = null, containerRef, onToggle, onSwitch, onRemove }: WorkspacePickerViewProps) {
   return (
     <div className="ws-picker" ref={containerRef}>
       <button
@@ -123,7 +147,7 @@ export function WorkspacePickerView({ activeName, open, workspaces, error, busy,
         <Icon name="chevronDown" className="sm ws-chev" />
       </button>
       <WorkspaceError message={error} />
-      {open ? <WorkspaceMenu workspaces={workspaces} busy={busy} onSwitch={onSwitch} /> : null}
+      {open ? <WorkspaceMenu workspaces={workspaces} busy={busy} removingId={removingId} onSwitch={onSwitch} {...(onRemove !== undefined ? { onRemove } : {})} /> : null}
     </div>
   )
 }
@@ -134,6 +158,7 @@ export function WorkspacePicker({ activeName }: { readonly activeName: string })
   const [workspaces, setWorkspaces] = useState<WorkspacesInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [删除中, set删除中] = useState<string | null>(null)
   const 容器 = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -175,6 +200,22 @@ export function WorkspacePicker({ activeName }: { readonly activeName: string })
     setBusy(false)
   }
 
+  const 移除 = async (entry: WorkspaceEntry): Promise<void> => {
+    if (busy || 删除中 !== null || entry.active) return
+    set删除中(entry.workspaceId)
+    setError(null)
+    try {
+      await unregisterWorkspace(entry.workspaceId)
+      const result = await 载入工作区()
+      setWorkspaces(result.workspaces)
+      if (result.error !== null) setError(result.error)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      set删除中(null)
+    }
+  }
+
   return (
     <WorkspacePickerView
       activeName={activeName}
@@ -182,9 +223,11 @@ export function WorkspacePicker({ activeName }: { readonly activeName: string })
       workspaces={workspaces}
       error={error}
       busy={busy}
+      removingId={删除中}
       containerRef={容器}
       onToggle={() => { void 开菜单() }}
       onSwitch={(entry) => { void 选择(entry) }}
+      onRemove={(entry) => { void 移除(entry) }}
     />
   )
 }
