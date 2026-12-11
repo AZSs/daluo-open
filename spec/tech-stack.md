@@ -158,6 +158,12 @@ workspace 里「能 import」不等于「装出去能 import」。
 
 **发版（2026-10-21：客户要用 SDK，`npm` 可安装）**
 
+> **0.7.0 的发版记录（2026-12-11，真跑输出）**：`release:pack` 全绿，构建戳 `c85494e7`。
+> CLI 真装真跑：`daluo 0.7.0`，`--version` / `doctor` / 脚本化会话都通过；SDK 真装 `import('@daluo/core')`
+> 导出面 **302**，瘦安装一致。npmjs 两包 `dist-tags.latest = 0.7.0`；仓库外从 registry 真装
+> `@daluo/cli@0.7.0` / `@daluo/core@0.7.0` 通过（`daluo 0.7.0`、`core_exports 302`）。产物：
+> `release/daluo-cli-0.7.0.tgz` + `release/daluo-core-0.7.0.tgz`。
+>
 > **0.6.0 的发版记录（2026-12-04，真跑输出）**：`release:pack` 全绿，构建戳 `3e6965a1`。
 > CLI 真装真跑：`daluo 0.6.0`，`--version` / `doctor` / 脚本化会话都通过；SDK 真装 `import('@daluo/core')`
 > 导出面 **301**，瘦安装一致。npmjs 两包 `dist-tags.latest = 0.6.0`；仓库外从 registry 真装
