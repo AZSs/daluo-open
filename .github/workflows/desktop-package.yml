@@ -1,0 +1,63 @@
+name: desktop-package
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'packages/desktop/**'
+      - 'packages/web/**'
+      - 'packages/core/**'
+      - 'packages/cli/**'
+      - 'scripts/build-desktop.ts'
+      - 'scripts/release-desktop.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-14
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build desktop DMG and zip
+        run: node scripts/release-desktop.ts
+
+      - name: Checksums
+        run: |
+          cd packages/desktop/release
+          shasum -a 256 daluo-*.dmg daluo-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Show runner architecture
+        run: uname -m
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: daluo-desktop-${{ github.run_number }}
+          path: |
+            packages/desktop/release/daluo-*.dmg
+            packages/desktop/release/daluo-*.zip
+            packages/desktop/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
