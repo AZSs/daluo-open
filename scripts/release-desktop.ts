@@ -30,8 +30,9 @@ const 架构 = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x6
 if (架构 === undefined) throw new Error(`不支持的打包架构：${process.arch}`)
 if (process.platform !== 'darwin') throw new Error('当前 release:desktop 只支持 macOS')
 
-const dmg = join(发布目录, `大罗-${版本}-mac-${架构}.dmg`)
-const zip = join(发布目录, `大罗-${版本}-mac-${架构}.zip`)
+// **ASCII 文件名**：GitHub 上传会剥掉中文前缀，资产名必须能稳定被 update.ts 认出。
+const dmg = join(发布目录, `daluo-${版本}-mac-${架构}.dmg`)
+const zip = join(发布目录, `daluo-${版本}-mac-${架构}.zip`)
 
 console.log(`▸ 构建 Web/CLI 与桌面 app（${版本} / ${架构}）`)
 跑('npm', ['run', 'build'])
