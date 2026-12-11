@@ -6,6 +6,7 @@ import {
   是允许的GitHub下载地址,
   解析桌面资产名称,
   解析版本,
+  桌面仓库,
   type 更新检查输入,
 } from '../src/update.ts'
 
@@ -25,10 +26,10 @@ function release(input: {
     draft: input.draft ?? false,
     prerelease: input.prerelease ?? false,
     body: input.notes ?? '更新说明',
-    html_url: `https://github.com/AZSs/daluo/releases/tag/${input.tag ?? 'desktop-v0.6.21'}`,
+    html_url: `https://github.com/${桌面仓库}/releases/tag/${input.tag ?? 'desktop-v0.6.21'}`,
     assets: input.assets.map((a) => ({
       name: a.name,
-      browser_download_url: a.url ?? `https://github.com/AZSs/daluo/releases/download/${input.tag ?? 'desktop-v0.6.21'}/${encodeURIComponent(a.name)}`,
+      browser_download_url: a.url ?? `https://github.com/${桌面仓库}/releases/download/${input.tag ?? 'desktop-v0.6.21'}/${encodeURIComponent(a.name)}`,
       ...(a.size !== undefined ? { size: a.size } : {}),
       ...(a.digest !== undefined ? { digest: a.digest } : {}),
     })),
@@ -52,9 +53,9 @@ describe('桌面更新检查（GitHub Releases，轻量提示）', () => {
   })
 
   it('★ 只认本仓库 GitHub Releases 的 HTTPS 下载地址', () => {
-    expect(是允许的GitHub下载地址('https://github.com/AZSs/daluo/releases/download/desktop-v0.6.21/a.dmg')).toBe(true)
-    expect(是允许的GitHub下载地址('http://github.com/AZSs/daluo/releases/download/x/a.dmg')).toBe(false)
-    expect(是允许的GitHub下载地址('https://evil.example/AZSs/daluo/releases/download/x/a.dmg')).toBe(false)
+    expect(是允许的GitHub下载地址(`https://github.com/${桌面仓库}/releases/download/desktop-v0.6.21/a.dmg`)).toBe(true)
+    expect(是允许的GitHub下载地址(`http://github.com/${桌面仓库}/releases/download/x/a.dmg`)).toBe(false)
+    expect(是允许的GitHub下载地址(`https://evil.example/${桌面仓库}/releases/download/x/a.dmg`)).toBe(false)
     expect(是允许的GitHub下载地址('https://github.com/other/repo/releases/download/x/a.dmg')).toBe(false)
   })
 

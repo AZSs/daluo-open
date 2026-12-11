@@ -5,12 +5,13 @@
  * 用户点「检查更新」→ 请求 GitHub Releases → 比较版本 → 返回下载链接与说明。
  * 不后台轮询、不落盘、不执行安装包。
  *
- * **只认 GitHub Releases 里带桌面 DMG 的正式 release**：仓库同时发 CLI/core（`v*`）与桌面（`desktop-v*`），
+ * **只认公开 release-only 仓库里带桌面 DMG 的正式 release**：源码仓库是私有的，匿名读不到 Releases；
+ * 安装包放 `AZSs/daluo-releases`，因此不能拿源码仓库的 CLI/core release 当桌面版本，
  * 不能用 `releases/latest` —— 那会把 CLI 的 tag 误当成桌面版本。版本从 **DMG 文件名**取，
  * 因而发布时资产名必须保持 `大罗-<x.y.z>-mac-<arm64|x64>.dmg`。
  */
 
-export const 桌面仓库 = 'AZSs/daluo'
+export const 桌面仓库 = 'AZSs/daluo-releases'
 export const 桌面Releases接口 = `https://api.github.com/repos/${桌面仓库}/releases?per_page=30`
 
 export type 桌面架构 = 'arm64' | 'x64'
