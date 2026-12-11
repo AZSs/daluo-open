@@ -369,15 +369,15 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
 
 | 项 | 定法 | 理由 |
 |---|---|---|
-| 清单从哪里取 | GitHub Releases API（`releases?per_page=30`，公开仓库无需 token） | 不另建 `latest.json`；只认带桌面 DMG 的正式 release |
-| 资产命名 | `大罗-<x.y.z>-mac-<arm64\|x64>.dmg` | 版本从资产名取，CLI/core 的 `v*` release 不会被误当桌面版 |
+| 清单从哪里取 | **公开 release-only 仓库 `AZSs/daluo-releases`** 的 Releases API（`releases?per_page=30`，无需 token） | 源码仓库私有，匿名读不到 Releases；安装包单独公开托管 |
+| 资产命名 | `daluo-<x.y.z>-mac-<arm64\|x64>.dmg`（ASCII；GitHub 会剥中文前缀） | 版本从资产名取，CLI/core 的 `v*` release 不会被误当桌面版 |
 | 版本怎么比 | **语义化三段比较**，不认预发布后缀（`0.4.0` 与 `0.4.0-beta.1` 视为同一代） | 我们的版本号本来只有三段，多解析只会造边界 |
 | 什么时候查 | **只在用户点「检查更新」时查**，不后台定时 | 后台轮询要常连一个外部地址；用户没要求就别偷偷发请求 |
 | 查到了做什么 | 弹「有新版本 x.y.z（含说明）+ 打开下载页」 | **不落盘、不执行、不自动替换** |
-| 安全约束 | 只接受 `https://github.com/AZSs/daluo/releases/...`；恶意/非白名单 URL 直接跳过 | release 正文与资产 URL 都是外部输入，不能拿来做任意跳转 |
+| 安全约束 | 只接受 `https://github.com/AZSs/daluo-releases/releases/...`；恶意/非白名单 URL 直接跳过 | release 正文与资产 URL 都是外部输入，不能拿来做任意跳转 |
 | 失败怎么办 | 安静地说「检查失败（原因）」，不重试、不弹模态 | 更新检查失败不该打断手里的活 |
 
-发布：`npm run release:desktop -- --publish`（构建 → DMG/zip → `gh release create desktop-v<x.y.z>`）。
+发布：`npm run release:desktop -- --publish`（构建 → DMG/zip → 在 `AZSs/daluo-releases` `gh release create desktop-v<x.y.z>`）。
 真正自动更新仍要等 Apple Developer ID（Out of Scope 表）。
 
 ### 决策 23：多窗口 / 远端 / 定时 / 滚动的架构取舍（2026-11-27 用户确认）

@@ -1,7 +1,7 @@
 /**
  * 桌面版发布：构建 → 打 DMG/zip → 可选发 GitHub Releases。
  *
- * **资产命名是更新检查器的协议**（`packages/desktop/src/update.ts`）：
+ * **资产命名是更新检查器的协议**（`packages/desktop/src/update.ts`），发布到公开的 release-only 仓库：
  * `大罗-<x.y.z>-mac-<arm64|x64>.dmg`。手改名会让「检查更新」找不到新版本，所以统一由本脚本产出。
  *
  * 用法：
@@ -18,7 +18,7 @@ const 仓根 = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const 桌面包 = join(仓根, 'packages', 'desktop')
 const 发布目录 = join(桌面包, 'release')
 const 应用 = join(发布目录, '大罗.app')
-const 仓库 = 'AZSs/daluo'
+const 仓库 = 'AZSs/daluo-releases'
 
 function 跑(命令: string, 参数: string[], 选项: { cwd?: string } = {}): void {
   execFileSync(命令, 参数, { cwd: 选项.cwd ?? 仓根, stdio: 'inherit' })
