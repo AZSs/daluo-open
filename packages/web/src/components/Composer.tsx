@@ -102,18 +102,39 @@ function ContextRing({ label, 绝对量 }: { readonly label: string; readonly �
   )
 }
 
+/** 执行环境菜单（纯展示）：明确本机可用、远端未支持，避免“本机”看起来像死按钮。 */
+export function 执行环境菜单() {
+  return (
+    <div className="menu env-pick-menu" role="menu" aria-label="执行环境">
+      <div className="menu-head">执行环境</div>
+      <div className="menu-item sel" role="menuitem" aria-current="true">
+        <Icon name="folder" className="sm" /> 本地机 <span className="key">✓</span>
+      </div>
+      <div className="menu-item" role="menuitem" aria-disabled="true" title="大罗只在本机执行">
+        <Icon name="browser" className="sm" /> 远端执行 <span className="key">未支持</span>
+      </div>
+      <div className="menu-head" style={{ borderTop: '1px solid var(--border)', paddingTop: '6px' }}>
+        执行环境 = 大罗进程所在机器；远端/沙箱切换未实现
+      </div>
+    </div>
+  )
+}
+
 /** 输入卡：多行自适应 + 附件/引用 chips + `@`/`/` 菜单 + 模型选择 + 发送/停止。 */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
   { value, onChange, onSend, contextLabel, 绝对量, empty = false, busy = false, onStop, onQueue, onInterjectAll, profile, onProfile, session, planMode = false, planDisabled = false, onTogglePlan },
   ref,
 ) {
+  const envWrap = useRef<HTMLSpanElement>(null)
   const profileWrap = useRef<HTMLSpanElement>(null)
   const modelWrap = useRef<HTMLSpanElement>(null)
   const mentionMenu = useRef<HTMLDivElement>(null)
   const slashMenu = useRef<HTMLDivElement>(null)
+  const 关环境菜单 = useCallback(() => { setEnvMenu(false) }, [])
   const 关权限菜单 = useCallback(() => { setProfileMenu(false) }, [])
   const 关模型菜单 = useCallback(() => { setModelMenu(false) }, [])
   const 关候选菜单 = useCallback(() => { setMenu(null) }, [])
+  const [envMenu, setEnvMenu] = useState(false)
   const [profileMenu, setProfileMenu] = useState(false)
   const [确认危险, set确认危险] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -164,6 +185,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [附件, 图片能力])
 
   // 弹层关闭：点空白区 / Esc（四个选择器的弹层共用一套口径；同时只允许一个弹层开着）
+  用外点与Esc关闭({ 打开: envMenu, 关闭: 关环境菜单, 容器: envWrap })
   用外点与Esc关闭({ 打开: profileMenu, 关闭: 关权限菜单, 容器: profileWrap })
   用外点与Esc关闭({ 打开: modelMenu, 关闭: 关模型菜单, 容器: modelWrap })
   用外点与Esc关闭({ 打开: menu?.kind === 'mention', 关闭: 关候选菜单, 容器: mentionMenu })
@@ -634,8 +656,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </button>
         )}
         <div className="composer-foot">
-          <span className="foot-env" title="本会话在哪个环境里跑">
-            <Icon name="folder" className="sm" /> 本机
+          <span style={{ position: 'relative' }} ref={envWrap}>
+            <button
+              type="button"
+              className="foot-env"
+              title="执行环境（大罗只在本机执行）"
+              aria-expanded={envMenu}
+              onClick={() => {
+                setEnvMenu((open) => !open)
+                setProfileMenu(false)
+                setModelMenu(false)
+                setMenu(null)
+              }}
+            >
+              <Icon name="folder" className="sm" /> 本机
+            </button>
+            {envMenu ? <执行环境菜单 /> : null}
           </span>
         {onProfile === undefined ? null : (
           <span style={{ position: 'relative' }} ref={profileWrap}>
@@ -644,6 +680,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title="切换这个会话的权限档（写 policy/profile，下一轮生效）"
               onClick={() => {
                 setProfileMenu((open) => !open)
+                setEnvMenu(false)
                 setModelMenu(false)
                 setMenu(null)
               }}
@@ -697,6 +734,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             title="选择模型"
             onClick={() => {
               setModelMenu((open) => !open)
+              setEnvMenu(false)
               setProfileMenu(false)
               setMenu(null)
             }}

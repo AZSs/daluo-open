@@ -1027,13 +1027,18 @@
   .composer-foot {
     display: flex; align-items: center; gap: 2px; flex-wrap: nowrap;
     /* 跟随 `.grow` 之后自然排在右侧，不再独占一行 */
-    flex: 0 1 auto; min-width: 0; overflow: hidden;
+    flex: 0 1 auto; min-width: 0;
+    /* 弹层（执行环境/权限档/模型）绝对定位在底栏内，overflow:hidden 会把它们整块裁掉。 */
+    overflow: visible;
   }
   .foot-env {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: 12px; color: var(--text-3);
-    margin-left: 4px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px;
+    border: 0; border-radius: 7px; background: transparent;
+    font-size: 12px; color: var(--text-3); white-space: nowrap;
+    margin-left: 4px; cursor: pointer;
   }
+  .foot-env:hover, .foot-env[aria-expanded="true"] { background: var(--panel-2); color: var(--text); }
+  .env-pick-menu { position: absolute; bottom: 36px; left: 0; width: 260px; margin-bottom: 0; }
 
   /**
    * **系统纠正条**（`D-25`）：居中的灰条，**不是用户气泡**。
