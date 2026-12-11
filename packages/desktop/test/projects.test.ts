@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { 最近项目上限, 记入最近, 解析最近, 序列化最近, 窗口标题, 项目名 } from '../src/projects.ts'
@@ -52,15 +53,29 @@ describe('[AC-19] 最近项目（D-09）', () => {
 })
 
 /**
- * `V-09` AC-5：**最近项目只保留本机仍存在的目录**。
+ * `V-09` AC-5：**最近项目只保留本机仍存在的目录**——但检查必须发生在用户点开时。
  *
- * 远端根、被删目录留在菜单里，点开会以本地 host 打开一个错误工作区；读列表时就过滤掉。
+ * 远端根、被删目录留在菜单里，点开会以本地 host 打开一个错误工作区；点的那一下过滤并明确报错。
+ * **不能在启动时 stat 路径**：最近项目可能在 `~/Documents` / `~/Desktop`，会无端触发 macOS TCC 授权。
  */
-describe('[AC-5] 最近项目：过滤本机不存在的目录', () => {
+describe('[AC-5] 最近项目：过滤本机不存在的目录（用户点开时）', () => {
   it('★ 只留存在且非空的项（远端根/被删目录不进菜单）', async () => {
     const { 过滤仍存在 } = await import('../src/projects.ts')
     const 存在 = (p: string): boolean => p === '/本机/a' || p === '/本机/b'
     expect(过滤仍存在(['/本机/a', '/远端/不存在', '  ', '/本机/b'], 存在)).toEqual(['/本机/a', '/本机/b'])
     expect(过滤仍存在([], 存在)).toEqual([])
+  })
+
+  it('★ 启动读取最近项目不得检查路径存在（否则会在 ~/Documents 触发 TCC）', () => {
+    const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
+    const 起 = main.indexOf('const 读最近 =')
+    const 止 = main.indexOf('let 最近列表 =', 起)
+    expect(起).toBeGreaterThan(0)
+    expect(止).toBeGreaterThan(起)
+    const 读块 = main.slice(起, 止)
+    expect(读块, '启动只读 JSON；存在性检查移到切到项目那一下').not.toContain('过滤仍存在')
+    expect(读块).not.toContain('existsSync(路径)')
+    expect(main).toContain('过滤仍存在(最近列表)')
+    expect(main).toContain('if (!existsSync(根))')
   })
 })
