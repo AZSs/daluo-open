@@ -199,6 +199,7 @@ realpath 存在的部分 + 拼回不存在的尾段），交给 git 的一律是
 - `core/src/session/revert.ts`（两处）：空表 ⇒ `shadow-unavailable`，detail 说「还没有任何快照」
   而不是「这一条之后没有工具改过文件」——后者在从没打过点时是**假话**。
 - `cli/src/rewind.ts`：空表 ⇒ 打印「（还没有快照）」+ exit 0；`ok:false` 才是真故障（exit 2）。
+> 2026-12-11 更正：用法/用户错误实际走 `EXIT.input` = **42**（见 `spec/workspace-rewind.md` 当前契约）；上面 exit 2 是当时记录。
 
 判据：`snapshot.test.ts` 两条既有用例**跟着契约改**（空态 `ok:true` + 0 条 + 0 字节 + **没有** reason），
 并新增一条**阳性前提**用例（影子目录真的存在但不是 git 仓库 ⇒ `ok:false` + reason）——只断言空态那条，

@@ -84,7 +84,9 @@ daluo auth grant|revoke|clear <对象> [--reason]   # 逐项：授权 / 撤销 /
      --env <名字>                  → env:<名字>（总览里顺带列出父环境里命中敏感模式的变量）
 ```
 
-退出码 0 成功 / 2 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
+selector 至多一个；冲突/重复/缺值/未知参数 ⇒ exit 42（支持 `--flag=value`）。
+
+退出码 0 成功 / 42 用法错误（与 `daluo memory`/`workspace`/`queue` 同款）。
 
 ## 与既有机制的边界（明确记）
 

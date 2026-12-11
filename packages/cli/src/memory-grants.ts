@@ -6,7 +6,7 @@
  * `authorizations`**（旧键仍被读兼容 ⇒ 老用户的撤销不失效）。总览与写入口与 `daluo auth` **同一份实现**，
  * 本文件只做「`--global|--project` → 记忆对象」的映射——两套写路径必然漂，所以不抄第二份。
  *
- * 退出码：0 成功 / 2 用法错误（与 `daluo auth`/`workspace`/`queue` 同款）。
+ * 退出码：0 成功 / 42 用法错误（与 `daluo auth`/`workspace`/`queue` 同款）。
  */
 import { stat } from 'node:fs/promises'
 import {
@@ -17,11 +17,12 @@ import {
   projectMemoryFile,
 } from '@daluo/core/internal'
 // memory 引擎件（2026-11-05 拆出 core，第 5 刀）：账本键、store 恢复、事实判定都在能力包。
-import { memoryGrantTargetFor, restoreMemoryStores, isCurrentFact, type MemoryFact } from '@daluo/memory'
+import { MemoryLog, memoryGrantTargetFor, isCurrentFact, type MemoryFact } from '@daluo/memory'
 import { loadSettingsSync } from '@daluo/core/internal'
 import { globalSettingsFile } from '@daluo/core/internal'
 import { normalizeAuthorizationLedger } from '@daluo/core/internal'
 import { runAuthCommand, type AuthCommandResult } from './auth.ts'
+import { parseAuthorizationTarget } from './authorization-selector.ts'
 import { EXIT } from './exit-codes.ts'
 
 /** 记忆对象的账本键（`memory:project:/w` / `memory:global`）——判据与渲染共用一处。 */
@@ -133,20 +134,37 @@ export async function runMemoryGrantCommand(input: {
   // `show`（`G4-26`）：直接看记忆里有什么 —— 与授权视图无关，故在转交 `daluo auth` 之前分流。
   if (动作 === 'show') {
     const 余 = input.args.slice(1)
-    const 旗 = ['--project', '--global', '--all', '--history']
-    const 值位 = new Set<number>()
-    const pi = 余.indexOf('--project')
-    if (pi >= 0) 值位.add(pi + 1)
-    const 坏 = 余.find((a, i) => !值位.has(i) && !旗.includes(a))
-    if (坏 !== undefined) {
-      return { exitCode: EXIT.input, out: `daluo memory show: 不认得参数 ${坏}（--project <路径> | --global | --all | --history）\n` }
-    }
+    const 解析 = parseAuthorizationTarget(余, input.cwd, {
+      allowEnv: false,
+      allowReason: false,
+      extraBooleanFlags: ['--all', '--history'],
+    })
+    if (!解析.ok) return { exitCode: EXIT.input, out: `daluo memory show: ${解析.error}\n` }
     const includeHistory = 余.includes('--history')
     const 全要 = 余.includes('--all')
-    const 要全局 = 全要 || 余.includes('--global')
-    const project = 取值(余, '--project') ?? input.cwd
-    const 要项目 = 全要 || 余.includes('--project') || !余.includes('--global')
-    const stores = await restoreMemoryStores(input.cwd)
+    const 有显式 = 余.some((a) => a === '--global' || a.startsWith('--project'))
+    if (全要 && 有显式) {
+      return { exitCode: EXIT.input, out: 'daluo memory show: --all 不能与 --global / --project 同时给\n' }
+    }
+    const 要全局 = 全要 || (解析.target.kind === 'memory' && 解析.target.scope === 'global')
+    const 要项目 = 全要 || !要全局
+    const project = 解析.target.kind === 'memory' && 解析.target.scope === 'project' ? 解析.target.project : input.cwd
+    // 按所选作用域**分别**只读重开：不碰未选中的作用域，也不把损坏吞成空。
+    const 读作用域 = async (file: string): Promise<{ ok: true; log: MemoryLog } | { ok: false; out: string }> => {
+      try {
+        return { ok: true, log: await MemoryLog.restore(file) }
+      } catch (error) {
+        return { ok: false, out: `daluo memory show: 读不了 ${file}：${error instanceof Error ? error.message : String(error)}\n` }
+      }
+    }
+    const projectFile = projectMemoryFile(project, { create: false })
+    const projectRead = !要项目 ? undefined : await 读作用域(projectFile)
+    if (projectRead?.ok === false) return { exitCode: EXIT.corrupt, out: projectRead.out }
+    const projectLog = projectRead?.ok === true ? projectRead.log : undefined
+    const globalFile = globalMemoryFile(undefined, { create: false })
+    const globalRead = !要全局 ? undefined : await 读作用域(globalFile)
+    if (globalRead?.ok === false) return { exitCode: EXIT.corrupt, out: globalRead.out }
+    const globalLog = globalRead?.ok === true ? globalRead.log : undefined
     // 某个作用域**读不出来**（文件不存在/损坏）时后面会打印空 —— 那是如实表达，不假装有/没有
     const factsOf = (log: { state: { facts: Map<string, MemoryFact> } } | undefined): MemoryFact[] =>
       log === undefined ? [] : [...log.state.facts.values()].filter((f) => includeHistory || isCurrentFact(f))
@@ -162,17 +180,17 @@ export async function runMemoryGrantCommand(input: {
       ...(要项目
         ? [{
           scope: 'project' as const,
-          file: projectMemoryFile(project),
-          facts: factsOf(stores.projects),
-          ...(await 规模(projectMemoryFile(project), stores.projects)),
+          file: projectFile,
+          facts: factsOf(projectLog),
+          ...(await 规模(projectFile, projectLog)),
         }]
         : []),
       ...(要全局
         ? [{
           scope: 'global' as const,
-          file: globalMemoryFile(),
-          facts: factsOf(stores.global),
-          ...(await 规模(globalMemoryFile(), stores.global)),
+          file: globalFile,
+          facts: factsOf(globalLog),
+          ...(await 规模(globalFile, globalLog)),
         }]
         : []),
     ]
@@ -187,15 +205,20 @@ export async function runMemoryGrantCommand(input: {
   if (动作 !== 'revoke' && 动作 !== 'grant') {
     return { exitCode: EXIT.input, out: `daluo memory: 未知动作 ${动作}（ls | revoke | grant）\n` }
   }
-  const 目标 = 解析记忆对象(input.args.slice(1), input.cwd)
-  if (目标 === undefined) {
-    return { exitCode: EXIT.input, out: `daluo memory ${动作}: 目标不合法——用 --global 或 --project <路径>\n` }
+  const 解析 = parseAuthorizationTarget(input.args.slice(1), input.cwd, { allowEnv: false })
+  if (!解析.ok) return { exitCode: EXIT.input, out: `daluo memory ${动作}: ${解析.error}\n` }
+  if (解析.target.kind !== 'memory') {
+    return { exitCode: EXIT.input, out: `daluo memory ${动作}: memory 对象只认 --global 或 --project <路径>\n` }
   }
+  const 目标 = 解析.target
   // 交给 `daluo auth` 的同一实现（同一次写、同一份总览口径）——**只换渲染**成记忆视角
+  const reason = 理由(input.args.slice(1))
   const r = await runAuthCommand({
-    args: [动作, ...(目标.scope === 'global' ? ['--global'] : ['--project', 目标.project]), ...记忆理由(input.args.slice(1))],
+    args: [动作],
     cwd: input.cwd,
     settingsFile,
+    target: 目标,
+    ...(reason !== undefined ? { reason } : {}),
     ...(input.now !== undefined ? { now: input.now } : {}),
   })
   if (r.exitCode !== 0) return r
@@ -206,20 +229,10 @@ export async function runMemoryGrantCommand(input: {
   return { exitCode: 0, out: `${一行}${renderMemoryGrants(ledger, { cwd: input.cwd })}` }
 }
 
-function 记忆理由(args: readonly string[]): string[] {
-  const i = args.indexOf('--reason')
-  return i < 0 ? [] : ['--reason', args[i + 1]!]
-}
-
-/** `--global` 或 `--project <路径>`（缺省 = 当前目录这个项目）。 */
-function 解析记忆对象(args: readonly string[], cwd: string): { scope: 'project'; project: string } | { scope: 'global' } | undefined {
-  if (args.includes('--global')) return { scope: 'global' }
-  const project = 取值(args, '--project')
-  if (project !== undefined) return project.trim() === '' ? undefined : { scope: 'project', project }
-  return { scope: 'project', project: cwd }
-}
-
-function 取值(args: readonly string[], flag: string): string | undefined {
-  const i = args.indexOf(flag)
-  return i < 0 ? undefined : args[i + 1]
+/** 从参数里取理由（只用于已通过 selector 解析器校验的 args）。 */
+function 理由(args: readonly string[]): string | undefined {
+  const i = args.findIndex((a) => a === '--reason' || a.startsWith('--reason='))
+  if (i < 0) return undefined
+  const 当前 = args[i]!
+  return 当前.startsWith('--reason=') ? 当前.slice('--reason='.length) : args[i + 1]
 }

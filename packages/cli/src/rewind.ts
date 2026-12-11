@@ -54,7 +54,7 @@ export interface RewindCommandIO {
 const short = (hash: string): string => hash.slice(0, 12)
 
 /**
- * 跑一次 rewind。返回进程退出码：**0** 成功；**2** 用法/用户错误（无快照、参数配错）；
+ * 跑一次 rewind。返回进程退出码：**0** 成功；**42** 用法/用户错误（无快照、参数配错）；
  * **1** 回退操作本身失败（git 层面——可能是 hash 不存在，也可能是环境问题，故不冒充用法错误）。
  */
 export async function runRewindCommand(argv: string[], io: RewindCommandIO): Promise<number> {
@@ -108,7 +108,7 @@ export async function runRewindCommand(argv: string[], io: RewindCommandIO): Pro
     // `withFiles` 只在 JSON 档算（人读的列表不需要，省一次 numstat 解析）
     const listed = await listCheckpoints({ cwd: io.cwd, withFiles: json, ...(env !== undefined ? { env } : {}) })
     if (!listed.ok) {
-      // JSON 档：错误也走 stdout 单行 JSON（消费方 parse 一处就够），exit code 与文本档一致（2）
+      // JSON 档：错误也走 stdout 单行 JSON（消费方 parse 一处就够），exit code 与文本档一致（42）
       if (json) {
         io.out(JSON.stringify({ ok: false, reason: listed.reason ?? '影子仓库不存在', dir: listed.dir, snapshots: [] }))
         return EXIT.input

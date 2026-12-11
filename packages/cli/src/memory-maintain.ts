@@ -17,6 +17,7 @@ import {
 } from '@daluo/memory'
 import { globalMemoryFile, projectMemoryFile } from '@daluo/core/internal'
 import { EXIT } from './exit-codes.ts'
+import { parseAuthorizationTarget } from './authorization-selector.ts'
 
 export interface MemoryMaintainCommandResult {
   exitCode: number
@@ -31,8 +32,10 @@ export interface MemoryMaintainInput {
 }
 
 function 取值(args: readonly string[], 名: string): string | undefined {
-  const i = args.indexOf(名)
-  return i >= 0 ? args[i + 1] : undefined
+  const i = args.findIndex((a) => a === 名 || a.startsWith(`${名}=`))
+  if (i < 0) return undefined
+  const 当前 = args[i]!
+  return 当前.startsWith(`${名}=`) ? 当前.slice(名.length + 1) : args[i + 1]
 }
 
 /** 渲染计划（干跑与应用前共用；顶部**总是**给出扫描面与豁免数，免得空计划被读成「没有记忆」）。 */
@@ -59,21 +62,15 @@ export function renderMaintenancePlan(plan: MaintenancePlan, scope: string, appl
 
 /** 跑 `daluo memory maintain`。 */
 export async function runMemoryMaintainCommand(input: MemoryMaintainInput): Promise<MemoryMaintainCommandResult> {
-  const 旗 = ['--apply', '--global', '--json']
-  const 带值 = new Set(['--project', '--min-age-days', '--max-confidence'])
-  const 值位 = new Set<number>()
-  for (let i = 0; i < input.args.length; i += 1) {
-    if (带值.has(input.args[i]!)) 值位.add(i + 1)
-  }
-  const 坏 = input.args.find((a, i) => !值位.has(i) && !旗.includes(a) && !带值.has(a))
-  if (坏 !== undefined) {
-    return {
-      exitCode: EXIT.input,
-      out: `daluo memory maintain: 不认得参数 ${坏}（--apply | --global | --project <路径> | --min-age-days <N> | --max-confidence <0..1> | --json）\n`,
-    }
-  }
-  const 全局 = input.args.includes('--global')
-  const project = 取值(input.args, '--project') ?? input.cwd
+  const 解析 = parseAuthorizationTarget(input.args, input.cwd, {
+    allowEnv: false,
+    allowReason: false,
+    extraBooleanFlags: ['--apply', '--json'],
+    extraValueFlags: ['--min-age-days', '--max-confidence'],
+  })
+  if (!解析.ok) return { exitCode: EXIT.input, out: `daluo memory maintain: ${解析.error}\n` }
+  const 全局 = 解析.target.kind === 'memory' && 解析.target.scope === 'global'
+  const project = 解析.target.kind === 'memory' && 解析.target.scope === 'project' ? 解析.target.project : input.cwd
   const minAgeRaw = 取值(input.args, '--min-age-days')
   const maxConfRaw = 取值(input.args, '--max-confidence')
   const minAge = minAgeRaw === undefined ? undefined : Number(minAgeRaw)
@@ -84,7 +81,7 @@ export async function runMemoryMaintainCommand(input: MemoryMaintainInput): Prom
   if (maxConf !== undefined && (!Number.isFinite(maxConf) || maxConf < 0 || maxConf > 1)) {
     return { exitCode: EXIT.input, out: `daluo memory maintain: --max-confidence 须在 [0,1]（收到 ${maxConfRaw}）\n` }
   }
-  const file = 全局 ? globalMemoryFile() : projectMemoryFile(project)
+  const file = 全局 ? globalMemoryFile(undefined, { create: false }) : projectMemoryFile(project, { create: false })
   const scope = 全局 ? 'global（全局记忆）' : `project ${project}`
   const apply = input.args.includes('--apply')
   const asJson = input.args.includes('--json')
