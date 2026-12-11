@@ -18,7 +18,7 @@ import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { EventLog, RunRegistry, type SessionIndex } from '@daluo/core'
-import { LifecycleUserError, daluoDirOf, editInput, enqueueInput, isWithinDir, 命令流, pendingInputs, removeInput, requeueInput } from '@daluo/core/internal'
+import { LifecycleUserError, daluoDirOf, editInput, enqueueInput, isWithinDir, liveWriterPid, 命令流, pendingInputs, removeInput, requeueInput, withFileLock, writerBusyMessage, 锁占用错误 } from '@daluo/core/internal'
 
 import { classifiedErrorResponse } from './error-classify.ts'
 import { resolveSessionFile } from './events.ts'
@@ -252,9 +252,16 @@ export function inputRoutes(deps: InputRoutesDeps): RouteDef[] {
         // issue #27：四个 op 都是**读改写**（读 pending → 算事件 → append → 回投影）。整段进写入闸，
         // 否则两条并发请求各读一次旧态、各自算 seq ⇒ 会话被写成 `[1,2,3,3]` 后 `[corrupt]`。
         try {
-          return await withSessionLog(
-            file,
-            async (log) => {
+          return await withFileLock(file, async () => {
+            // 与 CLI queue / Runner 启动共用短临界区；锁内只查 live writer，不自己再抢长时写者锁。
+            // 其他进程的 Runner 活着 ⇒ 409；本进程 Runner 活着 ⇒ 允许写 live 实例（同一进程由写者锁保护）。
+            const 写者pid = liveWriterPid(file)
+            if (写者pid !== undefined && (写者pid !== process.pid || !runningLogs.has(file))) {
+              return json(409, { error: writerBusyMessage(写者pid), code: 'busy' }, NOSNIFF)
+            }
+            return await withSessionLog(
+              file,
+              async (log) => {
               if (req.op === 'add') {
                 const newId = await enqueueInput(log, { content, ...(placement === undefined ? {} : { placement }) })
                 return json(200, { id: newId, op: 'add', pending: pendingInputs(log) }, NOSNIFF)
@@ -271,14 +278,18 @@ export function inputRoutes(deps: InputRoutesDeps): RouteDef[] {
                 await requeueInput(log, id, placement ?? 'steering')
                 return json(200, { id, op: 'steer', pending: pendingInputs(log) }, NOSNIFF)
               }
-              return json(400, { error: `未知 op：${String(req.op)}（add / edit / remove / steer）`, code: 'bad-request' })
-            },
-            runningLogs,
-          )
+                return json(400, { error: `未知 op：${String(req.op)}（add / edit / remove / steer）`, code: 'bad-request' })
+              },
+              runningLogs,
+            )
+          })
         } catch (error) {
           // core 的用户级错误（空内容 / 待发项不在队列里）如实转成 400——**不吞**
           if (error instanceof LifecycleUserError) {
             return json(400, { error: error.message, code: 'bad-request' })
+          }
+          if (error instanceof 锁占用错误) {
+            return json(409, { error: error.message, code: 'busy' }, NOSNIFF)
           }
           const 分类 = classifiedErrorResponse(error)
           if (分类 !== undefined) return 分类

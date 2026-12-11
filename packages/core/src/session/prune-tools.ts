@@ -16,6 +16,7 @@
  * 摘要那边的 `compaction/reclaim` 还要承担跨轮冷却，两者混用会把冷却判据污染掉）。
  */
 import type { EventLog } from './event-log.ts'
+import { appendEventLocked } from './event-log.ts'
 import { foldEvent } from './fold.ts'
 import { foldToLlmMessages } from '../agent/to-llm.ts'
 import { estimateMessagesTokens } from './context-budget.ts'
@@ -112,7 +113,6 @@ export async function pruneLongToolResults(
   }
   const event = {
     sessionId,
-    seq: log.nextSeq(),
     ts: new Date().toISOString(),
     type: 'compaction/prune' as const,
     items,
@@ -127,7 +127,7 @@ export async function pruneLongToolResults(
     messages: [...log.state.messages],
     toolCalls: new Map([...log.state.toolCalls].map(([id, call]) => [id, { ...call }])),
   }
-  const afterMessages = foldToLlmMessages(foldEvent(干跑态, event as SessionEvent))
+  const afterMessages = foldToLlmMessages(foldEvent(干跑态, { ...event, seq: 0 } as SessionEvent))
   const estimate = estimateReclaim(
     beforeTokens,
     estimateMessagesTokens(afterMessages),
@@ -142,6 +142,6 @@ export async function pruneLongToolResults(
     ),
   })
   if (!verdict.commit) return { committed: false, reason: verdict.reason, estimate, items }
-  await log.append(event as SessionEvent)
+  await appendEventLocked(log, event)
   return { committed: true, reason: verdict.reason, estimate, items }
 }

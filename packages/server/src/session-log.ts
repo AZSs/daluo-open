@@ -9,7 +9,7 @@
  * 所以：**取实例这一步必须在闸里面**。闸按规范化文件路径分（`withLogLock`），跨实例共享，可重入——
  * 回调里再 `append` 不会自己等自己。
  */
-import { EventLog, withLogLock } from '@daluo/core'
+import { EventLog, withEventLogWriteLock } from '@daluo/core'
 
 /**
  * 在这份会话日志的写入闸里跑 `work`，交给它**当下**的实例。
@@ -22,7 +22,7 @@ export function withSessionLog<T>(
   work: (log: EventLog) => Promise<T>,
   running?: ReadonlyMap<string, EventLog>,
 ): Promise<T> {
-  return withLogLock(file, async () => {
+  return withEventLogWriteLock(file, async () => {
     const log = running?.get(file) ?? (await EventLog.restore(file, { onTruncated: () => undefined }))
     return work(log)
   })

@@ -11,7 +11,7 @@
  * 对齐上游：dsh（三件套均进 Root Session 日志、CAS `TEAM_TASK_STALE_REVISION`、
  * failed 成员永久占名、`TEAM_SELF_MESSAGE`）+ claudecode（扁平花名册「roster is flat」）。
  */
-import { withLogLock, type EventLog } from '@daluo/core/internal'
+import { withEventLogWriteLock, type EventLog } from '@daluo/core/internal'
 import type { SessionEvent, TeamMessage, TeamTaskResult } from '@daluo/core/internal'
 import { normalizeWriteScopes, scopesOverlap } from '@daluo/core/internal'
 import { DEFAULT_SUBAGENT_BUDGET, type RunBudget } from '@daluo/core/internal'
@@ -402,8 +402,8 @@ export class TeamService {
   /**
    * 把一次变更放进**这份日志的写闸**（读-校验-写原子完成）。
    *
-   * 只保留 `withLogLock` 一层：它按规范化日志路径分键，**跨实例共享**；同一条异步调用链对同一
-   * key 重入会就地执行（`keyed-serial.ts` 的 `已持有`）。这同时满足三个约束：
+   * 只保留 `withEventLogWriteLock` 一层：固定 fileLock→logLock 锁序，跨进程/跨实例都串行；
+   * 同一异步链重入会就地执行。这同时满足三个约束：
    * ① 单实例并发变更串行；② 同日志多 TeamService 实例也能跨实例串行（GitHub #124）；
    * ③ team-panel 已持锁时再调本服务（如 sendMessage）可重入，不再出现「实例 writeChain 与
    * 外部日志锁互等」的锁顺序反转。
@@ -412,7 +412,7 @@ export class TeamService {
    * 形成死锁（`packages/server/src/team-panel.ts` 的持锁调用实测）。
    */
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
-    return withLogLock(this.log.file, fn)
+    return withEventLogWriteLock(this.log.file, fn)
   }
 
   constructor(log: EventLog, opts: TeamServiceOptions) {

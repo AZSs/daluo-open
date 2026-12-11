@@ -249,6 +249,12 @@ export const IN_PROCESS_STATE: readonly InProcessStateEntry[] = [
     kind: 'cache',
     why: 'xterm 构造器惰性加载缓存：同 pty 的豁免语义，纯加载优化、不承载会话真相。',
   },
+    {
+      file: 'packages/server/src/workspace-registry.ts',
+      symbol: '写链',
+      kind: 'registry',
+      why: '同一注册表文件的进程内可重入写链（GitHub #146 复审）：只用于把同进程四条工作区写路由与自动登记串起来，进程死即灭；注册表真相仍在 workspaces.jsonl，不在内存里。',
+    },
   {
     file: 'packages/server/src/server.ts',
     symbol: 'reservedLogNames',

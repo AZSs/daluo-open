@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 消息/会话反馈（spec/message-feedback.md）：批阅结论落进会话真相，唯一校验源（CLI/端点都是薄壳）。
  *
@@ -10,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto'
 
-import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
+import { LifecycleUserError, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { FeedbackEntry } from './fold.ts'
 
@@ -56,9 +57,8 @@ export async function recordFeedback(log: EventLog, input: RecordFeedbackInput):
   if (log.state.feedback.entries.some((entry) => entry.id === id)) {
     throw new LifecycleUserError(`recordFeedback: 反馈 id 已存在：${id}`)
   }
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'recordFeedback'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'feedback/recorded',
     id,
@@ -76,9 +76,8 @@ export async function retractFeedback(log: EventLog, id: string): Promise<void> 
   if (!log.state.feedback.entries.some((entry) => entry.id === id)) {
     throw new LifecycleUserError(`retractFeedback: 反馈 ${id} 不在列表里（未知 / 已撤回）`)
   }
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'retractFeedback'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'feedback/retracted',
     id,

@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../session/event-log.ts'
 /**
  * tool-dispatch step（spec/tool-loop.md 决策 3 + spec/parallel-tools.md）：
  * 消费 fold 态 toolCalls map 中「待执行」的 call，三阶段 waterfall（pre-execute→execute→post-execute）→ append tool/result → 回 request。
@@ -802,7 +803,7 @@ export function createToolDispatchStep(config: {
         }
         if (config.annotate !== undefined) return config.annotate(事件)
         意图尾巴 = 意图尾巴.then(async () => {
-          await log.append({ sessionId, seq: log.nextSeq(), ts: new Date().toISOString(), ...事件 } as never)
+          await appendEventLocked(log, { sessionId, ts: new Date().toISOString(), ...事件 } as never)
         })
         return 意图尾巴
       }
@@ -888,9 +889,8 @@ export function createToolDispatchStep(config: {
       // （tool/result 是执行完**串行** append 的）⇒ 事后问「哪些调用是一起跑的」谁也答不上来。
       // 一条事件就够（低基数、可回放），且**能力无关**：它记的是「调度事实」，不是进度流。
       // `ignorable: true`（纯结构信息，不进投影）——旧版读到它跳过即可。
-      await log.append({
+      await appendEventLocked(log, {
         sessionId,
-        seq: log.nextSeq(),
         ts: new Date().toISOString(),
         type: 'tool/batch',
         ignorable: true,
@@ -938,7 +938,6 @@ export function createToolDispatchStep(config: {
       }
 
       // 段2：append 串行（tool/result 按 seq 顺序写——事件日志真相有序，EventLog.append 校验 seq 单调）
-      let seq = log.nextSeq()
       for (let i = 0; i < executions.length; i++) {
         const { toolCallId } = executions[i]!
         const 图像 = executions[i]?.images
@@ -948,9 +947,8 @@ export function createToolDispatchStep(config: {
         const 载荷 = executions[i]?.data
         const 工具 = tools.get(calls[i]!.toolName)
         const 呈现 = 工具?.present === undefined ? undefined : 工具.present((calls[i]!.input ?? {}) as Record<string, unknown>)
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq,
           ts: new Date().toISOString(),
           type: 'tool/result',
           toolCallId,
@@ -962,7 +960,6 @@ export function createToolDispatchStep(config: {
           ...(在等 === undefined ? {} : { unchanged: 在等 }), // 同上：等待自报不过预算（重复门读它）
           ...(载荷 === undefined ? {} : { data: 载荷 }), // 同上：结构化载荷不过预算、不喂 LLM（X-01）
         })
-        seq += 1
       }
       // 回合结束（spec/tool-registry.md 演进节）：批内**任一** call 命中 `concludesTurn` 工具 →
       // 执行与落盘照常（上面已完成），但出口走 end；产出交给 runner 作 reply。

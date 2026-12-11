@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 撕裂 turn 的**语义级闭合**（`spec/session-lifecycle.md` 演进：P0-5）。
  *
@@ -145,11 +146,9 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
   }
 
   const sessionId = log.state.sessionId ?? ''
-  let seq = log.nextSeq()
   for (const p of pending) {
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq,
       ts: new Date().toISOString(),
       type: 'tool/result',
       toolCallId: p.toolCallId,
@@ -157,13 +156,11 @@ export async function closeInterruptedTurn(log: EventLog): Promise<CloseInterrup
         ? { error: TOOL_OUTCOME_UNKNOWN_MESSAGE, code: TOOL_OUTCOME_UNKNOWN }
         : { error: TOOL_NOT_STARTED_MESSAGE, code: TOOL_NOT_STARTED },
     })
-    seq += 1
   }
 
   // 中断语义**只在真闭合过时**注入（cleaned 日志不该多一条噪音，否则每个新会话都带一条）
-  await log.append({
+  await appendEventLocked(log, {
     sessionId,
-    seq,
     ts: new Date().toISOString(),
     type: 'context/injected',
     content: interruptedTurnNotice(pending),

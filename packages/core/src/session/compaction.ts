@@ -3,6 +3,7 @@
  * 摘要用确定性规则生成（不依赖 LLM）——保留会话骨架；触发策略（谁调、何时）是调用方职责。
  */
 import type { EventLog } from './event-log.ts'
+import { appendEventLocked } from './event-log.ts'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { isDeniedToolResult } from '../agent/denial.ts'
@@ -486,9 +487,8 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
     ...(options.force === true ? { force: true } : {}),
   })
   if (冷却.cooling) {
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq: log.nextSeq(),
       ts: new Date().toISOString(),
       type: 'compaction/reclaim',
       ignorable: true,
@@ -545,7 +545,6 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
 
   const event = {
     sessionId,
-    seq: log.nextSeq(),
     ts: new Date().toISOString(),
     type: 'compaction/summary' as const,
     summary,
@@ -564,7 +563,8 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
   // 闸：候选（干跑 fold 后的投影）vs 现状（当前投影）——同一套估算器（context-budget）
   // （`beforeMessages`/`beforeTokens` 在冷却检查那一步已经算好，直接复用）
   const 干跑态 = { ...log.state, messages: [...log.state.messages], toolCalls: new Map(log.state.toolCalls) }
-  const afterMessages = foldToLlmMessages(foldEvent(干跑态, event as SessionEvent))
+  // 干跑只需要事件内容；seq 由提交时的 appendEventLocked 在锁内分配（0 仅占位）。
+  const afterMessages = foldToLlmMessages(foldEvent(干跑态, { ...event, seq: 0 } as SessionEvent))
   const estimate = estimateReclaim(
     beforeTokens,
     estimateMessagesTokens(afterMessages),
@@ -589,9 +589,8 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
    * `ignorable: true`（纯诊断，不进 fold）——判据钉住「记它不改行为」。
    */
   const 记裁决 = async (): Promise<void> => {
-    await log.append({
-      sessionId: log.state.sessionId,
-      seq: log.nextSeq(),
+    await appendEventLocked(log, {
+      sessionId: log.state.sessionId ?? '',
       ts: new Date().toISOString(),
       type: 'compaction/reclaim',
       ignorable: true,
@@ -602,14 +601,14 @@ export async function compactSession(log: EventLog, options: CompactOptions): Pr
       reclaimedTokens: estimate.reclaimedTokens,
       reclaimRatio: estimate.reclaimRatio,
       changed: estimate.changed,
-    } as SessionEvent)
+    })
   }
   if (!verdict.commit) {
     await 记裁决()
     return { committed: false, reason: verdict.reason, estimate }
   }
 
-  await log.append(event as SessionEvent)
+  await appendEventLocked(log, event)
   await 记裁决()
   return { committed: true, reason: verdict.reason, estimate }
 }

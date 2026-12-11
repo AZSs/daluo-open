@@ -90,11 +90,13 @@ describe('[AC-67] 关闭时补 run/aborted', () => {
   it('★ 一条写失败不挡其余、也不抛（关闭不许卡死）', async () => {
     const 写入: unknown[] = []
     const 坏 = {
+      file: 'memory:bad',
       state: { sessionId: 's-bad' },
       nextSeq: () => 1,
       append: async () => { throw new Error('磁盘满') },
     } as unknown as EventLog
     const 好 = {
+      file: 'memory:good',
       state: { sessionId: 's-good' },
       nextSeq: () => 7,
       append: async (e: unknown) => { 写入.push(e) },
@@ -110,6 +112,7 @@ describe('[AC-67] 关闭时补 run/aborted', () => {
     let 次 = 0
     const 写入: unknown[] = []
     const 抖动 = {
+      file: 'memory:s-1',
       state: { sessionId: 's-1' },
       nextSeq: () => 10 + 次,
       append: async (e: unknown) => {

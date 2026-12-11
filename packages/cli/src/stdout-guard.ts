@@ -98,7 +98,7 @@ export function installStdoutGuard(streams: { stdout: GuardSink; stderr: GuardSi
     else streams.stderr.write(`${STDOUT_GUARD_MARK} ${line}\n`)
   }
 
-  streams.stdout.write = function (this: any, chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
+  streams.stdout.write = function (this: typeof streams.stdout, chunk: string, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
     const cb = 写回调(encoding, callback)
     // 按 `\n` 切分：最后一段可能不是完整行（外部代码一次只写半行）⇒ 留到下次或 `flush`。
     // 这也顺带保证「分片写入的合法 JSON 行」不会被误判成噪声。

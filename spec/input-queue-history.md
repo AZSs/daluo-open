@@ -85,3 +85,16 @@ t=745929 POST/queue 活实例=true op=add   ← 21ms 之后才入队
     投递回执与消息同一条事件、待发列表随之清空。**变异**：`/queue` 不用活实例（改成 restore）⇒ 必须红。
 13. **两档文案分得清 + 接线**（页面判据 16）：纯函数区段断言两档文案不同（变异合并文案 ⇒ 红），
     骨架有面板与「插话」键，脚本真用 `/queue` 的四种 op，运行中发送走 `enqueueFromComposer`。
+
+## 演进：并发 queue add 的跨进程写者锁（GitHub #118）
+
+**问题**：add/rm/steer 只做 `liveWriterPid` 预检，然后各自 `EventLog.restore → 改 → append`；
+多个进程能同时通过预检、算出同一个下一 seq，把日志写成重复序号，随后整份 JSONL 被判 corrupt。
+
+**修法**：新增 `withEventLogWriteLock`（fileLock→logLock，已持 log 锁则就地执行）与 `appendEventLocked`，
+全部直写点锁内取号；queue、服务端写路由与 TeamService 共用 file-lock。Runner 只在 claim 时持它，
+边界按 `userSeq-1` 锚定。ls 走 `queue-view.ts` 的 replayFile，纯只读。
+
+**判据**：8 add/8 ls、CLI↔serve、chat↔queue、启动窗口、残行只读、runner 取号竞态、
+100 并发 appendEventLocked、锁内重入、team×queue；全量 8442 项（3 个并行抖动单跑 101/101 绿）。
+复盘见 `postmortem/0060`。

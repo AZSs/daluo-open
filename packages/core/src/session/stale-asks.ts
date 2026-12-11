@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 遗留询问的**语义级闭合**（`P1-59` 的「定时清理 / 替换旧 pending 先 deny」，`spec/ask-channel.md` 演进节）。
  *
@@ -77,11 +78,9 @@ export async function closeStaleAsks(
   if (过期.length === 0) return { closedIds: [] }
 
   const sessionId = log.state.sessionId ?? ''
-  let seq = log.nextSeq()
   for (const ask of 过期) {
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq,
       ts: new Date().toISOString(),
       type: 'ask/answered',
       id: ask.id,
@@ -89,7 +88,6 @@ export async function closeStaleAsks(
       allow: false,
       answer: '',
     })
-    seq += 1
   }
   return { closedIds: 过期.map((ask) => ask.id) }
 }

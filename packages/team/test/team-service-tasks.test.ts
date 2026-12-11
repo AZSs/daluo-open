@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { makeAnnotator, withLogLock } from '@daluo/core/internal'
+import { EventLog, enqueueInput, makeAnnotator, withEventLogWriteLock } from '@daluo/core/internal'
 import { TeamService } from '../src/service.ts'
 
 import { createTeamHarness } from './team-harness.ts'
@@ -20,7 +20,7 @@ describe('已持日志锁时调用 TeamService（team-panel 形状）', () => {
     let 外部任务已排队!: () => void
     const 排队 = new Promise<void>((resolve) => { 外部任务已排队 = resolve })
 
-    const 持锁调用 = withLogLock(log.file, async () => {
+    const 持锁调用 = withEventLogWriteLock(log.file, async () => {
       已持锁()
       await 排队
       // team-panel 的形状：已持同一日志锁，再调运行中的 TeamService。
@@ -37,6 +37,26 @@ describe('已持日志锁时调用 TeamService（team-panel 形状）', () => {
     await 等锁任务
     expect(log.state.team.messages.some((m) => m.content === '锁内消息')).toBe(true)
     expect(log.state.team.tasks.some((t) => t.subject === '锁外任务')).toBe(true)
+  })
+})
+
+describe('TeamService 与 live queue 共用写锁（GitHub #118 复审）', () => {
+  it('★ 团队变更与 queue 入队交叉并发：不死锁、seq 连续、两边都落盘', async () => {
+    const { log, svc } = await service()
+    await svc.spawnTeammate({ name: 'alice', prompt: 'p' })
+    const queue = withEventLogWriteLock(log.file, async () => {
+      await enqueueInput(log, { content: '并发队列' })
+    })
+    const task = svc.createTask({ caller: 'lead', subject: '并发任务' })
+    await expect(Promise.race([
+      Promise.all([queue, task]).then(() => 'done'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('deadlock'), 2000)),
+    ])).resolves.toBe('done')
+    const restored = await EventLog.restore(log.file, { onTruncated: () => undefined })
+    const seq = restored.snapshot().map((event) => event.seq)
+    expect(seq).toEqual(seq.map((_, i) => i + 1))
+    expect(restored.snapshot().some((event) => event.type === 'inbox/queued' && event.content === '并发队列')).toBe(true)
+    expect(restored.state.team.tasks.some((t) => t.subject === '并发任务')).toBe(true)
   })
 })
 

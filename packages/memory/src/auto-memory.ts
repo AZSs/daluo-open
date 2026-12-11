@@ -1,3 +1,4 @@
+import { appendEventLocked } from '@daluo/core/internal'
 /**
  * 自动记忆提取（对齐 claudecode extractMemories + sirius auto_memory）：turn-end 单次 LLM 提取四类记忆。
  * 复用 run 的 llm（非 forked agent）；输入「会话文本 + 提取判据 + 现有记忆（防重复）」，输出结构化记忆 JSON。
@@ -340,9 +341,8 @@ export async function extractMemories(input: {
  */
 export async function recordExtractFailure(log: EventLog, sessionId: string, error: unknown): Promise<void> {
   try {
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq: log.nextSeq(),
       ts: new Date().toISOString(),
       type: 'memory/extract',
       ignorable: true,

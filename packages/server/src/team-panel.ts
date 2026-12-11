@@ -28,7 +28,7 @@ import {
   scopesOverlap,
   seatLogFileIn,
   statusLabel,
-  withLogLock,
+  withEventLogWriteLock,
 } from '@daluo/core/internal'
 // 团队协作态已拆出 core（第 7 刀，@daluo/team）：服务/类型面从能力包拿；
 // 路径约定与 write-scope 仍在 core（磁盘契约 + fold 低层依赖）。
@@ -530,7 +530,7 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
           const 外部写者 = deps.liveWriterPid(file)
           return 外部写者 === undefined ? undefined : 响应(409, { error: deps.writerBusyMessage(外部写者), code: 'busy' })
         }
-        return await withLogLock(file, async () => {
+        return await withEventLogWriteLock(file, async () => {
           const 忙 = 忙响应()
           if (忙 !== undefined) return 忙
           let log: EventLog
@@ -611,7 +611,7 @@ export function teamRoutes(deps: TeamRoutesDeps): readonly RouteDef[] {
         if (!resolved.ok) return resolved.response
         // 落一条成员消息 = 取号 + append：同样要在路径闸里（issue #27）——两条并发投递各 restore 一份
         // 就会各写一条同 seq，日志随即 fold 不出来。
-        return await withLogLock(resolved.file, async () => {
+        return await withEventLogWriteLock(resolved.file, async () => {
           let log: EventLog
           try {
             log = await EventLog.restore(resolved.file, { onTruncated: () => undefined })

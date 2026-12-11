@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 命令注册表 CommandRegistry（spec: spec/commands.md）——宿主斜杠命令的注册/列出/执行。
  *
@@ -98,13 +99,10 @@ export class CommandRegistry {
     }
     const args = sp === -1 ? '' : body.slice(sp + 1).trim()
     const commandId = `c-${randomUUID()}` // 配对 run/done（spec 决策 2）
-    // seq 走日志自身长度 + 1（与 lifecycle.nextSeq 同口径：loadEvents 保证密度，长度即末条 seq）。
-    const nextSeq = () => log.nextSeq()
     // run 在 handler 调用**前**落盘（spec 决策 2）：事件进不了日志，历史就断了——fail loud。
     // recordArgs:false → args 字段整个不写（非空串遮蔽）。
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq: nextSeq(),
       ts: new Date().toISOString(),
       type: 'command/run',
       commandId,
@@ -114,9 +112,8 @@ export class CommandRegistry {
     })
     try {
       const message = await command.handler({ args, log, registry: this })
-      await log.append({
+      await appendEventLocked(log, {
         sessionId,
-        seq: nextSeq(),
         ts: new Date().toISOString(),
         type: 'command/done',
         commandId,
@@ -127,16 +124,13 @@ export class CommandRegistry {
       const message = err instanceof Error ? err.message : String(err)
       // settle 语义（spec 决策 2）：handler 抛错不向上抛，落 error done、返回错误文本。
       // done 落盘失败在此**让位**（不覆盖真正的失败原因——spec 决策 2）。
-      await log
-        .append({
+      await appendEventLocked(log, {
           sessionId,
-          seq: nextSeq(),
           ts: new Date().toISOString(),
           type: 'command/done',
           commandId,
           outcome: { kind: 'error', message },
-        })
-        .catch(() => {})
+        }).catch(() => {})
       return message
     }
   }

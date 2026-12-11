@@ -1,10 +1,12 @@
+import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EventLog, LlmClient } from '@daluo/core'
+import { claimWriterLock } from '@daluo/core/internal'
 import { createDaluoServer } from '../src/server.ts'
 
 /**
@@ -19,7 +21,7 @@ const savedUserProfile = process.env.USERPROFILE
 afterEach(async () => {
   process.env.HOME = savedHome
   process.env.USERPROFILE = savedUserProfile
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 
@@ -235,6 +237,90 @@ describe('输入队列宿主面（spec/input-queue.md 演进节）', () => {
    * `[1,2,3,3]`，随后 `EventLog.restore` 直接抛「seq 非单调」——会话变成 `daluo ls` 眼里的 `[corrupt]`。
    * 改后：端点整段进**按文件路径分键**的写入门，闸内重新领取实例 ⇒ seq 是**当前**的，两条都落得住。
    */
+  it('★ #118 复审：CLI queue add 与 serve /queue 并发 ⇒ 干净成功/409，日志不坏不丢', async () => {
+    const root = await tempRoot()
+    const h = await startServer(root)
+    try {
+      await seedSession(h, 'q118.jsonl')
+      const CLI = resolve(import.meta.dirname, '..', '..', 'cli', 'src', 'run.ts')
+      const 跑CLI = (index: number): Promise<number | null> => new Promise((resolveCode, reject) => {
+        const child = spawn(process.execPath, [CLI, 'queue', 'add', 'q118.jsonl', `cli-${String(index)}`], {
+          cwd: root,
+          env: { ...process.env },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        child.once('error', reject)
+        child.once('close', (code) => resolveCode(code))
+      })
+      const [http结果, cli码] = await Promise.all([
+        Promise.all(Array.from({ length: 6 }, (_, i) => queueOp(h, { session: 'q118.jsonl', op: 'add', content: `http-${String(i)}` }))),
+        Promise.all(Array.from({ length: 6 }, (_, i) => 跑CLI(i))),
+      ])
+      for (const result of http结果) expect([200, 409], `serve 状态 ${String(result.status)}`).toContain(result.status)
+      for (const code of cli码) expect([0, 42], `CLI 退出码 ${String(code)}`).toContain(code)
+
+      const 成功数 = http结果.filter((result) => result.status === 200).length + cli码.filter((code) => code === 0).length
+      const 文件 = join(root, '.daluo', 'sessions', 'q118.jsonl')
+      const 回放 = await EventLog.restore(文件, { onTruncated: () => undefined })
+      const 事件seq = 回放.snapshot().map((event) => event.seq)
+      expect(new Set(事件seq).size, 'seq 不能重复').toBe(事件seq.length)
+      expect(事件seq, 'seq 从 1 连续递增').toEqual(事件seq.map((_, i) => i + 1))
+      expect((await listQueue(h, 'q118.jsonl')), '成功几次就应留下几条').toHaveLength(成功数)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ #118 复审：同进程 /chat 与 /queue 并发 ⇒ chat 不假忙，日志仍合法', async () => {
+    const root = await tempRoot()
+    const h = await startServer(root, slowLlm([{ content: '好' }], 30))
+    try {
+      await seedSession(h, 'q118chat.jsonl', '开头')
+      const chat = fetch(`${h.base}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: h.cookie },
+        body: JSON.stringify({ prompt: '并发跑一轮', logFile: 'q118chat.jsonl' }),
+      })
+      const 入队 = await Promise.all(
+        Array.from({ length: 12 }, (_, i) => queueOp(h, { session: 'q118chat.jsonl', op: 'add', content: `同pid-${String(i)}`, placement: 'queued' })),
+      )
+      const chatRes = await chat
+      expect(chatRes.status, '同进程 queue 不能把 runner 的 claim 假判成另一个写者').toBe(200)
+      expect(入队.map((r) => r.status), '同 pid runner 持锁时 /queue 应写 live 实例').toEqual(Array(12).fill(200))
+
+      const 回放 = await EventLog.restore(join(root, '.daluo', 'sessions', 'q118chat.jsonl'), { onTruncated: () => undefined })
+      const seq = 回放.snapshot().map((event) => event.seq)
+      expect(seq).toEqual(seq.map((_, i) => i + 1))
+      const queued = 回放.snapshot().filter((event) => event.type === 'inbox/queued')
+      expect(queued.length, '12 条并发入队都要落盘').toBeGreaterThanOrEqual(12)
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
+  it('★ #118 复审：同 pid 持锁但 live 实例未发布 ⇒ /queue 409 且不写（Runner 启动窗口）', async () => {
+    const root = await tempRoot()
+    const h = await startServer(root)
+    try {
+      await seedSession(h, 'q-window.jsonl')
+      const file = join(root, '.daluo', 'sessions', 'q-window.jsonl')
+      const 前 = await readFile(file, 'utf8')
+      // 模拟 Runner 已 claim writer，但 onSessionLog 尚未把活实例放进 runningLogs 的窗口。
+      const 领取 = claimWriterLock(file, process.pid)
+      if (!领取.ok) throw new Error(`夹具没拿到锁：${String(领取.pid)}`)
+      try {
+        const 结果 = await queueOp(h, { session: 'q-window.jsonl', op: 'add', content: '窗口内不该写' })
+        expect(结果.status).toBe(409)
+        expect(结果.body.code).toBe('busy')
+        expect(await readFile(file, 'utf8'), '未发布的 Runner 实例不能被另一份 EventLog 写穿').toBe(前)
+      } finally {
+        领取.release()
+      }
+    } finally {
+      await h.close()
+    }
+  }, 60_000)
+
   it('★ 判据 5（并发，issue #27）：两条并发 /queue ⇒ 都 200、seq 连续、日志仍可 restore', async () => {
     const root = await tempRoot()
     const h = await startServer(root)

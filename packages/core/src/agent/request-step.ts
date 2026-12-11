@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../session/event-log.ts'
 /**
  * request step（spec/tool-loop.md + scheduler.md §5）：dispatch before/request → 真调 LlmClient → append assistant。
  * 从 fold 态完整映射 messages（含历史 + tool result）喂 LLM（foldToLlmMessages）。
@@ -98,8 +99,8 @@ async function 当前执行目录(ctx: StepContext, log: EventLog): Promise<stri
   const 当前 = 当前工作目录(log.state, 根)
   if (根 === undefined || 当前 === undefined || 当前 === 根) return 当前
   if (await 目录还在(当前)) return 当前
-  await log.append({
-    sessionId: log.state.sessionId ?? '', seq: log.nextSeq(), ts: new Date().toISOString(),
+  await appendEventLocked(log, {
+    sessionId: log.state.sessionId ?? '', ts: new Date().toISOString(),
     type: 'working-directory/change', cwd: 根,
   })
   return 根
@@ -133,9 +134,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
       // buildMessages 在下方，append 后 fold 态含新消息 → 本轮 request 即发给 LLM。
       const inboxMsg = ctx.messageInbox?.()
       if (inboxMsg) {
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: inboxMsg.content,
@@ -244,8 +244,8 @@ export function createRequestStep(config: RequestStepConfig = {}): Step {
         return undefined
       })()
       if (上一条?.content !== systemContent || 上一条?.fingerprint !== 工具指纹) {
-        await log.append({
-          sessionId, seq: log.nextSeq(), ts: new Date().toISOString(),
+        await appendEventLocked(log, {
+          sessionId, ts: new Date().toISOString(),
           type: 'prompt/system', content: systemContent, tools: 工具名, toolsFingerprint: 工具指纹, toolsChars: 工具面字符数,
         })
       }
@@ -381,9 +381,8 @@ if (log.state.planMode) {
           .filter((m) => m.role === 'user' && m.source === 'context')
           .map((m) => (m as { content: string }).content)
         if (shouldInjectContext(历史, block)) {
-          await log.append({
+          await appendEventLocked(log, {
             sessionId: log.state.sessionId ?? '',
-            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'context/injected',
             content: block,
@@ -422,9 +421,8 @@ if (log.state.planMode) {
               .filter((m) => m.role === 'user' && m.source === 'context')
               .map((m) => (m as { content: string }).content)
             if (shouldInjectContext(历史, 压力块)) {
-              await log.append({
+              await appendEventLocked(log, {
                 sessionId: log.state.sessionId ?? '',
-                seq: log.nextSeq(),
                 ts: new Date().toISOString(),
                 type: 'context/injected',
                 content: 压力块,
@@ -529,9 +527,8 @@ if (log.state.planMode) {
             .filter((m) => m.role === 'user' && m.source === 'context')
             .map((m) => (m as { content: string }).content)
           if (shouldInjectContext(历史, CONTEXT_WARN_BLOCK)) {
-            await log.append({
+            await appendEventLocked(log, {
               sessionId: log.state.sessionId ?? '',
-              seq: log.nextSeq(),
               ts: new Date().toISOString(),
               type: 'context/injected',
               content: CONTEXT_WARN_BLOCK,
@@ -715,9 +712,8 @@ if (log.state.planMode) {
             实际模型 !== request.model
               ? [{ field: 'model' as const, before: request.model, after: 实际模型, detail: 'capacity 错后 transport 逐模型重发，真发出去的是这个' }]
               : []
-          await log.append({
+          await appendEventLocked(log, {
             sessionId,
-            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'prompt/cache-break',
             // 事件里带 `ignorable: true`（纯遥测，不进 fold）：旧版读到它跳过即可（spec/session-lifecycle.md）
@@ -749,9 +745,8 @@ if (log.state.planMode) {
         }
         if (response.usage !== undefined) {
           const 预算 = ctx.compactBudget
-          await log.append({
+          await appendEventLocked(log, {
             sessionId,
-            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'context/report',
             // 纯遥测（不进 fold）⇒ 旧版跳过即可，不必抬日志格式版本头
@@ -791,7 +786,6 @@ if (log.state.planMode) {
         throw err // propagate（默认）→ 上抛
       }
 
-      const seq = log.nextSeq()
       const ts = new Date().toISOString()
       if (response.tool_calls && response.tool_calls.length > 0) {
         // LLM 要求调工具 → append assistant（**文本块 + tool-call 块**）→ 去 tool-dispatch
@@ -847,9 +841,8 @@ if (log.state.planMode) {
           ...(response.content ? [{ type: 'text' as const, text: response.content }] : []),
           ...toolCallParts,
         ]
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq,
           ts,
           type: 'message/assistant',
           content,
@@ -869,9 +862,8 @@ if (log.state.planMode) {
       // 最终文本 → append → textNext（缺省 end；装配完成契约时去 completion-guard，A2b）
       // 思维链**同样落日志**（决策改判，spec/llm-transport.md 演进3）：文本轮的推理正是「想半天然后回答」
       // 那种最该被看见的东西。回传侧仍只在**带工具调用的轮**挂它（provider 的要求就是那一条）。
-      await log.append({
+      await appendEventLocked(log, {
         sessionId,
-        seq,
         ts,
         type: 'message/assistant',
         // 顺序同上一支：**reasoning 在前**（阅读顺序=先想后答；见上条注释）

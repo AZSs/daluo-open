@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../../event-log.ts'
 /**
  * `plan-guard`：计划模式的**收敛压力**（spec/plan-mode.md 演进节，2026-09-14 真跑后加）。
  *
@@ -135,9 +136,8 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
         ctx.planKick = true
         const sessionId = log.state.sessionId
         if (sessionId !== undefined) {
-          await log.append({
+          await appendEventLocked(log, {
             sessionId,
-            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'message/user',
             content: `[system 纠正] 本轮**不提供探索工具**：请直接产出计划并用 ${EXIT_PLAN_MODE} 提交。`
@@ -151,9 +151,8 @@ export function createPlanGuardStep(config: PlanGuardConfig = {}): Step {
         nudgedTurn = turns
         const sessionId = log.state.sessionId
         if (sessionId !== undefined) {
-          await log.append({
+          await appendEventLocked(log, {
             sessionId,
-            seq: log.nextSeq(),
             ts: new Date().toISOString(),
             type: 'message/user',
             content: `[system 纠正] ${planNudgeText(turns, planMaxTurns)}`,

@@ -70,7 +70,7 @@ export { CommandRegistry } from './session/commands.ts'
 export { createBuiltinCommandRegistry } from './session/builtin-commands.ts'
 export type { CommandContext, CommandDescriptor, CommandHandler, RegisterCommandOptions } from './session/commands.ts'
 
-export { EventLog, withLogLock } from './session/event-log.ts'
+export { EventLog, appendEventLocked, withEventLogWriteLock, withLogLock } from './session/event-log.ts'
 export { DEFAULT_EVENT_MAX_BYTES, DALUO_FORMAT_VERSION, EVENT_MAX_BYTES_BY_TYPE, EventTooLargeError, PAYLOAD_EVENT_MAX_BYTES, eventMaxBytes, loadEvents, readRepairs, repairLedgerPathOf } from './session/storage/jsonl.ts'
 export type { IgnoredEventInfo, LoadOptions, RepairNote, TornTailInfo } from './session/storage/jsonl.ts'
 

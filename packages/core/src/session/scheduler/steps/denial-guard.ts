@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../../event-log.ts'
 /**
  * `denial-guard`：**循环中**的拒绝熔断（spec/policy.md「拒绝熔断」，2026-09-13 真跑后加固）。
  *
@@ -60,9 +61,8 @@ export function createDenialGuardStep(config: DenialGuardConfig = {}): Step {
       nudgedAt = reached
       const sessionId = log.state.sessionId
       if (sessionId !== undefined) {
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${denialNudgeText(counts)}`,
