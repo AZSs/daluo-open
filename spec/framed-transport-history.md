@@ -85,3 +85,13 @@
 **M2** 从 `index.ts` 删一个导出 ⇒ 判据 2 红（**这正是棘轮存在的意义**：它是唯一能拦住「删字段」的判据）；
 **M3** 把 `DEFAULT_MAX_FRAME_LENGTH` 改小 ⇒ 判据 2 红（常量值变了）；**M4** 给 `ClientRequest` 加一个**必填**字段
 ⇒ 判据 2 红（对端不填就解析失败——「加字段」只有**可选**才算 additive）。
+
+## 演进：stream send 失败的原子清理（GitHub #110）
+
+**问题**：`stream()` 先 `在飞.set(id, …)` 再 `await t.send()`；send reject 时异常直接冒泡，但在飞项与块队列
+没有收尾。迟到 `response_start/chunk/end` 仍能命中残留回调，反复失败会积累请求级资源。
+
+**修法**：捕获待办对象；send 失败时仅当 `在飞.get(id)` 仍是同一项才删除，并用**同一个错误**同时 reject 头部
+Promise、结束块队列，再把错误抛给调用方。新增可选诊断口 `client.pendingCount?()`，让泄漏可机验。
+**判据**：send 失败后 pendingCount 回落 0；手工投递该 id 的迟到 response_start/chunk/end 不再触发回调；
+随后请求照常成功；并发双请求中一条失败时另一条仍在飞并最终成功。删除清理块或改成 `clear()` 的变异均被杀。protocol 41/41；复盘见 `postmortem/0063`。

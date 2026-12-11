@@ -186,6 +186,7 @@
 | `U-83` | **并发 queue add 写坏会话日志（重复 seq）**（GitHub #118：多进程各自 restore→append） | P1 | 小 | ✅ 2026-12-08（根因：只做 liveWriterPid 预检，无跨进程互斥。修法：新增 withEventLogWriteLock（fileLock→logLock）与 appendEventLocked，全部直写点统一锁内取号；queue/服务端写路由共用 file-lock，Runner 仅 claim writer 时持它；ls 走 queue-view replayFile。判据：8 add/8 ls/CLI↔serve/chat↔queue/启动窗口/残行只读/取号与锁序重入/team×queue；全量 8442 项（3 个并行抖动单跑 101/101 绿）；`spec/input-queue.md`；`postmortem/0060`） |
 | `U-84` | **auth/memory selector 冲突静默选 global**（GitHub #117：--global+--project；未知 flag 回落 cwd） | P1 | 小 | ✅ 2026-12-11（根因：两入口各自先判 --global、未识别参数忽略。修法：共享 parseAuthorizationTarget，selector 至多一个、支持 =value、冲突/重复/缺值/未知参数 42、project trim；四条入口 shared parser；show 按所选项目读 store；maintain 错误路径不写；判据 direct+真 CLI；CLI 1946/1946；`spec/authorization.md`；`postmortem/0061`） |
 | `U-85` | **auth/memory ls 拒绝帮助已声明的作用域参数**（GitHub #115：ls --project 稳定 42） | P1 | 小 | ✅ 2026-12-11（根因：ls 分支直接拒绝额外参数。修法：两条 ls 接共享 selector，显式时只渲染所选对象；缺省聚合不变；判据 direct scoped；CLI 1948/1948；`spec/authorization.md`；`postmortem/0062`） |
+| `U-86` | **protocol stream send 失败泄漏在飞请求与块队列**（GitHub #110：迟到响应命中残留回调） | P1 | 小 | ✅ 2026-12-11（根因：set 后 await send reject 无清理。修法：捕获待办对象，send 失败仅删同一项并 abort 头部/队列；pendingCount 诊断；判据：失败后归零、迟到帧忽略、后续请求成功、并发双请求只清自己；protocol 41/41；`spec/framed-transport-history.md`；`postmortem/0063`） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4003,3 +4004,18 @@ auth 按 `authorizationKey` 严格过滤渲染行；memory 只渲染所选 memor
 **判据与证据**：`auth ls --project/--global/--env` 只显示所选对象；`memory ls --project/--global`
 不回混 global/项目；冲突/缺值/`--env` 拒绝均 42。CLI 全套 1948/1948，
 `spec/authorization.md` 同步，复盘见 `postmortem/0062`。
+
+### `U-86` protocol stream send 失败泄漏在飞请求与块队列（GitHub #110）✅ 已修（2026-12-11）
+
+**报障形态**：`FramedClient.stream()` 在登记在飞请求后 `await t.send()`；send reject 直接把异常抛给调用方，
+但在飞表和块队列都没收尾。底层迟到响应仍会命中旧回调，反复失败会积累资源。
+
+**根因**：`在飞.set(id, …)` 与 `send` 之间没有失败回滚；只覆盖了对端 `fail/end` 的收尾，没有覆盖本端发送失败。
+
+**实现**：捕获待办对象；send 失败时仅当 `在飞.get(id) === 待办` 才删除，并调用同一个 `中止(e)` 同时 reject
+头部 Promise、结束块队列，最后把同一个错误抛给调用方。新增可选 `pendingCount?()` 诊断口。
+
+**判据与证据**：`packages/protocol/test/client.test.ts`：send 失败后 pendingCount 回 0；手工投递同 id 的迟到
+response_start/chunk/end 不再触发回调；后续请求正常完成；并发两请求中一条失败，另一条仍在飞并最终成功。
+删除清理块、以及把 `delete(id)` 改成 `clear()` 的变异均立即红。protocol 41/41，
+`spec/framed-transport-history.md` 留档，复盘见 `postmortem/0063`。

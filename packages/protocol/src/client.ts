@@ -45,6 +45,8 @@ export interface FramedClient {
   ready(): Promise<void>
   fetch(method: string, path: string, opts?: RequestOptions): Promise<FramedResponse>
   stream(method: string, path: string, opts?: RequestOptions): Promise<FramedStream>
+  /** 当前在飞请求数（诊断）：send 失败/结束/取消后必须回落，不许泄漏回调。 */
+  pendingCount?(): number
   close(): void
 }
 
@@ -253,7 +255,7 @@ export function createClient(options: ClientOptions): FramedClient {
     })
     头部就绪.catch(() => {}) // 头部没到就取消时，别制造 unhandled rejection
 
-    在飞.set(id, {
+    const 待办: 待办请求 = {
       收到头部(头部) {
         解头部?.(头部)
       },
@@ -267,7 +269,8 @@ export function createClient(options: ClientOptions): FramedClient {
         拒头部?.(错误)
         队列.败(错误)
       },
-    })
+    }
+    在飞.set(id, 待办)
 
     const 消息: ClientMessage = {
       type: 'request',
@@ -277,7 +280,15 @@ export function createClient(options: ClientOptions): FramedClient {
       ...(opts?.headers !== undefined ? { headers: opts.headers } : {}),
       ...(opts?.body !== undefined ? { body: toBase64(opts.body) } : {}),
     }
-    await t.send(encodeFramedMessage(消息))
+    try {
+      await t.send(encodeFramedMessage(消息))
+    } catch (错误) {
+      const e = 错误 instanceof Error ? 错误 : new Error(String(错误))
+      // 只清自己这一项（id 唯一，但别误删未来同 id 的替代者）：迟到响应随即找不到回调。
+      if (在飞.get(id) === 待办) 在飞.delete(id)
+      待办.中止(e)
+      throw e
+    }
 
     const 头部 = await 头部就绪
     return {
@@ -311,5 +322,5 @@ export function createClient(options: ClientOptions): FramedClient {
     致命(new Error('客户端已关闭'))
   }
 
-  return { ready, fetch, stream, close }
+  return { ready, fetch, stream, close, pendingCount: () => 在飞.size }
 }
