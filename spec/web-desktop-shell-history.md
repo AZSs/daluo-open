@@ -41,3 +41,13 @@ electron-builder **不按 `files: '**/*'` 通吃 `node_modules`**：它读 manif
 `packages/desktop/release/大罗-win32-x64/resources/app`。
 
 **验收**：装 0.6.9 后能过启动页、`resources/app/node_modules` 里有 `esbuild` + `@esbuild`、CDP 连得上。
+
+## 演进：macOS 托盘图标改用专用透明模板（2026-12-11）
+
+**问题**：托盘直接拿 1024 彩色 App 图标缩到 18px 后标 `setTemplateImage(true)`。App 图标有整块黑色圆角底，
+模板语义只看 alpha ⇒ 菜单栏里显示成一个白色圆角方块，品牌图形完全消失。
+
+**修法**：新增 `trayTemplate.png`（18×18）与 `trayTemplate@2x.png`（36×36），透明底 + 单色「层天」alpha；
+macOS 走模板且不再 resize，Windows/Linux 继续用彩色 `icon.png` 缩到 16px 且不标 template。
+构建脚本把两档模板一起带进 `dist/`。判据：平台选图、两档尺寸、四角透明、非整块不透明、主进程与构建接线；
+Electron 原生探针确认 `isTemplateImage()=true`、`reps=[1,2]`、Tray 可创建。

@@ -30,6 +30,7 @@ describe('桌面壳：壳资源路径', () => {
       启动页: '/app/Contents/Resources/app/splash.html',
       图标Icns: '/app/Contents/Resources/app/icon.icns',
       图标Png: '/app/Contents/Resources/app/icon.png',
+      托盘模板Png: '/app/Contents/Resources/app/trayTemplate.png',
     })
   })
 })
