@@ -1,3 +1,4 @@
+import { appendEventLocked } from '@daluo/core/internal'
 /**
  * 引擎边界段（原 `core/src/agent/runner.ts` 的自动记忆提取段，2026-11-05 随 memory 引擎
  * 拆出 core——内核边界收敛第 5 刀的接缝反转）。
@@ -54,9 +55,8 @@ export function autoExtractBoundary(own: {
   const 上限 = own.maxAnalysesPerProcess ?? DEFAULT_MAX_ANALYSES_PER_PROCESS
   /** 成本闸跳过也留痕（可复盘「这轮为什么没学」）——不写调用账（这次根本没发）。 */
   const 记跳过 = async (log: EventLog, sessionId: string, reason: 'no-evidence' | 'analysis-limit', detail: string): Promise<void> => {
-    await log.append({
+    await appendEventLocked(log, {
       sessionId,
-      seq: log.nextSeq(),
       ts: new Date().toISOString(),
       type: 'memory/extract',
       ignorable: true,
@@ -112,9 +112,8 @@ export function autoExtractBoundary(own: {
         // **闸的裁决留痕**（G4-01 自审中项）：拒绝理由此前只在内存里，产物里看不出「为什么没记住」。
         // `ignorable: true`（纯诊断，不进 fold）；**空的三种成因各记各的**（2026-10-23，`extractFlags` 是唯一映射）。
         // **usage/model（`P1-39` 步一）**：提取是旁路 LLM 调用，此前它的账不在任何日志里 ⇒ `daluo usage` 系统性少算它。
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'memory/extract',
           ignorable: true,

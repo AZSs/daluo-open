@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog } from '../../src/session/event-log.ts'
+import { EventLog, appendEventLocked, withEventLogWriteLock } from '../../src/session/event-log.ts'
 import { claimWriterLock, writerLockFile } from '../../src/session/writer-lock.ts'
 import { emptySession } from '../../src/session/fold.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
@@ -117,6 +117,24 @@ describe('内存日志守既有不变式（只换存储，不换语义）', () =
     await log.append(user(2, '你好'))
     expect(log.snapshot()).toHaveLength(2)
     expect(JSON.stringify(log.state)).toContain('你好')
+  })
+})
+
+describe('内存标签不落任何文件锁（GitHub #118 复审）', () => {
+  it('★ withEventLogWriteLock / appendEventLocked 对 memory: 只走进程内锁，回调期间无 memory:*.lock', async () => {
+    const label = 'memory:no-file-lock'
+    const 锁文件 = join(process.cwd(), `${label}.lock`)
+    let 回调期间见锁 = false
+    await withEventLogWriteLock(label, async () => {
+      回调期间见锁 = existsSync(锁文件)
+    })
+    expect(回调期间见锁, '内存日志不许创建跨进程 file-lock').toBe(false)
+    expect(existsSync(锁文件)).toBe(false)
+
+    const log = await EventLog.createInMemory(label)
+    await appendEventLocked(log, { sessionId: 's-mem', ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    expect(log.snapshot().map((event) => event.seq)).toEqual([1])
+    expect(existsSync(锁文件)).toBe(false)
   })
 })
 

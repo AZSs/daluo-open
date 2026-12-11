@@ -14,7 +14,8 @@ import { SessionEvent } from './event/schema.ts'
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import type { FoldedSession } from './fold.ts'
 import { isMemoryLogRef, MEMORY_LOG_PREFIX } from './log-ref.ts'
-import { byKey } from '../workspace/keyed-serial.ts'
+import { byKey, holdsKey } from '../workspace/keyed-serial.ts'
+import { withFileLock } from '../workspace/file-lock.ts'
 
 /**
  * 这条 tool-call 的**结果**已经在哪一条事件里（issue #18）：只给报错用，返回该 `tool/result` 的 seq。
@@ -383,6 +384,31 @@ export class EventLog {
   static adoptInMemoryLog(label: string, log: EventLog): void {
     EventLog.inMemoryLogs.set(label, log)
   }
+}
+
+/**
+ * **锁内取号 + append**（GitHub #118 复审）：所有「seq: log.nextSeq() → append」的直写点都必须走这里。
+ * 取号与落盘不在同一临界区时，同文件 live `/queue` 的锁内 append 会先推进 lastSeq，runner 再落旧号 ⇒
+ * 「seq 不单调」整轮失败。`withLogLock` 可重入，已持有锁的调用方也可安全使用。
+ */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+export type EventWithoutSeq = DistributiveOmit<SessionEventType, 'seq'>
+
+export function withEventLogWriteLock<T>(file: string, work: () => Promise<T>): Promise<T> {
+  // 内存标签没有盘、也没有跨进程写者：只走进程内 log 锁，绝不落 `memory:*.lock`。
+  if (isMemoryLogRef(file)) return withLogLock(file, work)
+  // 调用方已持 log 锁（公开 API 仍允许）：就地执行，绝不能在 log→file 方向再抢 file-lock。
+  if (holdsKey(队列键(file))) return work()
+  // 固定锁序：跨进程 file-lock → 进程内 log 锁。所有写入口都从这里进，避免 A→B / B→A 死锁。
+  return withFileLock(file, () => withLogLock(file, work))
+}
+
+export function appendEventLocked(log: EventLog, event: EventWithoutSeq): Promise<number> {
+  return withEventLogWriteLock(log.file, async () => {
+    const seq = log.nextSeq()
+    await log.append({ ...event, seq } as SessionEventType)
+    return seq
+  })
 }
 
 /**

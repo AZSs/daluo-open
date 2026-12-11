@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 输入队列 core 助手（spec/input-queue.md 决策 3）：队列是**日志里的事实**，这里是唯一的写入与校验入口。
  *
@@ -10,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto'
 
-import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
+import { LifecycleUserError, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { InboxItem } from './fold.ts'
 
@@ -57,9 +58,8 @@ export async function enqueueInput(
   if (log.state.inbox.pending.some((item) => item.id === id)) {
     throw new LifecycleUserError(`enqueueInput: 待发项 id 已存在：${id}`)
   }
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'enqueueInput'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'inbox/queued',
     id,
@@ -73,9 +73,8 @@ export async function enqueueInput(
 export async function editInput(log: EventLog, id: string, content: string): Promise<void> {
   if (content.trim() === '') throw new LifecycleUserError('editInput: 内容不能为空')
   requirePending(log, id, 'editInput')
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'editInput'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'inbox/edited',
     id,
@@ -86,9 +85,8 @@ export async function editInput(log: EventLog, id: string, content: string): Pro
 /** 移出队列（dsh 的 `{kind:'remove'}`）：**不删历史**，只标记不再待发。 */
 export async function removeInput(log: EventLog, id: string): Promise<void> {
   requirePending(log, id, 'removeInput')
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'removeInput'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'inbox/removed',
     id,
@@ -99,9 +97,8 @@ export async function removeInput(log: EventLog, id: string): Promise<void> {
 export async function requeueInput(log: EventLog, id: string, placement: InboxPlacement): Promise<void> {
   const item = requirePending(log, id, 'requeueInput')
   if (item.placement === placement) return // 已是该档：不写冗余事件（幂等）
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'requeueInput'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'inbox/requeued',
     id,
@@ -124,9 +121,8 @@ export function nextPendingInput(log: EventLog, placement: InboxPlacement): Inbo
  */
 export async function deliverInput(log: EventLog, item: InboxItem): Promise<void> {
   requirePending(log, item.id, 'deliverInput') // 防重复投递（已投递/已移除的 id 会被拒）
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'deliverInput'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'message/user',
     content: item.content,

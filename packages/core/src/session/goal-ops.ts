@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 会话目标的分操作面（spec/goal-ops.md）：**宿主/UI 用**的按操作入口，替代「单工具 operation 判别」。
  *
@@ -12,7 +13,7 @@
  * 与 `blocked` 的区别：blocked 是「声明不再推进」（模型/用户给出的终态），paused 是
  * 「暂时搁置、随时恢复」。**不是** dsh 的「arm 自动续跑」——daluo 本来就没有自动续跑。
  */
-import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
+import { LifecycleUserError, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
 import type { Goal } from './event/schema.ts'
 
@@ -26,9 +27,8 @@ export type GoalStatus = Goal['status']
 
 async function setGoal(log: EventLog, goal: Goal, who: string): Promise<void> {
   if (goal.objective.trim() === '') throw new LifecycleUserError(`${who}: objective 不能为空`)
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, who),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'goal/set',
     goalId: goal.goalId,
@@ -107,9 +107,8 @@ export const resumeGoal = (log: EventLog): Promise<void> => setGoalStatus(log, '
 export async function clearGoal(log: EventLog): Promise<void> {
   const current = getGoal(log)
   if (current === undefined) throw new LifecycleUserError('clearGoal: 当前没有目标')
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'clearGoal'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'goal/cleared',
     goalId: current.goalId,

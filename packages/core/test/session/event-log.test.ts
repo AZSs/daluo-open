@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { EventLog, withLogLock } from '../../src/session/event-log.ts'
+import { EventLog, appendEventLocked, withLogLock } from '../../src/session/event-log.ts'
 import { appendEvent, loadEvents, serializeEvent, versionHeaderLine } from '../../src/session/storage/jsonl.ts'
 import { foldSession } from '../../src/session/fold.ts'
 import { emptySession } from '../../src/session/fold.ts'
+import { enqueueInput } from '../../src/session/inbox.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
 /** 会话事件日志 EventLog v1 — append→load→fold 闭环（spec: spec/event-log.md）。 */
@@ -632,6 +633,36 @@ describe('tool/intent 孤儿：写侧拒收 + 读侧可打开（issue #67）', (
     await expect(log.append(孤儿intent(2, 'call-does-not-exist'))).rejects.toThrow(/tool\/intent 找不到对应 tool-call/)
     expect(await readFile(file, 'utf8'), '被拒的事件不许落盘').toBe(前)
     expect(log.snapshot()).toHaveLength(1)
+  })
+
+  it('★ #118 复审：appendEventLocked 与锁内 enqueue 并发，seq 连续且全部落盘', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await appendEventLocked(log, { sessionId: 's1', ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+    await Promise.all([
+      ...Array.from({ length: 100 }, (_, i) => appendEventLocked(log, {
+        sessionId: 's1',
+        ts: new Date().toISOString(),
+        type: 'context/injected',
+        content: `并发-${String(i)}`,
+      })),
+      enqueueInput(log, { content: '锁内入队' }),
+    ])
+    const restored = await EventLog.restore(file)
+    const seq = restored.snapshot().map((event) => event.seq)
+    expect(seq).toEqual(seq.map((_, i) => i + 1))
+    expect(seq).toHaveLength(102)
+    expect(restored.state.inbox.pending.map((item) => item.content)).toContain('锁内入队')
+  })
+
+  it('★ #118 复审：withLogLock 内调 appendEventLocked 不死锁（锁序感知）', async () => {
+    const file = await tempFile()
+    const log = await EventLog.create(file)
+    await withLogLock(file, async () => {
+      await appendEventLocked(log, { sessionId: 's1', ts: '2026-09-07T00:00:00.000Z', type: 'session/created' })
+      await appendEventLocked(log, { sessionId: 's1', ts: '2026-09-07T00:00:01.000Z', type: 'context/injected', content: '锁内' })
+    })
+    expect(log.snapshot().map((event) => event.seq)).toEqual([1, 2])
   })
 
   it('★ 手工塞一条孤儿 intent 的日志：restore 能打开（不 throw），并记进 fold 的具名损坏', async () => {

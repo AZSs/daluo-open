@@ -19,7 +19,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { type LlmClient } from '@daluo/core'
+import { appendEventLocked, type LlmClient } from '@daluo/core'
 import {
   SETTING_MODEL_DEFAULT,
   SETTING_MODELS_KNOWN,
@@ -232,10 +232,8 @@ export function providerRoutes(deps: ProviderRoutesDeps): RouteDef[] {
           try {
             // 读身份 → 取号 → append 是读改写，整段进写入闸（issue #27）：两条并发切档不能各写一条。
             await withSessionLog(sessionFile, async (log) => {
-              seq = log.nextSeq()
-              await log.append({
+              seq = await appendEventLocked(log, {
                 sessionId: log.state.sessionId ?? String(wanted.session).replace(/\.jsonl$/u, ''),
-                seq,
                 ts: new Date().toISOString(),
                 type: 'session/model-changed',
                 model,

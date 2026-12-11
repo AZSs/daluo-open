@@ -9,7 +9,8 @@
  * 运行中的那个进程在下一次 request 前（steering）或本回合结束后（queued）就会取到。
  * （反过来：运行中的进程**不会**立刻看见外部写入——`EventLog` 是单写者，见 spec 决策 3 的边界。）
  */
-import { EventLog, LifecycleUserError, editInput, enqueueInput, pendingInputs, removeInput, requeueInput, liveWriterPid, writerBusyMessage, type InboxItem } from '@daluo/core/internal'
+import { EventLog, LifecycleUserError, editInput, enqueueInput, liveWriterPid, removeInput, requeueInput, withFileLock, writerBusyMessage, 锁占用错误, type InboxItem } from '@daluo/core/internal'
+import { readPendingInputs } from './queue-view.ts'
 
 import { parseCliArgs, resolveResumeTarget } from './args.ts'
 import { EXIT } from './exit-codes.ts'
@@ -45,15 +46,24 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
     return EXIT.input
   }
   const file = resolveResumeTarget(target, io.cwd)
-  // **写者锁**（spec/session-lifecycle.md 演进「跨进程写者」）：有人在写就如实拒绝——
-  // 直接写下去的实测后果是「那条没人理 + 把对方这一轮撞死」，比拒绝坏得多。
-  const writer = liveWriterPid(file)
-  if (writer !== undefined) {
-    io.err(`daluo queue: ${writerBusyMessage(writer)}`)
+  const 写命令 = sub === 'add' || sub === 'rm' || sub === 'steer'
+  if (!写命令 && sub !== 'ls') {
+    io.err(`daluo queue: 未知子命令 ${sub}\n${queueUsage()}`)
     return EXIT.input
   }
-  const log = await EventLog.restore(file)
-  try {
+
+  /** 真正的读改写；调用方负责把它放进合适的互斥边界。 */
+  const 执行子命令 = async (): Promise<number> => {
+    if (sub === 'ls') {
+      // **纯只读回放**：不能走 EventLog.restore——它会物理截断末行残行并写 `.repairs`，
+      // 那会让「看一眼队列」变成写操作（spec/session-replay.md 决策 3；GitHub #118 复审）。
+      const { pending, truncated } = await readPendingInputs(file)
+      if (truncated) io.err('daluo queue ls: 日志末行是断的（只读展示，未修文件）')
+      if (pending.length === 0) { io.out('队列为空。'); return 0 }
+      for (const item of pending) io.out(formatInboxItem(item))
+      return 0
+    }
+    const log = await EventLog.restore(file)
     switch (sub) {
       case 'add': {
         const text = positional[1]
@@ -63,12 +73,6 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
         }
         const id = await enqueueInput(log, { content: text, placement: flags.has('steer') ? 'steering' : 'queued' })
         io.out(`已入队：${id}${flags.has('steer') ? '（插话：下一轮 request 带上）' : '（排队：这一轮跑完当下一回合）'}`)
-        return 0
-      }
-      case 'ls': {
-        const pending = pendingInputs(log)
-        if (pending.length === 0) { io.out('队列为空。'); return 0 }
-        for (const item of pending) io.out(formatInboxItem(item))
         return 0
       }
       case 'rm': {
@@ -89,9 +93,33 @@ export async function runQueueCommand(argv: string[], io: QueueCommandIO): Promi
         io.err(`daluo queue: 未知子命令 ${sub}\n${queueUsage()}`)
         return EXIT.input
     }
+  }
+
+  try {
+    if (!写命令) {
+      // ls 只读：不占跨进程事务锁（否则并发 ls 会互相等待，且可能挡住 Runner 启动）。
+      const writer = liveWriterPid(file)
+      if (writer !== undefined) {
+        io.err(`daluo queue: ${writerBusyMessage(writer)}`)
+        return EXIT.input
+      }
+      return await 执行子命令()
+    }
+    // add/rm/steer：file-lock 把跨进程读改写串行化；锁内再查 live writer，
+      // 有 Runner 就如实拒绝。Runner 启动也只在 claim 写者锁的瞬间持同一把 file-lock，
+      // 因此不会出现“queue 的短锁把同进程 /chat 假判成另一个写者”。
+    return await withFileLock(file, async () => {
+      const writer = liveWriterPid(file)
+      if (writer !== undefined) {
+        io.err(`daluo queue: ${writerBusyMessage(writer)}`)
+        return EXIT.input
+      }
+      return await 执行子命令()
+    })
   } catch (error) {
     // core 拒的用户级错误（空文本 / 未知 id / 已投递…）→ 一行可读 + exit 42
     if (error instanceof LifecycleUserError) { io.err(`daluo queue: ${error.message}`); return EXIT.input }
+    if (error instanceof 锁占用错误) { io.err(`daluo queue: ${error.message}`); return EXIT.input }
     throw error
   }
 }

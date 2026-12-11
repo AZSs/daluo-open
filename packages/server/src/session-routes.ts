@@ -20,7 +20,7 @@ import { createReadStream, existsSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 
-import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withLogLock, 取读位, 写读位, 读位文件, 读读位, 记读位, 加提醒, 删提醒, 写提醒, 提醒文件, 读提醒, 确认提醒, 该提醒 } from '@daluo/core'
+import { EventLog, SETTING_UI_SESSION_ORDER, normalizeSessionOrder, withEventLogWriteLock, 取读位, 写读位, 读位文件, 读读位, 记读位, 加提醒, 删提醒, 写提醒, 提醒文件, 读提醒, 确认提醒, 该提醒 } from '@daluo/core'
 import { ensureSession, withFileLock } from '@daluo/core/internal'
 import {
   LifecycleUserError,
@@ -405,7 +405,7 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
         try {
           // 读源文件前缀这件事也要排队（issue #27）：不进闸就可能读到别人正写到一半的前缀。
           // 这里只读源（新文件是新名字、没有竞争者）⇒ 用 `withLogLock`，不需要先 restore 源日志。
-          return await withLogLock(file, async () => {
+          return await withEventLogWriteLock(file, async () => {
             const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
             if (仍忙 !== undefined) {
               return json(409, { error: `${仍忙}：分支要读它的完整前缀，等这一轮结束（或先停止）`, code: 'busy' })
@@ -454,7 +454,7 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           if (url.pathname === '/sessions/delete') {
             // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
             // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
-            return await withLogLock(file, async () => {
+            return await withEventLogWriteLock(file, async () => {
               const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
               if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
               await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
@@ -515,7 +515,7 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           if (url.pathname === '/sessions/delete') {
             // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
             // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
-            return await withLogLock(file, async () => {
+            return await withEventLogWriteLock(file, async () => {
               const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
               if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
               await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认
@@ -628,7 +628,7 @@ export function sessionRoutes(deps: SessionRoutesDeps): RouteDef[] {
           if (url.pathname === '/sessions/delete') {
             // 删除**不写日志** ⇒ 不进 `withSessionLog`（它要先 restore，corrupt 的会话就删不掉了）；
             // 但路径闸还是要进：等正在写的那一次 append 落完，别删到半截（issue #27）。
-            return await withLogLock(file, async () => {
+            return await withEventLogWriteLock(file, async () => {
               const 仍忙 = writerBusyReason({ runningOf, runningLogs, channels }, file)
               if (仍忙 !== undefined) return json(409, { error: `${仍忙}：等这一轮结束再改它（日志归它写）`, code: 'busy' })
               await rm(file) // 删的是**唯一真相**：不可逆，页面必须两步确认

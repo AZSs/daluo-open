@@ -25,8 +25,9 @@ import { randomBytes } from 'node:crypto'
 import { createSessionGrants, type SessionGrants } from '../authorization/session-grants.ts'
 import { resolvePermissionAnswer, type PermissionOption, type ResolvedPermission, type RiskLevel } from '../agent/permission-options.ts'
 import type { PermissionRule } from '../agent/permission-rules.ts'
-import { LifecycleUserError, nextSeq, requireSessionId } from './lifecycle.ts'
+import { LifecycleUserError, requireSessionId } from './lifecycle.ts'
 import type { EventLog } from './event-log.ts'
+import { appendEventLocked } from './event-log.ts'
 import type { AskRequest } from './fold.ts'
 import type { AskOrigin } from './event/schema.ts'
 import type { UserAnswer, UserQuestion } from '../agent/tools/ask-user-question.ts'
@@ -135,9 +136,8 @@ export function createAskChannel(
    */
   const settled = new Map<string, AskDecision>()
 
-  const base = (): { sessionId: string; seq: number; ts: string } => ({
+  const base = (): { sessionId: string; ts: string } => ({
     sessionId: requireSessionId(log, 'askChannel'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
   })
 
@@ -165,7 +165,7 @@ export function createAskChannel(
         `askChannel.answer: 认不出的选项（${decision.optionId ?? '?'}）——这次询问仍在等待`,
       )
     }
-    await log.append({ ...base(), type: 'ask/answered', id, reason, ...decision })
+    await appendEventLocked(log, { ...base(), type: 'ask/answered', id, reason, ...decision })
     /**
      * **会话授予的写入方**（`spec/permission-response.md` 决策 3）。这是**唯一**的授予入口，
      * 且它只能由「这次 ask 真的给了 `allow-session` 选项、应答回了它的 id」触发：
@@ -207,7 +207,7 @@ export function createAskChannel(
     if (已中止(signal)) return { allow: false, answer: '' }
     const id = `ask-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
     const expiresAt = new Date(Date.now() + timeoutMs).toISOString()
-    await log.append({
+    await appendEventLocked(log, {
       ...base(),
       type: 'ask/requested',
       id,

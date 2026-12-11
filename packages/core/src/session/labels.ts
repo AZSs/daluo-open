@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 会话**标签**：读与写（R25 决策；spec/session-events.md）。
  *
@@ -13,7 +14,7 @@
 import type { SessionEvent as SessionEventType } from './event/schema.ts'
 import { MAX_LABELS, MAX_LABEL_KEY_CHARS, MAX_LABEL_VALUE_CHARS } from './event/schema.ts'
 import type { EventLog } from './event-log.ts'
-import { nextSeq, requireSessionId } from './lifecycle.ts'
+import { requireSessionId } from './lifecycle.ts'
 
 /** 标签字典（键值与事件里的那份同形）。 */
 export type SessionLabelMap = Readonly<Record<string, string>>
@@ -55,10 +56,9 @@ export function assertLabelsOk(labels: SessionLabelMap): void {
 /** 写标签（整体替换；`{}` = 清空）。形状归 `EventLog.append` 的 schema 校验兜底，这里只提前给人话。 */
 export async function setLabels(log: EventLog, labels: SessionLabelMap): Promise<void> {
   assertLabelsOk(labels)
-  await log.append({
+  await appendEventLocked(log, {
     // 身份与 seq 走 lifecycle 的同款取法（空会话没有身份 ⇒ fail loud）
     sessionId: requireSessionId(log, 'setLabels'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'session/labels',
     labels: { ...labels },

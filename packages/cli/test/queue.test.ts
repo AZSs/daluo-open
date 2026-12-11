@@ -1,4 +1,6 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,7 +18,7 @@ async function tempDir(): Promise<string> {
   return dir
 }
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 
@@ -73,6 +75,20 @@ describe('daluo queue：真文件往返', () => {
     expect(pendingInputs(log)).toHaveLength(1)
   })
 
+  it('★ #118 复审：ls 对残行日志也只读——不截断、不写 .repairs，仍列出已有队列', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const file = resolveResolveTargetSafe(name, h.cwd)
+    expect(await h.run(['add', name, '残行前已经入队'])).toBe(0)
+    await appendFile(file, '{"半截事件":')
+    const 前 = await readFile(file)
+    h.out.length = 0
+    expect(await h.run(['ls', name])).toBe(0)
+    expect(h.out.join('\n')).toContain('残行前已经入队')
+    expect(await readFile(file), 'ls 不许改日志（包括截掉末行残行）').toEqual(前)
+    expect(existsSync(`${file}.repairs`), 'ls 不许写修复账').toBe(false)
+  })
+
   it('★ 空队列 → 明确一句话（不是空输出）', async () => {
     const h = await harness()
     const name = await seed(h)
@@ -102,6 +118,51 @@ describe('daluo queue：真文件往返', () => {
 })
 
 describe('跨进程写者（spec/session-lifecycle.md 演进）：有人在写就拒绝，而不是写下去把对方撞死', () => {
+  it('★ #118 八个 queue add 子进程并发：日志可 restore、seq 严格递增、队列项数=成功数', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const file = resolveResolveTargetSafe(name, h.cwd)
+    const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+    const 跑一个 = (index: number): Promise<number | null> => new Promise((resolveCode, reject) => {
+      const child = spawn(process.execPath, [CLI, 'queue', 'add', name, `race-${String(index)}`], {
+        cwd: h.cwd,
+        env: { ...process.env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      child.once('error', reject)
+      child.once('close', (code) => resolveCode(code))
+    })
+    const 码们 = await Promise.all(Array.from({ length: 8 }, (_, i) => 跑一个(i)))
+    const 成功 = 码们.filter((code) => code === 0).length
+    expect(成功, '至少要有进程成功').toBeGreaterThan(0)
+    for (const code of 码们) expect([0, 42], `并发进程退出码 ${String(code)}`).toContain(code)
+
+    // 关键：没有被写坏。能 restore 本身已经证明 seq/结构合法。
+    const log = await EventLog.restore(file)
+    const seqs = log.snapshot().map((event) => event.seq)
+    expect(new Set(seqs).size, 'seq 不能重复').toBe(seqs.length)
+    expect(seqs, 'seq 必须从 1 连续递增').toEqual(seqs.map((_, i) => i + 1))
+    expect(pendingInputs(log), '队列项数必须等于真正成功的进程数').toHaveLength(成功)
+  }, 30_000)
+
+  it('★ #118 复审：八个只读 queue ls 并发全部 exit 0（不占写者锁、不互相判忙）', async () => {
+    const h = await harness()
+    const name = await seed(h)
+    const CLI = resolve(import.meta.dirname, '..', 'src', 'run.ts')
+    const 跑一个 = (): Promise<number | null> => new Promise((resolveCode, reject) => {
+      const child = spawn(process.execPath, [CLI, 'queue', 'ls', name], {
+        cwd: h.cwd,
+        env: { ...process.env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      child.once('error', reject)
+      child.once('close', (code) => resolveCode(code))
+    })
+    const 码们 = await Promise.all(Array.from({ length: 8 }, () => 跑一个()))
+    expect(码们, '只读 ls 不能因为并发而互相拒绝').toEqual(Array.from({ length: 8 }, () => 0))
+    expect(liveWriterPid(resolveResolveTargetSafe(name, h.cwd)), 'ls 不留写者锁').toBeUndefined()
+  }, 30_000)
+
   it('★ 会话正被另一个进程写 → add 如实拒绝（exit 42）、**日志没被动过**；写者走了就能加', async () => {
     const h = await harness()
     const name = await seed(h)

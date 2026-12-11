@@ -146,6 +146,13 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     why: '列会话：`throw` 类损坏标 `corrupt`、末行残行标本片新增的 `truncated`，两者都印在列表行上（`[corrupt]` / `[torn-tail]`）。',
   },
   {
+    file: 'packages/server/src/server.ts',
+    entry: 'EventLog.restore',
+    policy: 'tolerate-last-line',
+    notice: 'repairs-ledger',
+    why: '`/team/wake` 等非 `/chat` run 入口先读会话日志取请求档（GitHub #123 的 withSessionProfile）：末行残行容忍、修复动作落账，随后把同一档绑进本次异步上下文。',
+  },
+  {
     file: 'packages/cli/src/run.ts',
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
@@ -157,7 +164,14 @@ export const TRUTH_READ_PATHS: readonly TruthReadPath[] = [
     entry: 'EventLog.restore',
     policy: 'tolerate-last-line',
     notice: 'repairs-ledger',
-    why: '队列视图读会话日志：末行残行被容忍，修复动作落旁路账本（`daluo log --repairs` 可查）。',
+    why: '队列写命令（add/rm/steer）读会话日志做读改写：末行残行被容忍，修复动作落旁路账本（`daluo log --repairs` 可查）。',
+  },
+  {
+    file: 'packages/cli/src/queue-view.ts',
+    entry: 'replayFile',
+    policy: 'tolerate-last-line',
+    notice: 'corrupt-flag',
+    why: '`queue ls` 的纯只读队列视图：replayFile 不截断残行、不写修复账；末行残行只回标志，壳在 stderr 如实提示，中间行损坏仍抛。',
   },
   {
     file: 'packages/cli/src/session.ts',

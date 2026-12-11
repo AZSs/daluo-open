@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../session/event-log.ts'
 /**
  * AgentRunner（spec/agent-runner.md + tool-loop.md）：把 EventLog + scheduler + transport + 决策点 + 工具
  * 串成 agent 会话（tool 循环：request → tool-dispatch → request … 直到最终文本）。只装配编排，不分支。
@@ -5,6 +6,8 @@
 import { Scheduler, type StepContext } from '../session/scheduler/scheduler.ts'
 import { EventLog } from '../session/event-log.ts'
 import { claimWriterLockOrThrow } from '../session/writer-lock.ts'
+import { withFileLock } from '../workspace/file-lock.ts'
+import { isMemoryLogRef } from '../session/log-ref.ts'
 import { closeInterruptedTurn, type CloseInterruptedTurnResult } from '../session/recovery.ts'
 import { makeAnnotator } from '../session/annotator.ts'
 import { unknownOutcomeGate } from './interrupted-gate.ts'
@@ -611,7 +614,11 @@ export class AgentRunner {
    * 为什么锁在**这一层**而不是更里面：递归续跑（queued 回合）复用同一个锁，不重复宣告。
    */
   async run(input: RunInput): Promise<RunOutput> {
-    const release = claimWriterLockOrThrow(input.logFile)
+    // 与 CLIserver 的 queue 读改写共用短临界区：claim 本身必须原子，不能让 queue 在
+    // 「检查没写者 → 开始 append」的窗口里插进来；拿到写者锁后立刻释放 file-lock，长跑不占它。
+    const release = isMemoryLogRef(input.logFile)
+      ? claimWriterLockOrThrow(input.logFile)
+      : await withFileLock(input.logFile, () => claimWriterLockOrThrow(input.logFile))
     // **整段墙钟**（2026-12-02 对抗审查）：queued 输入会让 runInner 递归、每个回合各建一份预算状态，
     // 于是 RunOutput.elapsedMs 只是「最后一段」。编排器要算外部硬超时余量，需要的是整段——在这里量。
     const 起点 = Date.now()
@@ -655,24 +662,23 @@ export class AgentRunner {
         prompt: input.prompt,
         repoFiles: await countRepoFiles(input.env?.cwd ?? process.cwd()),
       }))
+    // **取号 → append 必须原子**（GitHub #118 复审）：appendEventLocked 在 fileLock→logLock 内取号。
+    // run 边界按 **user prompt 的 seq 锚定**（runStartSeq = userSeq - 1）：并发 /queue 若插在 prompt 前，
+    // 不会因快照/取号之间的窗口被误算进本轮；prompt 本身仍 > 边界（完成契约照旧看得到它）。
     if (startPlan) {
-      await log.append({
+      await appendEventLocked(log, {
         sessionId,
-        seq: log.nextSeq(),
         ts: new Date().toISOString(),
         type: 'plan/mode',
         active: true,
       })
     }
-    // 本轮 run 边界（在 append 用户 prompt **之前**取）：完成契约只看本轮事件——
-    // 含本轮 prompt（guard 据它代建目标）、不含历史轮次（旧账不重算）。
-    const runStartSeq = log.snapshot().length
+    let runStartSeq: number
     // 每轮 append user（seq 续历史末尾）。**直跑注册流程时跳过**（`runWorkflow`）：那一轮没有模型能读的
     // prompt，日志里是编排轨迹本身——造一条「用户说了句不存在的 prompt」才是假的。
     if (input.runWorkflow === undefined) {
-      await log.append({
+      const userSeq = await appendEventLocked(log, {
         sessionId,
-        seq: log.nextSeq(),
         ts: new Date().toISOString(),
         type: 'message/user',
         content: input.prompt,
@@ -681,6 +687,9 @@ export class AgentRunner {
         // 本轮 prompt 若来自队列待发项，带回首执（spec/input-queue.md）——投递与内容同一条事件，不可能不一致
         ...(input.promptInboxId !== undefined ? { inboxId: input.promptInboxId } : {}),
       })
+      runStartSeq = userSeq - 1
+    } else {
+      runStartSeq = log.snapshot().length
     }
     // 宿主接缝：此刻 log 已就绪（同一实例），宿主可入队（mid-turn steer）或读取投影
     input.onSessionLog?.(log)

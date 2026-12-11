@@ -15,7 +15,7 @@ import { MemoryLog, MAX_MEMORY_CONTENT_CHARS, USER_ORIGIN } from '../src/memory.
 
 const dirs: string[] = []
 afterEach(async () => {
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })))
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })))
   dirs.length = 0
 })
 

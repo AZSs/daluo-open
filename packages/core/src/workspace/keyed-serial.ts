@@ -76,6 +76,11 @@ export function byKey<T>(key: string, 任务: () => Promise<T>): Promise<T> {
   return 本次
 }
 
+/** 当前异步上下文是否已持有这个进程内 key 的闸（锁序感知用；不改变排队语义）。 */
+export function holdsKey(key: string): boolean {
+  return 已持有.getStore()?.has(key) === true
+}
+
 /** 观察内部面（判据用）：当前还在链上的 key 数。证明「队列空了会回收」真的发生。 */
 export function pendingKeys(): number {
   return 链.size

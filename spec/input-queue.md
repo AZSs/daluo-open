@@ -85,6 +85,8 @@
 > 实际用途：队列在日志里 ⇒ **另一个进程**能在会话跑着时入队/编辑/删除；
 > 但运行中的进程**不会立刻看见**外部写入（单写者，见上）。
 
+**跨进程写入口（#118）**：add/rm/steer 与 server `/queue` 用短 file-lock 串行读改写，锁内查 live writer；ls 只读不占锁。
+
 **跨进程的边界（如实记）**：**运行中的会话不会看见另一个进程后写的入队事件**——
 `EventLog` 是单写者模型（append 前校验 `dev/ino/size`，外部改动即拒），没有 reload/merge 机制。
 所以：同进程宿主（HTTP server / TUI / 未来的 UI，它们持有同一个 `EventLog` 实例）**能** mid-turn steer；

@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../../event-log.ts'
 /**
  * completion-guard step（spec/a2-plan-goal.md A2b：显式完成契约 + 验证核验）。
  *
@@ -817,9 +818,8 @@ export function createCompletionGuardStep(config: CompletionGuardConfig = {}): S
       // append user 纠正（[system 纠正] 前缀，与 recover-text-loop 同形）——下一轮 request 看到它
       const sessionId = log.state.sessionId
       if (sessionId) {
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${nudgeText(conditions, log.state.goal)}`,

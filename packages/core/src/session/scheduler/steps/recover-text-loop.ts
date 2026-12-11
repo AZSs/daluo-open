@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../../event-log.ts'
 /**
  * recover-text-loop step（spec/scheduler.md 决策 3 + §5）：检测命中后的真实恢复动作。
  * append 一条 user 纠正消息（[system 纠正] 前缀）打破重复 → 游标回归 request；
@@ -39,9 +40,8 @@ export function recoverTextLoopStep(config: RecoverTextLoopConfig = {}): Step {
       // append user 纠正消息（[system 纠正] 前缀）——下一轮 request 看到它打破重复
       const sessionId = log.state.sessionId
       if (sessionId) {
-        await log.append({
+        await appendEventLocked(log, {
           sessionId,
-          seq: log.nextSeq(),
           ts: new Date().toISOString(),
           type: 'message/user',
           content: `[system 纠正] ${message}`,

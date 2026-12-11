@@ -6,7 +6,7 @@
  * 不被当作真相读写），而 `server.ts` 只该留「建一份 + 注入各路由」的接线。放在一起也让
  * 「关服务时要给在跑的会话补 `run/aborted`」与 run 注册表在同一处可读。
  */
-import { createTelemetryFromEnv, RunRegistry, telemetryEnvFromFile, type EventLog, type SessionEvent, type 遥测 } from '@daluo/core'
+import { appendEventLocked, createTelemetryFromEnv, RunRegistry, telemetryEnvFromFile, type EventLog, type 遥测 } from '@daluo/core'
 
 import { ToolActivity } from './tool-activity.ts'
 
@@ -89,13 +89,12 @@ async function 追加终止(log: EventLog, now: Date): Promise<boolean> {
   for (let 尝试 = 0; 尝试 < 5; 尝试 += 1) {
     const 事件 = {
       sessionId,
-      seq: log.nextSeq(),
       ts: now.toISOString(),
-      type: 'run/aborted',
-      reason: 'app-exit',
-    } as SessionEvent
+      type: 'run/aborted' as const,
+      reason: 'app-exit' as const,
+    }
     try {
-      await log.append(事件)
+      await appendEventLocked(log, 事件)
       return true
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes('seq')) throw error

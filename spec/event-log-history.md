@@ -233,3 +233,9 @@ server（`packages/server/test/queue.test.ts`）：
   所以那段闸内再判也被复制了三份——真正的单一来源是 `writerBusyReason`，复制的是调用点。
 - **删除不进 `withSessionLog`**（它要先 `restore`，corrupt 的会话就删不掉了）：删除只进
   `withLogLock`，等正在写的 append 落完即可。
+
+## 演进：#118 写入口统一为 withEventLogWriteLock + appendEventLocked
+
+所有「取号 → append」直写点统一走 `appendEventLocked`；它固定 fileLock→logLock 锁序、锁内取号。公开的
+`withLogLock` 仍可用，若调用方已持 log 锁则辅助入口就地执行（`holdsKey`），不会反向抢 file-lock。
+memory 标签只走 logLock，绝不落 `memory:*.lock`。Runner 的 run 边界改用 `userSeq-1` 锚定，不再依赖外层长锁。

@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Context } from '@daluo/cordis'
 import { AgentRunner } from '../../src/agent/runner.ts'
+import { EventLog, withEventLogWriteLock } from '../../src/session/event-log.ts'
 import { createWorkflowRegistry } from '../../src/index.ts'
 import { LlmClient, type LlmToolCall } from '../../src/llm/client.ts'
 import { createAgentSession } from '../../src/session/agent-session.ts'
+import { enqueueInput } from '../../src/session/inbox.ts'
 import { loadEvents } from '../../src/session/storage/jsonl.ts'
 import type { SessionEvent } from '../../src/session/event/schema.ts'
 
@@ -93,6 +95,50 @@ describe('createAgentSession：可嵌入的最小面', () => {
     expect(existsSync(join(dir, session.logFile))).toBe(false)
     expect(await readdir(dir)).toEqual([])
   })
+
+  it('★ #118 复审：runner 取 prompt seq 与 live queue 入队同锁，不撞 seq', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'race.jsonl')
+    const session = createAgentSession({
+      sessionId: 's-race',
+      logFile: file,
+      llm: llmWith([{ content: '答' }]),
+      decision: newDecision(),
+    })
+    const 原append = EventLog.prototype.append
+    let 已到user!: () => void
+    const 到user = new Promise<void>((r) => { 已到user = r })
+    let 延迟 = true
+    let runnerLog: EventLog | undefined
+    const spy = vi.spyOn(EventLog.prototype, 'append').mockImplementation(async function (this: EventLog, event) {
+      if (延迟 && event.type === 'message/user') {
+        延迟 = false
+        runnerLog = this
+        已到user()
+        await new Promise((r) => setTimeout(r, 80)) // 把 runner 卡在「已取号、未落盘」
+      }
+      return 原append.call(this, event)
+    })
+    try {
+      const run = session.run('第一句')
+      await 到user
+      // 用 runner 的**同一实例**入队（生产 /queue 写 live 实例）：若 runner 在锁外取号，
+      // 这条会在它落盘前抢先推进 seq，runner 再落旧号就撞非单调。
+      await withEventLogWriteLock(file, async () => {
+        if (runnerLog === undefined) throw new Error('没捕获到 runner 日志实例')
+        await enqueueInput(runnerLog, { content: '并发入队' })
+      })
+      await expect(run).resolves.toMatchObject({ reply: '答' })
+    } finally {
+      spy.mockRestore()
+    }
+    const log = await EventLog.restore(file)
+    const seq = log.snapshot().map((event) => event.seq)
+    expect(new Set(seq).size).toBe(seq.length)
+    expect(seq).toEqual(seq.map((_, i) => i + 1))
+    expect(log.snapshot().some((event) => event.type === 'inbox/queued' && event.content === '并发入队')).toBe(true)
+  })
+
 })
 
 describe('会话级订阅', () => {

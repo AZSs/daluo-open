@@ -1,3 +1,4 @@
+import { appendEventLocked } from '../session/event-log.ts'
 /**
  * **会话起止 hook + 幂等回执桥**（`P1-j`，spec/external-hooks.md 演进）。
  *
@@ -35,7 +36,7 @@ export function hookReceiptsFor(
         ...(info.digest !== undefined ? { digest: info.digest } : {}),
       }
       if (annotate !== undefined) await annotate(事件)
-      else await log.append({ sessionId: log.state.sessionId ?? '', seq: log.nextSeq(), ts: new Date().toISOString(), ignorable: true, ...事件 } as never)
+      else await appendEventLocked(log, { sessionId: log.state.sessionId ?? '', ts: new Date().toISOString(), ignorable: true, ...事件 } as never)
       状态.set(hookId, phase)
     },
   }
@@ -156,7 +157,7 @@ export async function 启动会话钩子接线(input: {
     if (上下文 !== undefined && 上下文.trim() !== '') {
       const 事件 = { type: 'context/injected' as const, content: `[外部 hook:SessionStart]\n${上下文}` }
       if (input.annotate !== undefined) await input.annotate(事件)
-      else await input.log.append({ sessionId: input.sessionId, seq: input.log.nextSeq(), ts: new Date().toISOString(), ...事件 } as never)
+      else await appendEventLocked(input.log, { sessionId: input.sessionId, ts: new Date().toISOString(), ...事件 })
     }
   } catch {
     /* 会话开始钩子失败不阻断 run（外部脚本不是会话的故障点） */

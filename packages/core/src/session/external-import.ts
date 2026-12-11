@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * **协议化外部会话导入**（`spec/external-import.md`；`TODO.md` 的 `G3-06`）。
  *
@@ -420,10 +421,10 @@ export async function importExternalSession(
   const sessionId = log.state.sessionId ?? log.state.importedFrom?.sessionId ?? 'imported'
   const ts = now()
   for (const body of 新增) {
-    await log.append({ ...body, sessionId, seq: log.nextSeq(), ts } as SessionEventType)
+    await appendEventLocked(log, { ...body, sessionId, ts } as SessionEventType)
   }
-  await log.append({
-    sessionId, seq: log.nextSeq(), ts, type: 'session/imported',
+  await appendEventLocked(log, {
+    sessionId, ts, type: 'session/imported',
     file: 源basename, format: parsed.format,
     ...(parsed.sourceSessionId !== undefined ? { sourceSessionId: parsed.sourceSessionId } : {}),
     entries: parsed.entries.length, digest,

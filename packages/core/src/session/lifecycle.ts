@@ -1,3 +1,4 @@
+import { appendEventLocked } from './event-log.ts'
 /**
  * 会话生命周期 core 助手（spec: spec/session-lifecycle.md 决策 3）：rename / archive / fork。
  *
@@ -50,7 +51,7 @@ export function requireSessionId(log: EventLog, who: string): string {
 export async function ensureSession(log: EventLog, sessionId: string): Promise<string> {
   const 现有 = log.state.sessionId
   if (现有 !== undefined) return 现有
-  await log.append({ sessionId, seq: nextSeq(log), ts: new Date().toISOString(), type: 'session/created' })
+  await appendEventLocked(log, { sessionId, ts: new Date().toISOString(), type: 'session/created' })
   return sessionId
 }
 
@@ -61,9 +62,8 @@ export async function ensureSession(log: EventLog, sessionId: string): Promise<s
  * 载体负责「跑中不许切」：该事件在下一次请求装配时才被读，跑中切会让同一 run 前后判据不一致。
  */
 export async function setPlanMode(log: EventLog, active: boolean): Promise<void> {
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'setPlanMode'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'plan/mode',
     active,
@@ -78,9 +78,8 @@ export async function renameSession(log: EventLog, title: string, opts: { source
   if (title.trim() === '') {
     throw new LifecycleUserError('renameSession: title 不能为空（空改名是用户错误，fail loud 不静默）')
   }
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'renameSession'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'session/renamed',
     title,
@@ -105,9 +104,8 @@ export async function setSessionModel(log: EventLog, model: string, provider?: s
   if (provider !== undefined && provider.trim() === '') {
     throw new LifecycleUserError('setSessionModel: provider 不能是空串（给了就得是有效 id；不想换提供方就别传）')
   }
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'setSessionModel'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'session/model-changed',
     model,
@@ -120,9 +118,8 @@ export async function setSessionModel(log: EventLog, model: string, provider?: s
  * 翻转，对齐 goal/set 的 upsert 先例）。**不移动、不改动文件本身**——「显式取回」就是再写一条 false。
  */
 export async function setArchived(log: EventLog, archived: boolean): Promise<void> {
-  await log.append({
+  await appendEventLocked(log, {
     sessionId: requireSessionId(log, 'setArchived'),
-    seq: nextSeq(log),
     ts: new Date().toISOString(),
     type: 'session/archived',
     archived,
