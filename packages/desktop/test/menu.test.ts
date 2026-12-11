@@ -4,6 +4,7 @@ import { 构造菜单, type 菜单动作 } from '../src/menu.ts'
 
 const 动作: 菜单动作 = {
   关于: () => undefined,
+  检查更新: () => undefined,
   设置: () => undefined,
   打开工作目录: () => undefined,
   新窗口: () => undefined,
@@ -28,6 +29,25 @@ describe('[AC-13] 应用菜单（D-04）', () => {
     expect(文).toContain('设置')
     expect(文).toContain('开发者工具')
     expect(文).not.toContain('Toggle Developer Tools') // 英文默认项不该漏进来
+  })
+
+  it('★ 检查更新是菜单里真的可点项（不是只写文案）', () => {
+    let 次数 = 0
+    const 记 = { ...动作, 检查更新: () => { 次数 += 1 } }
+    const 找 = (项们: readonly 未知项[]): 未知项 | undefined => {
+      for (const 项 of 项们) {
+        if (项.label === '检查更新…') return 项
+        if (Array.isArray(项.submenu)) {
+          const 命中 = 找(项.submenu)
+          if (命中 !== undefined) return 命中
+        }
+      }
+      return undefined
+    }
+    const 项 = 找(构造菜单(记) as unknown as 未知项[])
+    expect(项).toBeDefined()
+    ;(项 as unknown as { click: () => void }).click()
+    expect(次数).toBe(1)
   })
 
   it('★ 每个自定义项**都有 click**（摆了但点不动的菜单项比没有更糟）', () => {

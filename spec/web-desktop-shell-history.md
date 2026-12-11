@@ -71,3 +71,13 @@ Electron 原生探针确认 `isTemplateImage()=true`、`reps=[1,2]`、Tray 可�
 **修法**：启动只 `解析最近` JSON；存在性检查移到 `切到项目`（用户真正点开时），目录没了就明确提示并
 从最近列表移除。判据：`projects.test.ts` 静态钉住启动读块不得出现 `过滤仍存在` / `existsSync(路径)`，
 同时点开路径仍调用 `过滤仍存在(最近列表)`。
+
+## 演进：GitHub Releases 更新检查落地（2026-12-11）
+
+**背景**：没有 Developer ID，不能做自动替换；用户确定安装包托管 GitHub Releases。
+**实现**：`packages/desktop/src/update.ts` 固定请求 `repos/AZSs/daluo/releases?per_page=30`，只认
+`大罗-<x.y.z>-mac-<arch>.dmg` 资产，忽略 draft/prerelease/CLI-only release，取最高三段版本；
+只返回 `https://github.com/AZSs/daluo/releases/...` 链接，不落盘不执行。菜单「大罗 → 检查更新…」
+只在用户点击时查，有新版弹说明 +「打开下载页」，同版显示已最新，失败原话可见。
+发布脚本 `npm run release:desktop -- --publish` 固定资产命名并发 `desktop-v<x.y.z>` Release。
+判据：`update.test.ts` 7 条（版本/白名单/资产名/多 release 选择/最新/无桌面包/恶意 URL/网络错误）+ 菜单可点。
