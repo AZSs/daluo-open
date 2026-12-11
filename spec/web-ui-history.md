@@ -3819,3 +3819,11 @@ tarball 里真有这两个文件（漏拷不会让构建失败、也不会让 `l
 「打开文件夹…」与说明固定在 `.env-menu-foot`。坏条目主行仍禁用，旁边独立「移除」按钮调用
 `POST /workspaces/unregister` 后刷新列表（只删登记、不碰磁盘）。侧栏 `WorkspaceMenu` 同步同一行为。
 判据：`envBarWorkspaceMenu.test.ts` 5 条 + 侧栏菜单渲染/接线；web 全套 404/404。
+
+## 演进：输入卡三控件可点（2026-12-11）
+
+**问题**：底栏「本机 / 缺省档 / 模型」看起来像按钮，但「本机」是纯 `<span>` 没有 handler；权限档与模型虽有
+onClick，绝对定位弹层却被 `.composer-foot { overflow:hidden }` 整块裁掉，点击后看不到任何东西。
+**修法**：`.composer-foot` 改 `overflow:visible`；「本机」改为 `<button class="foot-env">` 并新增
+`执行环境菜单`（本地机可用、远端明确未支持）。三个弹层互斥：打开一个关掉另外两个，并共用
+`用外点与Esc关闭`。判据：`composerControls.test.ts` 4 条（三者都是 button/执行环境菜单/互斥接线/底栏不得裁剪）。
