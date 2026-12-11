@@ -69,7 +69,8 @@
     "eval:archive": "node scripts/run-evals.ts --suite eval/suites/core --archive docs/benchmark/results/core-scripted.json --trials 1 --timeout-ms 120000",
     "check:publish-guard": "node scripts/check-publish-guard.ts",
     "check:tracked-budget": "node scripts/check-tracked-budget.ts",
-    "check:principles": "node scripts/check-principles.ts"
+    "check:principles": "node scripts/check-principles.ts",
+    "release:desktop": "node scripts/release-desktop.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

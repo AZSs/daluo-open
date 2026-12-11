@@ -24,6 +24,7 @@ import { 关窗该怎么做 } from './close-policy.ts'
 import { 记入最近, 解析最近, 序列化最近, 过滤仍存在, 窗口标题, 项目名 } from './projects.ts'
 import { 主窗口附加参数, 可切换本机项目, 可记录本机最近, 解析远程入口, 远程模式 } from './remote-mode.ts'
 import { 构造菜单 } from './menu.ts'
+import { 检查桌面更新 } from './update.ts'
 import { 可揭示本机项目, 造窗口槽 } from './window-slot.ts'
 import { 造远程Host } from './remote-host.ts'
 import { 检查清单权限, 读远程清单, type 远程条目 } from './remotes.ts'
@@ -383,8 +384,46 @@ async function 启动(): Promise<void> {
     const r = dialog.showOpenDialogSync(主窗口, { title: 标题, defaultPath: 目标, properties: ['openDirectory', 'createDirectory'] })
     void r
   }
+  /** 检查 GitHub Releases 的桌面版更新（只提示 + 打开下载页；没有证书，不做自动替换）。 */
+  let 检查更新中 = false
+  const 检查更新 = async (): Promise<void> => {
+    if (检查更新中) return
+    检查更新中 = true
+    try {
+      const 结果 = await 检查桌面更新({
+        currentVersion: app.getVersion(),
+        arch: process.arch === 'arm64' ? 'arm64' : 'x64',
+      })
+      if (结果.kind === 'update') {
+        const 大小 = 结果.size === undefined ? '' : `\n安装包：${(结果.size / 1024 / 1024).toFixed(1)} MB`
+        const 摘要 = 结果.notes === '' ? '（这次发布没有写更新说明）' : 结果.notes
+        const 选择 = await dialog.showMessageBox(主窗口, {
+          type: 'info',
+          message: `有新版本 ${结果.version}`,
+          detail: `当前版本 ${app.getVersion()} → 最新版本 ${结果.version}${大小}\n\n${摘要}`,
+          buttons: ['打开下载页', '稍后'],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        if (选择.response === 0) void shell.openExternal(结果.downloadUrl)
+        return
+      }
+      if (结果.kind === 'latest') {
+        await dialog.showMessageBox(主窗口, { type: 'info', message: `已是最新版本（${结果.version}）` })
+        return
+      }
+      await dialog.showMessageBox(主窗口, {
+        type: 'info',
+        message: 结果.kind === 'no-release' ? '还没有可用的桌面安装包' : '检查更新失败',
+        detail: 结果.message,
+      })
+    } finally {
+      检查更新中 = false
+    }
+  }
   const 动作 = {
     关于: () => { void dialog.showMessageBox(主窗口, { type: 'info', message: '大罗', detail: `版本 ${app.getVersion()}` }) },
+    检查更新: () => { void 检查更新() },
     设置: () => { void 主窗口.webContents.executeJavaScript('window.dispatchEvent(new CustomEvent("daluo:open-settings"))').catch(() => undefined) },
     打开工作目录: () => { void 打开目录(app.getPath('home'), '工作目录') },
     /** 切到某个最近项目（`D-09`）：走服务端的「按路径切」，成功后重载窗口。 */
