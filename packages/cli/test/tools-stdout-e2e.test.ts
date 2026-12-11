@@ -72,5 +72,99 @@ describe('daluo tools --json 的 stdout 合约（GitHub #134）', () => {
     expect(r.stderr).toContain('looks-like-json')
     expect(r.stderr, '延迟日志也要在 stderr').toContain('[daluo-late-vendor]')
     expect(r.stderr, '延迟的 JSON 形日志也要在 stderr').toContain('lateVendor')
+    expect(r.stderr, 'beforeExit 后 setTimeout 的日志也要在有界收尾内落 stderr').toContain('[late-async]')
   }, 45_000)
+
+  it('★ #114 插件遗留句柄不拖住 tools --json：限时退出且 JSON 完整', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cwd = join(dir, 'ws')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(home, { recursive: true })
+    await mkdir(cwd, { recursive: true })
+    const plugin = join(dir, 'sticky.ts')
+    await writeFile(plugin, `export default {
+  name: 'sticky-plugin',
+  inject: ['pluginTools'],
+  apply(ctx) {
+    // 故意模拟渠道 SDK 遗留的长连接/定时器：disposer 是空操作。
+    setInterval(() => undefined, 1_000)
+    ctx.pluginTools.register({
+      name: 'sticky_tool', description: '遗留句柄探针', readOnly: true, external: false,
+      parameters: { type: 'object', properties: {} },
+      run: async () => ({ kind: 'success', output: 'OK' }),
+    })
+    return () => undefined
+  },
+}
+`, 'utf8')
+    const cfg = join(dir, 'plugins.ts')
+    await writeFile(cfg, `export default [{ id: 'sticky-plugin', name: ${JSON.stringify(plugin)} }]\n`, 'utf8')
+    const r = spawnSync(process.execPath, [CLI, 'tools', '--json'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 10_000,
+      env: {
+        ...process.env,
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, '.config'),
+        DALUO_PLUGINS_FILE: cfg,
+        DALUO_PLUGINS: '',
+      },
+    })
+    expect(r.error, `命令必须限时退出：${String(r.error)}`).toBeUndefined()
+    expect(r.status, `stderr/stdout: ${r.stderr}\n${r.stdout}`).toBe(0)
+    const 解析 = JSON.parse(r.stdout) as { 工具: { 名字: string }[] }
+    expect(解析.工具.map((t) => t.名字)).toContain('sticky_tool')
+  }, 20_000)
+
+
+  it('★ #114 复审：大 JSON 不被 stdout 隔离包装截断，进程仍限时退出', async () => {
+    const dir = await tempDir()
+    const home = join(dir, 'home')
+    const cwd = join(dir, 'ws')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(home, { recursive: true })
+    await mkdir(cwd, { recursive: true })
+    const plugin = join(dir, 'many-tools.ts')
+    await writeFile(plugin, `export default {
+  name: 'many-tools',
+  inject: ['pluginTools'],
+  apply(ctx) {
+    for (let i = 0; i < 1600; i += 1) {
+      ctx.pluginTools.register({
+        name: 'bulk_' + String(i),
+        description: '批量工具，用来把 tools --json 推到管道缓冲区之外',
+        readOnly: true, external: false,
+        parameters: { type: 'object', properties: {} },
+        run: async () => ({ kind: 'success', output: 'OK' }),
+      })
+    }
+  },
+}
+`, 'utf8')
+    const cfg = join(dir, 'plugins.ts')
+    await writeFile(cfg, `export default [{ id: 'many-tools', name: ${JSON.stringify(plugin)} }]\n`, 'utf8')
+    const r = spawnSync(process.execPath, [CLI, 'tools', '--json'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+      env: {
+        ...process.env,
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, '.config'),
+        DALUO_PLUGINS_FILE: cfg,
+        DALUO_PLUGINS: '',
+      },
+    })
+    expect(r.error, `命令必须限时退出：${String(r.error)}`).toBeUndefined()
+    expect(r.status, `stderr/stdout: ${r.stderr}\n${r.stdout}`).toBe(0)
+    expect(r.stdout.length, '必须超过一个典型管道缓冲区').toBeGreaterThan(100_000)
+    const 解析 = JSON.parse(r.stdout) as { 工具数: number; 工具: { 名字: string }[] }
+    expect(解析.工具数).toBeGreaterThanOrEqual(1600)
+    expect(解析.工具.map((t) => t.名字)).toContain('bulk_1599')
+    expect(r.stderr, 'flush 哨兵不能污染 stderr').not.toContain('[stdout-guard] ')
+  }, 20_000)
+
 })

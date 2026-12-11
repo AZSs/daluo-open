@@ -46,6 +46,28 @@ import { cliVersion } from './version.ts'
  * 显式求助被当成出错（`daluo --help | less` 直接断在 42）。同一份文本两处引用，不抄第二份。
  */
 
+/**
+ * 一次性只读命令的**有界收尾**（GitHub #114）：插件/渠道 SDK 可能留下 interval、socket 等活句柄，
+ * 它们不该决定 `daluo tools` 这类命令的寿命。先手动触发一次 `beforeExit`（保留 #134 的延迟日志语义），
+ * 再等 stdout/stderr 写回调落定，最后显式退出——不静默 truncate，也不会被第三方句柄吊住。
+ */
+function 一次性命令退出(code: number, 冲刷stdout: (cb: () => void) => void = (cb) => { process.stdout.write('', cb) }): void {
+  process.exitCode = code
+  try { process.emit('beforeExit', code) } catch { /* listener 自己炸不阻断退出 */ }
+  // beforeExit 里可能再排 setTimeout/Promise：给一个有界 drain 窗口，仍不被插件长句柄吊住。
+  setTimeout(() => {
+    const 最终码 = typeof process.exitCode === 'number' ? process.exitCode : code
+    let 待冲刷 = 2
+    const 冲刷完 = (): void => {
+      待冲刷 -= 1
+      if (待冲刷 === 0) process.exit(最终码)
+    }
+    // `--json` 时 process.stdout.write 已被隔离包装；必须用安装隔离前捕获的原始写来探 flush。
+    冲刷stdout(冲刷完)
+    process.stderr.write('', 冲刷完)
+  }, 50)
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const command = args[0]
@@ -156,7 +178,9 @@ async function main() {
     }
     // 用安装隔离前捕获的原始 write 独占写文档；此后 stdout 仍被隔离到进程结束。
     if (要JSON && lines.length > 0) 原始stdout写.call(process.stdout, `${lines.join('\n')}\n`)
-    if (code !== 0) process.exit(code)
+    一次性命令退出(code, 要JSON
+      ? (cb) => { 原始stdout写.call(process.stdout, '', 'utf8', cb) }
+      : (cb) => { process.stdout.write('', cb) })
     return
   }
   // `daluo ports`（spec/ports.md，G2-45）：本地只读、不需要凭证 —— 与 log/doctor 同档。

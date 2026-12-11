@@ -6,4 +6,7 @@
 process.on('beforeExit', () => {
   console.log('[daluo-late-vendor] asynchronously logged after JSON')
   process.stdout.write(JSON.stringify({ lateVendor: true }) + '\n')
+  setTimeout(() => {
+    process.stderr.write('[late-async] beforeExit 后异步日志\n')
+  }, 10)
 })
