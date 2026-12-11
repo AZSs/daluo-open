@@ -5,6 +5,55 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-11
+
+> 主体是 Web/桌面体验收口、项目规范加载，以及一轮覆盖 protocol / channel / server / memory / CLI 的
+> 并发与安全硬化。自 0.6.0 以来关闭 #110–#156 全部 issue；当前 open issues = 0。
+> 含一处 **breaking**：策略内置硬墙与“完全放开档仍弹确认”的旧行为按 DSH 对齐调整（见 Changed）。
+
+### Added
+
+- **Web 对话工作区切换**：对话页侧栏可直接切换工作区，服务端 workspace API 终于有产品入口。
+- **Web 桌面体验**：提问卡钉在输入卡上方、执行计划常驻、改动卡点行在右栏打开文件、会话历史不再折叠、模型行显示输入类型、状态条去掉计时读数。
+- **Windows 桌面托盘**：关闭窗口收进托盘，不再直接退出。
+- **项目规范四级加载**：装配、渲染、条件规则与诊断，支持项目级规范按条件注入。
+- **协议诊断口**：`FramedClient.pendingCount?()` 可观测在飞请求（send 失败/end/cancel 后必须回落）。
+
+### Changed
+
+- **[breaking] 策略行为对齐 DSH**：删除内置硬墙；完全放开档不再为危险命令弹确认，内置 ask 也跟随档位。
+- **覆盖工作目录的删除仍强制确认**（U-37 的唯一例外）。
+- `daluo tools --json` 输出完成后会**有界退出**，不再被渠道 SDK 长连接句柄拖住；大 JSON 仍完整、延迟日志仍改道 stderr。
+- `daluo auth ls` / `memory ls` 真正支持 `--global` / `--project`（auth 还有 `--env`）并按所选对象过滤；缺省仍保留聚合总览。
+- `auth` / `memory` 的对象 selector 改为严格互斥解析：冲突、重复、缺值、未知参数统一 exit 42；支持 `--flag=value`。
+- `memory show --project X` 读取 X 自己的记忆库，不再拿当前目录投影冒充；目标损坏 fail loud、不创建目录。
+- `policy check` 与真实会话同源加载项目 `.env`、用户设置中的 `permission.rules`、可读根与追加只读程序。
+- `cosmokit.clone()` 保留 TypedArray/DataView 的构造器、byteOffset、length 和独立 backing buffer（含 Buffer/SAB）。
+
+### Fixed
+
+- **并发与数据完整性**：
+  - `queue add` 多进程写入不再产生重复 seq/损坏日志；所有会话日志写入口统一 file-lock → log-lock 锁序。
+  - `/chat` 并发准入改为原子预留，不再绕过 `DALUO_SERVE_MAX_CONCURRENT_RUNS`。
+  - 并发会话权限档改为请求级隔离，read-only 会话不再被其它会话升档串台。
+  - TeamService 跨实例任务 CAS 不再双成功；侧文件读位、提醒、设置更新不再丢更新；workspace rename/unregister/switch 并发冲突回 409 或安全收敛。
+  - 真实多进程记忆日志不再重复 seq；并发 forget 不再双写 invalidate。
+- **协议与渠道**：
+  - protocol stream send 失败清理在飞请求；严格 base64 校验；重复请求 ID 不再覆盖在途工作；握手失败进入致命终态并释放 transport。
+  - channel 处理失败撤销去重，平台可安全重投；send 失败只重发已生成回复，不重跑 run。
+  - 飞书：tenant token single-flight、重复事件计数、超大 grapheme 字节上限、tools stdout 隔离与有界退出。
+  - POPO：回复投递失败上抛、`/new` 后旧回合不恢复旧绑定、畸形事件不再吞掉同 ID 合法重试。
+  - MCP HTTP close 立即中断在途请求。
+- **安全边界**：
+  - `/file` 与静态资源读取绑定已校验 fd，封死 symlink 替换 TOCTOU。
+  - 工作区文件读取、静态挂载与项目 `.env` 能力面继续 fail closed。
+- **CLI / 终端 / LSP / 桌面**：
+  - `tools --json` stdout 只含一个 JSON 文档；插件遗留句柄不再拖住进程。
+  - `policy check` 读取真实权限规则；`--profile` 缺值明确 exit 42。
+  - terminal UTF-8 字节裁剪、closed session send 立即失败、并发 send waiter 隔离。
+  - LSP close during initialize 不再复活 client；未结束帧前缀受大小上限约束；旧 child 事件不污染重开连接。
+  - external-subagent stdout 单行有上限；桌面远程就绪探测遵守总超时；窗口槽装配失败完整回滚；codewave stop 后不再保持运行。
+
 ## [0.6.0] - 2026-12-04
 
 > 主体是 **CLI `--agent`**、**MCP SSE/WebSocket transport**，以及把插件 agents/MCP 的装配与对抗边界收口。
