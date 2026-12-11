@@ -65,7 +65,7 @@ interface ChannelAdapter {
 | 职责 | 契约 |
 |---|---|
 | 会话映射 | `BindingStore.get/put`：`chatKey → { sessionFile, lastUsedAt }`；**键格式可注入**（见下），**字段与 POPO 不兼容**（薄适配） |
-| 去重 | `DedupeWindow(容量)`：`messageId` 见过就跳过；无 `messageId` 的平台不去重（如实记，不假装） |
+| 去重 | 成功才跳过，失败撤销；send 失败优先重发（缓存 1000，超限重跑）；无 id 不去重 |
 | 串行 | 同一 `conversationId` 一条队列；控制类消息由调用方用 `isControl` 判定，**不排队** |
 | 重连 | 契约只要求 `connect`/`close` 幂等；重试策略由适配器与宿主各自决定（POPO 已有） |
 

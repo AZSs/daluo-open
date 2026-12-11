@@ -197,6 +197,76 @@ describe('渠道契约（@daluo/channel）', () => {
     ])
   })
 
+  it('★ #112 处理失败可被平台重投；只有成功处理后同 messageId 才永久去重', async () => {
+    let 绑定首写失败 = true
+    let 绑定写次数 = 0
+    const store: BindingStore = {
+      get: () => undefined,
+      put: () => {
+        绑定写次数 += 1
+        if (绑定首写失败) {
+          绑定首写失败 = false
+          throw new Error('binding write failed')
+        }
+      },
+    }
+    let 运行次数 = 0
+    let 发送次数 = 0
+    const adapter: ChannelAdapter = {
+      name: 'fake',
+      send: async () => {
+        发送次数 += 1
+        if (发送次数 === 1) throw new Error('reply send failed')
+      },
+    }
+    const router = new ChannelRouter({
+      adapter,
+      bindings: store,
+      run: async () => {
+        运行次数 += 1
+        if (运行次数 === 1) throw new Error('transient run failure')
+        return { reply: 'ok' }
+      },
+    })
+    const 消息 = 入站({ messageId: 'm-retry' })
+
+    await expect(router.dispatch(消息)).rejects.toThrow('binding write failed')
+    await expect(router.dispatch(消息)).rejects.toThrow('transient run failure')
+    await expect(router.dispatch(消息)).rejects.toThrow('reply send failed')
+    expect(await router.dispatch(消息)).toBe('ok')
+    expect(运行次数, 'run 已成功、只是 send 失败 ⇒ 重投只重发，绝不重跑 run').toBe(2)
+    expect(发送次数, '回复发送失败后重投会再发一次').toBe(2)
+    expect(绑定写次数, 'send 重试不重新读改写绑定').toBe(3)
+
+    // 成功处理之后才真正去重。
+    expect(await router.dispatch(消息)).toBe('duplicate')
+    expect(运行次数).toBe(2)
+    expect(发送次数).toBe(2)
+  })
+
+  it('★ #112 复审：空串 messageId 不进出重发缓存（连续两条无 id 各跑各的）', async () => {
+    let 运行 = 0
+    let 发送 = 0
+    const router = new ChannelRouter({
+      adapter: {
+        name: 'fake',
+        send: async () => {
+          发送 += 1
+          if (发送 === 1) throw new Error('first send failed')
+        },
+      },
+      bindings: 内存绑定().store,
+      run: async (input) => {
+        运行 += 1
+        return { reply: `答:${input.text}` }
+      },
+    })
+    await expect(router.dispatch(入站({ messageId: '', text: '第一条' }))).rejects.toThrow('first send failed')
+    expect(await router.dispatch(入站({ messageId: '', text: '第二条' }))).toBe('ok')
+    expect(运行, '空 id 不能命中上一条的回复缓存').toBe(2)
+    expect(发送).toBe(2)
+  })
+
   it('[AC-3] 同会话串行、不同会话并行；控制类消息不排队', async () => {
     function 门控路由器(): {
       router: ChannelRouter
@@ -289,6 +359,18 @@ describe('渠道契约（@daluo/channel）', () => {
 /** 原语自身的边界（不属于某条路由 AC，但被 router 的判据依赖）。 */
 describe('原语边界（DedupeWindow / SerialQueues）', () => {
   it('DedupeWindow：空串不去重、非法容量抛错、淘汰后再来会再跑', () => {
+    // forget 必须同步删 Set 与顺序表：只删 Set 会让同一 id 的重登记被顺序淘汰立刻误删（GitHub #112 复审）。
+    const 撤 = new DedupeWindow(2)
+    expect(撤.seen('a')).toBe(false)
+    expect(撤.seen('b')).toBe(false)
+    撤.forget('a')
+    expect(撤.seen('a'), 'forget 后可以重新登记').toBe(false)
+    expect(撤.seen('a'), '重新登记后必须真正判重').toBe(true)
+    // 顺序同步：forget a 后顺序是 [b,a]，再来 c 淘汰 b；b 再来应能重新登记。
+    撤.forget('a')
+    撤.seen('c') // 顺序 [b,c]
+    撤.seen('d') // 淘汰 b
+    expect(撤.seen('b'), '被顺序淘汰后可以重来').toBe(false)
     expect(() => new DedupeWindow(0)).toThrow(/容量/)
     expect(() => new DedupeWindow(1.5)).toThrow(/容量/)
     expect(() => new DedupeWindow(Number.NaN)).toThrow(/容量/)

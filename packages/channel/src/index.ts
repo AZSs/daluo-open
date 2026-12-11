@@ -98,6 +98,17 @@ export class DedupeWindow {
     }
     return false
   }
+
+  /**
+   * 撤销一次登记（GitHub #112）：处理失败时调用，让平台重投可以重试。
+   * 无 id / 没登记过是 no-op；同时从淘汰顺序里删掉，避免留下幽灵占位。
+   */
+  forget(id: string | undefined): void {
+    if (id === undefined || id === '') return
+    if (!this.见过.delete(id)) return
+    const i = this.顺序.indexOf(id)
+    if (i >= 0) this.顺序.splice(i, 1)
+  }
 }
 
 /**
@@ -177,10 +188,20 @@ export type ChannelDispatchResult = 'ok' | 'duplicate'
  * 路由：去重 → 会话映射 → 跑一轮 → 回复发回原会话。同一会话串行、不同会话并行；
  * 控制类消息绕过队列。**不碰文件、不建连接**——存储、运行、发送都由注入面给。
  */
+interface 待重发回复 {
+  conversationId: string
+  text: string
+}
+
+/** 发送失败后缓存的回复上限：平台持续不可达时也不能无限增长。 */
+const MAX_PENDING_REPLIES = 1_000
+
 export class ChannelRouter {
   private readonly dedupe: DedupeWindow
   private readonly queues: SerialQueues
   private readonly deps: ChannelRouterDeps
+  /** messageId → 已成功 run 但尚未送达的回复；重投只重发这一条，不重跑 run。 */
+  private readonly 待重发 = new Map<string, 待重发回复>()
 
   constructor(deps: ChannelRouterDeps) {
     this.deps = deps
@@ -191,12 +212,26 @@ export class ChannelRouter {
   async dispatch(inbound: ChannelInbound, options: ChannelDispatchOptions = {}): Promise<ChannelDispatchResult> {
     // 去重先于排队：同一条消息在上一轮还没跑完时重复投递，也要立刻判重（不排在后面再吞一次）。
     if (this.dedupe.seen(inbound.messageId)) return 'duplicate'
-    const key = this.deps.keyOf?.(inbound) ?? chatKeyOf(inbound.conversationType, inbound.conversationId)
-    const 一轮 = (): Promise<void> => this.runOnce(inbound, key)
-    // 控制类不排队（用户在回合跑着时要能 /stop）；其余按会话串行。
-    if (options.isControl === true) await 一轮()
-    else await this.queues.run(key, 一轮)
-    return 'ok'
+    const 有id = inbound.messageId !== undefined && inbound.messageId !== ''
+    try {
+      const 待发 = 有id ? this.待重发.get(inbound.messageId!) : undefined
+      if (待发 !== undefined) {
+        // run 已经成功，只是上次没送达：只重发，绝不重跑（避免重复回合/重复副作用）。
+        await this.deps.adapter.send(待发)
+        this.待重发.delete(inbound.messageId!)
+        return 'ok'
+      }
+      const key = this.deps.keyOf?.(inbound) ?? chatKeyOf(inbound.conversationType, inbound.conversationId)
+      const 一轮 = (): Promise<void> => this.runOnce(inbound, key)
+      // 控制类不排队（用户在回合跑着时要能 /stop）；其余按会话串行。
+      if (options.isControl === true) await 一轮()
+      else await this.queues.run(key, 一轮)
+      return 'ok'
+    } catch (错误) {
+      // 绑定读/写、run、回复发送等任一步失败 ⇒ 撤销登记，平台按 at-least-once 重投时才能重试。
+      this.dedupe.forget(inbound.messageId)
+      throw 错误
+    }
   }
 
   private async runOnce(inbound: ChannelInbound, key: string): Promise<void> {
@@ -206,7 +241,21 @@ export class ChannelRouter {
     // 绑定在每次使用后刷新 lastUsedAt（宿主/映射实现可据此 LRU）；会话文件名保持不变。
     await this.deps.bindings.put(key, { sessionFile, lastUsedAt: now })
     const { reply } = await this.deps.run({ sessionFile, text: inbound.text, inbound })
-    await this.deps.adapter.send({ conversationId: inbound.conversationId, text: reply })
+    try {
+      await this.deps.adapter.send({ conversationId: inbound.conversationId, text: reply })
+    } catch (错误) {
+      if (inbound.messageId !== undefined && inbound.messageId !== '') this.记待重发(inbound.messageId, { conversationId: inbound.conversationId, text: reply })
+      throw 错误
+    }
+  }
+
+  private 记待重发(id: string, 回复: 待重发回复): void {
+    this.待重发.delete(id) // 刷新插入顺序
+    this.待重发.set(id, 回复)
+    if (this.待重发.size > MAX_PENDING_REPLIES) {
+      const 最旧 = this.待重发.keys().next().value
+      if (最旧 !== undefined) this.待重发.delete(最旧)
+    }
   }
 }
 
