@@ -23,6 +23,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 本站/预算/架构闸会 `git show <基准 commit>`：`check:site` 对页脚 baseline（如 `3efdfa5`）
+          # 核对引用与摘录，`check:budget` / `check:architecture` 的棘轮对照 `HEAD` 那一版账本。
+          # 默认 depth=1 的浅克隆让这些 commit 取不到，闸会在 CI 假红或直接 ENOENT
+          # （2026-12-14 首次 CI 即因此红在 `check:site`）。
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4

@@ -395,6 +395,11 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 `npm run check`，没有第二套命令。本节上方的三条恢复出路（计费、self-hosted、转 public）至此按第三条走通；
 「公开前清非 key 项」的边界仍留档在此，不再阻塞检查工作流。
 
+**checkout 必须完整历史（`fetch-depth: 0`）**：`check:site` 对着页脚声明的基准 commit（如 `3efdfa5`）
+核引用与摘录，`check:budget` / `check:architecture` 的棘轮对照 `HEAD` 那一版账本——都是 `git show <commit>`。
+默认 depth=1 的浅克隆取不到这些 commit，2026-12-14 首次 CI 就因此红在 `check:site`
+（旧路径 `packages/core/src/lsp/diagnostics.ts` 的 ENOENT）。这不是测试不稳，是**闸的运行环境缺前提**。
+
 **2026-11-01 补记（撤 CI 的代价现形）**：在 Windows 开发机上真跑 `npm run check` 才发现它**起不来** ——
 `scripts/typecheck.ts` 用 `spawn('npx')`，Windows 只有 `npx.cmd`，Node 20+ 无 shell 拒绝 `.cmd` ⇒ ENOENT；
 绕过之后全量 vitest 81 条红（33 文件），其中 4 条是产品缺陷（JSONL 回滚在 win32 静默失败 / external hook
