@@ -113,7 +113,7 @@ workspace 里「能 import」不等于「装出去能 import」。
 | 打包源 | **从 `packages/core/dist` 打包**（dist 内生成一份只含入口的 `package.json`） | 不动源码树的 `exports`——开发期保住「Node 原生直跑 TS」；也避开 npm `publishConfig` 对 `exports` 的覆盖语义（版本间不一致） |
 | `.d.ts` 说明符 | 产物必须**没有残留 `./x.ts`** | TS 5.9 的 `rewriteRelativeImportExtensions` 在 `emitDeclarationOnly` 下实测**不改写**（三种 module 组合都试过）→ 构建期自己做 `.ts` → `.js` 后处理（`rewriteDeclarationSpecifiers`） |
 | 校验 | `npm run verify:sdk`（`scripts/verify-sdk.ts`） | 载荷（只有 `.js`/`.d.ts`、无 `src/`、说明符干净）→ 仓库外 consumer 真装 → **普通 node import**（照妖镜）→ consumer 侧 `tsc --noEmit` 解析公开类型 |
-| 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；原 CI 里串在 `check` 之后跑（CI 已于 2026-09-21 撤，见下面「CI（工作流）」节） |
+| 不进 `check` | 它是独立步骤 | `check` 必须离线可跑（`verify:sdk` 要走 registry 装 `zod`）；CI 撤除期间不进 `check`，2026-12-14 随公开仓恢复后仍串在 `check` 之后（见下面「CI（工作流）」节） |
 | 未做 | 公开面的**冻结/收窄** | ✅ 已决并实现（2026-09-13，`spec/sdk-surface.md`）：策展入口 199（运行时 92）+ 内部入口。语义化版本政策留到真有外部消费者时再定 |
 
 **公开面：现状快照 + 策展待决（A3 后半，2026-09-13）**
@@ -342,11 +342,11 @@ npm 改行为时按本节回来复核文档。
 manifest 里写 `"license": "MIT"` 只是声明，没有正文等于没给授权条款。
 
 **没做的**（如实登记）：① 版本号仍人工定（无 changesets / `npm version` 流程）；② 无 CI 发布流水线
-（CI 已于 2026-09-21 撤，见下节）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由
+（检查工作流已随公开仓恢复，见下节；发布仍人工）；③ `npm publish` 要 npm 登录 + `@daluo` scope 发布权限，**只能由
 账号持有人做**，且发布前要确认 `npm config get registry` 是 `registry.npmjs.org`——npmmirror 这类
 镜像**只读**，`publish` 会失败。
 
-## CI（工作流）——2026-09-13 加，**2026-09-21 撤**
+## CI（工作流）——2026-09-13 加，2026-09-21 / 2026-11-23 撤，**2026-12-14 随公开仓恢复**
 
 **为什么加**（当时的能力差距审计 A4）：唯一的闸门是本地 `.husky/pre-commit`，而它**可以被
 `--no-verify` 绕过**；跨平台回归只能靠人肉发现——Windows 上「无沙箱回落把 shell 硬编码成
@@ -386,7 +386,14 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
    ripgrep（所有 grep/glob 用例 error），而"恒红"会训练人忽略红。
 2. **声明式约束必须有能真失败的检查**（与 CLAUDE.md「规则必红过」同一条）。
 
-**本地闸不受影响**：`pre-commit` 仍跑完整 `npm run check`（这是撤 CI 之后唯一的自动闸）。
+**本地闸不受影响**：`pre-commit` 仍跑完整 `npm run check`；2026-12-14 起远端检查工作流恢复，两者跑同一条链
+（撤 CI 期间它是唯一的自动闸，这个事实仍成立）。
+
+**2026-12-14 补记（随公开仓恢复）**：仓库主入口迁到公开的 `AZSs/daluo-open` 后，Actions 在 public 仓
+免费，本节记的「私有仓计费卡死」前提消失 ⇒ `.github/workflows/check.yml` 恢复 **push（main/master）/ PR /
+手动** 触发。形态与撤除前那版一致：`npm ci → npm run build → npm run check`，跑的就是本机那条
+`npm run check`，没有第二套命令。本节上方的三条恢复出路（计费、self-hosted、转 public）至此按第三条走通；
+「公开前清非 key 项」的边界仍留档在此，不再阻塞检查工作流。
 
 **2026-11-01 补记（撤 CI 的代价现形）**：在 Windows 开发机上真跑 `npm run check` 才发现它**起不来** ——
 `scripts/typecheck.ts` 用 `spawn('npx')`，Windows 只有 `npx.cmd`，Node 20+ 无 shell 拒绝 `.cmd` ⇒ ENOENT；
@@ -533,14 +540,16 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
   不一致就往 stderr 提一句「是从旧提交构建的，跑 npm run build」（`DALUO_NO_STAMP_CHECK=1` 可关）。
   三条判不了的情形一律**静默**（源码直跑 / 全局安装无 `.git` / 空戳）——「查不到就报警」是噪音不是保护。
   为什么加：当天真事故，旧 dist 静默跑了 `daluo tools`，exit 1，第一反应是「产品坏了」（`cli/src/build-stamp.ts`）。
-- **仓库级 CI：已撤（2026-11-23，用户决定）**。issue #55 那版曾加 `.github/workflows/check.yml`
-  （push master + PR：`npm ci → npm run build → npm run check`）与同形守卫 `ci-workflow.test.ts`，
-  现在**两者都删了**：仓库是私有仓、Actions 计费/额度本就卡死（09-21 第一次撤 CI 的原因，见本文
-  「为什么撤」节），加回来只会是每次 push 必红的噪声。门禁回到**本地 pre-commit**；`--no-verify`
-  仍可绕过——这是**显式接受的边界**，不再用远端 CI 兜。
+- **仓库级 CI：2026-11-23 撤除，2026-12-14 随公开仓恢复**。issue #55 那版曾加 `.github/workflows/check.yml`
+  （push master + PR：`npm ci → npm run build → npm run check`）与同形守卫 `ci-workflow.test.ts`。
+  私有仓时代两者都删了（Actions 计费/额度卡死，09-21 第一次撤 CI 的原因，见本文「为什么撤」节）。
+  迁到公开 `AZSs/daluo-open` 后 Actions 免费，`check.yml` 恢复 push（main/master）/ PR / 手动；
+  `ci-workflow.test.ts` 仍删（它的判据是「工作流文件存在且形状对」，由 `check:completeness` 与评审覆盖）。
+  本地 pre-commit 仍是**提交时**唯一的自动闸；远端在 push 后跑。
 
-**边界（如实记）**：本仓**不用仓库级 CI**（2026-11-23 再次确认）——跨平台回归只剩本机 macOS 一档，
-Windows/Linux 的形态只能人肉或换平台手跑；这条与「为什么撤」节里登记的缺口是同一笔账。
+**边界（如实记）**：CI 恢复后跨平台测试面是 **ubuntu（CI）+ macOS（本机 pre-commit）**；Windows 仍只有
+「打包 workflow」跑构建，不跑测试——Windows 路径语义/ConPTY 这类回归依旧靠人肉或换平台手跑。
+这条缺口缩小了，但没有归零。
 
 **测试**：`build-externals.test.ts`（真实仓并集 ⇄ manifest 一致；夹具新增包被自动纳入；负控：
 缺依赖时报缺失；例外必须 private）；构建失败原子性用「弄坏 web 再跑」的实测探针（见 2026-11-19 的

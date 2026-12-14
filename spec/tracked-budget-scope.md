@@ -36,7 +36,10 @@
 
 ## 判据
 
-- `check:tracked-budget`：总量 ≤ 75 MB、`.scratch/` ≤ 26 MB、`spec/` ≤ 5 MB、`TODO-archive/` ≤ 3 MB（分项超限逐项点名）。
+- `check:tracked-budget`：总量 ≤ 75 MB、`.scratch/` ≤ 26 MB、`spec/` ≤ 5 MB、`TODO-archive/` ≤ 3 MB、`TODO.md` ≤ 448 KiB（分项超限逐项点名）。
+
+> **2026-12-14 补记：活账本也入账**。`TODO-archive/` 早有上限，但正在维护的 `TODO.md` 本身无界（实测 406 KiB）。
+> 给它单独立一本 448 KiB 的账：超线时归档已完成的旧条目，不靠「记得清」；本账只降不升。
 - 本次清理的「零引用」判据是**双向扫过**的：`.scratch` 全部图片 × 全仓文本（md/ts/tsx/json/html/css）
   + `.scratch` 内部的 md/mjs 说明——按**相对路径或文件名**命中即算被引用（保守：宁可留下，不可错删）。
 

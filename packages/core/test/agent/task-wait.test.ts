@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -91,9 +91,12 @@ describe('runner 接线：让出 waiting → 完成后继续不丢上下文', ()
   it('★ 首轮 task_wait 超时 ⇒ stopReason waiting；任务完成后再跑一轮 ⇒ 取到结果且同一会话', async () => {
     const dir = await tempDir()
     const logFile = join(dir, 's.jsonl')
+    const ready = join(dir, 'READY')
     const decision = new Context()
     const llm = mockLlm([
-      { toolCalls: [{ id: 'c_bash', name: 'bash', arguments: JSON.stringify({ command: 'sleep 0.3; echo WAITDONE', run_in_background: true }) }] },
+      // 后台任务**由测试放行**（等 READY 文件），不再靠 `sleep 0.3` 与 runner 的调度耗时赛跑：
+      // 负载高时第二轮 tool_wait 可能在任务结束之后才执行，stopReason 就不是 waiting 了（2026-12-14 实测）。
+      { toolCalls: [{ id: 'c_bash', name: 'bash', arguments: JSON.stringify({ command: 'while [ ! -f READY ]; do sleep 0.05; done; echo WAITDONE', run_in_background: true }) }] },
       { toolCalls: [{ id: 'c_wait', name: 'task_wait', arguments: JSON.stringify({ timeoutMs: 50 }) }] },
       // 第一轮在 wait step 收尾（不再发 LLM 请求）⇒ 下面两条属于第二轮：先查结果、再作答
       { toolCalls: [{ id: 'c_list', name: 'task_list', arguments: JSON.stringify({ task: 'bash:task-1' }) }] },
@@ -104,7 +107,8 @@ describe('runner 接线：让出 waiting → 完成后继续不丢上下文', ()
       expect(run1.stopReason, '让出等待是结构化收尾（不是失败）').toBe('waiting')
       expect(run1.reply).toContain('让出本轮')
 
-      await sleep(500) // 后台任务完成
+      await writeFile(ready, '')
+      await sleep(500) // 后台任务看到 READY 后完成
 
       const run2 = await new AgentRunner().run({ prompt: '结果出来了吗', sessionId: 's1', logFile, llm, decision, tools: [bashTool] })
       expect(run2.reply).toContain('任务已完成')

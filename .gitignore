@@ -38,6 +38,10 @@ dist/
 # `git add -A` 就会把它们当成本仓内容吞进提交（本仓已被这个坑咬过两次，见上面两条「教训…」）
 .wave/
 
+# 另一族并行工作树挂载点（同 `.wave/`：`git worktree add` 造出来的整仓副本）。
+# v1 靠 `.agents/worktrees/.gitignore` 的通配兜住；这里显式堵入口，防 `git add -A` 第三次吞文件。
+.agents/worktrees/
+
 # ZCode 客户端的 plan 模式产物（本机工具生成，不是本仓内容）——2026-09-15
 .zcode/
 .codemap/

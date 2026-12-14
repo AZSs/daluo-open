@@ -15,7 +15,12 @@ afterEach(async () => {
   dirs.length = 0
 })
 
-async function 等到(判据: () => boolean, 毫秒 = 3000): Promise<boolean> {
+/**
+ * `fs.watch` 的投递延迟由内核/负载决定，不是一个可断言的常数：全量 vitest（6 worker）下实测
+ * 3s 会在 40ms 轮询里耗尽，单跑同一文件却稳定 <1s。判据仍是「最终生效」，只把上限放宽到 8s ——
+ * 真的没触发时照样失败，只是不再把「机器忙」误判成「热重载坏了」。
+ */
+async function 等到(判据: () => boolean, 毫秒 = 8000): Promise<boolean> {
   const 起 = Date.now()
   while (Date.now() - 起 < 毫秒) {
     if (判据()) return true

@@ -191,6 +191,10 @@
 | `U-88` | **channel 处理失败仍被去重吞掉，平台重投无法重试**（GitHub #112：绑定/run/send 失败后 duplicate） | P1 | 小 | ✅ 2026-12-11（根因：dispatch 一开始永久 seen。修法：DedupeWindow.forget；仅成功后保留，任一失败撤销。判据：绑定写/run 失败重投重跑，send 失败只重发缓存回复、不重跑 run，成功后再 duplicate；空 id 不进出重发缓存；channel 7/7；`spec/channel.md`；`postmortem/0065`） |
 | `U-89` | **cosmokit clone 丢失 TypedArray/DataView 类型与视图语义**（GitHub #113：全部降级成 ArrayBuffer） | P1 | 小 | ✅ 2026-12-11（根因：view 只 slice byteLength。修法：克隆完整 backing buffer，按原构造器/offset/length 重建；DataView/Buffer/SAB 特判。判据：Uint8/Int16/Float64/Clamped/BigInt/DataView/Buffer/SAB；5/5；`packages/cosmokit/README.md`；`postmortem/0066`） |
 | `U-90` | **daluo tools --json 被渠道长连接句柄拖住不退出**（GitHub #114：输出完成进程仍挂 15s+） | P1 | 小 | ✅ 2026-12-11（根因：一次性命令只 return，第三方插件遗留 interval/socket 决定寿命。修法：flush 后显式退；手动 beforeExit 保延迟日志。判据：遗留 interval 插件 10s 内退出、1600 工具大 JSON 完整、beforeExit 异步日志仍在；CLI 1950/1950；`spec/tool-registry-history.md`；`postmortem/0067`） |
+| `U-91` | **检查工作流随公开仓恢复 push/PR 触发**（私有仓计费阻断已消失） | P1 | 小 | ✅ 2026-12-14（`.github/workflows/check.yml`：`npm ci → npm run build → npm run check`；push main/master + PR + 手动；与 pre-commit 同一条 check 链。判据：本地完整链 9782 passed / 7 skipped、0 failed；历史与恢复条件见 `spec/tech-stack.md`「CI（工作流）」2026-12-14 补记） |
+| `U-92` | **`TODO.md` 纳入 tracked 体积预算**（活账本此前无界） | P2 | 小 | ✅ 2026-12-14（`scripts/tracked-budget.json` 新增 `TODO.md` 分项 448 KiB，实测 406 KiB；超线只能归档旧条目，只降不升。判据：`npm run check:tracked-budget` 绿；口径见 `spec/tracked-budget-scope.md` 2026-12-14 补记） |
+| `U-93` | **两条负载敏感用例稳定化**（`mods-hot-reload` 的 `fs.watch` 等待 3s→8s；`task-wait` 改用 READY 文件放行） | P2 | 小 | ✅ 2026-12-14（热重载：`等到` 缺省 8s，判据仍是「最终生效」；task-wait：后台命令等 `READY` 文件，不再与调度耗时赛跑。验证：两个文件各连跑 3 次全绿；修后完整 `npm run check` 9782 passed / 7 skipped） |
+| `U-94` | **仓库主入口迁到公开 `AZSs/daluo-open`**（origin + npm 包元数据 + 文档口径） | P1 | 小 | ✅ 2026-12-14（`git remote -v` 指向公开仓；`packages/cli` / `packages/core` 的 repository/homepage/bugs 同步；`spec/web-desktop-shell.md` 的「源码私有」口径修正。**未决**：公开仓 `main` 是 2026-12-11 单提交快照，与本地 `master` 的 2,107 个提交无共同祖先，首次推送策略需单独决定） |
 
 ### `C-01` 代码整理：`nodeGrep` 兜底抽独立文件 ⬜ 待定（2026-11-30）
 
@@ -4086,3 +4090,48 @@ DataView、Buffer、SharedArrayBuffer；断言类型、byteOffset、length、值
 **判据与证据**：`packages/cli/test/tools-stdout-e2e.test.ts` 用一个故意留 `setInterval` 且 disposer 空操作的插件，
 断言 `tools --json` 10 秒内退出、stdout 完整可解析、包含插件工具；原 #134 延迟日志仍改道 stderr。
 CLI 全量 1950/1950，`spec/tool-registry-history.md` 留档，复盘见 `postmortem/0067`。
+
+### `U-91` 检查工作流随公开仓恢复 push/PR 触发 ✅ 已完成（2026-12-14）
+
+**做了什么**：`.github/workflows/check.yml` 恢复 `npm ci → npm run build → npm run check`，触发面为
+push（main/master）/ PR / 手动。job 跑的是与 pre-commit 完全相同的 `check` 链，不另立 CI 专用命令。
+
+**为什么现在能恢复**：仓库主入口迁到公开的 `AZSs/daluo-open`，public 仓 Actions 免费；2026-09-21 与
+2026-11-23 两次撤 CI 的「私有仓计费卡死、job 根本没启动」前提消失。历史与三条恢复出路留在
+`spec/tech-stack.md`「CI（工作流）」节，本次按其中的「转 public」路线走通。
+
+**判据与证据**：本地完整 `npm run check` 两次，最终 **9782 passed / 7 skipped、0 failed**；
+workflow YAML 通过 `yaml-lint`。远端首次运行需等推送后由 Actions 产生。
+
+### `U-92` `TODO.md` 纳入 tracked 体积预算 ✅ 已完成（2026-12-14）
+
+**做了什么**：`scripts/tracked-budget.json` 新增 `TODO.md` 分项上限 448 KiB（实测 406 KiB）。
+`TODO-archive/` 早有上限，但正在维护的本账本本身无界；现在超线只能归档已完成条目，不能上调。
+
+**判据与证据**：`npm run check:tracked-budget` 绿；口径与「只降不升」规则写在
+`spec/tracked-budget-scope.md` 的 2026-12-14 补记。
+
+### `U-93` 两条负载敏感用例稳定化（mods 热重载 / task-wait）✅ 已完成（2026-12-14）
+
+**报障形态**：完整 `npm run check`（6 worker）连续两轮各挂一条、单跑都恒绿：
+1. `mods-hot-reload` 的「新增 two.tsx」偶发等不到，`等到` 3 秒耗尽（`fs.watch` 投递延迟）；
+2. `task-wait` 的「首轮超时 ⇒ stopReason waiting」偶发拿到 `undefined`——后台 `sleep 0.3` 在负载高时
+   先于第二轮 `task_wait` 结束，等待自然拿不到 timeout。
+
+**实现**：①`mods-hot-reload.test.ts` 的 `等到` 缺省上限 3s → 8s（判据仍是「最终生效」，真不触发照样红）；
+②`task-wait.test.ts` 的后台任务改成 `while [ ! -f READY ]; do sleep 0.05; done`，由测试写 `READY` 放行，
+不再与 runner 的调度耗时赛跑。
+
+**判据与证据**：两个文件各连跑 3 次全绿（4/4）。第三类墙钟判据（如 `budget-run-scope` 的 80% 预算阈值）
+**不改代码**：它们是正确的时间语义，只是并行负载会放大误差 ⇒ 提交钩子与 CI 改用
+`DALUO_TEST_MAX_WORKERS=1` 跑全量，用时间换确定性（与 `ee69b797` 的处置一致）。
+
+### `U-94` 仓库主入口迁到公开 `AZSs/daluo-open` ✅ 已完成（2026-12-14）
+
+**做了什么**：`origin` 从私有 `AZSs/daluo.git` 切到公开 `AZSs/daluo-open.git`；
+`packages/cli` / `packages/core` 的 `repository` / `homepage` / `bugs` 同步指向公开仓；
+`spec/web-desktop-shell.md` 与 history 里「源码继续私有」的口径改成「源码与 Releases 同在一个公开仓」。
+
+**未决**：公开仓当前 `main` 是 2026-12-11 的单提交快照（`bc6735f`），本地 `master` 有 2,107 个提交，
+两者**无共同祖先**。首次推送需要单独决定：force-push 用完整历史覆盖 `main`，还是推到新分支再切默认分支。
+本次只改远端与元数据，未推送。

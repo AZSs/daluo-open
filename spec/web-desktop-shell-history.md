@@ -85,3 +85,6 @@ Electron 原生探针确认 `isTemplateImage()=true`、`reps=[1,2]`、Tray 可�
 **2026-12-11 渠道修正**：`AZSs/daluo` 是私有仓库，匿名更新检查与下载都会 404/403。改为公开的
 release-only 仓库 `AZSs/daluo-open`：源码继续私有，安装包单独公开托管；资产名统一 ASCII
 `daluo-<x.y.z>-mac-<arch>.dmg`（GitHub 上传会剥掉中文前缀）。
+
+**2026-12-14 口径修正**：源码主入口也迁到公开的 `AZSs/daluo-open`（本地 `origin` 已切换），
+「源码继续私有」只描述 2026-12-11 当时的形态；更新检查的地址与白名单不变。

@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 仓库主入口迁到公开的 `AZSs/daluo-open`：npm 包元数据（repository / homepage / bugs）与文档口径同步；
+  检查工作流恢复 push/PR 触发（与 pre-commit 同一条 `npm run check`）。
+
 ### Fixed
 
 - 桌面端新增「大罗 → 检查更新…」：从公开 release-only 仓库 `AZSs/daluo-open` 读取带 DMG 的最新桌面版，提示更新说明并打开下载页；不自动下载/替换（desktop 0.6.23）。

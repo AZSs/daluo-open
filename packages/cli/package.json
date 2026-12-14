@@ -13,12 +13,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AZSs/daluo.git",
+    "url": "git+https://github.com/AZSs/daluo-open.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/AZSs/daluo#readme",
+  "homepage": "https://github.com/AZSs/daluo-open#readme",
   "bugs": {
-    "url": "https://github.com/AZSs/daluo/issues"
+    "url": "https://github.com/AZSs/daluo-open/issues"
   },
   "engines": {
     "node": ">=22.18.0"

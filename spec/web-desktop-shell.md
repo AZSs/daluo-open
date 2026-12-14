@@ -369,7 +369,7 @@ dsh 桌面端做了 locale 缓存（为了「Host 还没起来时的启动期对
 
 | 项 | 定法 | 理由 |
 |---|---|---|
-| 清单从哪里取 | **公开 release-only 仓库 `AZSs/daluo-open`** 的 Releases API（`releases?per_page=30`，无需 token） | 源码仓库私有，匿名读不到 Releases；安装包单独公开托管 |
+| 清单从哪里取 | **公开仓库 `AZSs/daluo-open`** 的 Releases API（`releases?per_page=30`，无需 token） | 源码与 Releases 同在一个公开仓；匿名可读（2026-12-14 起，此前是 release-only 镜像） |
 | 资产命名 | `daluo-<x.y.z>-mac-<arm64\|x64>.dmg`（ASCII；GitHub 会剥中文前缀） | 版本从资产名取，CLI/core 的 `v*` release 不会被误当桌面版 |
 | 版本怎么比 | **语义化三段比较**，不认预发布后缀（`0.4.0` 与 `0.4.0-beta.1` 视为同一代） | 我们的版本号本来只有三段，多解析只会造边界 |
 | 什么时候查 | **只在用户点「检查更新」时查**，不后台定时 | 后台轮询要常连一个外部地址；用户没要求就别偷偷发请求 |

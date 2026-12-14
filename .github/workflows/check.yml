@@ -1,0 +1,47 @@
+name: check
+
+# 仓库已迁到公开的 `AZSs/daluo-open`（源码与 Releases 都在那里）。public 仓的 Actions 免费，
+# 2026-09-21 / 2026-11-23 两次撤 CI 的「私有仓计费卡死」前提已消失；形态与历史见
+# `spec/tech-stack.md` 的「CI（工作流）」节。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # 与撤除前那版 CI 同形：先 build（esbuild 打包真跑），再跑与 pre-commit 完全相同的
+      # `npm run check`——`package.json` 的 check 链是唯一来源，不另立「CI 专用命令」。
+      # **单 worker**：本仓有若干依赖墙钟的预算/等待判据（`budget-run-scope` 的 80% 阈值、
+      # `mods-hot-reload` 的 fs.watch、`task-wait` 的让出时序）。并行负载会把它们的耗时推过阈值，
+      # 单跑恒绿、全量偶红（2026-12-14 本地实测）。runner 上慢一点，换确定性。
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck, static gates, tests
+        run: npm run check
+        env:
+          DALUO_TEST_MAX_WORKERS: '1'
