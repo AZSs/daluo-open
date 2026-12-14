@@ -28,7 +28,15 @@ jobs:
           # 核对引用与摘录，`check:budget` / `check:architecture` 的棘轮对照 `HEAD` 那一版账本。
           # 默认 depth=1 的浅克隆让这些 commit 取不到，闸会在 CI 假红或直接 ENOENT
           # （2026-12-14 首次 CI 即因此红在 `check:site`）。
+          # tags 也要：`check:adversarial-log` 用 `git describe --tags` 找最近发布标签做 diff 基线，
+          # 没有标签会把全部历史当成「自上次发布以来」，把合法样本判红。
           fetch-depth: 0
+          fetch-tags: true
+
+      # 旧 CI 的运行时依赖（spec/tech-stack.md「CI（工作流）」）：globs 走 ripgrep；
+      # bubblewrap 是 Linux 沙箱后端（userns 被禁时用例会 skip，装了不亏）。
+      - name: Install runtime deps
+        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap
 
       - name: Setup Node
         uses: actions/setup-node@v4
