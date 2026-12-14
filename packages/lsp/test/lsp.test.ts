@@ -227,7 +227,9 @@ describe('LSP 单帧上限（2026-10-31）', () => {
       cwd: dir,
       env: { NO_SEP_BYTES: String(MAX_FRAME_BYTES), NO_SEP_EXTRA_AFTER: '1' },
       log: (line) => logs.push(line),
-      timeoutMs: 3_000,
+      // 16 MiB 的未结束前缀要先把管道灌满，慢 runner 上 3s 会让请求先撞超时；
+      // 放宽请求超时，但「违规当场失败」的判据改为相对**判死时刻**（见下）。
+      timeoutMs: 15_000,
     })
     try {
       await client.open()
@@ -237,18 +239,21 @@ describe('LSP 单帧上限（2026-10-31）', () => {
         .then(() => ({ error: undefined as Error | undefined, at: 0 }), (error: Error) => ({ error, at: Date.now() }))
       await new Promise((r) => setTimeout(r, 200))
       expect(client.健康.kind, '恰好 MAX 的未结束前缀仍允许继续等（边界是 > 不是 >=）').toBe('就绪')
-      const 线 = Date.now() + 5_000
+      const 线 = Date.now() + 15_000
       while (client.健康.kind !== '死了' && Date.now() < 线) await new Promise((r) => setTimeout(r, 25))
       expect(client.健康.kind, '再多 1 字节就必须断开，不能继续「就绪」').toBe('死了')
+      const 判死 = Date.now()
       expect(logs.join('\n'), '要走坏帧通道并点名分隔符').toMatch(/坏帧.*分隔符/)
       const 请求结果 = await 请求
       expect(请求结果.error, '违规时在飞请求要立即失败，不能陪 child 拖到超时').toBeInstanceOf(Error)
       expect(请求结果.error?.message).toMatch(/协议违规/)
-      expect(请求结果.at - 请求起, '必须在违规当场失败，不是等 child 延迟退出').toBeLessThan(1000)
+      // 相对判死时刻：16 MiB 管道吞吐与 runner 快慢无关，要钉的是「判死时在飞请求立刻失败」。
+      expect(请求结果.at - 判死, '必须在违规当场失败，不是等 child 延迟退出').toBeLessThan(1000)
+      expect(请求结果.at - 请求起, '总耗时允许被管道吞吐拖长，但不能超过本次超时').toBeLessThan(15_000)
     } finally {
       client.close()
     }
-  }, 20_000)
+  }, 60_000)
 
   it('★ 超长帧头也断开（#135：预算不能只管正文）', async () => {
     const dir = await tempDir()
