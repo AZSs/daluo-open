@@ -205,6 +205,8 @@ function startTui(
     name: 'xterm-256color', cols, rows, cwd,
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color',
+      // 颜色断言（刀19）要真 ANSI：CI 环境里可能设了 NO_COLOR/无 TTY 判定，显式要求着色。
+      FORCE_COLOR: '1',
       XDG_CONFIG_HOME: join(home, '.config'),
       DALUO_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`,
       DALUO_LLM_API_KEY: 'k', DALUO_LLM_MODEL: 'm',
@@ -1724,6 +1726,8 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
     const tui = startTui(cwd, home, mock.port)
     try {
       await tui.waitFor((s) => s.includes('daluo TUI ·'), 40_000, '面板起来')
+      // 首帧会被 pty 分批交过来：等到颜色码真的进了 raw 流再断言（macOS CI 实测过取样过早）。
+      await 等原始流(tui, (s) => 用户绿.test(s), 10_000, '首帧用户标记颜色')
       expect(tui.raw(), '起手是深色（没探到终端底色 ⇒ 按深色）').toMatch(用户绿)
       expect(tui.raw()).toMatch(分隔灰)
 
@@ -3063,8 +3067,15 @@ describe.skipIf(pty === null).concurrent('TUI 交互真闭环（真 pty，spec/t
       await tui.waitFor((s) => s.includes('用户选择：npm'), 30_000, '模型收到回答')
       await tui.waitFor((s) => !s.includes('模型在问你'), 10_000, '提问块收掉')
 
-      // 日志里那次 `tool/result` 就是回答（零新事件：回答本来就在 tool/result 里）
-      const 日志 = [...(await 读会话目录(cwd)).values()].join('\n')
+      // 日志里那次 `tool/result` 就是回答（零新事件：回答本来就在 tool/result 里）。
+      // 屏上先出现回答、日志后落盘是一段竞态：轮询到落盘（最多 5s）再断言。
+      let 日志 = ''
+      const 线 = Date.now() + 5_000
+      while (Date.now() < 线) {
+        日志 = [...(await 读会话目录(cwd)).values()].join('\n')
+        if (日志.includes('用户选择：npm')) break
+        await sleep(50)
+      }
       expect(日志, '回答进了会话日志（可重放）').toContain('用户选择：npm')
     } finally {
       tui.kill()
