@@ -18,10 +18,12 @@ concurrency:
 
 jobs:
   check:
-    # 钉 24.04，不用 `ubuntu-latest`：2026-12 时 latest 已滚到 26.04，sysctl 设成 0 后 bwrap
-    # 仍起不来（sandbox 用例拿到 `none`）。24.04 + 下面的 sysctl 是 spec 记录过、跑通过的组合。
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # **macOS**：GitHub 托管的 Linux 镜像禁止非特权 userns（24.04 + sysctl、26.04 都实测过，
+    # bwrap/unshare 起不来），而 sandbox 三组用例本身也带 Darwin 假设（seatbelt profile、
+    # 注入链只设 darwin/win32）——在 ubuntu 上会红，且修法不是改 runner 而是重写这批用例。
+    # CI 先跑与开发机一致的 macOS；Linux/Windows 覆盖仍是手工缺口（spec/tech-stack.md「CI（工作流）」）。
+    runs-on: macos-14
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,19 +37,9 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # 旧 CI 的运行时依赖（spec/tech-stack.md「CI（工作流）」）：globs 走 ripgrep；
-      # bubblewrap 是 Linux 沙箱后端。
-      - name: Install runtime deps
-        run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap
-
-      # Ubuntu 24.04 起 AppArmor 默认禁非特权 userns：bwrap 装了也起不来，
-      # sandbox-unshare / sandbox-cloud 等用例会拿到 `none` 而不是 `bwrap`/`unshare`。
-      # 旧 CI 同样放开这一项（见 spec/tech-stack.md「CI（工作流）」的依赖清单）。
-      - name: Allow unprivileged user namespaces
-        run: |
-          if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+      # globs 走 ripgrep（macOS runner 一般已带；缺了再装）。
+      - name: Ensure ripgrep
+        run: command -v rg >/dev/null || brew install ripgrep
 
       - name: Setup Node
         uses: actions/setup-node@v4

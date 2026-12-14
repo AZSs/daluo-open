@@ -400,10 +400,12 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 默认 depth=1 的浅克隆取不到这些 commit，2026-12-14 首次 CI 就因此红在 `check:site`
 （旧路径 `packages/core/src/lsp/diagnostics.ts` 的 ENOENT）。这不是测试不稳，是**闸的运行环境缺前提**。
 
-**runner 钉 `ubuntu-24.04`**：2026-12 时 `ubuntu-latest` 已滚到 26.04，`sysctl
-kernel.apparmor_restrict_unprivileged_userns=0` 虽返回成功，bwrap 仍起不来，sandbox 三组用例拿到
-`none`（第四轮 CI `49206024807`）。24.04 + 该 sysctl 是本节记录过、旧 CI 跑通过的组合；不要换回
-`ubuntu-latest`，除非在新镜像上重新验证过 bwrap/unshare。
+**CI 跑 macOS（`macos-14`），不是 Linux**：2026-12-14 在 GitHub 托管 runner 上连续实测 24.04 / 26.04：
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0` 虽返回成功，bwrap/unshare 仍起不来
+（第四/五轮 CI `49206024807`、`49210349215`）；此外 sandbox 三组用例本身带 Darwin 假设（seatbelt
+profile 断言 `/private/tmp`、注入链只设 darwin/win32），在 Linux 上会红。CI 先与开发机对齐，保证
+干净检出的 typecheck/闸/测试真的跑起来；Linux/Windows 形态仍靠人肉或换平台手跑——与本节既有的
+跨平台缺口是同一笔账。要扩到 Linux，先让这批用例平台中立（`skipIf` / 注入 `linux` 链），再换 runner。
 
 **2026-11-01 补记（撤 CI 的代价现形）**：在 Windows 开发机上真跑 `npm run check` 才发现它**起不来** ——
 `scripts/typecheck.ts` 用 `spawn('npx')`，Windows 只有 `npx.cmd`，Node 20+ 无 shell 拒绝 `.cmd` ⇒ ENOENT；
@@ -557,9 +559,9 @@ consumer，npm ci，依赖走 registry）… / 容器形态（--prefix + omit）
   `ci-workflow.test.ts` 仍删（它的判据是「工作流文件存在且形状对」，由 `check:completeness` 与评审覆盖）。
   本地 pre-commit 仍是**提交时**唯一的自动闸；远端在 push 后跑。
 
-**边界（如实记）**：CI 恢复后跨平台测试面是 **ubuntu（CI）+ macOS（本机 pre-commit）**；Windows 仍只有
-「打包 workflow」跑构建，不跑测试——Windows 路径语义/ConPTY 这类回归依旧靠人肉或换平台手跑。
-这条缺口缩小了，但没有归零。
+**边界（如实记）**：CI 恢复后测试面是 **macOS（CI + 本机 pre-commit）**；Linux 仍因托管 runner 的
+userns 限制与用例的 Darwin 假设而缺席；Windows 仍只有「打包 workflow」跑构建，不跑测试。
+Windows 路径语义/ConPTY、Linux 沙箱这类回归依旧靠人肉或换平台手跑。这条缺口缩小了，但没有归零。
 
 **测试**：`build-externals.test.ts`（真实仓并集 ⇄ manifest 一致；夹具新增包被自动纳入；负控：
 缺依赖时报缺失；例外必须 private）；构建失败原子性用「弄坏 web 再跑」的实测探针（见 2026-11-19 的
