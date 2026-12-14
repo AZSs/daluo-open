@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # 钉 24.04，不用 `ubuntu-latest`：2026-12 时 latest 已滚到 26.04，sysctl 设成 0 后 bwrap
+    # 仍起不来（sandbox 用例拿到 `none`）。24.04 + 下面的 sysctl 是 spec 记录过、跑通过的组合。
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Checkout

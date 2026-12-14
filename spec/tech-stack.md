@@ -400,6 +400,11 @@ Windows 上 `/bin/bash` 硬编码、Linux 沙箱的 userns 限制。**这些现�
 默认 depth=1 的浅克隆取不到这些 commit，2026-12-14 首次 CI 就因此红在 `check:site`
 （旧路径 `packages/core/src/lsp/diagnostics.ts` 的 ENOENT）。这不是测试不稳，是**闸的运行环境缺前提**。
 
+**runner 钉 `ubuntu-24.04`**：2026-12 时 `ubuntu-latest` 已滚到 26.04，`sysctl
+kernel.apparmor_restrict_unprivileged_userns=0` 虽返回成功，bwrap 仍起不来，sandbox 三组用例拿到
+`none`（第四轮 CI `49206024807`）。24.04 + 该 sysctl 是本节记录过、旧 CI 跑通过的组合；不要换回
+`ubuntu-latest`，除非在新镜像上重新验证过 bwrap/unshare。
+
 **2026-11-01 补记（撤 CI 的代价现形）**：在 Windows 开发机上真跑 `npm run check` 才发现它**起不来** ——
 `scripts/typecheck.ts` 用 `spawn('npx')`，Windows 只有 `npx.cmd`，Node 20+ 无 shell 拒绝 `.cmd` ⇒ ENOENT；
 绕过之后全量 vitest 81 条红（33 文件），其中 4 条是产品缺陷（JSONL 回滚在 win32 静默失败 / external hook
