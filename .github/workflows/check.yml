@@ -34,9 +34,18 @@ jobs:
           fetch-tags: true
 
       # 旧 CI 的运行时依赖（spec/tech-stack.md「CI（工作流）」）：globs 走 ripgrep；
-      # bubblewrap 是 Linux 沙箱后端（userns 被禁时用例会 skip，装了不亏）。
+      # bubblewrap 是 Linux 沙箱后端。
       - name: Install runtime deps
         run: sudo apt-get update && sudo apt-get install -y ripgrep bubblewrap
+
+      # Ubuntu 24.04 起 AppArmor 默认禁非特权 userns：bwrap 装了也起不来，
+      # sandbox-unshare / sandbox-cloud 等用例会拿到 `none` 而不是 `bwrap`/`unshare`。
+      # 旧 CI 同样放开这一项（见 spec/tech-stack.md「CI（工作流）」的依赖清单）。
+      - name: Allow unprivileged user namespaces
+        run: |
+          if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Setup Node
         uses: actions/setup-node@v4
