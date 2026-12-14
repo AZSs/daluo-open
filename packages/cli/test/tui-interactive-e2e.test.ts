@@ -3942,6 +3942,9 @@ describe.skipIf(pty === null).concurrent('消息区滚动位置读数（刀80）
       // ② 按一下 PgUp（整页）：读数出现，三个数各自对得上；窗口顶真的到了第 1 行
       tui.write('\x1b[5~')
       await tui.waitFor((s) => s.includes('↕'), 10_000, '滚动读数')
+      // 读数会先带着旧的/中间的总行数出现一帧；等它稳定到 44 再取整屏
+      // （macOS CI 实测：只等 `↕` 会读到 43，晚一帧才是 44）。
+      await tui.waitFor((s) => /↕ \d+–\d+\/44/u.test(s), 10_000, '总行数稳定到 44')
       const 顶帧 = await 帧()
       const 滚过 = 读数(顶帧)
       expect(滚过, '读数没解析出来').not.toBeNull()
