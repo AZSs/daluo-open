@@ -12,17 +12,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   check:
     # **macOS**：GitHub 托管的 Linux 镜像禁止非特权 userns（24.04 + sysctl、26.04 都实测过，
     # bwrap/unshare 起不来），而 sandbox 三组用例本身也带 Darwin 假设（seatbelt profile、
     # 注入链只设 darwin/win32）——在 ubuntu 上会红，且修法不是改 runner 而是重写这批用例。
     # CI 先跑与开发机一致的 macOS；Linux/Windows 覆盖仍是手工缺口（spec/tech-stack.md「CI（工作流）」）。
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - name: Checkout
