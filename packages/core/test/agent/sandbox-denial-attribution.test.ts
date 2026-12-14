@@ -73,7 +73,9 @@ describe('真跑：沙箱拒绝的归因 + 自愈指路（G2-48）', () => {
       const r = await bashTool.run({ command: 'mkdir /System/daluo-should-fail' }, new AbortController().signal)
       const 出 = r.kind === 'success' ? r.output : String((r as { message?: unknown }).message)
       // 先证明这次真是「被拒」形状的输出（否则负控是空的）
-      expect(出, '这条命令本身就该报 EPERM 家族').toContain('not permitted')
+      // 同一件事在 macOS 上有两种内核拒绝形态：SIP 的 EPERM 与只读系统卷的 EROFS。
+      // 负控要的是「确实被拒」，不是某个固定 errno 文案（CI runner 的系统卷是只读的）。
+      expect(出, '这条命令本身就该报 EPERM / EROFS 家族').toMatch(/not permitted|Read-only file system/)
       expect(出, '没在沙箱里跑 ⇒ 不许贴沙箱归因').not.toContain('沙箱拒绝归因')
     },
     30_000,

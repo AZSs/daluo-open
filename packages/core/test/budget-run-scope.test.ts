@@ -162,15 +162,22 @@ describe('时长预算的作用域（queued 回合，spec/budget-duration-observ
       { content: '第二段答案' },
     ])
     const warnings: unknown[] = []
+    let 次 = 0
     const out = await new AgentRunner().run({
       prompt: '第一问',
       sessionId: 's1',
       logFile,
       llm,
       decision: new Context(),
-      budget: { maxTurns: 200, maxDurationMs: 1000 }, // 80% = 800ms
+      // 时间窗给宽：`850ms` 工具 + `1000ms` 上限在慢 runner 上会先撞上限、回合被截断
+      // （2026-12-14 macOS CI 实测）。改成第一回合 4.3s 跨过 80%（4s）、第二回合只 0.1s，
+      // 整段 4.4s 低于 5s 上限——预警在第二回合边界发出，run 仍能跑满两个回合。
+      budget: { maxTurns: 200, maxDurationMs: 5000 }, // 80% = 4000ms
       onBudgetWarning: (w) => warnings.push(w),
-      tools: [stubTool('slow', async () => { await sleep(850) })],
+      tools: [stubTool('slow', async () => {
+        次 += 1
+        await sleep(次 === 1 ? 4300 : 100)
+      })],
     })
     expect(fetchMock).toHaveBeenCalledTimes(4) // 两个回合 × (工具轮 + 收尾轮)
     expect(warnings, '整次 run 只报一次（此前每个 queued 回合各报一次）').toHaveLength(1)

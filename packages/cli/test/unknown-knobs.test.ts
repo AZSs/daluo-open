@@ -101,15 +101,21 @@ describe('★ 接线守卫：四个入口都要出声（漏一处 = 那一入口
 describe('★ 行为判据：serve 的共享运行态解析（不靠源码文本）', () => {
   it('resolveServeRuntime 把未识别旋钮交给 报 回调；缺省时写 stderr', async () => {
     const 目录 = await mkdtemp(join(tmpdir(), 'daluo-serve-runtime-'))
+    // 解析运行态会真读 LLM 配置：干净机器（CI）没有用户配置/项目 .env 时必须由用例自己给。
+    const 假LLM = {
+      DALUO_LLM_BASE_URL: 'http://127.0.0.1:1/v1',
+      DALUO_LLM_API_KEY: 'k',
+      DALUO_LLM_MODEL: 'm',
+    }
 
     const 行: string[] = []
-    await resolveServeRuntime({ cwd: 目录, env: { DALUO_NOT_A_KNOB: '1' }, 报: (l) => 行.push(l) })
+    await resolveServeRuntime({ cwd: 目录, env: { ...假LLM, DALUO_NOT_A_KNOB: '1' }, 报: (l) => 行.push(l) })
     expect(行.some((l) => l.includes('DALUO_NOT_A_KNOB')), `报 回调没收到：${行.join(' | ')}`).toBe(true)
 
     const 写 = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     let 写到了 = false
     try {
-      await resolveServeRuntime({ cwd: 目录, env: { DALUO_NOT_A_KNOB: '2' } })
+      await resolveServeRuntime({ cwd: 目录, env: { ...假LLM, DALUO_NOT_A_KNOB: '2' } })
       // 必须在 restore **之前**取样：mockRestore 会连同 mock.calls 一起清空。
       写到了 = 写.mock.calls.some(([块]) => String(块).includes('DALUO_NOT_A_KNOB'))
     } finally {

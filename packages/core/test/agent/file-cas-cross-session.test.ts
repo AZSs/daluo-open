@@ -133,11 +133,14 @@ describe('S1-B1：拒绝后必须可恢复（重读不能还是「未变」stub�
 
   it('★ 真 read → 同 size 改写 + utimes 精确回拨 → write 被内容 hash 拒，重读拿到新内容', async () => {
     const file = await tempFile('v1\n')
+    // 固定到整毫秒：`utimes` 只吃秒 + 纳秒，拿 `stat().mtimeMs` 回拨在 APFS 上会丢亚毫秒精度，
+    // 于是 mtime 先变、内容哈希根本没轮到（2026-12-14 CI 实测）。读之前就钉死，回拨才逐位相等。
+    const 固定 = new Date('2026-01-01T00:00:00.000Z')
+    await utimes(file, 固定, 固定)
     const A = 新会话()
     await 调用(A, 'read', { path: file })
-    const st = await stat(file)
     await writeFile(file, 'v2\n', 'utf8') // 同 size（3 字节）
-    await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000) // mtime 精确还原
+    await utimes(file, 固定, 固定)
     const out = await 调用(A, 'write', { path: file, content: 'v3\n' })
     expect(错误(out), 'mtime/size 都相同，只有 contentHash 能抓').toContain('内容与读时不一致')
     const 重读 = await 调用(A, 'read', { path: file })
@@ -259,12 +262,17 @@ describe('S1 复审补强：新文件并发 / 锁内复核红测 / 写后指纹'
 
   it('★ 自己写完之后保留内容基线：外部等长改写 + mtime 回拨 ⇒ 仍被 hash 拒', async () => {
     const file = await tempFile('v1\n')
+    const 固定 = new Date('2026-01-01T00:00:00.000Z')
+    await utimes(file, 固定, 固定)
     const A = 新会话()
     await 调用(A, 'read', { path: file })
     expect(错误(await 调用(A, 'write', { path: file, content: 'v2\n' }))).toBe('')
-    const st = await stat(file)
+    // 成功写入后 `recordFileState` 把戳的 mtime 更新成「写时的现在」；测试要验的是内容基线，
+    // 所以把盘面与戳一起钉回固定毫秒，让 mtime/size 都相等、只剩 hash 可判。
+    await utimes(file, 固定, 固定)
+    A.state.set(file, { ...A.state.get(file)!, mtimeMs: 固定.getTime() })
     await writeFile(file, 'v3\n', 'utf8') // 同 size
-    await utimes(file, st.atimeMs / 1000, st.mtimeMs / 1000)
+    await utimes(file, 固定, 固定)
     expect(错误(await 调用(A, 'write', { path: file, content: 'v4\n' }))).toContain('内容与读时不一致')
   })
 

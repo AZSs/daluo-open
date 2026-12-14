@@ -46,6 +46,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      # node-pty 的 spawn-helper 在打包/缓存后可能丢执行位；真 PTY 用例会以
+      # `posix_spawnp failed` 整片红（2026-12-14 macOS CI 实测）。
+      - name: Fix node-pty spawn-helper
+        run: find node_modules/node-pty -name spawn-helper -exec chmod +x {} \;
+
       # 与撤除前那版 CI 同形：先 build（esbuild 打包真跑），再跑与 pre-commit 完全相同的
       # `npm run check`——`package.json` 的 check 链是唯一来源，不另立「CI 专用命令」。
       # **单 worker**：本仓有若干依赖墙钟的预算/等待判据（`budget-run-scope` 的 80% 阈值、
@@ -58,3 +63,5 @@ jobs:
         run: npm run check
         env:
           DALUO_TEST_MAX_WORKERS: '1'
+          # 时间格式化用例按 +08:00 写（开发机时区）；runner 默认 UTC，会把 09:05 算成 01:05。
+          TZ: Asia/Shanghai
